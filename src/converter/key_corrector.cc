@@ -381,12 +381,20 @@ bool RewriteRekeyPhrase(absl::string_view input, size_t offset,
   };
   for (const auto& rule : kRules) {
     // before includes only bytes preceding the changed span.
-    if (input == rule.input && offset == rule.before.size() &&
+    if (input != rule.input) {
+      continue;
+    }
+    if (offset == rule.before.size() &&
         prefix.substr(0, rule.typo.size()) == rule.typo) {
       *mblen = rule.typo.size();
       output->append(rule.corrected.data(), rule.corrected.size());
-      return true;
+    } else {
+      // Do not apply generic heuristics to a different span of this exact
+      // phrase (e.g. the legitimate "んお" in "かくにんおねがい").
+      const char32_t codepoint = Util::Utf8ToCodepoint(prefix, mblen);
+      Util::CodepointToUtf8Append(codepoint, output);
     }
+    return true;
   }
   *mblen = 0;
   return false;
