@@ -354,15 +354,15 @@ struct MozcFirewallRule {
 };
 
 constexpr MozcFirewallRule kMozcOfflineFirewallRules[] = {
-    {L"Mozc Offline - Block mozc_server outbound", "mozc_server.exe"},
-    {L"Mozc Offline - Block mozc_tool outbound", "mozc_tool.exe"},
-    {L"Mozc Offline - Block mozc_renderer outbound", "mozc_renderer.exe"},
-    {L"Mozc Offline - Block mozc_broker outbound", "mozc_broker.exe"},
-    {L"Mozc Offline - Block mozc_cache_service outbound",
+    {L"Rekey Offline - Block mozc_server outbound", "mozc_server.exe"},
+    {L"Rekey Offline - Block mozc_tool outbound", "mozc_tool.exe"},
+    {L"Rekey Offline - Block mozc_renderer outbound", "mozc_renderer.exe"},
+    {L"Rekey Offline - Block mozc_broker outbound", "mozc_broker.exe"},
+    {L"Rekey Offline - Block mozc_cache_service outbound",
      "mozc_cache_service.exe"},
-    {L"Mozc Offline - Block mozc_zenz_scorer outbound",
+    {L"Rekey Offline - Block mozc_zenz_scorer outbound",
      "mozc_zenz_scorer.exe"},
-    {L"Mozc Offline - Block llama-server outbound", "llama-server.exe"},
+    {L"Rekey Offline - Block llama-server outbound", "llama-server.exe"},
 };
 
 void DeleteFirewallRule(std::wstring_view rule_name) {

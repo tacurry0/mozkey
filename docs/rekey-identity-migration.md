@@ -15,3 +15,10 @@ Core names assigned for the Rekey draft:
 This commit updates these primary source locations together, including the TSF registry lookup. The C++ namespace and internal file names are intentionally not globally renamed.
 
 **Do not install or distribute this draft.** Remaining work includes finding other hard-coded GUIDs, process basename collisions and shared SysProcs registry entries, Zenz named pipes and mutexes, firewall and installer custom actions, resource/UI branding, all installer identity verification scripts, and install/upgrade/uninstall coexistence tests. Existing upstream release contract tests still expect upstream identifiers; do not bypass them to ship a Rekey MSI. Create a separate Rekey contract before enabling a Rekey release. The baseline build runs on the unchanged main commit.
+
+## Follow-up isolation
+
+- Firewall rule names now use the Rekey prefix, so install/remove operations target the Rekey rules rather than deleting upstream rules with the same names. The existing outbound blocking behavior is retained.
+- Windows Zenz scorer, default client configuration and diagnostic scripts use the same new pipe name; the scorer singleton mutex is separate.
+- Windows cache service resource strings display Rekey.
+- Remaining: check all additional pipe-name literals in tests, GUI config, lifecycle scripts and runtime probes; validate concurrent Zenz instances; separate executable basenames and shared SysProcs registry entries; audit release scripts and run coexistence/upgrade/removal tests. Existing upstream tests may still require old names. This is not a release approval.
