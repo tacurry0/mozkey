@@ -1,0 +1,104 @@
+name: Rekey Windows x64 draft (VM only)
+
+# Development-only build. No official release, signing or publishing.
+on:
+  push:
+    branches: [dev/rekey-phase1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rekey-x64-draft-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  baseline:
+    if: github.repository == 'tacurry0/mozkey' && github.ref == 'refs/heads/dev/rekey-phase1'
+    runs-on: windows-2025
+    timeout-minutes: 240
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+
+      - name: Source contract regression tests
+        run: python -B -m unittest discover -s tools/release/tests -v
+
+      - name: Rekey source identity tests
+        run: python -B -m unittest discover -s tools/rekey -p test_identity.py -v
+
+      - name: Verify pinned Zenz runtime
+        run: python tools/zenz_runtime/runtime_lock.py check
+
+      - name: Prepare daily dictionary
+        shell: pwsh
+        run: ./tools/dictionary/prepare_daily_dictionary.ps1
+
+      - name: Download verified dependencies
+        working-directory: src
+        run: python build_tools/update_deps.py
+
+      - name: Build Qt
+        working-directory: src
+        run: python build_tools/build_qt.py --release --confirm_license
+
+      - name: Free temporary Qt source space
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath 'src/third_party/qt_src' -PathType Container) {
+            Remove-Item -LiteralPath 'src/third_party/qt_src' -Recurse -Force -ErrorAction Stop
+          }
+
+      - name: Prepare CRT redistributable
+        shell: pwsh
+        run: ./tools/release/Prepare-WindowsCrt.ps1
+
+      - name: Build Windows x64 MSI
+        working-directory: src
+        env:
+          ANDROID_NDK_HOME: ''
+        run: bazelisk build --config oss_windows --config release_build package --verbose_failures
+
+      - name: Verify offline source and compiled binaries
+        shell: pwsh
+        run: |
+          python tools/check_no_network_symbols.py
+          if ($LASTEXITCODE -ne 0) { throw 'Network source check failed' }
+          python tools/check_no_network_imports.py --root src/bazel-bin
+          if ($LASTEXITCODE -ne 0) { throw 'Network import check failed' }
+          python tools/check_no_network_strings.py --root src/bazel-bin
+          if ($LASTEXITCODE -ne 0) { throw 'Network string check failed' }
+
+      - name: Run focused regression tests
+        working-directory: src
+        run: bazelisk test --config oss_windows --config release_build --test_output=errors //config:stats_config_util_test //config:config_handler_test //converter:key_corrector_test //session:zenz_adoption_policy_test //session:zenz_live_corrector_test
+
+      - name: Stage development MSI and checksum
+        shell: pwsh
+        run: |
+          $source = 'src/bazel-bin/win32/installer/Mozc64.msi'
+          if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw 'MSI not found' }
+          $out = Join-Path $env:RUNNER_TEMP 'rekey-draft'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $name = "Rekey-DRAFT-VM-only-x64-$($env:GITHUB_SHA.Substring(0,12)).msi"
+          Copy-Item -LiteralPath $source -Destination (Join-Path $out $name)
+          $hash = (Get-FileHash -LiteralPath (Join-Path $out $name) -Algorithm SHA256).Hash
+          "$hash *$name" | Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
+          "Unsigned Rekey development draft. Coexistence, install, upgrade and uninstall have NOT been verified. Disposable VM only; not a v0.1 release." | Set-Content (Join-Path $out 'NOTICE.txt')
+
+      - name: Upload development artifact (not a release)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rekey-draft-vm-only-x64-${{ github.run_id }}
+          path: ${{ runner.temp }}/rekey-draft/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

@@ -111,14 +111,14 @@ inline constexpr char kCompanyNameInEnglish[] = "Rekey Project";
 // Use Local prefix so that modules running under AppContainer can access.
 inline constexpr char kEventPathPrefix[] = "Local\\Rekey.event.";
 inline constexpr char kMutexPathPrefix[] = "Local\\Rekey.mutex.";
-inline constexpr char kMozcServerName[] = "mozc_server.exe";
+inline constexpr char kMozcServerName[] = "rekey_server.exe";
 inline constexpr char kIMEFile[] = "mozc_ja.ime";
 inline constexpr char kMozcTIP32[] = "mozc_tip32.dll";
 inline constexpr char kMozcTIP64[] = "mozc_tip64.dll";
 inline constexpr char kMozcTIP64X[] = "mozc_tip64x.dll";
 inline constexpr char kMozcBroker[] = "mozc_broker.exe";
 inline constexpr char kMozcTool[] = "mozc_tool.exe";
-inline constexpr char kMozcRenderer[] = "mozc_renderer.exe";
+inline constexpr char kMozcRenderer[] = "rekey_renderer.exe";
 inline constexpr char kMozcCacheServiceExeName[] = "mozc_cache_service.exe";
 inline constexpr wchar_t kMozcCacheServiceName[] = L"RekeyCacheService";
 inline constexpr wchar_t kMessageReceiverMessageName[] =

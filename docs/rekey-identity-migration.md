@@ -22,3 +22,11 @@ This commit updates these primary source locations together, including the TSF r
 - Windows Zenz scorer, default client configuration and diagnostic scripts use the same new pipe name; the scorer singleton mutex is separate.
 - Windows cache service resource strings display Rekey.
 - Remaining: check all additional pipe-name literals in tests, GUI config, lifecycle scripts and runtime probes; validate concurrent Zenz instances; separate executable basenames and shared SysProcs registry entries; audit release scripts and run coexistence/upgrade/removal tests. Existing upstream tests may still require old names. This is not a release approval.
+
+## Process and build validation follow-up
+
+- The Windows server and renderer build outputs, installed names, default runtime paths, firewall program paths and Terminal Server SysProcs entries now use rekey_server.exe and rekey_renderer.exe. Other process basenames remain under review. 
+- The network import/string scanners include both mozc and rekey binary prefixes; the offline checks are not removed.
+- Windows executable product/company metadata now displays Rekey while the original copyright remains intact.
+- Added a separate branch-triggered Rekey draft build, with source identity tests and the existing offline checks and focused conversion tests. It does not publish releases. A successful build is not proof of safe coexistence; any artifact is an unsigned VM-only draft.
+- Remaining: Windows actual install/uninstall/upgrade/coexistence, remaining process identity checks, UI branding/icons, independent public version numbering and update notifications.

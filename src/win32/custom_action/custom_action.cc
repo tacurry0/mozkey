@@ -354,9 +354,9 @@ struct MozcFirewallRule {
 };
 
 constexpr MozcFirewallRule kMozcOfflineFirewallRules[] = {
-    {L"Rekey Offline - Block mozc_server outbound", "mozc_server.exe"},
+    {L"Rekey Offline - Block rekey_server outbound", "rekey_server.exe"},
     {L"Rekey Offline - Block mozc_tool outbound", "mozc_tool.exe"},
-    {L"Rekey Offline - Block mozc_renderer outbound", "mozc_renderer.exe"},
+    {L"Rekey Offline - Block rekey_renderer outbound", "rekey_renderer.exe"},
     {L"Rekey Offline - Block mozc_broker outbound", "mozc_broker.exe"},
     {L"Rekey Offline - Block mozc_cache_service outbound",
      "mozc_cache_service.exe"},

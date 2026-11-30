@@ -260,7 +260,7 @@
     <StandardDirectory Id="ProgramFilesFolder">
       <Directory Id="MozcDir" Name="Rekey">
         <Component Id="MozcConverter">
-          <File Id="mozc_server.exe" Name="mozc_server.exe" DiskId="1" Checksum="yes" Source="$(var.MozcServer64Path)" Vital="yes" KeyPath="yes" />
+          <File Id="mozc_server.exe" Name="rekey_server.exe" DiskId="1" Checksum="yes" Source="$(var.MozcServer64Path)" Vital="yes" KeyPath="yes" />
         </Component>
         <Component Id="MozcCacheService">
           <!-- Always overwrite runtime binary during install/reinstall. -->
@@ -306,7 +306,7 @@
           <File Id="mozc_broker.exe" Name="mozc_broker.exe" DiskId="1" Checksum="yes" Source="$(var.MozcBroker64Path)" Vital="yes" KeyPath="yes" />
         </Component>
         <Component Id="MozcRenderer">
-          <File Id="mozc_renderer.exe" Name="mozc_renderer.exe" DiskId="1" Vital="yes" Checksum="yes" Source="$(var.MozcRenderer64Path)" KeyPath="yes" />
+          <File Id="mozc_renderer.exe" Name="rekey_renderer.exe" DiskId="1" Vital="yes" Checksum="yes" Source="$(var.MozcRenderer64Path)" KeyPath="yes" />
         </Component>
         <Component Id="MozcTool">
           <File Id="mozc_tool.exe" Name="mozc_tool.exe" DiskId="1" Checksum="yes" Source="$(var.MozcToolPath)" Vital="yes" KeyPath="yes" />
@@ -423,8 +423,8 @@
       connection.
     -->
     <Component Id="SysProcs" Directory="TARGETDIR">
-      <RegistryValue Id="SysProcsMozcConverter" Root="HKLM" Key="SYSTEM\CurrentControlSet\Control\Terminal Server\SysProcs" Name="mozc_server.exe" Value="0" Action="write" Type="integer" />
-      <RegistryValue Id="SysProcsMozcRenderer" Root="HKLM" Key="SYSTEM\CurrentControlSet\Control\Terminal Server\SysProcs" Name="mozc_renderer.exe" Value="0" Action="write" Type="integer" />
+      <RegistryValue Id="SysProcsMozcConverter" Root="HKLM" Key="SYSTEM\CurrentControlSet\Control\Terminal Server\SysProcs" Name="rekey_server.exe" Value="0" Action="write" Type="integer" />
+      <RegistryValue Id="SysProcsMozcRenderer" Root="HKLM" Key="SYSTEM\CurrentControlSet\Control\Terminal Server\SysProcs" Name="rekey_renderer.exe" Value="0" Action="write" Type="integer" />
     </Component>
 
     <!--
