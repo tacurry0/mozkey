@@ -37,6 +37,29 @@
 namespace mozc {
 namespace {
 
+TEST(KeyCorrectorTest, RekeyConservativeBusinessPhraseRepairs) {
+  struct Example { const char* typed; const char* expected; };
+  for (const Example& e : {
+      Example{"おせわになております", "おせわになっております"},
+      Example{"かくにんおねがします", "かくにんおねがいします"},
+      Example{"ありがとうござます", "ありがとうございます"},
+      Example{"たいおうかんりょうしまいた", "たいおうかんりょうしました"},
+      Example{"きょうはかいしゃにいきましあ", "きょうはかいしゃにいきました"},
+  }) {
+    KeyCorrector c(e.typed, KeyCorrector::ROMAN, 0);
+    ASSERT_TRUE(c.IsAvailable());
+    EXPECT_EQ(c.original_key(), e.typed);
+    EXPECT_EQ(c.corrected_key(), e.expected);
+    KeyCorrector unchanged(e.typed, KeyCorrector::ROMAN, std::string(e.typed).size());
+    EXPECT_EQ(unchanged.corrected_key(), e.typed);
+  }
+  for (const char* key : {"おせわになっております", "ありがとう", "3.14",
+                          "FortiGate", "おせわになておりますか"}) {
+    KeyCorrector c(key, KeyCorrector::ROMAN, 0);
+    EXPECT_EQ(c.corrected_key(), key);
+  }
+}
+
 TEST(KeyCorrectorTest, KeyCorrectorBasicTest) {
   EXPECT_FALSE(KeyCorrector::IsValidPosition(KeyCorrector::InvalidPosition()));
 
