@@ -30,3 +30,11 @@ This commit updates these primary source locations together, including the TSF r
 - Windows executable product/company metadata now displays Rekey while the original copyright remains intact.
 - Added a separate branch-triggered Rekey draft build, with source identity tests and the existing offline checks and focused conversion tests. It does not publish releases. A successful build is not proof of safe coexistence; any artifact is an unsigned VM-only draft.
 - Remaining: Windows actual install/uninstall/upgrade/coexistence, remaining process identity checks, UI branding/icons, independent public version numbering and update notifications.
+
+## Next revision (kept separate from the current in-flight CI)
+
+- User-facing release version is 0.1.0 using existing version-generation machinery, with MSI technical version 100.1.0 under Rekey's own UpgradeCode. Previous drafts from version 1.1.0 are not supported upgrade targets.
+- Configuration dialog's TSF icon lookup and refresh now target Rekey GUIDs; default-IME restore points use an independent registry path.
+- GUI product label and help links point to Rekey; original license/copyright unchanged.
+- Added a new multi-resolution product icon (teal keycap with white R). The primary language-bar icon is separate from the unchanged selectable monochrome icons; verify resource order on the compiled DLL. Other mode indicators are retained.
+- Existing in-flight draft workflow remains on its original commit. This follow-up requires a new build after integration; none of these changes have been compiled yet.

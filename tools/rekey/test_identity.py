@@ -50,6 +50,15 @@ class RekeyIdentityTest(unittest.TestCase):
                      "tools/check_no_network_strings.py"):
             self.assertIn("^(?:mozc|rekey)", source(path))
 
+    def test_config_dialog_targets_rekey(self):
+        gui = source("src/gui/config_dialog/config_dialog.cc")
+        self.assertEqual(gui.count("A7B6E142-5F83-4A9D-B721-0F8E4C6D239A"), 2)
+        self.assertEqual(gui.count("DA4C7E19-8B25-4F63-A9D0-5E217BC846F2"), 2)
+        self.assertNotIn("10A67BC8-22FA-4A59-90DC-2546652C56BF", gui)
+        self.assertIn(r"Software\\Rekey\\DefaultImeOverrideBackup", gui)
+        self.assertIn('QObject::tr("Rekey")', source("src/gui/base/util.cc"))
+        self.assertIn("MOZKEY_RELEASE_VERSION_MAJOR = 0", source("src/version.bzl"))
+
     def test_zenz_pipe(self):
         for path in ("src/zenz_scorer/main.cc", "src/protocol/config.proto"):
             self.assertIn(r"pipe\\rekey_zenz_scorer", source(path))
