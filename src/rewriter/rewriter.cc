@@ -41,6 +41,7 @@
 #include "engine/modules.h"
 #include "rewriter/a11y_description_rewriter.h"
 #include "rewriter/calculator_rewriter.h"
+#include "rewriter/rekey_template_rewriter.h"
 #include "rewriter/collocation_rewriter.h"
 #include "rewriter/correction_rewriter.h"
 #include "rewriter/dice_rewriter.h"
@@ -159,6 +160,9 @@ Rewriter::Rewriter(const engine::Modules& modules) {
   AddRewriter(make_unique_from_tuples<EmojiRewriter>(
       data_manager.GetEmojiRewriterData()));
   AddRewriter(std::make_unique<CalculatorRewriter>());
+#if defined(_WIN32) && !defined(GOOGLE_JAPANESE_INPUT_BUILD)
+  AddRewriter(std::make_unique<RekeyTemplateRewriter>());
+#endif
   AddRewriter(make_unique_from_tuples<SymbolRewriter>(
       data_manager.GetSymbolRewriterData()));
   AddRewriter(std::make_unique<UnicodeRewriter>());

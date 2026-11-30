@@ -1,0 +1,58 @@
+#include "rewriter/rekey_template_rewriter.h"
+
+#include <string>
+
+#include "converter/candidate.h"
+#include "converter/segments.h"
+#include "request/conversion_request.h"
+#include "testing/gunit.h"
+
+namespace mozc {
+namespace {
+
+void AddSegment(Segments* segments, const std::string& key) {
+  Segment* segment = segments->push_back_segment();
+  segment->set_key(key);
+  auto* candidate = segment->add_candidate();
+  candidate->key = key;
+  candidate->content_key = key;
+  candidate->value = key;
+  candidate->content_value = key;
+}
+
+TEST(RekeyTemplateRewriterTest, ExplicitShortcutPreservesNormalCandidate) {
+  RekeyTemplateRewriter rewriter;
+  const ConversionRequest request;
+  Segments segments;
+  AddSegment(&segments, "ていけい");
+  ASSERT_TRUE(rewriter.Rewrite(request, &segments));
+  const auto& segment = segments.conversion_segment(0);
+  ASSERT_EQ(segment.candidates_size(), 4);
+  EXPECT_EQ(segment.candidate(0).value, "ていけい");
+  EXPECT_EQ(segment.candidate(1).value, "お世話になっております。");
+  EXPECT_EQ(segment.candidate(1).description, "Rekey 定型文");
+  EXPECT_FALSE(rewriter.Rewrite(request, &segments));
+}
+
+TEST(RekeyTemplateRewriterTest, OrdinaryInputUnchanged) {
+  RekeyTemplateRewriter rewriter;
+  const ConversionRequest request;
+  Segments segments;
+  AddSegment(&segments, "おせわ");
+  EXPECT_FALSE(rewriter.Rewrite(request, &segments));
+  EXPECT_EQ(segments.conversion_segment(0).candidates_size(), 1);
+}
+
+TEST(RekeyTemplateRewriterTest, ExplicitShortcutCanMergeSegments) {
+  RekeyTemplateRewriter rewriter;
+  const ConversionRequest request;
+  Segments segments;
+  AddSegment(&segments, "ていけい");
+  AddSegment(&segments, "かくにん");
+  const auto result = rewriter.CheckResizeSegmentsRequest(request, segments);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->segment_sizes[0], 8);
+}
+
+}  // namespace
+}  // namespace mozc
