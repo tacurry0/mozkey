@@ -1,0 +1,3 @@
+# Rekey v0.5 first parallel slice
+
+Adds five tightly scoped kana typo repairs to the existing alternate dictionary lookup path, preserving the original reading and excluding history. This is a deterministic fallback, not a new AI model, automatic commit correction, or proof of actual candidate ranking. Full-context AI correction, correction levels, prediction, and safe committed-text changes remain to implement. Existing Zenz protections are unchanged. Run `bazelisk test --config oss_windows --config release_build //converter:key_corrector_test` from src. Full Windows input tests and evaluation are required.
