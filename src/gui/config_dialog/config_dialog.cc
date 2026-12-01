@@ -6268,6 +6268,12 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   SET_CHECKBOX(symbolConversionCheckBox, use_symbol_conversion);
   SET_CHECKBOX(emoticonConversionCheckBox, use_emoticon_conversion);
   SET_CHECKBOX(dateConversionCheckBox, use_date_conversion);
+  QStringList phrases;
+  for (const auto& entry : config.rekey_phrases()) {
+    phrases << QString::fromStdString(entry.reading()) + QStringLiteral("｜") +
+                   QString::fromStdString(entry.phrase());
+  }
+  rekeyPhrasesEdit->setPlainText(phrases.join(QChar('\n')));
   SET_CHECKBOX(emojiConversionCheckBox, use_emoji_conversion);
   SET_CHECKBOX(numberConversionCheckBox, use_number_conversion);
   SET_CHECKBOX(calculatorCheckBox, use_calculator);
@@ -6696,6 +6702,16 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   GET_CHECKBOX(symbolConversionCheckBox, use_symbol_conversion);
   GET_CHECKBOX(emoticonConversionCheckBox, use_emoticon_conversion);
   GET_CHECKBOX(dateConversionCheckBox, use_date_conversion);
+  config->clear_rekey_phrases();
+  for (const QString& line : rekeyPhrasesEdit->toPlainText().split(QChar('\n'))) {
+    const auto separator = line.indexOf(QStringLiteral("｜"));
+    if (separator <= 0 || separator + 1 >= line.size()) continue;
+    const QString reading = line.left(separator).trimmed();
+    if (reading.isEmpty()) continue;
+    auto* entry = config->add_rekey_phrases();
+    entry->set_reading(reading.toStdString());
+    entry->set_phrase(line.mid(separator + 1).toStdString());
+  }
   GET_CHECKBOX(emojiConversionCheckBox, use_emoji_conversion);
   GET_CHECKBOX(numberConversionCheckBox, use_number_conversion);
   GET_CHECKBOX(calculatorCheckBox, use_calculator);

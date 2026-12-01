@@ -42,7 +42,10 @@ bool IsAllowed(const ConversionRequest& request) {
          request.composer().GetInputFieldType() != commands::Context::PASSWORD;
 }
 
-bool Matches(absl::string_view key) {
+bool Matches(const ConversionRequest& request, absl::string_view key) {
+  for (const auto& entry : request.config().rekey_phrases()) {
+    if (entry.reading() == key && !entry.phrase().empty()) return true;
+  }
   for (const auto& entry : kTemplates) {
     if (entry.key == key) return true;
   }
@@ -70,7 +73,7 @@ RekeyTemplateRewriter::CheckResizeSegmentsRequest(
     key += segment.key();
     if (key.size() > 96) return std::nullopt;
   }
-  if (!Matches(key)) return std::nullopt;
+  if (!Matches(request, key)) return std::nullopt;
   return ResizeSegmentsRequest{
       .segment_index = 0,
       .segment_sizes = {static_cast<uint8_t>(Util::CharsLen(key)),
@@ -82,7 +85,7 @@ bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
   if (!IsAllowed(request) || segments == nullptr ||
       segments->conversion_segments_size() != 1) return false;
   Segment* segment = segments->mutable_conversion_segment(0);
-  if (segment->candidates_size() == 0 || !Matches(segment->key())) return false;
+  if (segment->candidates_size() == 0 || !Matches(request, segment->key())) return false;
   const auto& baseline = segment->candidate(0);
   const auto lid = baseline.lid;
   const auto rid = baseline.rid;
@@ -90,22 +93,28 @@ bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
   const std::string key(segment->key());
   size_t position = 1;
   bool changed = false;
-  for (const auto& entry : kTemplates) {
-    if (entry.key != key || HasValue(*segment, entry.value)) continue;
+  const auto insert = [&](absl::string_view value) {
+    if (value.empty() || HasValue(*segment, value)) return;
     converter::Candidate* c = segment->insert_candidate(position);
-    if (c == nullptr) break;
+    if (c == nullptr) return;
     c->lid = lid;
     c->rid = rid;
     c->cost = cost;
     c->key = key;
     c->content_key = key;
-    c->value = std::string(entry.value);
+    c->value = std::string(value);
     c->content_value = c->value;
     c->description = "Rekey 定型文";
     c->attributes |= converter::Attribute::NO_LEARNING;
     c->attributes |= converter::Attribute::NO_VARIANTS_EXPANSION;
     ++position;
     changed = true;
+  };
+  for (const auto& entry : request.config().rekey_phrases()) {
+    if (entry.reading() == key) insert(entry.phrase());
+  }
+  for (const auto& entry : kTemplates) {
+    if (entry.key == key) insert(entry.value);
   }
   return changed;
 }

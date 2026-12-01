@@ -35,6 +35,23 @@ TEST(RekeyTemplateRewriterTest, ExplicitShortcutPreservesNormalCandidate) {
   EXPECT_FALSE(rewriter.Rewrite(request, &segments));
 }
 
+TEST(RekeyTemplateRewriterTest, CustomPhraseHonorsPrivacyAndOrdering) {
+  config::Config config;
+  auto* phrase = config.add_rekey_phrases();
+  phrase->set_reading("れんらく");
+  phrase->set_phrase("折り返しご連絡します。");
+  RekeyTemplateRewriter rewriter;
+  Segments segments;
+  AddSegment(&segments, "れんらく");
+  config.set_incognito_mode(true);
+  EXPECT_FALSE(rewriter.Rewrite(
+      ConversionRequestBuilder().SetConfig(config).Build(), &segments));
+  config.set_incognito_mode(false);
+  ASSERT_TRUE(rewriter.Rewrite(
+      ConversionRequestBuilder().SetConfig(config).Build(), &segments));
+  EXPECT_EQ(segments.conversion_segment(0).candidate(1).value, phrase->phrase());
+}
+
 TEST(RekeyTemplateRewriterTest, OrdinaryInputUnchanged) {
   RekeyTemplateRewriter rewriter;
   const ConversionRequest request;

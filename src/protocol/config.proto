@@ -887,6 +887,12 @@ message Config {
   // Cloud (300-319)
   //
   // Configuration for cloud sync feature. This field is obsolete.
+  message RekeyPhrase {
+    optional string reading = 1;
+    optional string phrase = 2;
+  }
+  repeated RekeyPhrase rekey_phrases = 11001;
+
   reserved 300;
   reserved "sync_config";
   reserved 301;
