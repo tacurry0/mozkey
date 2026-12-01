@@ -170,7 +170,7 @@ def run_wix4(args) -> None:
     upgrade_code = 'C4E6D9B2-7A13-4F85-9D20-8B6A3C7E14F5'
 
   # Keep the original Mozc build identity separate from the installer version.
-  msi_version = (version.GetMozkeyMsiVersion() if branding == 'Mozc'
+  msi_version = (version.GetRekeyMsiVersion() if branding == 'Mozc'
                  else version.GetVersionString())
   omaha_channel_type = 'dev' if version.IsDevChannel() else 'stable'
   vs_configuration_name = 'Debug' if args.debug_build else 'Release'

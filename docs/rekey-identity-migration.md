@@ -33,8 +33,15 @@ This commit updates these primary source locations together, including the TSF r
 
 ## Next revision (kept separate from the current in-flight CI)
 
-- User-facing release version is 0.1.0 using existing version-generation machinery, with MSI technical version 100.1.0 under Rekey's own UpgradeCode. Previous drafts from version 1.1.0 are not supported upgrade targets.
+- User-facing release version is 0.1.0 using existing version-generation machinery, with MSI technical version 102.1.0 under Rekey's own UpgradeCode, using a new Rekey-specific Windows version mapping. This exceeds the first draft (101.1.0). The actual upgrade must still be tested.
 - Configuration dialog's TSF icon lookup and refresh now target Rekey GUIDs; default-IME restore points use an independent registry path.
 - GUI product label and help links point to Rekey; original license/copyright unchanged.
 - Added a new multi-resolution product icon (teal keycap with white R). The primary language-bar icon is separate from the unchanged selectable monochrome icons; verify resource order on the compiled DLL. Other mode indicators are retained.
 - Existing in-flight draft workflow remains on its original commit. This follow-up requires a new build after integration; none of these changes have been compiled yet.
+
+## Resume checkpoint
+
+- The first Rekey draft (8a4cbb3d2986) passed its Windows CI; the user reported that install and normal typing work on a Windows PC. Coexistence, removal and upgrading were not confirmed.
+- Corrected package and PE file version ordering together before starting the next build. A lower 0.1 product version must not cause an MSI downgrade or skip newer versioned binaries.
+- New CI checks read the actual MSI database without installing it, verify product identity, UpgradeCode and expected version, and run independent version mapping tests. This is not an actual upgrade test.
+- v0.5 and v1.0 stay on separate draft branches pending targeted tests; main remains unchanged.

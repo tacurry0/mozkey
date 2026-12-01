@@ -111,7 +111,7 @@ def main():
   # resources use four.  The user-facing ProductVersion remains SemVer while
   # FileVersion is raised above all Mozc 3.33.x releases already published.
   release_version = version.GetMozkeyReleaseVersion()
-  file_version = version.GetMozkeyMsiVersion()
+  file_version = version.GetRekeyMsiVersion()
   product_number = ','.join(release_version.split('.') + ['0'])
   file_number = ','.join(file_version.split('.') + ['0'])
   version_definition = (

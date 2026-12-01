@@ -35,6 +35,10 @@ jobs:
       - name: Rekey source identity tests
         run: python -B -m unittest discover -s tools/rekey -p test_identity.py -v
 
+      - name: Windows package and file version regression tests
+        working-directory: src
+        run: python -B -m unittest build_tools.mozc_version_mozkey_test -v
+
       - name: Verify pinned Zenz runtime
         run: python tools/zenz_runtime/runtime_lock.py check
 
@@ -80,6 +84,10 @@ jobs:
       - name: Run focused regression tests
         working-directory: src
         run: bazelisk test --config oss_windows --config release_build --test_output=errors //config:stats_config_util_test //config:config_handler_test //converter:key_corrector_test //session:zenz_adoption_policy_test //session:zenz_live_corrector_test
+
+      - name: Verify built Rekey MSI identity and upgrade ordering
+        shell: pwsh
+        run: ./tools/rekey/Verify-RekeyDraft.ps1 -MsiPath src/bazel-bin/win32/installer/Mozc64.msi
 
       - name: Stage development MSI and checksum
         shell: pwsh
