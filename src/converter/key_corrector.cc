@@ -359,6 +359,47 @@ bool RewriteYu(size_t key_pos, absl::string_view prefix, size_t* mblen,
 
   return true;
 }
+// Rekey: narrowly scoped, deterministic reading repairs. These are alternate
+// dictionary lookup paths, not permission to overwrite committed text or to
+// relax the Zenz output validator. Match only the complete uncommitted reading,
+// and map only the changed span so surrounding lattice boundaries are retained.
+bool RewriteRekeyPhrase(absl::string_view input, size_t offset,
+                        absl::string_view prefix, size_t* mblen,
+                        std::string* output) {
+  struct Rule {
+    absl::string_view input;
+    absl::string_view before;
+    absl::string_view typo;
+    absl::string_view corrected;
+  };
+  static constexpr Rule kRules[] = {
+      {"おせわになております", "おせわに", "な", "なっ"},
+      {"かくにんおねがします", "かくにんおね", "が", "がい"},
+      {"ありがとうござます", "ありがとうご", "ざ", "ざい"},
+      {"たいおうかんりょうしまいた", "たいおうかんりょうし", "まい", "まし"},
+      {"きょうはかいしゃにいきましあ", "きょうはかいしゃにいきま", "しあ", "した"},
+  };
+  for (const auto& rule : kRules) {
+    // before includes only bytes preceding the changed span.
+    if (input != rule.input) {
+      continue;
+    }
+    if (offset == rule.before.size() &&
+        prefix.substr(0, rule.typo.size()) == rule.typo) {
+      *mblen = rule.typo.size();
+      output->append(rule.corrected.data(), rule.corrected.size());
+    } else {
+      // Do not apply generic heuristics to a different span of this exact
+      // phrase (e.g. the legitimate "んお" in "かくにんおねがい").
+      const char32_t codepoint = Util::Utf8ToCodepoint(prefix, mblen);
+      Util::CodepointToUtf8Append(codepoint, output);
+    }
+    return true;
+  }
+  *mblen = 0;
+  return false;
+}
+
 }  // namespace
 
 size_t KeyCorrector::GetCorrectedPosition(const size_t original_key_pos) const {
@@ -398,7 +439,10 @@ bool KeyCorrector::Init(absl::string_view key, InputMode mode,
     size_t mblen = 0;
     const size_t org_len = corrected_key_.size();
     if (prefix.data() < input_begin.data() ||
-        (!RewriteDoubleNN(key_pos, prefix, &mblen, &corrected_key_) &&
+        (!((history_size == 0) && RewriteRekeyPhrase(
+             key, static_cast<size_t>(prefix.data() - key.data()), prefix,
+             &mblen, &corrected_key_)) &&
+         !RewriteDoubleNN(key_pos, prefix, &mblen, &corrected_key_) &&
          !RewriteNN(key_pos, prefix, &mblen, &corrected_key_) &&
          !RewriteYu(key_pos, prefix, &mblen, &corrected_key_) &&
          !RewriteNI(key_pos, prefix, &mblen, &corrected_key_) &&

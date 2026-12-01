@@ -83,7 +83,7 @@ jobs:
 
       - name: Run focused regression tests
         working-directory: src
-        run: bazelisk test --config oss_windows --config release_build --test_output=errors //config:stats_config_util_test //config:config_handler_test //converter:key_corrector_test //session:zenz_adoption_policy_test //session:zenz_live_corrector_test
+        run: bazelisk test --config oss_windows --config release_build --test_output=errors //config:stats_config_util_test //config:config_handler_test //converter:key_corrector_test //session:zenz_adoption_policy_test //session:zenz_live_corrector_test //rewriter:rekey_template_rewriter_test
 
       - name: Verify built Rekey MSI identity and upgrade ordering
         shell: pwsh
