@@ -36,7 +36,7 @@ LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
   #if defined(GOOGLE_JAPANESE_INPUT_BUILD)
     #define MOZC_RES_ORIGINAL_FILENAME "GoogleIMEJaConverter.exe"
   #elif defined(MOZC_BUILD)
-    #define MOZC_RES_ORIGINAL_FILENAME "mozc_server.exe"
+    #define MOZC_RES_ORIGINAL_FILENAME "rekey_server.exe"
   #endif
 #endif
 #ifndef MOZC_RES_FILE_DESCRIPTION

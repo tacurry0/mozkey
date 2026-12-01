@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   baseline:
-    if: github.repository == 'tacurry0/mozkey'
+    if: github.repository == 'tacurry0/mozkey' && github.ref == 'refs/heads/main'
     runs-on: windows-2025
     timeout-minutes: 240
     env:

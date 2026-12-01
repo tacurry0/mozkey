@@ -697,6 +697,23 @@ ConfigDialog::ConfigDialog()
                    pendingRomanDimnessSpinBox, SLOT(setEnabled(bool)));
   QObject::connect(liveConversionCheckBox, SIGNAL(stateChanged(int)), this,
                    SLOT(SelectLiveConversionSetting(int)));
+  auto* presets = new QComboBox(this);
+  presets->addItems({QStringLiteral("補正頻度を設定…"), QStringLiteral("OFF"),
+                     QStringLiteral("弱（長めの入力）"), QStringLiteral("標準"),
+                     QStringLiteral("強（短い入力から）")});
+  zenzLiveCorrectionEnableLayout->insertWidget(1, presets);
+  connect(presets, &QComboBox::activated, this, [this, presets](int index) {
+    if (index == 0) return;
+    if (index >= 2) {
+      liveConversionCheckBox->setChecked(true);
+      constexpr int delays[] = {1000, 700, 250};
+      constexpr int lengths[] = {8, 4, 2};
+      zenzLiveCorrectionDelaySpinBox->setValue(delays[index - 2]);
+      zenzLiveCorrectionMinKeyLengthSpinBox->setValue(lengths[index - 2]);
+    }
+    zenzLiveCorrectionCheckBox->setChecked(index >= 2);
+    presets->setCurrentIndex(0);
+  });
   QObject::connect(zenzLiveCorrectionCheckBox, SIGNAL(stateChanged(int)), this,
                    SLOT(SelectZenzLiveCorrectionSetting(int)));
   QObject::connect(zenzDeferLiveConversionDisplayCheckBox,
@@ -976,6 +993,18 @@ bool RefreshTsfProfileIcon();
 #endif  // _WIN32
 
 bool ConfigDialog::Update() {
+  const auto lines = rekeyPhrasesEdit->toPlainText().split(QChar('\n'));
+  for (int i = 0; i < lines.size(); ++i) {
+    const QString& line = lines[i];
+    if (line.trimmed().isEmpty()) continue;
+    const auto separator = line.indexOf(QStringLiteral("｜"));
+    if (separator > 0 && !line.left(separator).trimmed().isEmpty() &&
+        !line.mid(separator + 1).trimmed().isEmpty()) continue;
+    QMessageBox::warning(this, windowTitle(),
+        QStringLiteral("定型文の%1行目に「よみ｜文章」を入力してください。").arg(i + 1));
+    rekeyPhrasesEdit->setFocus();
+    return false;
+  }
   if (zenzDeferredPresentationTimeoutSpinBox->value() < 50) {
     QMessageBox::warning(
         this, windowTitle(),
@@ -1010,7 +1039,7 @@ bool ConfigDialog::Update() {
   if (result == commands::Output::CONFIG_UPDATE_CONFLICT) {
     QMessageBox::warning(
         this, windowTitle(),
-        QStringLiteral("編集中に Mozkey の設定が更新されました。"
+        QStringLiteral("編集中に Rekey の設定が更新されました。"
                        "\n変更内容の上書きを防ぐため、設定画面を開き直してください。"));
     return false;
   }
@@ -1749,7 +1778,7 @@ int RunPowerShellScript(const std::wstring& script) {
 std::wstring BuildSetDefaultImeScript(const std::wstring& mozkey_input_tip) {
   return std::wstring(
              L"$ErrorActionPreference='Stop';"
-             L"$path='HKCU:\\Software\\Mozkey\\DefaultImeOverrideBackup';"
+             L"$path='HKCU:\\Software\\Rekey\\DefaultImeOverrideBackup';"
 
              // Read the current Windows default input method override.
              L"$current=Get-WinDefaultInputMethodOverride;"
@@ -1784,7 +1813,7 @@ std::wstring BuildSetDefaultImeScript(const std::wstring& mozkey_input_tip) {
              // historical restore point.
              L"$matchingTips=@($currentTips | Where-Object { $_ -ieq $mozkeyInputTip });"
              L"if ($matchingTips.Count -ne 1) {"
-             L"  throw 'Mozkey InputTip missing/duplicate';"
+             L"  throw 'Rekey InputTip missing/duplicate';"
              L"};"
              // Reject malformed active backups before any persistent change.
              L"if ($backupActive -eq 1) {"
@@ -1869,7 +1898,7 @@ std::wstring BuildFinalizeDefaultImeScript(
              L"$tips=@($ja[0].InputMethodTips);"
              L"$matchingTips=@($tips | Where-Object { $_ -ieq $target });"
              L"if ($matchingTips.Count -ne 1) {"
-             L"  throw 'Mozkey InputTip missing/duplicate';"
+             L"  throw 'Rekey InputTip missing/duplicate';"
              L"};"
              L"$expected=@($target) + @($tips | Where-Object { $_ -ine $target });"
              // Include other-language flags, not just their TIP sequences.
@@ -1990,7 +2019,7 @@ std::wstring BuildSafeSetDefaultImeScript(
     const std::wstring& mozkey_input_tip) {
   return std::wstring(
              L"$ErrorActionPreference='Stop';"
-             L"$backupPath='HKCU:\\Software\\Mozkey\\DefaultImeOverrideBackup';"
+             L"$backupPath='HKCU:\\Software\\Rekey\\DefaultImeOverrideBackup';"
              L"$backupExisted=Test-Path -LiteralPath $backupPath;"
              L"$defaultImeWriteStarted=$false;"
              L"$defaultImeRollbackVerified=$false;"
@@ -2023,7 +2052,7 @@ std::wstring BuildRestoreDefaultImeScript() {
   // historical backup is an appropriate transaction rollback target.
   return
       L"$ErrorActionPreference='Stop';"
-      L"$path='HKCU:\\Software\\Mozkey\\DefaultImeOverrideBackup';"
+      L"$path='HKCU:\\Software\\Rekey\\DefaultImeOverrideBackup';"
       L"if (!(Test-Path -LiteralPath $path)) { exit 2; };"
       L"$backup=Get-ItemProperty -LiteralPath $path;"
       L"if ($backup.BackupActive -ne 1) { exit 2; };"
@@ -2760,9 +2789,9 @@ constexpr int kTsfProfileIconIndexSimpleHighContrast = 17;
 
 constexpr wchar_t kTsfProfileSubKey[] =
     L"SOFTWARE\\Microsoft\\CTF\\TIP\\"
-    L"{10A67BC8-22FA-4A59-90DC-2546652C56BF}\\"
+    L"{A7B6E142-5F83-4A9D-B721-0F8E4C6D239A}\\"
     L"LanguageProfile\\0x00000411\\"
-    L"{186F700C-71CF-43FE-A00E-AACB1D9E6D3D}";
+    L"{DA4C7E19-8B25-4F63-A9D0-5E217BC846F2}";
 
 bool EndsWithCaseInsensitive(const std::wstring& text,
                              const std::wstring& suffix) {
@@ -3086,9 +3115,9 @@ bool RefreshTsfProfileIcon() {
       CLSID mozc_tip_guid = {};
       GUID mozc_profile_guid = {};
       const HRESULT clsid_hr = ::CLSIDFromString(
-          L"{10A67BC8-22FA-4A59-90DC-2546652C56BF}", &mozc_tip_guid);
+          L"{A7B6E142-5F83-4A9D-B721-0F8E4C6D239A}", &mozc_tip_guid);
       const HRESULT profile_guid_hr = ::CLSIDFromString(
-          L"{186F700C-71CF-43FE-A00E-AACB1D9E6D3D}", &mozc_profile_guid);
+          L"{DA4C7E19-8B25-4F63-A9D0-5E217BC846F2}", &mozc_profile_guid);
 
       if (SUCCEEDED(clsid_hr) && SUCCEEDED(profile_guid_hr)) {
         result = RefreshTsfProfileIconViaInstalledInputProcessorProfile(
@@ -6268,6 +6297,12 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   SET_CHECKBOX(symbolConversionCheckBox, use_symbol_conversion);
   SET_CHECKBOX(emoticonConversionCheckBox, use_emoticon_conversion);
   SET_CHECKBOX(dateConversionCheckBox, use_date_conversion);
+  QStringList phrases;
+  for (const auto& entry : config.rekey_phrases()) {
+    phrases << QString::fromStdString(entry.reading()) + QStringLiteral("｜") +
+                   QString::fromStdString(entry.phrase());
+  }
+  rekeyPhrasesEdit->setPlainText(phrases.join(QChar('\n')));
   SET_CHECKBOX(emojiConversionCheckBox, use_emoji_conversion);
   SET_CHECKBOX(numberConversionCheckBox, use_number_conversion);
   SET_CHECKBOX(calculatorCheckBox, use_calculator);
@@ -6696,6 +6731,16 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   GET_CHECKBOX(symbolConversionCheckBox, use_symbol_conversion);
   GET_CHECKBOX(emoticonConversionCheckBox, use_emoticon_conversion);
   GET_CHECKBOX(dateConversionCheckBox, use_date_conversion);
+  config->clear_rekey_phrases();
+  for (const QString& line : rekeyPhrasesEdit->toPlainText().split(QChar('\n'))) {
+    const auto separator = line.indexOf(QStringLiteral("｜"));
+    if (separator <= 0 || separator + 1 >= line.size()) continue;
+    const QString reading = line.left(separator).trimmed();
+    if (reading.isEmpty()) continue;
+    auto* entry = config->add_rekey_phrases();
+    entry->set_reading(reading.toStdString());
+    entry->set_phrase(line.mid(separator + 1).toStdString());
+  }
   GET_CHECKBOX(emojiConversionCheckBox, use_emoji_conversion);
   GET_CHECKBOX(numberConversionCheckBox, use_number_conversion);
   GET_CHECKBOX(calculatorCheckBox, use_calculator);
@@ -8154,7 +8199,7 @@ void ShowEnglishExceptionsInfo(QWidget* parent) {
   info.resize(780, 610);
   auto* layout = new QVBoxLayout(&info);
   auto* guidance = new QLabel(QString::fromUtf8(
-      "Mozkey の英字表記辞書は、ローマ字入力中の特定の打鍵列を、"
+      "Rekey の英字表記辞書は、ローマ字入力中の特定の打鍵列を、"
       "ユーザーが指定した英字表記に結びつける機能です。\n\n"
       "英語と日本語のローマ字入力を完全に自動判別する機能ではありません。"
       "人名、一般的な日本語、独自のローマ字テーブルとの衝突もあり得ます。\n\n"
@@ -8181,7 +8226,7 @@ void ShowEnglishExceptionsInfo(QWidget* parent) {
   auto* prompt = new QPlainTextEdit(&info);
   prompt->setReadOnly(true);
   prompt->setPlainText(QString::fromUtf8(R"MOZKEYAI(
-Mozkey の英字表記辞書にインポートできる TSV ファイルを作成してください。
+Rekey の英字表記辞書にインポートできる TSV ファイルを作成してください。
 日本語のローマ字入力と英語表記の完全な自動判定はできません。
 短い略語・日本語入力の途中と衝突する語は必ず candidate としてください。
 UTF-8 TSV、先頭行は次の4列を実際のタブで区切ってください。

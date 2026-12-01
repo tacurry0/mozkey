@@ -47,6 +47,28 @@ class MozkeyReleaseVersionTest(unittest.TestCase):
         self.assertEqual(version.GetMozkeyMsiVersion(), expected)
         self.assertEqual(version.GetVersionString(), '3.33.6153.100')
 
+  def test_rekey_upgrade_from_first_draft(self):
+    old_draft = (101, 1, 0)
+    versions = []
+    for major, minor, patch, expected in [
+        (0, 1, 0, '102.1.0'),
+        (0, 1, 1, '102.1.1'),
+        (0, 5, 0, '102.5.0'),
+        (1, 0, 0, '103.0.0'),
+        (153, 255, 65535, '255.255.65535'),
+    ]:
+      with self.subTest(version=(major, minor, patch)):
+        version = self._read_version(major, minor, patch)
+        actual = version.GetRekeyMsiVersion()
+        self.assertEqual(actual, expected)
+        self.assertEqual(version.GetMozkeyReleaseVersion(),
+                         '%d.%d.%d' % (major, minor, patch))
+        versions.append(tuple(map(int, actual.split('.'))))
+    self.assertTrue(all(a < b for a, b in zip(
+        [old_draft] + versions, versions)))
+    with self.assertRaises(ValueError):
+      self._read_version(154, 0, 0).GetRekeyMsiVersion()
+
   def test_out_of_range_and_invalid(self):
     for major, minor, patch in [
         (156, 0, 0),

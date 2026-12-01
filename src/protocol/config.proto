@@ -444,7 +444,7 @@ message Config {
 
   // Windows named pipe endpoint for zenz_scorer.exe.
   optional string zenz_live_correction_pipe_name = 1009
-      [default = "\\\\.\\pipe\\mozc_zenz_scorer"];
+      [default = "\\\\.\\pipe\\rekey_zenz_scorer"];
 
   // Debug logging for zenz live correction.
   optional bool zenz_live_correction_debug = 1010 [default = false];
@@ -887,6 +887,12 @@ message Config {
   // Cloud (300-319)
   //
   // Configuration for cloud sync feature. This field is obsolete.
+  message RekeyPhrase {
+    optional string reading = 1;
+    optional string phrase = 2;
+  }
+  repeated RekeyPhrase rekey_phrases = 11001;
+
   reserved 300;
   reserved "sync_config";
   reserved 301;

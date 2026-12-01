@@ -1593,6 +1593,35 @@ mozc_cc_test(
 )
 
 mozc_cc_library(
+    name = "rekey_template_rewriter",
+    srcs = ["rekey_template_rewriter.cc"],
+    hdrs = ["rekey_template_rewriter.h"],
+    deps = [
+        ":rewriter_interface",
+        "//base:util",
+        "//composer",
+        "//converter:attribute",
+        "//converter:segments",
+        "//protocol:commands_cc_proto",
+        "//request:conversion_request",
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_test(
+    name = "rekey_template_rewriter_test",
+    size = "small",
+    srcs = ["rekey_template_rewriter_test.cc"],
+    deps = [
+        ":rekey_template_rewriter",
+        "//converter:segments",
+        "//protocol:commands_cc_proto",
+        "//request:conversion_request",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_library(
     name = "rewriter",
     srcs = [
         "rewriter.cc",
@@ -1605,6 +1634,7 @@ mozc_cc_library(
     deps = [
         ":a11y_description_rewriter",
         ":calculator_rewriter",
+        ":rekey_template_rewriter",
         ":collocation_rewriter",
         ":command_rewriter",
         ":correction_rewriter",

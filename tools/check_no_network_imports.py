@@ -46,7 +46,7 @@ ALLOWED_FORBIDDEN_DLLS_BY_BINARY = {
     },
 }
 
-RUNTIME_BINARY_PATTERN = re.compile(r"^mozc.*\.(exe|dll)$", re.IGNORECASE)
+RUNTIME_BINARY_PATTERN = re.compile(r"^(?:mozc|rekey).*\.(exe|dll)$", re.IGNORECASE)
 
 
 class PEFormatError(Exception):
