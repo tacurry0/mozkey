@@ -89,6 +89,32 @@ jobs:
         shell: pwsh
         run: ./tools/rekey/Verify-RekeyDraft.ps1 -MsiPath src/bazel-bin/win32/installer/Mozc64.msi
 
+      - name: Exercise MSI install and removal on the Windows runner
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path 'src/bazel-bin/win32/installer/Mozc64.msi').Path
+          function Invoke-Installer([string]$operation) {
+            $log = Join-Path $env:RUNNER_TEMP "rekey-$operation.log"
+            $argsLine = "/$operation `"$msi`" /qn /norestart /L*v `"$log`""
+            $process = Start-Process msiexec.exe -ArgumentList $argsLine -Wait -PassThru
+            if ($process.ExitCode -notin @(0, 3010)) {
+              Get-Content -LiteralPath $log -Tail 60
+              throw "msiexec /$operation returned $($process.ExitCode)"
+            }
+          }
+          if (Get-Service RekeyCacheService -ErrorAction SilentlyContinue) {
+            throw 'Expected a clean Windows runner'
+          }
+          Invoke-Installer i
+          try {
+            Get-Service RekeyCacheService -ErrorAction Stop | Out-Null
+          } finally {
+            Invoke-Installer x
+          }
+          if (Get-Service RekeyCacheService -ErrorAction SilentlyContinue) {
+            throw 'Rekey service still registered after removal'
+          }
+
       - name: Stage development MSI and checksum
         shell: pwsh
         run: |

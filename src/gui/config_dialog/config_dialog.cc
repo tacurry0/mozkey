@@ -697,6 +697,23 @@ ConfigDialog::ConfigDialog()
                    pendingRomanDimnessSpinBox, SLOT(setEnabled(bool)));
   QObject::connect(liveConversionCheckBox, SIGNAL(stateChanged(int)), this,
                    SLOT(SelectLiveConversionSetting(int)));
+  auto* presets = new QComboBox(this);
+  presets->addItems({QStringLiteral("補正頻度を設定…"), QStringLiteral("OFF"),
+                     QStringLiteral("弱（長めの入力）"), QStringLiteral("標準"),
+                     QStringLiteral("強（短い入力から）")});
+  zenzLiveCorrectionEnableLayout->insertWidget(1, presets);
+  connect(presets, &QComboBox::activated, this, [this, presets](int index) {
+    if (index == 0) return;
+    if (index >= 2) {
+      liveConversionCheckBox->setChecked(true);
+      constexpr int delays[] = {1000, 700, 250};
+      constexpr int lengths[] = {8, 4, 2};
+      zenzLiveCorrectionDelaySpinBox->setValue(delays[index - 2]);
+      zenzLiveCorrectionMinKeyLengthSpinBox->setValue(lengths[index - 2]);
+    }
+    zenzLiveCorrectionCheckBox->setChecked(index >= 2);
+    presets->setCurrentIndex(0);
+  });
   QObject::connect(zenzLiveCorrectionCheckBox, SIGNAL(stateChanged(int)), this,
                    SLOT(SelectZenzLiveCorrectionSetting(int)));
   QObject::connect(zenzDeferLiveConversionDisplayCheckBox,
@@ -976,6 +993,18 @@ bool RefreshTsfProfileIcon();
 #endif  // _WIN32
 
 bool ConfigDialog::Update() {
+  const auto lines = rekeyPhrasesEdit->toPlainText().split(QChar('\n'));
+  for (int i = 0; i < lines.size(); ++i) {
+    const QString& line = lines[i];
+    if (line.trimmed().isEmpty()) continue;
+    const auto separator = line.indexOf(QStringLiteral("｜"));
+    if (separator > 0 && !line.left(separator).trimmed().isEmpty() &&
+        !line.mid(separator + 1).trimmed().isEmpty()) continue;
+    QMessageBox::warning(this, windowTitle(),
+        QStringLiteral("定型文の%1行目に「よみ｜文章」を入力してください。").arg(i + 1));
+    rekeyPhrasesEdit->setFocus();
+    return false;
+  }
   if (zenzDeferredPresentationTimeoutSpinBox->value() < 50) {
     QMessageBox::warning(
         this, windowTitle(),
