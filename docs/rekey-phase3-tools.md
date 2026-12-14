@@ -1,0 +1,3 @@
+# Rekey v1.0 parallel tools slice
+
+First feature: local, explicitly invoked business phrase shortcuts. Type ていけい or ていけいかくにん etc. in Japanese conversion, select the Rekey 定型文 candidate. Ordinary text and the top candidate remain unchanged. No network or history is added. Starter phrases are static; user-defined registration, editor, settings, clipboard, AI assistant and design customization remain to implement. Existing emoji, emoticon, date and calculator rewriters are retained. Run `bazelisk test --config oss_windows --config release_build //rewriter:rekey_template_rewriter_test` from src. Windows IME integration remains unverified.

@@ -359,6 +359,60 @@ bool RewriteYu(size_t key_pos, absl::string_view prefix, size_t* mblen,
 
   return true;
 }
+
+// Rekey reading repair is an alternate dictionary lookup, not an automatic
+// commit or a change to the Zenz output validator. Match the whole current
+// composition exactly; never match across committed history or mixed text.
+struct RekeyReadingRule {
+  absl::string_view input;
+  absl::string_view before;
+  absl::string_view typo;
+  absl::string_view corrected;
+};
+
+const RekeyReadingRule* FindRekeyReadingRule(absl::string_view input) {
+  static constexpr RekeyReadingRule kRules[] = {
+      {"おせわになております", "おせわに", "な", "なっ"},
+      {"かくにんおねがします", "かくにんおね", "が", "がい"},
+      {"ありがとうござます", "ありがとうご", "ざ", "ざい"},
+      {"たいおうかんりょうしまいた", "たいおうかんりょうしま", "い", "し"},
+      {"きょうはかいしゃにいきましあ", "きょうはかいしゃにいきまし", "あ", "た"},
+      {"よろしくおねがします", "よろしくおね", "が", "がい"},
+      {"よろしくおねがいいたしまう", "よろしくおねがいいたしま", "う", "す"},
+      {"おつかれさまでしあ", "おつかれさまでし", "あ", "た"},
+      {"もうしわけござません", "もうしわけご", "ざ", "ざい"},
+      {"おまたせしまいた", "おまたせしま", "い", "し"},
+      {"しょうちしまいた", "しょうちしま", "い", "し"},
+      {"かくにんしまいた", "かくにんしま", "い", "し"},
+      {"ごかくにんおねがします", "ごかくにんおね", "が", "がい"},
+      {"ごれんらくありがとございます", "ごれんらくありが", "と", "とう"},
+      {"おはようござます", "おはようご", "ざ", "ざい"},
+      {"ごたいおうありがとうござます", "ごたいおうありがとうご", "ざ", "ざい"},
+      {"おせわになてます", "おせわに", "な", "なっ"},
+      {"しつれいしましあ", "しつれいしまし", "あ", "た"},
+      {"かしこまりましあ", "かしこまりまし", "あ", "た"},
+      {"ごへんしんありがとうござます", "ごへんしんありがとうご", "ざ", "ざい"},
+  };
+  for (const auto& rule : kRules) {
+    if (input == rule.input) return &rule;
+  }
+  return nullptr;
+}
+
+void RewriteRekeyReadingSpan(const RekeyReadingRule& rule, size_t offset,
+                             absl::string_view prefix, size_t* mblen,
+                             std::string* output) {
+  if (offset == rule.before.size() &&
+      prefix.substr(0, rule.typo.size()) == rule.typo) {
+    *mblen = rule.typo.size();
+    output->append(rule.corrected.data(), rule.corrected.size());
+    return;
+  }
+  // Preserve the rest of the phrase; do not apply legacy heuristics to it.
+  const char32_t codepoint = Util::Utf8ToCodepoint(prefix, mblen);
+  Util::CodepointToUtf8Append(codepoint, output);
+}
+
 }  // namespace
 
 size_t KeyCorrector::GetCorrectedPosition(const size_t original_key_pos) const {
@@ -376,7 +430,8 @@ size_t KeyCorrector::GetOriginalPosition(const size_t corrected_key_pos) const {
 }
 
 bool KeyCorrector::Init(absl::string_view key, InputMode mode,
-                        size_t history_size) {
+                        size_t history_size,
+                        bool enable_rekey_reading_repair) {
   // TODO(taku)  support KANA
   if (mode == KANA) {
     return false;
@@ -392,12 +447,18 @@ bool KeyCorrector::Init(absl::string_view key, InputMode mode,
   absl::string_view prefix = key;
   absl::string_view input_begin =
       prefix.substr(std::min(prefix.size(), history_size));
+  const RekeyReadingRule* rekey_rule =
+      enable_rekey_reading_repair ? FindRekeyReadingRule(input_begin) : nullptr;
   size_t key_pos = 0;
 
   while (!prefix.empty()) {
     size_t mblen = 0;
     const size_t org_len = corrected_key_.size();
-    if (prefix.data() < input_begin.data() ||
+    if (prefix.data() >= input_begin.data() && rekey_rule != nullptr) {
+      RewriteRekeyReadingSpan(
+          *rekey_rule, static_cast<size_t>(prefix.data() - input_begin.data()),
+          prefix, &mblen, &corrected_key_);
+    } else if (prefix.data() < input_begin.data() ||
         (!RewriteDoubleNN(key_pos, prefix, &mblen, &corrected_key_) &&
          !RewriteNN(key_pos, prefix, &mblen, &corrected_key_) &&
          !RewriteYu(key_pos, prefix, &mblen, &corrected_key_) &&

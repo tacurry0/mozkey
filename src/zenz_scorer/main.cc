@@ -54,9 +54,9 @@ HANDLE g_llama_process = nullptr;
 HANDLE g_llama_job = nullptr;
 DWORD g_llama_process_id = 0;
 
-constexpr wchar_t kDefaultPipeName[] = L"\\\\.\\pipe\\mozc_zenz_scorer";
+constexpr wchar_t kDefaultPipeName[] = L"\\\\.\\pipe\\rekey_zenz_scorer";
 constexpr wchar_t kSingleInstanceMutexName[] =
-    L"Local\\MozcZenzScorerSingleInstance";
+    L"Local\\RekeyZenzScorerSingleInstance";
 
 constexpr wchar_t kDefaultHost[] = L"127.0.0.1";
 constexpr int kApiKeyBytes = 32;

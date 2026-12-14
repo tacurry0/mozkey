@@ -946,6 +946,18 @@
           </widget>
          </item>
          <item>
+          <widget class="QGroupBox" name="rekeyPhrasesGroup">
+           <property name="title"><string>定型文（1行につき「よみ｜文章」）</string></property>
+           <layout class="QVBoxLayout" name="rekeyPhrasesLayout">
+            <item>
+             <widget class="QPlainTextEdit" name="rekeyPhrasesEdit">
+              <property name="placeholderText"><string>れんらく｜確認が終わりましたらご連絡します。</string></property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
           <widget class="QFrame" name="dictionaryCostGroup">
            <property name="frameShape">
             <enum>QFrame::Shape::NoFrame</enum>

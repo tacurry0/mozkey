@@ -387,6 +387,18 @@ class MozcVersion(object):
     major, minor, patch = self.GetMozkeyReleaseVersionParts()
     return '%d.%d.%d' % (100 + major, minor, patch)
 
+  def GetRekeyMsiVersion(self):
+    """Maps Rekey product versions to strictly newer Windows package versions.
+
+    The first installed Rekey draft used 101.1.0. Reserve 102+ for Rekey
+    releases, independently of upstream Mozkey and the conversion engine.
+    Use the same mapping for versioned Windows files and the MSI database.
+    """
+    major, minor, patch = self.GetMozkeyReleaseVersionParts()
+    if major > 153:
+      raise ValueError('Rekey release version exceeds Windows MSI limits')
+    return '%d.%d.%d' % (102 + major, minor, patch)
+
   def GetShortVersionString(self, use_build_oss=False):
     """Returns the short version info string.
 

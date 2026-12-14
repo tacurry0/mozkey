@@ -37,6 +37,75 @@
 namespace mozc {
 namespace {
 
+TEST(KeyCorrectorTest, RekeyConservativeBusinessPhraseRepairs) {
+  struct Example {
+    const char* typed;
+    const char* expected;
+  };
+  for (const Example& e : {
+      Example{"おせわになております", "おせわになっております"},
+      Example{"かくにんおねがします", "かくにんおねがいします"},
+      Example{"ありがとうござます", "ありがとうございます"},
+      Example{"たいおうかんりょうしまいた", "たいおうかんりょうしました"},
+      Example{"きょうはかいしゃにいきましあ", "きょうはかいしゃにいきました"},
+      Example{"よろしくおねがします", "よろしくおねがいします"},
+      Example{"よろしくおねがいいたしまう", "よろしくおねがいいたします"},
+      Example{"おつかれさまでしあ", "おつかれさまでした"},
+      Example{"もうしわけござません", "もうしわけございません"},
+      Example{"おまたせしまいた", "おまたせしました"},
+      Example{"しょうちしまいた", "しょうちしました"},
+      Example{"かくにんしまいた", "かくにんしました"},
+      Example{"ごかくにんおねがします", "ごかくにんおねがいします"},
+      Example{"ごれんらくありがとございます", "ごれんらくありがとうございます"},
+      Example{"おはようござます", "おはようございます"},
+      Example{"ごたいおうありがとうござます", "ごたいおうありがとうございます"},
+      Example{"おせわになてます", "おせわになってます"},
+      Example{"しつれいしましあ", "しつれいしました"},
+      Example{"かしこまりましあ", "かしこまりました"},
+      Example{"ごへんしんありがとうござます", "ごへんしんありがとうございます"},
+  }) {
+    KeyCorrector c(e.typed, KeyCorrector::ROMAN, 0, true);
+    ASSERT_TRUE(c.IsAvailable()) << e.typed;
+    EXPECT_EQ(c.original_key(), e.typed);
+    EXPECT_EQ(c.corrected_key(), e.expected);
+    KeyCorrector unchanged(e.typed, KeyCorrector::ROMAN,
+                           std::string(e.typed).size(), true);
+    EXPECT_EQ(unchanged.corrected_key(), e.typed);
+
+    // Only the fresh composition may match; preceding history is unchanged.
+    const std::string history = "きのう";
+    const std::string with_history = history + e.typed;
+    KeyCorrector next(with_history, KeyCorrector::ROMAN, history.size(), true);
+    ASSERT_TRUE(next.IsAvailable()) << e.typed;
+    EXPECT_EQ(next.original_key(), with_history);
+    EXPECT_EQ(next.corrected_key(), history + e.expected);
+    EXPECT_EQ(next.GetCorrectedPosition(history.size()), history.size());
+    EXPECT_EQ(next.GetOriginalPosition(history.size()), history.size());
+  }
+  for (const char* key : {"おせわになっております", "ありがとう", "3.14",
+                          "FortiGate", "おせわになておりますか",
+                          "ありがとうござます123", "https://example.com",
+                          "user@example.com", "ありがとうござますさん"}) {
+    KeyCorrector enabled(key, KeyCorrector::ROMAN, 0, true);
+    KeyCorrector legacy(key, KeyCorrector::ROMAN, 0, false);
+    EXPECT_EQ(enabled.corrected_key(), legacy.corrected_key());
+  }
+}
+
+TEST(KeyCorrectorTest, RekeyReadingRepairIsOptIn) {
+  constexpr absl::string_view input = "ありがとうござます";
+  KeyCorrector disabled(input, KeyCorrector::ROMAN, 0, false);
+  ASSERT_TRUE(disabled.IsAvailable());
+  EXPECT_EQ(disabled.corrected_key(), input);
+  KeyCorrector enabled(input, KeyCorrector::ROMAN, 0, true);
+  EXPECT_EQ(enabled.corrected_key(), "ありがとうございます");
+  // Do not match a phrase across a committed-history boundary.
+  const size_t history_size = std::string("ありがとう").size();
+  KeyCorrector split(input, KeyCorrector::ROMAN, history_size, true);
+  KeyCorrector split_legacy(input, KeyCorrector::ROMAN, history_size, false);
+  EXPECT_EQ(split.corrected_key(), split_legacy.corrected_key());
+}
+
 TEST(KeyCorrectorTest, KeyCorrectorBasicTest) {
   EXPECT_FALSE(KeyCorrector::IsValidPosition(KeyCorrector::InvalidPosition()));
 

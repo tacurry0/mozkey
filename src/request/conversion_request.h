@@ -302,6 +302,13 @@ class ConversionRequestBuilder {
         request_.IsKanaModifierInsensitiveConversion();
     request_.options_.use_spelling_correction =
         request_.config().use_spelling_correction();
+    request_.options_.enable_rekey_reading_repair =
+        request_.options_.use_spelling_correction &&
+        !request_.incognito_mode() && !request_.context().is_private_input() &&
+        request_.context().input_field_type() == commands::Context::NORMAL &&
+        request_.composer().GetInputFieldType() == commands::Context::NORMAL &&
+        request_.options_.request_type == RequestType::CONVERSION &&
+        !request_.options_.used_in_predictor_realtime_conversion;
     request_.options_.use_zip_code_conversion =
         request_.config().use_zip_code_conversion();
     // Allow postal aliases for full conversion requests, including live

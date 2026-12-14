@@ -3017,8 +3017,11 @@ void ImmutableConverter::MakeLatticeNodesForConversionSegments(
     if (options.input_mode == ConversionOptions::InputMode::KANA) {
       mode = KeyCorrector::KANA;
     }
-    key_corrector =
-        std::make_unique<KeyCorrector>(key, mode, history_key.size());
+    const bool enable_rekey_reading_repair =
+        options.enable_rekey_reading_repair && options.use_spelling_correction &&
+        !options.incognito_mode && !options.used_in_predictor_realtime_conversion;
+    key_corrector = std::make_unique<KeyCorrector>(
+        key, mode, history_key.size(), enable_rekey_reading_repair);
   }
 
   const bool is_reverse =

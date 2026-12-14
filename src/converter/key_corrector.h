@@ -46,9 +46,10 @@ class KeyCorrector final {
   };
 
   KeyCorrector() = delete;
-  KeyCorrector(absl::string_view key, InputMode mode, size_t history_size)
+  KeyCorrector(absl::string_view key, InputMode mode, size_t history_size,
+               bool enable_rekey_reading_repair = false)
       : available_(false), mode_(mode) {
-    Init(key, mode, history_size);
+    Init(key, mode, history_size, enable_rekey_reading_repair);
   }
 
   // Movable
@@ -148,7 +149,8 @@ class KeyCorrector final {
   static int GetCorrectedCostPenalty(absl::string_view key);
 
  private:
-  bool Init(absl::string_view key, InputMode mode, size_t history_size);
+  bool Init(absl::string_view key, InputMode mode, size_t history_size,
+            bool enable_rekey_reading_repair);
 
   // maximum key length KeyCorrector can handle
   // if key is too long, we don't do key correction
