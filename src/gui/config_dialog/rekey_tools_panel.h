@@ -1,0 +1,53 @@
+// Copyright 2026 Rekey contributors. BSD-3-Clause (see LICENSE).
+#ifndef MOZC_GUI_CONFIG_DIALOG_REKEY_TOOLS_PANEL_H_
+#define MOZC_GUI_CONFIG_DIALOG_REKEY_TOOLS_PANEL_H_
+
+#include <functional>
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+class QPlainTextEdit;
+namespace mozc::gui {
+// Only transient UI state. The actual persisted phrases remain on the
+// existing repeated Config.RekeyPhrase field (including v0.1 entries).
+struct RekeyToolsDraft {
+  QJsonArray phrases;
+  QJsonObject picker;
+  bool context_symbols = false;
+  bool typing_stats = false;
+  void Set(QPlainTextEdit* edit) const;
+  static RekeyToolsDraft Get(const QPlainTextEdit* edit);
+};
+
+using RekeyPrivacyProbe = std::function<bool()>;
+void OpenRekeyTools(QPlainTextEdit* edit, int initial_tab = 0);
+
+namespace tools_panel {
+bool ImportPhrases(const QByteArray& data, QJsonArray* dest);
+QByteArray ExportPhrases(const QJsonArray& phrases);
+struct Clip {
+  QString text;
+  qint64 created;
+  bool pinned = false;
+  bool favorite = false;
+};
+struct Clips {
+  QVector<Clip> entries;
+  int limit = 20;
+  int days = 7;
+  QStringList excluded;
+  bool enabled = false;
+
+  bool Prune(qint64 now);
+  bool Add(const QString& text, qint64 now);
+  bool Allowed(const QString& process, bool private_or_sensitive) const;
+  QByteArray Encode() const;
+  bool Decode(const QByteArray& bytes);
+};
+}  // namespace tools_panel
+}  // namespace mozc::gui
+#endif  // MOZC_GUI_CONFIG_DIALOG_REKEY_TOOLS_PANEL_H_

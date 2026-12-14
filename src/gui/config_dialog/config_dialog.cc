@@ -113,7 +113,11 @@
 #include "absl/log/log.h"
 #include "absl/strings/string_view.h"
 #include "base/config_file_stream.h"
+#include "base/process_mutex.h"
+#include "gui/config_dialog/rekey_tools_panel.h"
+#include "rewriter/rekey_stats.h"
 #include "base/hash.h"
+#include "base/version.h"
 #include "client/client.h"
 #include "composer/english_input_exceptions.h"
 #include "config/config_handler.h"
@@ -122,7 +126,11 @@
 #include "gui/base/util.h"
 #include "gui/base/external_dictionary_settings_dialog.h"
 #include "gui/config_dialog/keymap_editor.h"
+#include "gui/config_dialog/rekey_lexicon_settings.h"
+#include "gui/config_dialog/rekey_settings.h"
+#include "gui/config_dialog/rekey_theme.h"
 #include "gui/config_dialog/roman_table_editor.h"
+#include "gui/rekey_assist/assistant_dialog.h"
 #include "protocol/config.pb.h"
 #include "renderer/conversion_status_indicator.h"
 #include "renderer/renderer_color_theme.h"
@@ -144,6 +152,7 @@
 #include "base/run_level.h"
 #include "gui/base/win_util.h"
 #include "win32/base/imm_util.h"
+#include "win32/base/tsf_profile.h"
 #endif  // _WIN32
 
 #ifdef __APPLE__
@@ -330,6 +339,36 @@ ConfigDialog::ConfigDialog()
       initial_windows_ime_icon_style_(
           static_cast<int>(config::Config::WINDOWS_IME_ICON_DEFAULT)) {
   setupUi(this);
+  // Use the old control as a transient, lossless draft. The original protobuf
+  // field numbers and the existing CAS/apply/discard flow are unchanged.
+  rekeyPhrasesEdit->setVisible(false);
+  rekeyPhrasesEdit->setUndoRedoEnabled(false);
+  rekeyPhrasesGroup->setTitle(QStringLiteral("Rekey 入力ツール"));
+  auto* tools_button = new QPushButton(
+      QStringLiteral("定型文・絵文字・クリップボード・統計…"), rekeyPhrasesGroup);
+  tools_button->setObjectName(QStringLiteral("rekeyToolsButton"));
+  rekeyPhrasesLayout->addWidget(tools_button);
+  rekeyPhrasesEdit->setProperty("rekeyPrivacyProbe",
+      QVariant::fromValue(RekeyPrivacyProbe([this] {
+        config::Config live;
+        return server_config_snapshot_ && GetConfig(&live) && !live.incognito_mode();
+      })));
+  rekeyPhrasesEdit->setProperty("rekeyStatsPath", QString::fromStdString(
+      ConfigFileStream::GetFileName(rekey_tools::kStatsPath)));
+  rekeyPhrasesEdit->setProperty("rekeyClearStats",
+      QVariant::fromValue(std::function<bool()>([] {
+        ProcessMutex file_lock(rekey_tools::kStatsLock);
+        if (!file_lock.Lock()) return false;
+        rekey_tools::Ledger empty;
+        empty.cleared_ms = rekey_tools::NowMs();
+        return ConfigFileStream::AtomicUpdate(rekey_tools::kStatsPath, empty.Encode());
+      })));
+  rekeyPhrasesEdit->setProperty("rekeyClipPath", QString::fromStdString(
+      ConfigFileStream::GetFileName("user://rekey-clipboard.v1.dpapi")));
+  connect(tools_button, &QPushButton::clicked, this,
+          [this] { OpenRekeyTools(rekeyPhrasesEdit); });
+  connect(rekeyPhrasesEdit, &QPlainTextEdit::textChanged, this,
+          [this] { EnableApplyButton(); });
 
   // Both scrollable tabs must preserve the native tab-page background and
   // avoid stylesheets that can affect checkbox and separator rendering.
@@ -698,7 +737,7 @@ ConfigDialog::ConfigDialog()
   QObject::connect(liveConversionCheckBox, SIGNAL(stateChanged(int)), this,
                    SLOT(SelectLiveConversionSetting(int)));
   auto* presets = new QComboBox(this);
-  presets->addItems({QStringLiteral("補正頻度を設定…"), QStringLiteral("OFF"),
+  presets->addItems({QStringLiteral("Zenz の開始条件を設定…"), QStringLiteral("OFF"),
                      QStringLiteral("弱（長めの入力）"), QStringLiteral("標準"),
                      QStringLiteral("強（短い入力から）")});
   zenzLiveCorrectionEnableLayout->insertWidget(1, presets);
@@ -843,6 +882,30 @@ ConfigDialog::ConfigDialog()
 #endif  // _WIN32
 
   GuiUtil::ReplaceWidgetLabels(this);
+  rekey_lexicon_ = new RekeyLexiconSettings(this);
+  rekey_lexicon_->changed = [this] { EnableApplyButton(); };
+  RekeySettingsActions actions;
+  actions.changed = [this] { EnableApplyButton(); };
+  actions.assistant = [this] {
+    // Settings may be open while another client toggles private mode.
+    // A failed refresh must never be taken as permission.
+    config::Config live;
+    if (incognitoModeCheckBox->isChecked() || !server_config_snapshot_ ||
+        !GetConfig(&live) || live.incognito_mode()) {
+      QMessageBox::information(this, windowTitle(), QStringLiteral(
+          "シークレットモード中、または設定を確認できないときは"
+          "文章アシスタントを開けません。"));
+      return;
+    }
+    ShowRekeyAssistant(this);
+  };
+  actions.tools = [this](int page) { OpenRekeyTools(rekeyPhrasesEdit, page); };
+  actions.export_theme = [this] { ExportRekeyTheme(); };
+  actions.import_theme = [this] { ImportRekeyTheme(); };
+  rekey_settings_ = new RekeySettings(
+      this, configDialogTabWidget, configDialogTabLayout, rekey_lexicon_,
+      QString::fromStdString(Version::GetMozcVersion()), actions);
+  setWindowTitle(QStringLiteral("Rekey の設定"));
 
   Reload();
 
@@ -852,41 +915,8 @@ ConfigDialog::ConfigDialog()
   IMEHotKeyDisabledCheckBox->setVisible(false);
 #endif  // _WIN32
 
-  // QScrollArea does not automatically propagate child minimumSizeHint().
-  // Recalculate the two tab widths after translations and platform filtering.
-  const auto synchronize_minimum_width = [](QScrollArea* area,
-                                            QWidget* contents,
-                                            QVBoxLayout* layout) {
-    layout->invalidate();
-    layout->activate();
-    const int content_width = contents->minimumSizeHint().width();
-    if (content_width > 0) {
-      const int scrollbar_width =
-          area->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, area);
-      area->setMinimumWidth(content_width + scrollbar_width +
-                            2 * area->frameWidth());
-    }
-  };
-  synchronize_minimum_width(inputSupportScrollArea,
-                            inputSupportScrollAreaWidgetContents,
-                            inputSupportContentLayout);
-#if defined(_WIN32) || defined(__APPLE__)
-  synchronize_minimum_width(inputAppearanceScrollArea,
-                            inputAppearanceScrollAreaWidgetContents,
-                            inputAppearanceContentLayout);
-#endif  // _WIN32 || __APPLE__
-#if defined(__linux__)
-  // The .ui file uses a compact cross-platform default. Linux has a larger
-  // interactive appearance editor: give it a useful initial viewport while
-  // retaining native fonts, DPI scaling, resizability and the visible footer.
-  if (const QScreen* screen = QGuiApplication::primaryScreen()) {
-    const QRect available = screen->availableGeometry();
-    resize(std::min(690, std::max(480, available.width() - 48)),
-           std::min(670, std::max(420, available.height() - 72)));
-  } else {
-    resize(690, 670);
-  }
-#endif  // __linux__
+  // RekeySettings sizes its navigation for the current screen. Long form
+  // controls scroll within their own page instead of widening this dialog.
   RecordCurrentStateAsApplied();
   suppress_apply_button_update_ = false;
   EnableApplyButton();
@@ -993,18 +1023,6 @@ bool RefreshTsfProfileIcon();
 #endif  // _WIN32
 
 bool ConfigDialog::Update() {
-  const auto lines = rekeyPhrasesEdit->toPlainText().split(QChar('\n'));
-  for (int i = 0; i < lines.size(); ++i) {
-    const QString& line = lines[i];
-    if (line.trimmed().isEmpty()) continue;
-    const auto separator = line.indexOf(QStringLiteral("｜"));
-    if (separator > 0 && !line.left(separator).trimmed().isEmpty() &&
-        !line.mid(separator + 1).trimmed().isEmpty()) continue;
-    QMessageBox::warning(this, windowTitle(),
-        QStringLiteral("定型文の%1行目に「よみ｜文章」を入力してください。").arg(i + 1));
-    rekeyPhrasesEdit->setFocus();
-    return false;
-  }
   if (zenzDeferredPresentationTimeoutSpinBox->value() < 50) {
     QMessageBox::warning(
         this, windowTitle(),
@@ -2787,12 +2805,6 @@ constexpr int kTsfProfileIconIndexSimpleBlack = 15;
 constexpr int kTsfProfileIconIndexSimpleWhite = 16;
 constexpr int kTsfProfileIconIndexSimpleHighContrast = 17;
 
-constexpr wchar_t kTsfProfileSubKey[] =
-    L"SOFTWARE\\Microsoft\\CTF\\TIP\\"
-    L"{A7B6E142-5F83-4A9D-B721-0F8E4C6D239A}\\"
-    L"LanguageProfile\\0x00000411\\"
-    L"{DA4C7E19-8B25-4F63-A9D0-5E217BC846F2}";
-
 bool EndsWithCaseInsensitive(const std::wstring& text,
                              const std::wstring& suffix) {
   if (text.size() < suffix.size()) {
@@ -2821,6 +2833,8 @@ int GetTsfProfileIconIndexForImeIconStyle(
 
 bool ReadTsfProfileIconState(std::wstring* icon_file,
                              DWORD* icon_index) {
+  const std::wstring key = mozc::win32::ImeUtil::GetTsfProfileSubKey();
+  if (key.empty()) return false;
   using RegGetValueWFunction = LSTATUS(WINAPI *)(HKEY, LPCWSTR, LPCWSTR,
                                                  DWORD, LPDWORD, PVOID,
                                                  LPDWORD);
@@ -2840,7 +2854,7 @@ bool ReadTsfProfileIconState(std::wstring* icon_file,
   DWORD current_icon_index = 0;
   DWORD icon_index_size = sizeof(current_icon_index);
   const LSTATUS icon_index_status = reg_get_value(
-      HKEY_LOCAL_MACHINE, kTsfProfileSubKey, L"IconIndex",
+      HKEY_LOCAL_MACHINE, key.c_str(), L"IconIndex",
       RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, nullptr,
       &current_icon_index, &icon_index_size);
 
@@ -2848,7 +2862,7 @@ bool ReadTsfProfileIconState(std::wstring* icon_file,
   DWORD icon_file_size = static_cast<DWORD>(
       icon_file_buffer.size() * sizeof(wchar_t));
   const LSTATUS icon_file_status = reg_get_value(
-      HKEY_LOCAL_MACHINE, kTsfProfileSubKey, L"IconFile",
+      HKEY_LOCAL_MACHINE, key.c_str(), L"IconFile",
       RRF_RT_ANY | RRF_NOEXPAND | RRF_SUBKEY_WOW6464KEY, nullptr,
       icon_file_buffer.data(), &icon_file_size);
 
@@ -3112,19 +3126,12 @@ bool RefreshTsfProfileIcon() {
         reinterpret_cast<void**>(&profile_mgr));
 
     if (SUCCEEDED(create_hr) && profile_mgr != nullptr) {
-      CLSID mozc_tip_guid = {};
-      GUID mozc_profile_guid = {};
-      const HRESULT clsid_hr = ::CLSIDFromString(
-          L"{A7B6E142-5F83-4A9D-B721-0F8E4C6D239A}", &mozc_tip_guid);
-      const HRESULT profile_guid_hr = ::CLSIDFromString(
-          L"{DA4C7E19-8B25-4F63-A9D0-5E217BC846F2}", &mozc_profile_guid);
-
-      if (SUCCEEDED(clsid_hr) && SUCCEEDED(profile_guid_hr)) {
-        result = RefreshTsfProfileIconViaInstalledInputProcessorProfile(
-                     profile_mgr, mozc_tip_guid, mozc_profile_guid) ||
-                 RefreshTsfProfileIconViaTemporaryKeyboardLayout(
-                     profile_mgr, mozc_tip_guid, mozc_profile_guid);
-      }
+      const CLSID& mozc_tip_guid = mozc::win32::TsfProfile::GetTextServiceGuid();
+      const GUID& mozc_profile_guid = mozc::win32::TsfProfile::GetProfileGuid();
+      result = RefreshTsfProfileIconViaInstalledInputProcessorProfile(
+                   profile_mgr, mozc_tip_guid, mozc_profile_guid) ||
+               RefreshTsfProfileIconViaTemporaryKeyboardLayout(
+                   profile_mgr, mozc_tip_guid, mozc_profile_guid);
 
       profile_mgr->Release();
     }
@@ -4141,9 +4148,10 @@ class RendererWindowAppearancePreview final : public QWidget {
     const double target_width = kind_ == Kind::kRuby
         ? ruby_metrics.horizontalAdvance(ruby_reading) + 2 * ruby_pad_x
         : 275.0 * size_factor;
+    const int row_padding = get_value("candidateWindowExtraSpacingSpinBox", 0);
     const double target_height = kind_ == Kind::kRuby
         ? ruby_metrics.height() + 2 * ruby_pad_y
-        : 105.0 * size_factor;
+        : 105.0 * size_factor + 6 * row_padding;
     const double available_width = std::max(80, width() - 58);
     const double scale = std::min({1.20, available_width / target_width,
                                    (kind_ == Kind::kRuby ? 100.0 : 130.0) /
@@ -4214,10 +4222,17 @@ class RendererWindowAppearancePreview final : public QWidget {
                        ruby_composition);
     } else {
       const QString candidates[] = {
-          QStringLiteral("今日はいい天気です"),
-          QStringLiteral("今日もいい天気です"),
-          QStringLiteral("今日は良い天気")};
-      const double row_height = std::max(19.0, (window.height() - 25) / 3.0);
+          QStringLiteral("確認お願いします"),
+          QStringLiteral("ご確認ください"),
+          QStringLiteral("ご確認のほど")};
+      const QString labels[] = {
+          QString(), QStringLiteral("表現提案"),
+          kind_ == Kind::kCandidate ? QStringLiteral("定型文")
+                                    : QStringLiteral("文の予測")};
+      QFont description_font = text_font;
+      description_font.setPointSizeF(std::max(8.0, text_font.pointSizeF() - 1.0));
+      const QFontMetrics description_metrics(description_font);
+      const double row_height = std::max(17.0, (window.height() - 30) / 3.0);
       for (int i = 0; i < 3; ++i) {
         const QRectF row(window.left() + 5,
                          window.top() + 2 + row_height * i,
@@ -4236,10 +4251,20 @@ class RendererWindowAppearancePreview final : public QWidget {
         painter.setPen(RgbHexToQColor(candidate_like.shortcut_text_color));
         painter.drawText(shortcut, Qt::AlignCenter,
                          QString::number(i + 1));
+        const int tag_width = labels[i].isEmpty()
+                                  ? 0 : description_metrics.horizontalAdvance(labels[i]) + 10;
+        const QRectF body = row.adjusted(32, 0, -12 - tag_width, 0);
         painter.setPen(foreground);
-        painter.drawText(row.adjusted(32, 0, -4, 0),
-                         Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
-                         candidates[i]);
+        painter.drawText(body, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
+                         painter.fontMetrics().elidedText(candidates[i], Qt::ElideRight,
+                                                          static_cast<int>(body.width())));
+        if (tag_width) {
+          painter.setFont(description_font);
+          painter.setPen(RgbHexToQColor(candidate_like.description_text_color));
+          painter.drawText(row.adjusted(0, 0, -12, 0),
+                           Qt::AlignRight | Qt::AlignVCenter | Qt::TextSingleLine,
+                           labels[i]);
+        }
       }
       const QRectF footer(window.left() + 1, window.bottom() - 27,
                           window.width() - 2, 26);
@@ -6031,6 +6056,21 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
                    appearance_box), 5, 0);
     move_from_grid(font_weight_layout, index, 1, appearance_box,
                    appearance, 5, 1);
+#ifdef _WIN32
+    if (index == 0) {
+      auto* spacing = new QSpinBox(appearance_box);
+      spacing->setObjectName("candidateWindowExtraSpacingSpinBox");
+      spacing->setRange(0, 6);
+      spacing->setSuffix(QStringLiteral(" px"));
+      spacing->setAccessibleName(QStringLiteral("候補・予測の追加余白"));
+      spacing->setToolTip(QStringLiteral(
+          "候補の上下に追加する余白です。縦書きでは候補の間隔を広げます。"));
+      appearance->addWidget(new QLabel(spacing->accessibleName(), appearance_box), 6, 0);
+      appearance->addWidget(spacing, 6, 1);
+      connect(spacing, QOverload<int>::of(&QSpinBox::valueChanged), this,
+              [this] { UpdateRendererAppearanceControls(); });
+    }
+#endif
     appearance->setColumnStretch(1, 1);
     editor_layout->addWidget(appearance_box);
 
@@ -6268,6 +6308,10 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   const QSignalBlocker block_auto_conversion(useAutoConversion);
   const QSignalBlocker block_direct_commit(useDirectCommit);
   base_config_ = config;
+  rekey_lexicon_->Load(config);
+  rekey_settings_->LoadCorrection(config.has_rekey_correction_level()
+                                      ? std::optional<uint32_t>(config.rekey_correction_level())
+                                      : std::nullopt);
   // tab1
   SetComboboxForPreeditMethod(config, inputModeComboBox);
   SET_COMBOBOX(punctuationsSettingComboBox, PunctuationMethod,
@@ -6297,12 +6341,21 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   SET_CHECKBOX(symbolConversionCheckBox, use_symbol_conversion);
   SET_CHECKBOX(emoticonConversionCheckBox, use_emoticon_conversion);
   SET_CHECKBOX(dateConversionCheckBox, use_date_conversion);
-  QStringList phrases;
+  RekeyToolsDraft tools;
   for (const auto& entry : config.rekey_phrases()) {
-    phrases << QString::fromStdString(entry.reading()) + QStringLiteral("｜") +
-                   QString::fromStdString(entry.phrase());
+    tools.phrases.append(QJsonObject{
+        {"reading", QString::fromStdString(entry.reading())},
+        {"phrase", QString::fromStdString(entry.phrase())},
+        {"category", QString::fromStdString(entry.category())},
+        {"favorite", entry.favorite()}});
   }
-  rekeyPhrasesEdit->setPlainText(phrases.join(QChar('\n')));
+  tools.picker = QJsonDocument::fromJson(
+      QByteArray::fromStdString(config.rekey_picker_preferences())).object();
+  tools.context_symbols = config.rekey_context_symbols();
+  tools.typing_stats = config.rekey_local_typing_stats();
+  rekeyPhrasesEdit->setProperty("rekeyLearning",
+      config.history_learning_level() == config::Config::DEFAULT_HISTORY);
+  tools.Set(rekeyPhrasesEdit);
   SET_CHECKBOX(emojiConversionCheckBox, use_emoji_conversion);
   SET_CHECKBOX(numberConversionCheckBox, use_number_conversion);
   SET_CHECKBOX(calculatorCheckBox, use_calculator);
@@ -6693,6 +6746,13 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
 
 void ConfigDialog::ConvertToProto(config::Config *config) const {
   *config = base_config_;
+  rekey_lexicon_->Save(config);
+  if (const auto level = rekey_settings_->Correction()) {
+    config->set_rekey_correction_level(*level);
+  } else {
+    // Absent is intentionally different from explicitly choosing "Weak".
+    config->clear_rekey_correction_level();
+  }
 
   // tab1
   GetComboboxForPreeditMethod(inputModeComboBox, config);
@@ -6731,15 +6791,26 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   GET_CHECKBOX(symbolConversionCheckBox, use_symbol_conversion);
   GET_CHECKBOX(emoticonConversionCheckBox, use_emoticon_conversion);
   GET_CHECKBOX(dateConversionCheckBox, use_date_conversion);
+  const auto tools = RekeyToolsDraft::Get(rekeyPhrasesEdit);
   config->clear_rekey_phrases();
-  for (const QString& line : rekeyPhrasesEdit->toPlainText().split(QChar('\n'))) {
-    const auto separator = line.indexOf(QStringLiteral("｜"));
-    if (separator <= 0 || separator + 1 >= line.size()) continue;
-    const QString reading = line.left(separator).trimmed();
-    if (reading.isEmpty()) continue;
+  for (const auto& row : tools.phrases) {
+    const auto obj = row.toObject();
     auto* entry = config->add_rekey_phrases();
-    entry->set_reading(reading.toStdString());
-    entry->set_phrase(line.mid(separator + 1).toStdString());
+    entry->set_reading(obj.value("reading").toString().toStdString());
+    entry->set_phrase(obj.value("phrase").toString().toStdString());
+    const auto group = obj.value("category").toString();
+    if (!group.isEmpty()) entry->set_category(group.toStdString());
+    if (obj.value("favorite").toBool()) entry->set_favorite(true);
+  }
+  if (config->rekey_context_symbols() != tools.context_symbols)
+    config->set_rekey_context_symbols(tools.context_symbols);
+  if (config->rekey_local_typing_stats() != tools.typing_stats)
+    config->set_rekey_local_typing_stats(tools.typing_stats);
+  if (tools.picker.isEmpty()) {
+    config->clear_rekey_picker_preferences();
+  } else {
+    config->set_rekey_picker_preferences(
+        QJsonDocument(tools.picker).toJson(QJsonDocument::Compact).toStdString());
   }
   GET_CHECKBOX(emojiConversionCheckBox, use_emoji_conversion);
   GET_CHECKBOX(numberConversionCheckBox, use_number_conversion);
@@ -7119,6 +7190,9 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
 
 void ConfigDialog::ConvertRendererAppearanceFromProto(
     const config::Config &config) {
+  if (auto* spacing = FindSpinBox(this, "candidateWindowExtraSpacingSpinBox")) {
+    spacing->setValue(std::min<uint32_t>(6, config.rekey_candidate_extra_spacing()));
+  }
 #if !defined(_WIN32) && !defined(__APPLE__)
   const int candidate_theme = config.has_candidate_window_color_theme()
       ? static_cast<int>(config.candidate_window_color_theme())
@@ -7399,6 +7473,13 @@ void ConfigDialog::ConvertRendererAppearanceFromProto(
 
 void ConfigDialog::ConvertRendererAppearanceToProto(
     config::Config *config) const {
+  if (auto* spacing = FindSpinBox(this, "candidateWindowExtraSpacingSpinBox")) {
+    if (spacing->value() == 0) {
+      config->clear_rekey_candidate_extra_spacing();
+    } else {
+      config->set_rekey_candidate_extra_spacing(spacing->value());
+    }
+  }
 #if !defined(_WIN32) && !defined(__APPLE__)
   const int candidate_theme = GetComboCurrentData(
       FindComboBox(this, "candidateWindowColorThemeComboBox"),
@@ -7721,6 +7802,9 @@ void ConfigDialog::ConvertRendererAppearanceToProto(
 }
 
 void ConfigDialog::ResetRendererAppearanceControls() {
+  if (auto* spacing = FindSpinBox(this, "candidateWindowExtraSpacingSpinBox")) {
+    spacing->setValue(0);
+  }
   SetComboCurrentData(FindComboBox(this, "candidateWindowColorThemeComboBox"),
                       static_cast<int>(
                           config::Config::RENDERER_WINDOW_COLOR_AUTO));
@@ -7913,6 +7997,45 @@ void ConfigDialog::SelectRendererAppearanceColor() {
   EnableApplyButton();
 }
 
+void ConfigDialog::ExportRekeyTheme() {
+  const QString path = QFileDialog::getSaveFileName(
+      this, QStringLiteral("候補テーマを保存"), QStringLiteral("Rekey-theme.json"),
+      QStringLiteral("Rekey テーマ (*.json)"));
+  if (path.isEmpty()) return;
+  const QByteArray json = EncodeRekeyTheme(this);
+  QSaveFile file(path);
+  if (json.size() > kRekeyThemeMaxBytes || !file.open(QIODevice::WriteOnly) ||
+      file.write(json) != json.size() || !file.commit()) {
+    QMessageBox::warning(this, windowTitle(), QStringLiteral("テーマを保存できませんでした。"));
+  }
+}
+
+void ConfigDialog::ImportRekeyTheme() {
+  const QString path = QFileDialog::getOpenFileName(
+      this, QStringLiteral("候補テーマを読み込む"), QString(),
+      QStringLiteral("Rekey テーマ (*.json)"));
+  if (path.isEmpty()) return;
+  QFile file(path);
+  QByteArray data;
+  if (file.open(QIODevice::ReadOnly) && !file.isSequential()) {
+    data = file.read(kRekeyThemeMaxBytes + 1);
+    if (file.error() != QFileDevice::NoError) data.clear();
+  }
+  const bool suppressed = suppress_apply_button_update_;
+  suppress_apply_button_update_ = true;
+  const bool imported = ApplyRekeyTheme(this, data, SetColorButton);
+  suppress_apply_button_update_ = suppressed;
+  if (!imported) {
+    QMessageBox::warning(this, windowTitle(), QStringLiteral(
+        "テーマを読み込めませんでした。形式、サイズ（64 KiB まで）、"
+        "フォントや設定項目の互換性を確認してください。設定は変更していません。"));
+    return;
+  }
+  UpdateRendererAppearanceControls();
+  configDialogTabWidget->setCurrentWidget(inputAppearanceTab);
+  EnableApplyButton();
+}
+
 void ConfigDialog::LoadRendererLightAppearance() {
   QPushButton* button = qobject_cast<QPushButton*>(sender());
   if (button == nullptr) {
@@ -8064,12 +8187,10 @@ void ConfigDialog::ClearUserHistory() {
   if (QMessageBox::Ok !=
       QMessageBox::question(
           this, windowTitle(),
-          tr("This operation clears Mozc conversion learning, including "
-             "learning reflected from accepted Zenz results. Input history "
-             "data and Zenz learning data itself are not cleared. To remove "
-             "input history data, use \"Suggestion\" -> \"Clear all history\". "
-             "To manage Zenz learning data, use "
-             "\"Advanced\" -> \"Zenz Learning\". Do you want to continue?"),
+          QStringLiteral("確定した Zenz の結果を含む変換学習を削除します。"
+                         "入力履歴や Zenz 自体の学習記録は削除されません。"
+                         "入力履歴は「予測候補」、Zenz の学習記録は「AI 補正」で管理できます。"
+                         "続けますか？"),
           QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel)) {
     return;
   }

@@ -1,0 +1,42 @@
+# Rekey 0.5.1 開発候補｜Windows x64
+
+**未署名・隔離した検証用 VM 専用。常用機には入れないでください。** これは配布承認、v1.0 のリリース、署名済みの Mozkey ではありません。現在の v0.1 はユーザー実機で日本語入力と Mozkey との共存が確認されています。以下は新しい候補の確認手順で、旧版を再確認いただく依頼ではありません。
+
+## この候補の変更点
+
+- Windows の表示版は 0.5.1、MSI の技術版は 102.5.1、主要プログラムのファイル版は 102.5.1.0。製品系列・TSF・サービス・設定の保存先は変更しません。
+- 読み補正・定型文・専門語・設定画面の変更は同じコミットの変更履歴とテスト記録を参照。外部サービスによる文章・音声の送信や自動更新は導入しません。
+- MSI の製品系列、アップグレード範囲、ファイル版、必要なライセンス、インストール後のサービス・COM・TSF・外向き通信遮断規則を検査するコードを追加。テストの追加だけでは動作確認済みにはなりません。
+- 製品の自動通信は不要。更新情報は必要時に利用者が [Releases](https://github.com/tacurry0/mozkey/releases) を開いて確認します。Actions の一時成果物はリリースではありません。
+
+## 成果物の確認と導入
+
+1. [Windows draft](https://github.com/tacurry0/mozkey/actions/workflows/rekey-windows-draft.yml) の対象 SHA の実行を選び、`baseline` と `lifecycle` 全 4 経路の結果を別々に確認。成果物は後続検査のため先に保存されるので、ダウンロード可能でも検査合格とは限りません。失敗・中断・比較資産の失効時に配布を進めないでください。
+2. 破棄可能な Windows 11 x64 VM でスナップショットを取得し、日本語の入力環境を用意。Microsoft IME など代替入力手段を残し、実データを持ち込まないでください。検証用のユーザー辞書、設定、学習、表示、Zenz、定型文を記録。プロファイルは通常 `%USERPROFILE%\AppData\LocalLow\Rekey`（FOLDERID_LocalAppDataLow）。更新前にアプリを終了し、VM 全体のスナップショットとプロファイルの別コピーを保存します。
+3. `rekey-draft-vm-only-x64-<run id>` を展開。一般権限の PowerShell で対象フォルダーから次を実行。これは読み取り専用で、インストールも再起動もしません。ハッシュは破損検出用で、署名の代わりにはなりません。同じ ZIP の情報だけで作者の真正性を判定せず、公式リポジトリの実行元・コミット・Actions の成果物ダイジェストも照合してください。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$msi = @(Get-ChildItem -File -Filter 'Rekey-DRAFT-VM-only-x64-*.msi')
+if ($msi.Count -ne 1) { throw 'Unexpected MSI count' }
+$line = (Get-Content -LiteralPath ./SHA256SUMS.txt -Raw).Trim()
+$actual = (Get-FileHash -LiteralPath $msi[0].FullName -Algorithm SHA256).Hash
+if ($line -ine "$actual *$($msi[0].Name)") { throw 'SHA256 mismatch' }
+Get-Content ./BUILD.txt
+Get-AuthenticodeSignature -LiteralPath $msi[0].FullName | Select-Object Status
+```
+
+4. 新規導入は未導入 VM で MSI を対話実行。上書きは **旧版を先に削除せず**、旧版入り VM の複製に同じ MSI を対話実行。管理者権限と確認が必要。インストール先は通常 `%ProgramFiles(x86)%\Rekey`。未署名のためポリシーが拒否する場合は中止し、保護を解除しないでください。再起動要求時は VM を再起動します。
+5. Win+Space で切り替え、通常・ライブ変換、確定と取り消し、辞書、キー設定、表示、学習、Zenz、定型文を更新前後で比較。Mozkey も同様に入力確認。メモ帳、Chrome、Edge、Word、Outlook、Excel、VS Code、パスワード欄と長時間利用は別の実機・対話確認が必要です。
+6. 別々の複製で「設定 → アプリ → インストールされているアプリ」から Rekey のみ、または Mozkey のみを削除し、必要時に再起動。もう一方の起動・入力・辞書・候補・遮断規則を確認後、再インストールを確認。失敗時は VM 全体を復元し、旧 MSI の強制ダウングレードや手作業のレジストリ削除はしません。
+
+## 既知の制約と検査対象
+
+- `windows-2025` は Windows Server のホストランナーです。Windows 11 の実アプリ、実入力、再起動後、DPI、実際のモデルの速度・精度、ネットワーク実測、障害注入によるトランザクションのロールバックを代替しません。3010 は再起動要求です。再起動前の検査が通っても、再起動後の確認は別です。
+- `Clean` は新規・削除・即時再導入・再削除。`Upgrade` は旧版を更新し、旧版 MSI の再適用が新しい版の検出によって拒否されることを検査。`RemoveRekey` と `RemoveMozkey` は導入順と削除順を入れ替えます。2 製品のプロファイルには異なる合成 protobuf を使い、辞書・設定のバイト保持を検査。これは学習 DB、アプリ別設定、設定の意味的な移行を確認するものではありません。
+- 比較用の旧 Rekey は [初期ドラフト成功時](https://github.com/tacurry0/mozkey/actions/runs/46383430666) と同じソース `8a4cbb3d` の [別の x64 ジョブ](https://github.com/tacurry0/mozkey/actions/runs/46383430527/job/141728781740)。初期ドラフト自体の一時成果物は取得できず、ユーザーの実際の MSI とバイト単位の一致は未確認です。比較用 Mozkey は [06eeacc1 の x64 版](https://github.com/tacurry0/mozkey/actions/runs/46375074180)。いずれも検証専用で再配布・推奨しません。取得元、版、サイズ、ZIP と MSI の SHA-256 は `tools/rekey/installer_history.json` に固定しています。比較資産が期限切れなら、別の「最新版」を自動代用せず、出所の分かる同一ハッシュの保管物を用意するか、別の比較として記録します。
+- 両 MSI の実物をオフラインで読み、どちらも技術版 101.1.0、主要 8 ファイルの版は 101.1.0.0、各 28 件の Component GUID の共通要素は 0 件と確認。UpgradeCode、サービス名、ディレクトリ、Run / SysProcs の名前は異なります。これは候補の検査結果ではありません。
+
+## 同梱モデル・ライセンス
+
+ローカル読み評価用は Zenz v3.2 small Q5_K_M と Windows x64 のパッチ済み llama.cpp。対象リビジョンとハッシュは `llama_runtime.lock.json` を参照。別の大規模言語モデル、翻訳・音声モデルはこの MSI に追加していません。ライセンスは `LICENSE` と `THIRD_PARTY_NOTICES.md`、導入先の `licenses`（モデル通知・Apache-2.0・llama.cpp MIT 等）、`documents`（クレジット・辞書通知・SudachiDict）を参照。

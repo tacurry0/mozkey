@@ -109,14 +109,10 @@ bool SessionServer::Process(absl::string_view request, std::string* response) {
     return true;
   }
 
-  // Config requests and responses can contain private paths and custom tables.
-  if (command.input().has_config() || command.input().has_expected_config() ||
-      command.output().has_config()) {
-    MOZC_VLOG(2) << "Config command: " << command.input().type();
-  } else {
-    MOZC_VLOG(2) << command;
-  }
-
+  // Even a non-config request may contain a private composition,
+  // application settings or surrounding text.
+  MOZC_VLOG(2) << "IPC command type: " << command.input().type()
+               << ", error: " << command.output().error_code();
   return true;
 }
 }  // namespace mozc

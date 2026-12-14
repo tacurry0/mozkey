@@ -268,8 +268,7 @@ bool Converter::StartPrediction(const ConversionRequest& request,
     // Prediction can fail for keys like "12". Even in such cases, rewriters
     // (e.g., number and variant rewriters) can populate some candidates.
     // Therefore, this is not an error.
-    MOZC_VLOG(1) << "PredictForRequest failed for key: "
-                 << segments->segment(0).key();
+    MOZC_VLOG(1) << "PredictForRequest failed";
   }
   ApplyPostProcessing(request, segments);
   return IsValidSegments(request, *segments);
@@ -1637,7 +1636,7 @@ void Converter::ApplyConversion(Segments* segments,
     // Conversion can fail for keys like "12". Even in such cases, rewriters
     // (e.g., number and variant rewriters) can populate some candidates.
     // Therefore, this is not an error.
-    MOZC_VLOG(1) << "Convert failed for key: " << segments->segment(0).key();
+    MOZC_VLOG(1) << "Convert failed";
   }
 
   MaybeApplyPredictionToConversion(request, segments);
@@ -1977,8 +1976,6 @@ void Converter::CompletePosIds(Candidate* candidate) const {
     }
   }
   MOZC_DVLOG(2) << "Cannot set lid/rid. use default value. "
-                << "key: " << candidate->key << ", "
-                << "value: " << candidate->value << ", "
                 << "lid: " << candidate->lid << ", "
                 << "rid: " << candidate->rid;
 }
@@ -2087,13 +2084,13 @@ std::optional<std::string> Converter::GetReading(absl::string_view text,
                                                  bool multi_segment) const {
   Segments segments;
   if (!StartReverseConversion(&segments, text)) {
-    LOG(ERROR) << "Reverse conversion failed to get the reading of " << text;
+    LOG(ERROR) << "Reverse conversion failed to get reading";
     return std::nullopt;
   }
 
   if (segments.conversion_segments_size() == 0 ||
       (!multi_segment && segments.conversion_segments_size() > 1)) {
-    LOG(ERROR) << "Reverse conversion returned an invalid result for " << text;
+    LOG(ERROR) << "Invalid reverse conversion result";
     return std::nullopt;
   }
 
@@ -2126,13 +2123,13 @@ void Converter::PopulateReadingOfCommittedCandidateIfMissing(
   }
 
   if (cand->content_value.empty()) {
-    LOG(ERROR) << "Content value is empty: " << *cand;
+    LOG(ERROR) << "Content value is empty";
     return;
   }
 
   const absl::string_view functional_value = cand->functional_value();
   if (Util::GetScriptType(functional_value) != Util::HIRAGANA) {
-    LOG(ERROR) << "The functional value is not hiragana: " << *cand;
+    LOG(ERROR) << "Functional value is not hiragana";
     return;
   }
   if (std::optional<std::string> content_key = GetReading(cand->content_value);

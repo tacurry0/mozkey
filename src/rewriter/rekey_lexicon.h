@@ -1,0 +1,59 @@
+// Copyright 2026 Rekey contributors. See LICENSE.
+#ifndef MOZC_REWRITER_REKEY_LEXICON_H_
+#define MOZC_REWRITER_REKEY_LEXICON_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "protocol/rekey_app_profile.h"
+
+namespace mozc::rekey {
+
+enum Domain { kIT, kBusiness, kChat, kNames, kWeb, kSports, kGeneral };
+
+struct Term {
+  uint16_t id;  // immutable across releases; never recycle a retired ID
+  Domain domain;
+  std::string_view key;
+  std::string_view text;
+  bool learnable() const { return domain != kNames; }
+};
+
+std::span<const Term> Lexicon();
+std::span<const Term> FindTerms(std::string_view reading);
+const Term* FindTerm(uint16_t id);
+std::string_view TermLabel(Domain domain);
+// Returns a desired insertion index; existing protected results take priority.
+size_t InsertionRank(const Term& term, uint32_t style, int count);
+
+// Explicit opt-in counters only. Never store the entered string, surrounding
+// text, executable names, timestamps, or the system/user dictionary contents.
+using Selection = std::pair<uint64_t, uint16_t>;  // profile scope + catalog ID
+using Counts = std::map<Selection, uint8_t>;
+inline constexpr size_t kMaxSelections = 256;
+std::string EncodeCounts(const Counts& counts);
+std::optional<Counts> DecodeCounts(std::string_view bytes);
+
+// Input-thread logic is separate from the server's disk synchronization.
+class SelectionHistory {
+ public:
+  int Count(Selection key) const;
+  bool Learn(Selection key, uint64_t undo_id);
+  bool FinishUndo(uint64_t undo_id, bool undo);
+  const Counts& counts() const { return counts_; }
+  void Reset(Counts counts);
+
+ private:
+  Counts counts_;
+  std::deque<std::pair<uint64_t, Selection>> undo_;
+};
+
+}  // namespace mozc::rekey
+#endif  // MOZC_REWRITER_REKEY_LEXICON_H_

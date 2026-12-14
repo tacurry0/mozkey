@@ -1,0 +1,186 @@
+// Licensed under the same terms as Mozc.
+#include "rewriter/rekey_correction_rewriter.h"
+
+#include <cstdint>
+#include <string>
+
+#include "absl/strings/string_view.h"
+#include "converter/attribute.h"
+#include "converter/candidate.h"
+#include "converter/segments.h"
+#include "data_manager/testing/mock_data_manager.h"
+#include "dictionary/dictionary_interface.h"
+#include "dictionary/dictionary_token.h"
+#include "dictionary/pos_matcher.h"
+#include "protocol/commands.pb.h"
+#include "protocol/config.pb.h"
+#include "request/conversion_request.h"
+#include "request/options.h"
+#include "rewriter/rekey_kana.h"
+#include "testing/gunit.h"
+
+namespace mozc {
+namespace {
+
+class TestDictionary final : public dictionary::DictionaryInterface {
+ public:
+  explicit TestDictionary(uint16_t action) : action_(action) {}
+  void LookupExact(absl::string_view key, const ConversionOptions& options,
+                   Callback* callback) const override {
+    ++lookups;
+    EXPECT_FALSE(options.kana_modifier_insensitive_conversion);
+    EXPECT_FALSE(options.enable_hyphenless_zipcode_alias);
+    if (key == "かくにん" || key == "ていしゅつ") {
+      callback->OnToken(key, key, dictionary::Token(
+          key, key == "かくにん" ? "確認" : "提出", 2300, action_, action_,
+          dictionary::Token::NONE));
+    }
+  }
+  mutable int lookups = 0;
+
+ private:
+  uint16_t action_;
+};
+
+class RekeyCorrectionTest : public ::testing::Test {
+ protected:
+  mozc::testing::MockDataManager manager_;
+  dictionary::PosMatcher pos_{manager_.GetPosMatcherData()};
+  TestDictionary dictionary_{pos_.GetUnknownId()};
+  RekeyCorrectionRewriter rewriter_{dictionary_, pos_};
+  config::Config config_;
+  commands::Request request_;
+  commands::Context context_;
+  ConversionOptions options_;
+  Segments segments_;
+
+  converter::Candidate* Add(absl::string_view key, absl::string_view value) {
+    auto* segment = segments_.push_back_segment();
+    segment->set_key(key);
+    auto* candidate = segment->add_candidate();
+    candidate->key = candidate->content_key = std::string(key);
+    candidate->value = candidate->content_value = std::string(value);
+    return candidate;
+  }
+
+  bool Run(absl::string_view key) {
+    const auto request = ConversionRequestBuilder()
+                             .SetRequest(request_)
+                             .SetContext(context_)
+                             .SetConfig(config_)
+                             .SetOptions(options_)
+                             .SetKey(key)
+                             .Build();
+    return rewriter_.Rewrite(request, &segments_);
+  }
+};
+
+TEST_F(RekeyCorrectionTest, AlternativesAreExplicitAndDoNotLearn) {
+  const std::string reading = "ていしゅつおねがします";
+  Add(reading, reading);
+  EXPECT_FALSE(Run(reading));  // Pre-upgrade settings.
+  for (int level : {0, 1, 4}) {
+    config_.set_rekey_correction_level(level);
+    EXPECT_FALSE(Run(reading));
+  }
+  EXPECT_EQ(dictionary_.lookups, 0);
+  config_.set_rekey_correction_level(2);
+  ASSERT_TRUE(Run(reading));
+  EXPECT_FALSE(Run(reading));  // No duplicates on second rewrite.
+  const auto& segment = segments_.conversion_segment(0);
+  ASSERT_EQ(segment.candidates_size(), 2);
+  EXPECT_EQ(segment.candidate(0).value, reading);
+  const auto& candidate = segment.candidate(1);
+  EXPECT_EQ(candidate.key, reading);
+  EXPECT_EQ(candidate.value, "提出お願いします");
+  EXPECT_EQ(candidate.description, "Rekey 読み補正");
+  EXPECT_TRUE(candidate.ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_EQ(candidate.attributes & converter::Attribute::NO_LEARNING,
+            converter::Attribute::NO_LEARNING);
+}
+
+TEST_F(RekeyCorrectionTest, StyleDoesNotCollapseNativeSegments) {
+  Add("かくにん", "確認");
+  Add("おねがいします", "お願いします");
+  config_.set_rekey_correction_level(2);
+  EXPECT_FALSE(Run("かくにんおねがいします"));
+  config_.set_rekey_correction_level(3);
+  ASSERT_TRUE(Run("かくにんおねがいします"));
+  ASSERT_EQ(segments_.conversion_segments_size(), 2);
+  EXPECT_EQ(segments_.conversion_segment(0).candidates_size(), 1);
+  const auto& segment = segments_.conversion_segment(1);
+  ASSERT_EQ(segment.candidates_size(), 2);
+  EXPECT_EQ(segment.candidate(0).value, "お願いします");
+  EXPECT_EQ(segment.candidate(1).value, "をお願いいたします");
+  EXPECT_EQ(segment.candidate(1).description, "Rekey 表現");
+}
+
+TEST_F(RekeyCorrectionTest, PredictionFollowsApplicationAndPrivacyControls) {
+  const std::string key = "かくにんおね";
+  auto* top = Add(key, "確認おね");
+  config_.set_rekey_correction_level(2);
+  options_.request_type = RequestType::SUGGESTION;
+  for (auto field : {commands::Context::PASSWORD, commands::Context::TEL,
+                     commands::Context::NUMBER}) {
+    context_.set_input_field_type(field);
+    EXPECT_FALSE(Run(key));
+  }
+  context_.set_input_field_type(commands::Context::NORMAL);
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run(key));
+  context_.set_is_private_input(false);
+  request_.set_is_incognito_mode(true);
+  EXPECT_FALSE(Run(key));
+  request_.set_is_incognito_mode(false);
+  config_.set_use_dictionary_suggest(false);
+  EXPECT_FALSE(Run(key));
+  config_.set_use_dictionary_suggest(true);
+  config_.set_use_spelling_correction(false);
+  EXPECT_FALSE(Run(key));
+  config_.set_use_spelling_correction(true);
+  request_.set_rekey_app_style(4);
+  EXPECT_FALSE(Run(key));
+  request_.set_rekey_app_style(1);
+  top->attributes |= converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run(key));
+  top->attributes = 0;
+  top->proper_noun_spans.emplace_back();
+  EXPECT_FALSE(Run(key));
+  top->proper_noun_spans.clear();
+  EXPECT_FALSE(Run("ほかのよみ"));
+  EXPECT_EQ(dictionary_.lookups, 0);
+  ASSERT_TRUE(Run(key));
+  const auto& segment = segments_.conversion_segment(0);
+  ASSERT_EQ(segment.candidates_size(), 2);
+  EXPECT_EQ(segment.candidate(1).value, "確認お願いいたします");
+  EXPECT_EQ(segment.candidate(1).description, "Rekey 予測");
+}
+
+TEST_F(RekeyCorrectionTest, NoProjectionAcrossAnUnverifiedPrefix) {
+  config_.set_rekey_correction_level(3);
+  auto* front = Add("かくにん", "確任");
+  Add("おねがいします", "お願いします");
+  EXPECT_FALSE(Run("かくにんおねがいします"));
+  front->value = "確認";
+  segments_.mutable_conversion_segment(0)->set_segment_type(Segment::FIXED_VALUE);
+  EXPECT_FALSE(Run("かくにんおねがいします"));
+  EXPECT_EQ(segments_.conversion_segment(1).candidates_size(), 1);
+}
+
+TEST(RekeyStemTest, AmbiguousNamesAndUsersBlockCorrections) {
+  rekey::StemRanker rank;
+  EXPECT_TRUE(rank.Consider("確認", 2000, true, false, false));
+  EXPECT_TRUE(rank.Consider("確任", 2200, true, false, false));
+  EXPECT_TRUE(rank.Finish().surface.empty());
+  rekey::StemRanker names;
+  EXPECT_TRUE(names.Consider("確認", 2000, true, false, false));
+  EXPECT_TRUE(names.Consider("確任", 2400, false, false, true));
+  EXPECT_TRUE(names.Finish().surface.empty());
+  rekey::StemRanker users;
+  EXPECT_TRUE(users.Consider("確認", 2000, true, false, false));
+  EXPECT_FALSE(users.Consider("確任", 5000, false, true, false));
+  EXPECT_TRUE(users.Finish().surface.empty());
+}
+
+}  // namespace
+}  // namespace mozc

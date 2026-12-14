@@ -1,14 +1,26 @@
 #include "rewriter/rekey_template_rewriter.h"
 
+#include <chrono>
+#include <sstream>
 #include <string>
+
+#include "rewriter/rekey_tools.h"
 
 #include "converter/candidate.h"
 #include "converter/segments.h"
 #include "protocol/commands.pb.h"
+#include "protocol/config.pb.h"
 #include "request/conversion_request.h"
 #include "testing/gunit.h"
 
 namespace mozc {
+class RekeyTemplateRewriterTestPeer {
+ public:
+  static rekey_tools::Ledger Snapshot(RekeyTemplateRewriter* rewriter) {
+    std::lock_guard lock(rewriter->stats_mutex_);
+    return rewriter->pending_.ledger;
+  }
+};
 namespace {
 
 void AddSegment(Segments* segments, const std::string& key) {
@@ -82,6 +94,143 @@ TEST(RekeyTemplateRewriterTest, ExplicitShortcutCanMergeSegments) {
   const auto result = rewriter.CheckResizeSegmentsRequest(request, segments);
   ASSERT_TRUE(result.has_value());
   EXPECT_EQ(result->segment_sizes[0], 8);
+}
+
+TEST(RekeyTemplateRewriterTest, PasswordContextAndMultilineCannotInsertControls) {
+  RekeyTemplateRewriter rewriter;
+  commands::Context context;
+  context.set_input_field_type(commands::Context::PASSWORD);
+  Segments s;
+  AddSegment(&s, "ていけいにってい");
+  EXPECT_FALSE(rewriter.Rewrite(
+      ConversionRequestBuilder().SetContext(context).Build(), &s));
+  config::Config cfg;
+  auto* phrase = cfg.add_rekey_phrases();
+  phrase->set_reading("れんらく");
+  phrase->set_phrase("おはようございます。\n確認しました。");
+  Segments separate;
+  AddSegment(&separate, "れんらく");
+  EXPECT_FALSE(rewriter.Rewrite(
+      ConversionRequestBuilder().SetConfig(cfg).Build(), &separate));
+}
+
+TEST(RekeyTemplateRewriterTest, QuickToolsHonorPreferences) {
+  config::Config cfg;
+  cfg.set_use_calculator(false);
+  RekeyTemplateRewriter rewriter;
+  Segments s;
+  AddSegment(&s, "１２００＊８％＝");
+  EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &s));
+  cfg.set_use_calculator(true);
+  ASSERT_TRUE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &s));
+  EXPECT_EQ(s.conversion_segment(0).candidate(1).value, "96");
+  EXPECT_EQ(s.conversion_segment(0).candidate(0).value, "１２００＊８％＝");
+}
+
+TEST(RekeyTemplateRewriterTest, ContextSymbolsAreOptInAndSuppressedForWork) {
+  config::Config cfg;
+  cfg.set_use_emoji_conversion(true);
+  RekeyTemplateRewriter rewriter;
+  Segments s;
+  AddSegment(&s, "ありがとう");
+  EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &s));
+  cfg.set_rekey_context_symbols(true);
+  commands::Request request;
+  for (int style : {1, 3, 4, 5}) {
+    request.set_rekey_app_style(style);
+    EXPECT_FALSE(rewriter.Rewrite(
+        ConversionRequestBuilder().SetRequest(request).SetConfig(cfg).Build(), &s));
+  }
+  ASSERT_TRUE(rewriter.Rewrite(
+      ConversionRequestBuilder().SetConfig(cfg).Build(), &s));
+  EXPECT_EQ(s.conversion_segment(0).candidate(0).value, "ありがとう");
+  EXPECT_EQ(s.conversion_segment(0).candidate(1).value, "ありがとう🙏");
+}
+
+TEST(RekeyTemplateRewriterTest, CalendarAndUnitsRejectIncompleteOrUnsafeInput) {
+  using namespace std::chrono;
+  using namespace rekey_tools;
+  const year_month_day leap = year{2024} / 2 / 28;
+  EXPECT_EQ(Calendar("きょう+1=", leap), "2024年2月29日（木）");
+  EXPECT_EQ(Calendar("らいしゅう", leap), "2024年3月6日（水）");
+  EXPECT_EQ(Calendar("2024/01/01-1=", leap), "2023年12月31日（日）");
+  EXPECT_EQ(Calendar("2023/02/29=", leap), "");
+  EXPECT_EQ(Calendar("今日+5000=", leap), "");
+  EXPECT_EQ(Compute("1200+10%"), "1320");
+  EXPECT_EQ(Compute("1200-10%"), "1080");
+  EXPECT_EQ(Compute("3.5km"), "3500m");
+  EXPECT_EQ(Compute("1GiB"), "1024MiB");
+  EXPECT_EQ(Compute("5 MiB"), "");
+  EXPECT_EQ(Compute("1e9kg"), "");
+  EXPECT_EQ(Compute("server/1km"), "");
+  EXPECT_EQ(Compute("12..5in"), "");
+}
+
+TEST(RekeyTemplateRewriterTest, StatsRejectPrivateAndPausedConversions) {
+  RekeyTemplateRewriter rewriter;
+  Segments s;
+  AddSegment(&s, "合成テスト");
+  s.mutable_conversion_segment(0)->mutable_candidate(0)->description =
+      "Rekey 読み補正";
+  config::Config cfg;
+  commands::Context ctx;
+  commands::Request request;
+  auto finish = [&] {
+    rewriter.Finish(ConversionRequestBuilder().SetRequest(request)
+                        .SetContext(ctx).SetConfig(cfg).Build(), s);
+  };
+  finish();  // disabled by default
+  cfg.set_rekey_local_typing_stats(true);
+  ctx.set_is_private_input(true);
+  finish();
+  ctx.set_is_private_input(false);
+  ctx.set_input_field_type(commands::Context::PASSWORD);
+  finish();
+  ctx.set_input_field_type(commands::Context::NORMAL);
+  cfg.set_incognito_mode(true);
+  finish();
+  cfg.set_incognito_mode(false);
+  request.set_is_incognito_mode(true);
+  finish();
+  request.set_is_incognito_mode(false);
+  cfg.set_history_learning_level(config::Config::NO_HISTORY);
+  finish();
+  cfg.set_history_learning_level(config::Config::READ_ONLY);
+  finish();
+  EXPECT_TRUE(RekeyTemplateRewriterTestPeer::Snapshot(&rewriter).days.empty());
+  cfg.set_history_learning_level(config::Config::DEFAULT_HISTORY);
+  finish();
+  const auto snapshot = RekeyTemplateRewriterTestPeer::Snapshot(&rewriter);
+  ASSERT_EQ(snapshot.days.size(), 1);
+  const auto& c = snapshot.days.begin()->second;
+  EXPECT_EQ(c.conversions, 1);
+  EXPECT_EQ(c.chars, 5);
+  EXPECT_EQ(c.offered, 1);
+  EXPECT_EQ(c.accepted, 1);
+  EXPECT_EQ(snapshot.Encode().find("合成テスト"), std::string::npos);
+  // Do not call Sync or touch any host profile.
+}
+
+TEST(RekeyTemplateRewriterTest, LedgerOnlyPersistsBoundedCounters) {
+  rekey_tools::Ledger saved;
+  rekey_tools::Pending pending;
+  pending.Add(20260501, 1000, 7, true, false, false);
+  pending.Add(20260501, 2500, 5, false, true, true);
+  pending.Add(20260501, 90000, 8, false, true, false);
+  pending.BreakInterval();
+  pending.Add(20260501, 91000, 4, false, false, false);
+  ASSERT_TRUE(pending.Apply(&saved));
+  EXPECT_EQ(saved.Encode(), "1 0\n20260501 24 4 1 2 1 5 1500\n");
+  std::istringstream in(saved.Encode());
+  rekey_tools::Ledger loaded;
+  ASSERT_TRUE(rekey_tools::Ledger::Decode(in, &loaded));
+  EXPECT_EQ(loaded.Encode(), saved.Encode());
+  loaded.days.clear();
+  loaded.cleared_ms = 92000;
+  EXPECT_FALSE(pending.Apply(&loaded));
+  EXPECT_TRUE(loaded.days.empty());
+  std::istringstream corrupt("1 0\n20260501 10 2 0 0 1 0 0\n");
+  EXPECT_FALSE(rekey_tools::Ledger::Decode(corrupt, &loaded));
 }
 
 }  // namespace

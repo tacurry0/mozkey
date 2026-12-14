@@ -294,6 +294,18 @@ TEST(ConversionRequestTest, RekeyReadingRepairRespectsRequestPolicy) {
                    .enable_rekey_reading_repair);
 }
 
+TEST(ConversionRequestTest, RekeyOffDoesNotDisableNormalMozcSpelling) {
+  config::Config config;
+  config.set_use_spelling_correction(true);
+  for (const int level : {0, 1, 2, 3, 4}) {
+    config.set_rekey_correction_level(level);
+    const auto options =
+        ConversionRequestBuilder().SetConfig(config).Build().options();
+    EXPECT_TRUE(options.use_spelling_correction);
+    EXPECT_EQ(options.enable_rekey_reading_repair, level >= 1 && level <= 3);
+  }
+}
+
 TEST(ConversionRequestTest, PrivateInputUsesReadOnlyMozcHistory) {
   config::Config config;
   config.set_history_learning_level(config::Config::DEFAULT_HISTORY);

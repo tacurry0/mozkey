@@ -3,7 +3,7 @@ name: Rekey Windows x64 draft (VM only)
 # Development-only build. No official release, signing or publishing.
 on:
   push:
-    branches: [dev/rekey-phase1]
+    branches: [dev/rekey-phase1, codex/rekey-v1]
   workflow_dispatch:
 
 permissions:
@@ -15,9 +15,14 @@ concurrency:
 
 jobs:
   baseline:
-    if: github.repository == 'tacurry0/mozkey' && github.ref == 'refs/heads/dev/rekey-phase1'
+    if: >-
+      github.repository == 'tacurry0/mozkey' &&
+      (github.ref == 'refs/heads/dev/rekey-phase1' ||
+       github.ref == 'refs/heads/codex/rekey-v1')
     runs-on: windows-2025
     timeout-minutes: 240
+    outputs:
+      candidate_sha256: ${{ steps.stage.outputs.sha256 }}
     env:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: 'utf-8'
@@ -32,8 +37,12 @@ jobs:
       - name: Source contract regression tests
         run: python -B -m unittest discover -s tools/release/tests -v
 
-      - name: Rekey source identity tests
-        run: python -B -m unittest discover -s tools/rekey -p test_identity.py -v
+      - name: Rekey source identity and installer policy tests
+        run: python -B -m unittest discover -s tools/rekey -p "test_*.py" -v
+
+      - name: Check lifecycle safeguards without changing the runner
+        shell: pwsh
+        run: ./tools/rekey/Test-InstallerPolicy.ps1
 
       - name: Windows package and file version regression tests
         working-directory: src
@@ -69,7 +78,7 @@ jobs:
         working-directory: src
         env:
           ANDROID_NDK_HOME: ''
-        run: bazelisk build --config oss_windows --config release_build package --verbose_failures
+        run: bazelisk build --config oss_windows --config release_build package //gui/config_dialog:config_dialog_main --verbose_failures
 
       - name: Verify offline source and compiled binaries
         shell: pwsh
@@ -85,6 +94,34 @@ jobs:
         working-directory: src
         run: bazelisk test --config oss_windows --config release_build --test_output=errors //config:stats_config_util_test //config:config_handler_test //converter:key_corrector_test //request:conversion_request_test //session:zenz_adoption_policy_test //session:zenz_live_corrector_test //rewriter:rekey_template_rewriter_test
 
+      - name: Run Rekey feature and privacy tests
+        working-directory: src
+        run: >-
+          bazelisk test --config oss_windows --config release_build --test_output=errors
+          //rewriter:version_rewriter_test //rewriter:rekey_correction_rewriter_test
+          //session:zenz_context_request_test
+          //rewriter:rekey_lexicon_rewriter_test //renderer/win32:rekey_candidate_label_test
+
+      - name: Run Qt assistant regression tests with the built Qt runtime
+        working-directory: src
+        shell: pwsh
+        run: |
+          # @qt_win links import libraries. The matching DLLs are in the
+          # build prefix, not on the hosted test runner's default PATH.
+          $qtBin = (Resolve-Path -LiteralPath 'third_party/qt/bin' -ErrorAction Stop).Path
+          if (!(Test-Path -LiteralPath (Join-Path $qtBin 'Qt6Core.dll') -PathType Leaf)) {
+            throw 'Built Qt6Core.dll missing'
+          }
+          $env:PATH = $qtBin + [IO.Path]::PathSeparator + $env:PATH
+          bazelisk test --config oss_windows --config release_build --test_env=PATH --test_output=errors //gui/rekey_assist:draft_test
+
+      - name: Verify session and client privacy boundaries
+        working-directory: src
+        run: >-
+          bazelisk test --config oss_windows --config release_build --test_output=errors
+          "--test_filter=SessionPlaybackTest.RekeyGuardsCrashPlayback:SessionHandlerTest.RekeyProfilesStayLocalToMatchingSessions"
+          //client:client_test //session:session_handler_test
+
       - name: Verify built Rekey MSI identity and upgrade ordering
         shell: pwsh
         run: ./tools/rekey/Verify-RekeyDraft.ps1 -MsiPath src/bazel-bin/win32/installer/Mozc64.msi
@@ -93,12 +130,13 @@ jobs:
         shell: pwsh
         run: |
           $msi = (Resolve-Path 'src/bazel-bin/win32/installer/Mozc64.msi').Path
+          . ./tools/rekey/InstallerChecks.ps1
+          Assert-DisposableDraftHost
           function Invoke-Installer([string]$operation) {
             $log = Join-Path $env:RUNNER_TEMP "rekey-$operation.log"
             $argsLine = "/$operation `"$msi`" /qn /norestart /L*v `"$log`""
             $process = Start-Process msiexec.exe -ArgumentList $argsLine -Wait -PassThru
             if ($process.ExitCode -notin @(0, 3010)) {
-              Get-Content -LiteralPath $log -Tail 60
               throw "msiexec /$operation returned $($process.ExitCode)"
             }
           }
@@ -116,6 +154,7 @@ jobs:
           }
 
       - name: Stage development MSI and checksum
+        id: stage
         shell: pwsh
         run: |
           $source = 'src/bazel-bin/win32/installer/Mozc64.msi'
@@ -126,7 +165,10 @@ jobs:
           Copy-Item -LiteralPath $source -Destination (Join-Path $out $name)
           $hash = (Get-FileHash -LiteralPath (Join-Path $out $name) -Algorithm SHA256).Hash
           "$hash *$name" | Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
-          "Unsigned Rekey development draft. Coexistence, install, upgrade and uninstall have NOT been verified. Disposable VM only; not a v0.1 release." | Set-Content (Join-Path $out 'NOTICE.txt')
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          "Unsigned Rekey development draft, NOT a release. Disposable VM only. Check the separate lifecycle jobs. Windows 11 app support, coexistence, upgrade and rollback are not certified." | Set-Content (Join-Path $out 'NOTICE.txt')
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, docs/rekey-windows-preview.ja.md, src/zenz_runtime/llama_runtime.lock.json -Destination $out
+          "commit=$env:GITHUB_SHA`nsha256=$hash`nbytes=$((Get-Item $source).Length)" | Set-Content (Join-Path $out 'BUILD.txt')
 
       - name: Upload development artifact (not a release)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -136,3 +178,63 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+  lifecycle:
+    needs: baseline
+    # No PR / untrusted refs. Isolated Windows Server runners, never a user's PC.
+    if: >-
+      github.repository == 'tacurry0/mozkey' &&
+      (github.ref == 'refs/heads/dev/rekey-phase1' ||
+       github.ref == 'refs/heads/codex/rekey-v1')
+    permissions:
+      contents: read
+      actions: read
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: Clean
+          - scenario: Upgrade
+            run: '46383430527'
+            artifact: '15365051323'
+          - scenario: RemoveRekey
+            run: '46375074180'
+            artifact: '15360092509'
+          - scenario: RemoveMozkey
+            run: '46375074180'
+            artifact: '15360092509'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Download the draft from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rekey-draft-vm-only-x64-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - name: Fetch exact historical fixture (failure or expiration blocks this check)
+        if: matrix.scenario != 'Clean'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          repository: tacurry0/mozkey
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.run }}
+          artifact-ids: ${{ matrix.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/history
+      - name: Test MSI ownership, profile retention and removal
+        shell: pwsh
+        env:
+          REKEY_CASE: ${{ matrix.scenario }}
+          REKEY_DIGEST: ${{ needs.baseline.outputs.candidate_sha256 }}
+          PYTHONUTF8: '1'
+        run: |
+          $candidate = Join-Path $env:RUNNER_TEMP "candidate/Rekey-DRAFT-VM-only-x64-$($env:GITHUB_SHA.Substring(0,12)).msi"
+          $history = Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
+          ./tools/rekey/Test-RekeyLifecycle.ps1 -Scenario $env:REKEY_CASE -CandidateMsi $candidate -CandidateSha256 $env:REKEY_DIGEST -HistoricalMsi $history

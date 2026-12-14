@@ -22,6 +22,12 @@ SRC_ROOT = ROOT / "src"
 # Bazel output.
 SCAN_ROOTS = [
     SRC_ROOT / "base",
+    SRC_ROOT / "client",
+    SRC_ROOT / "composer",
+    SRC_ROOT / "ipc",
+    SRC_ROOT / "request",
+    SRC_ROOT / "server",
+    SRC_ROOT / "zenz",
     SRC_ROOT / "config",
     SRC_ROOT / "converter",
     SRC_ROOT / "data_manager",

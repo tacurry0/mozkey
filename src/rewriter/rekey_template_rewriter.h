@@ -1,9 +1,11 @@
 #ifndef MOZC_REWRITER_REKEY_TEMPLATE_REWRITER_H_
 #define MOZC_REWRITER_REKEY_TEMPLATE_REWRITER_H_
 
+#include <mutex>
 #include <optional>
 
 #include "converter/segments.h"
+#include "rewriter/rekey_stats.h"
 #include "rewriter/rewriter_interface.h"
 
 namespace mozc {
@@ -15,6 +17,14 @@ class RekeyTemplateRewriter final : public RewriterInterface {
       const ConversionRequest& request,
       const Segments& segments) const override;
   bool Rewrite(const ConversionRequest& request, Segments* segments) const override;
+  void Finish(const ConversionRequest& request, const Segments& segments) override;
+  bool Sync() override;
+
+ private:
+  friend class RekeyTemplateRewriterTestPeer;
+  std::mutex stats_mutex_;
+  std::mutex sync_mutex_;
+  rekey_tools::Pending pending_;
 };
 
 }  // namespace mozc

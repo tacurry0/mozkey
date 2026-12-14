@@ -63,6 +63,29 @@ TEST(ZenzContextRequestTest, PasswordRequestsNothing) {
   EXPECT_EQ(request.following_length, 0);
 }
 
+TEST(ZenzContextRequestTest, RekeyDoesNotCollectUnusedOrPrivateContext) {
+  auto config = EnabledConfig();
+  for (const int level : {0, 1, 2, 3, 4}) {
+    config.set_rekey_correction_level(level);
+    const auto request =
+        GetZenzContextRequest(config, commands::Context::NORMAL, true);
+    EXPECT_EQ(request.preceding_length, level == 2 || level == 3 ? 24 : 0);
+    EXPECT_EQ(request.following_length, level == 2 || level == 3 ? 6 : 0);
+    for (auto type : {commands::Context::NUMBER, commands::Context::TEL,
+                      commands::Context::PASSWORD}) {
+      const auto limited = GetZenzContextRequest(config, type, true);
+      EXPECT_EQ(limited.preceding_length, 0);
+      EXPECT_EQ(limited.following_length, 0);
+    }
+  }
+  config.set_rekey_correction_level(2);
+  config.set_incognito_mode(true);
+  const auto request =
+      GetZenzContextRequest(config, commands::Context::NORMAL, true);
+  EXPECT_EQ(request.preceding_length, 0);
+  EXPECT_EQ(request.following_length, 0);
+}
+
 TEST(ZenzContextRequestTest, UsesProtoDefaultLengths) {
   config::Config config = EnabledConfig();
   EXPECT_FALSE(config.has_zenz_live_correction_left_context_length());

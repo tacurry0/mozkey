@@ -144,27 +144,9 @@ void PreferStandalonePostalLiteral(const composer::Composer& composer,
 }
 
 #if defined(_WIN32) && defined(MOZC_LEFT_CONTEXT_DEBUG)
-std::wstring Utf8ToWideForDebug(absl::string_view s) {
-  if (s.empty()) {
-    return std::wstring();
-  }
-
-  const int input_size = static_cast<int>(s.size());
-  const int wide_size =
-      ::MultiByteToWideChar(CP_UTF8, 0, s.data(), input_size, nullptr, 0);
-  if (wide_size <= 0) {
-    return L"<invalid utf8>";
-  }
-
-  std::wstring w(wide_size, L'\0');
-  ::MultiByteToWideChar(CP_UTF8, 0, s.data(), input_size, w.data(), wide_size);
-  return w;
-}
-
-void MozcLeftContextDebugOutput(absl::string_view message) {
-  std::wstring w = Utf8ToWideForDebug(message);
-  w.push_back(L'\n');
-  ::OutputDebugStringW(w.c_str());
+// Never forward free-form context strings to the system debugger.
+void MozcLeftContextDebugOutput(absl::string_view) {
+  ::OutputDebugStringW(L"[mozc-left-context] context event (redacted)\n");
 }
 #endif  // defined(_WIN32) && defined(MOZC_LEFT_CONTEXT_DEBUG)
 
@@ -660,7 +642,7 @@ bool EngineConverter::SwitchKanaType(const composer::Composer& composer) {
       if (!converter_->ResizeSegments(&segments_, conversion_request, 0,
                                       {offset})) {
         LOG(WARNING) << "ResizeSegment failed for segments.";
-        DLOG(WARNING) << segments_.DebugString();
+        DLOG(WARNING) << "No resize result";
       }
       UpdateCandidateList();
     }
@@ -2466,7 +2448,7 @@ void EngineConverter::AppendCandidateList() {
       return;
     }
     // For other modes, records |segment| just in case.
-    MOZC_VLOG(1) << "T13N is not initialized: " << segment.key();
+    MOZC_VLOG(1) << "T13N not initialized";
     return;
   }
 
@@ -2818,8 +2800,7 @@ void EngineConverter::OnStartComposition(const commands::Context& context) {
   // of revision mismatch. If it fails the history segments is cleared anyway.
   if (!converter_->ReconstructHistory(&segments_, preceding_text)) {
     LOG(WARNING) << "ReconstructHistory failed.";
-    DLOG(WARNING) << "preceding_text: " << preceding_text
-                  << ", segments: " << segments_.DebugString();
+    DLOG(WARNING) << "History reconstruction failed";
 
 #if defined(_WIN32) && defined(MOZC_LEFT_CONTEXT_DEBUG)
     MozcLeftContextDebugOutput(absl::StrCat(

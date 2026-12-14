@@ -68,8 +68,7 @@ bool IsComposerApplicable(const ConversionRequest& request,
     return true;
   }
 
-  DLOG(WARNING) << "composer seems invalid: composer_key " << request.key()
-                << " segments_key " << segments_key;
+  DLOG(WARNING) << "Composer/segment key mismatch";
   return false;
 }
 

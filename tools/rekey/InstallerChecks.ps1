@@ -1,0 +1,53 @@
+# Read-only helpers; no dependency on Windows until an MSI database is opened.
+function Assert-DisposableDraftHost {
+    if (!$IsWindows -or ![Environment]::Is64BitProcess -or
+        $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64' -or
+        $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+        $env:GITHUB_REPOSITORY -cne 'tacurry0/mozkey' -or
+        $env:GITHUB_REF -cnotin @('refs/heads/dev/rekey-phase1', 'refs/heads/codex/rekey-v1') -or
+        $env:GITHUB_EVENT_NAME -cnotin @('push','workflow_dispatch') -or
+        $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'MSI lifecycle requires the dedicated GitHub-hosted Windows x64 draft job'
+    }
+}
+
+function Get-InstallerPlan([string]$Scenario) {
+    # The old product must disappear on upgrade, not by a prior manual uninstall.
+    switch ($Scenario) {
+        'Clean' { 'i Candidate'; 'x Candidate'; 'i Candidate'; 'x Candidate' }
+        'Upgrade' { 'i First'; 'i Candidate'; 'reject First'; 'x Candidate' }
+        'RemoveRekey' { 'i Peer'; 'i Candidate'; 'x Candidate'; 'x Peer' }
+        'RemoveMozkey' { 'i Candidate'; 'i Peer'; 'x Peer'; 'x Candidate' }
+        default { throw "Unexpected scenario: $Scenario" }
+    }
+}
+
+function Assert-MsiHash([string]$Path, [string]$Expected) {
+    if ($Expected -notmatch '^[0-9a-fA-F]{64}$' -or
+        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ine $Expected) {
+        throw 'MSI digest mismatch; refusing execution'
+    }
+}
+
+function Get-MsiFields([string]$Path) {
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $database = $installer.OpenDatabase($Path, 0)
+    $fields = @{}
+    $view = $database.OpenView('SELECT `Property`,`Value` FROM `Property`')
+    try {
+        $view.Execute()
+        while ($record = $view.Fetch()) {
+            $fields[[string]$record.StringData(1)] = [string]$record.StringData(2)
+        }
+    } finally {
+        $view.Close()
+    }
+    return $fields
+}
+
+function Assert-HistoricalIdentity($Fields, $Pin) {
+    if ($Fields.ProductName -cne $Pin.name -or $Fields.ProductVersion -cne $Pin.version -or
+        $Fields.ProductCode -ine $Pin.product -or $Fields.UpgradeCode -ine $Pin.upgrade) {
+        throw 'Historical product identity mismatch; refusing execution'
+    }
+}

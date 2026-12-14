@@ -1,0 +1,28 @@
+{
+  "First": {
+    "repository": "tacurry0/mozkey",
+    "commit": "8a4cbb3d2986a96cbb32ec9f892b795e9978088c",
+    "run": 46383430527,
+    "artifact": 15365051323,
+    "archive_sha256": "ef42c214cfb5513312dfa39ac2e4097d285773f13582a0564ff1b53ec387ae5e",
+    "sha256": "04710974cfc1fa1b5ed36683de46ba5be6ea8fd8765d39b37ee5c6e2daf525ba",
+    "bytes": 115245056,
+    "name": "Rekey",
+    "version": "101.1.0",
+    "product": "{848C3FF8-5947-4542-B520-7E636D6332E7}",
+    "upgrade": "{C4E6D9B2-7A13-4F85-9D20-8B6A3C7E14F5}"
+  },
+  "Peer": {
+    "repository": "tacurry0/mozkey",
+    "commit": "06eeacc1e766495368376093da4101a65296e517",
+    "run": 46375074180,
+    "artifact": 15360092509,
+    "archive_sha256": "33b3e27749095386591e9b155009f4d31212ac73fc49e1ef85e2dac1882de96d",
+    "sha256": "02ed8a9312212994b712387c082a68e3238f346cdf3bf73323d603e9165fd46b",
+    "bytes": 114876416,
+    "name": "Mozkey",
+    "version": "101.1.0",
+    "product": "{DD1F60C3-122F-4785-BE82-9E845A89FF44}",
+    "upgrade": "{DD94B570-B5E2-4100-9D42-61930C611D8A}"
+  }
+}

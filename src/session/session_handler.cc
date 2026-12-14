@@ -59,10 +59,12 @@
 #include "engine/engine.h"
 #include "engine/engine_interface.h"
 #include "protocol/commands.pb.h"
+#include "protocol/rekey_app_profile.h"
 #include "protocol/dictionary_cost_limits.h"
 #include "protocol/config.pb.h"
 #include "protocol/engine_builder.pb.h"
 #include "protocol/user_dictionary_storage.pb.h"
+#include "rewriter/rekey_lexicon_store.h"
 #include "session/common.h"
 #include "session/keymap.h"
 #include "session/session.h"
@@ -107,6 +109,46 @@ ABSL_FLAG(bool, restricted, false, "Launch server with restricted setting");
 
 namespace mozc {
 namespace {
+
+// Derive a private copy only when an explicitly configured application
+// matches. Never mutate the shared Config or the global request template.
+std::shared_ptr<const commands::Request> RequestWithAppStyle(
+    const std::shared_ptr<const commands::Request>& base,
+    const config::Config& config, uint64_t scope) {
+  if (!scope || config.rekey_app_profiles_size() > rekey::kMaxAppProfiles)
+    return base;
+  const config::Config::RekeyAppProfile* match = nullptr;
+  for (const auto& profile : config.rekey_app_profiles()) {
+    if (rekey::AppScope(profile.executable()) != scope) continue;
+    if (match || profile.style() > rekey::kLastAppStyle) return base;
+    match = &profile;
+  }
+  if (!match) return base;
+  auto result = std::make_shared<commands::Request>(*base);
+  result->set_rekey_app_style(match->style());
+  result->set_rekey_app_scope(scope);
+  return result;
+}
+
+bool ManageLexiconHistory(commands::Command* command) {
+  const auto& input = command->input();
+  if (input.has_rekey_lexicon_expected() != input.has_rekey_lexicon_replacement() ||
+      input.rekey_lexicon_expected().size() > rekey::kMaxSnapshotBytes ||
+      input.rekey_lexicon_replacement().size() > rekey::kMaxSnapshotBytes)
+    return false;
+  auto& store = rekey::SharedLexiconStore();
+  if (input.has_rekey_lexicon_replacement()) {
+    if (!store.Replace(input.rekey_lexicon_expected(),
+                       input.rekey_lexicon_replacement())) return false;
+    command->mutable_output()->set_rekey_lexicon_snapshot(
+        input.rekey_lexicon_replacement());
+    return true;
+  }
+  auto snapshot = store.Snapshot();
+  if (!snapshot) return false;
+  command->mutable_output()->set_rekey_lexicon_snapshot(*snapshot);
+  return true;
+}
 
 bool IsApplicationAlive(const session::Session* session) {
 #ifndef MOZC_DISABLE_SESSION_WATCHDOG
@@ -230,7 +272,8 @@ void SessionHandler::UpdateSessions(
     }
     session->SetConfig(config_);
     session->SetKeyMapManager(key_map_manager_);
-    session->SetRequest(request_);
+    session->SetRequest(RequestWithAppStyle(
+        request_, *config_, session->application_info().rekey_client_scope()));
     session->SetTable(table);
   }
 
@@ -379,8 +422,9 @@ bool SessionHandler::SetRequest(commands::Command* command) {
     LOG(WARNING) << "request is empty";
     return false;
   }
-  auto request =
-      std::make_unique<const commands::Request>(command->input().request());
+  auto request = std::make_unique<commands::Request>(command->input().request());
+  request->clear_rekey_app_style();
+  request->clear_rekey_app_scope();
   UpdateSessions(std::move(request));
   return true;
 }
@@ -398,6 +442,8 @@ bool SessionHandler::EvalCommand(commands::Command* command) {
   Stopwatch stopwatch;
   stopwatch.Start();
 
+  const bool was_incognito = config_->incognito_mode() ||
+                             request_->is_incognito_mode();
   switch (command->input().type()) {
     case commands::Input::CREATE_SESSION:
       eval_succeeded = CreateSession(command);
@@ -468,6 +514,9 @@ bool SessionHandler::EvalCommand(commands::Command* command) {
     case commands::Input::GET_SERVER_VERSION:
       eval_succeeded = GetServerVersion(command);
       break;
+    case commands::Input::REKEY_LEXICON_HISTORY:
+      eval_succeeded = ManageLexiconHistory(command);
+      break;
     case commands::Input::LOOKUP_DICTIONARY_COST_ENTRIES:
       eval_succeeded = LookupDictionaryCostEntries(command);
       break;
@@ -476,6 +525,13 @@ bool SessionHandler::EvalCommand(commands::Command* command) {
   }
 
   if (eval_succeeded) {
+    if (was_incognito || config_->incognito_mode() ||
+        request_->is_incognito_mode() ||
+        command->input().context().is_private_input() ||
+        command->input().context().input_field_type() !=
+            commands::Context::NORMAL) {
+      command->mutable_output()->set_rekey_skip_playback(true);
+    }
     if (command->input().type() != commands::Input::CREATE_SESSION) {
       // Fill a session ID even if command->input() doesn't have a id to ensure
       // that response size should not be 0, which causes disconnection of IPC.
@@ -552,7 +608,12 @@ bool SessionHandler::TestSendKey(commands::Command* command) {
   const session::ZenzContextRequest request = session::GetZenzContextRequest(
       (*session)->context().GetConfig(),
       (*session)->context().composer().GetInputFieldType(),
-      may_snapshot_client_context);
+      may_snapshot_client_context &&
+          !(*session)->context().GetRequest().is_incognito_mode() &&
+          !(*session)->context().client_context().is_private_input() &&
+          !command->input().context().is_private_input() &&
+          command->input().context().input_field_type() ==
+              commands::Context::NORMAL);
   session::AttachZenzContextRequest(request, command->mutable_output());
 
   return true;

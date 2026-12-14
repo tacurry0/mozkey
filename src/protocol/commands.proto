@@ -1090,6 +1090,11 @@ message Request {
   // this value directly, as the incognito mode can be set in other ways.
   optional bool is_incognito_mode = 23 [default = false];
 
+  // Server-only, derived per session. Discard incoming SET_REQUEST values.
+  // Neither setting authorizes any sensitive operation.
+  optional uint32 rekey_app_style = 1005 [default = 0];
+  optional fixed64 rekey_app_scope = 1006 [jstype = JS_STRING];
+
   // Whether the client can accept display_value attribute.
   enum DisplayValueCapability {
     NOT_SUPPORTED = 0;
@@ -1104,6 +1109,8 @@ message Request {
 message ApplicationInfo {
   optional uint32 process_id = 1;
   optional uint32 thread_id = 2;
+  // Advisory opaque basename fingerprint for local profile selection.
+  optional fixed64 rekey_client_scope = 1005 [jstype = JS_STRING];
   reserved 3;  // deprecated timezone_offset
 }
 
@@ -1235,10 +1242,13 @@ message Input {
     // Atomically compare the current config and save the requested config.
     COMPARE_AND_SET_CONFIG = 34;
 
+    // Query or atomically replace an opt-in catalog usage snapshot.
+    REKEY_LEXICON_HISTORY = 35;
+
     // Number of commands.
     // When new command is added, the command should use below number
     // and NUM_OF_COMMANDS should be incremented.
-    NUM_OF_COMMANDS = 35;
+    NUM_OF_COMMANDS = 36;
   }
   required CommandType type = 1;
 
@@ -1323,6 +1333,10 @@ message Input {
 
   // Required for COMPARE_AND_SET_CONFIG. Full server snapshot, not UI state.
   optional mozc.config.Config expected_config = 20;
+
+  // When both omitted, read only. Replacement requires both.
+  optional bytes rekey_lexicon_expected = 1110;
+  optional bytes rekey_lexicon_replacement = 1111;
 
   reserved 16;  // deprecated check_spelling_request
 }
@@ -1548,6 +1562,12 @@ message Output {
   // flag to distinguish temporary pending live-conversion output from a
   // materialized live-conversion result.
   optional bool live_conversion_pending = 28 [default = false];
+
+  // Returned only on successful REKEY_LEXICON_HISTORY, including writes.
+  optional bytes rekey_lexicon_snapshot = 1110;
+
+  // Client crash replay is in-memory only; private input must not enter it.
+  optional bool rekey_skip_playback = 1112 [default = false];
 
   // True when live conversion is enabled and the current composition should
   // expose its reading even though live conversion itself has not started yet.

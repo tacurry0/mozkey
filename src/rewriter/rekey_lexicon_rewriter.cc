@@ -1,0 +1,170 @@
+// Copyright 2026 Rekey contributors. See LICENSE.
+#include "rewriter/rekey_lexicon_rewriter.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+#include "converter/attribute.h"
+#include "converter/candidate.h"
+#include "converter/segments.h"
+#include "protocol/commands.pb.h"
+#include "protocol/config.pb.h"
+#include "request/conversion_request.h"
+#include "rewriter/rekey_lexicon.h"
+
+namespace mozc {
+namespace {
+using converter::Attribute;
+using converter::RankingConstraint;
+
+constexpr uint32_t kTermAttributes =
+    Attribute::NO_LEARNING | Attribute::NO_VARIANTS_EXPANSION |
+    Attribute::NO_MODIFICATION | Attribute::DISABLE_RESCORING;
+
+bool CanUseCounts(const ConversionRequest& request) {
+  return request.config().learn_rekey_lexicon() &&
+         request.config().history_learning_level() != config::Config::NO_HISTORY &&
+         request.options().enable_user_history_for_conversion;
+}
+
+struct Match {
+  const rekey::Term* term = nullptr;
+  size_t position = 0;
+  int count = 0;
+};
+}  // namespace
+
+int RekeyLexiconRewriter::capability(const ConversionRequest& request) const {
+  if (!request.config().enable_rekey_lexicon() ||
+      request.request_type() != ConversionRequest::CONVERSION ||
+      request.incognito_mode() || request.context().is_private_input() ||
+      request.context().input_field_type() != commands::Context::NORMAL ||
+      request.composer().GetInputFieldType() != commands::Context::NORMAL ||
+      request.options().used_in_predictor_realtime_conversion ||
+      request.options().reversible_external_learning ||
+      !request.options().enable_user_history_for_conversion ||
+      request.options().skip_pending_revert_for_suggestion_learning)
+    return NOT_AVAILABLE;
+  return CONVERSION;
+}
+
+bool RekeyLexiconRewriter::Rewrite(const ConversionRequest& request,
+                                   Segments* segments) const {
+  if (capability(request) == NOT_AVAILABLE || !segments || segments->resized())
+    return false;
+  const size_t span = segments->conversion_segments_size();
+  if (span == 0 || span > 16) return false;
+  const std::string_view reading(request.key().data(), request.key().size());
+  const auto terms = rekey::FindTerms(reading);
+  if (terms.empty()) return false;  // most conversions: no lookup allocation
+
+  // Match the entire typed key, not a prefix, surname or substring. Never
+  // merge the original segments. Consume their span only upon selection.
+  std::string native;
+  size_t offset = 0;
+  for (const auto& segment : segments->conversion_segments()) {
+    if (segment.key().empty() || segment.candidates_size() == 0 ||
+        segment.segment_type() != Segment::FREE ||
+        !reading.substr(offset).starts_with(std::string_view(
+            segment.key().data(), segment.key().size()))) return false;
+    const auto& first = segment.candidate(0);
+    if (first.effective_converted_segment_count() != 1 ||
+        (first.attributes & (Attribute::USER_DICTIONARY |
+                             Attribute::COMMAND_CANDIDATE |
+                             Attribute::PARTIALLY_KEY_CONSUMED))) return false;
+    offset += segment.key().size();
+    native += first.value;
+  }
+  if (offset != reading.size()) return false;
+
+  Segment* first = segments->mutable_conversion_segment(0);
+  std::array<Match, 4> matches;
+  size_t size = 0;
+  size_t first_free = 1;
+  for (const auto& term : terms) {
+    if (term.text == native || size == matches.size()) continue;
+    bool skip = false;
+    for (size_t i = 0; i < first->candidates_size(); ++i) {
+      const auto& candidate = first->candidate(i);
+      if (candidate.value == term.text &&
+          candidate.effective_converted_segment_count() == span) skip = true;
+      // Keep explicit user, template and external preferences in place.
+      if (candidate.attributes & (Attribute::USER_DICTIONARY |
+                                  Attribute::NO_MODIFICATION))
+        first_free = i + 1;
+    }
+    if (skip) continue;
+    const int count = term.learnable() && CanUseCounts(request)
+        ? store_.Count({request.request().rekey_app_scope(), term.id}) : 0;
+    matches[size++] = {&term, rekey::InsertionRank(
+        term, request.request().rekey_app_style(), count), count};
+  }
+  // Small bounded insertion sort. Keep catalog order on ties.
+  for (size_t i = 1; i < size; ++i) {
+    for (size_t j = i; j > 0; --j) {
+      const auto& a = matches[j - 1];
+      const auto& b = matches[j];
+      if (a.position < b.position ||
+          (a.position == b.position && a.count >= b.count)) break;
+      std::swap(matches[j - 1], matches[j]);
+    }
+  }
+  bool changed = false;
+  for (size_t i = 0; i < size; ++i) {
+    const auto& match = matches[i];
+    const size_t pos = std::min(first->candidates_size(),
+                                std::max(first_free, match.position));
+    auto* added = first->insert_candidate(static_cast<int>(pos));
+    if (!added) continue;
+    const auto& base = first->candidate(0);
+    added->key.assign(reading);
+    added->content_key = added->key;
+    added->value.assign(match.term->text);
+    added->content_value = added->value;
+    added->converted_segment_count = static_cast<uint32_t>(span);
+    added->lid = base.lid;
+    added->rid = base.rid;
+    added->cost = base.cost;
+    added->wcost = base.wcost;
+    added->structure_cost = base.structure_cost;
+    added->description.assign(rekey::TermLabel(match.term->domain));
+    added->attributes |= kTermAttributes;
+    added->ranking_constraints |= RankingConstraint::NO_TOP;
+    first_free = pos + 1;
+    changed = true;
+  }
+  return changed;
+}
+
+void RekeyLexiconRewriter::Finish(const ConversionRequest& request,
+                                  const Segments& segments) {
+  if (capability(request) == NOT_AVAILABLE || !CanUseCounts(request) ||
+      request.config().history_learning_level() != config::Config::DEFAULT_HISTORY ||
+      segments.resized() || segments.conversion_segments_size() != 1 ||
+      segments.revert_id() == 0) return;
+  const auto& segment = segments.conversion_segment(0);
+  if (segment.segment_type() != Segment::FIXED_VALUE ||
+      segment.candidates_size() == 0) return;
+  const auto& chosen = segment.candidate(0);
+  // A non-default explicit selection, not a coincidentally matching user
+  // dictionary item. NO_LEARNING keeps the reading and surface out of the
+  // ordinary Mozc stores; opt-in counts use only a fixed catalog ID.
+  if ((chosen.attributes & kTermAttributes) != kTermAttributes ||
+      !(chosen.attributes & Attribute::RERANKED) ||
+      (chosen.attributes & Attribute::USER_DICTIONARY) ||
+      !(chosen.ranking_constraints & RankingConstraint::NO_TOP) ||
+      chosen.key != segment.key() || chosen.key != request.key()) return;
+  for (const auto& term : rekey::FindTerms(chosen.key)) {
+    if (chosen.value == term.text &&
+        chosen.description == rekey::TermLabel(term.domain) && term.learnable()) {
+      store_.Learn({request.request().rekey_app_scope(), term.id},
+                   segments.revert_id());
+      return;
+    }
+  }
+}
+
+}  // namespace mozc

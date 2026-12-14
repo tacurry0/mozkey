@@ -59,6 +59,7 @@
 #include "engine/pinned_candidate_store.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
+#include "request/rekey_policy.h"
 #include "session/ime_context.h"
 #include "session/key_event_transformer.h"
 #include "session/keymap.h"
@@ -86,27 +87,9 @@ using ::mozc::engine::ConversionPreferences;
 using ::mozc::engine::EngineConverterInterface;
 
 #if defined(_WIN32) && defined(MOZC_LEFT_CONTEXT_DEBUG)
-std::wstring Utf8ToWideForDebug(absl::string_view s) {
-  if (s.empty()) {
-    return std::wstring();
-  }
-
-  const int input_size = static_cast<int>(s.size());
-  const int wide_size =
-      ::MultiByteToWideChar(CP_UTF8, 0, s.data(), input_size, nullptr, 0);
-  if (wide_size <= 0) {
-    return L"<invalid utf8>";
-  }
-
-  std::wstring w(wide_size, L'\0');
-  ::MultiByteToWideChar(CP_UTF8, 0, s.data(), input_size, w.data(), wide_size);
-  return w;
-}
-
-void MozcLeftContextDebugOutput(absl::string_view message) {
-  std::wstring w = Utf8ToWideForDebug(message);
-  w.push_back(L'\n');
-  ::OutputDebugStringW(w.c_str());
+// Never forward free-form context strings to the system debugger.
+void MozcLeftContextDebugOutput(absl::string_view) {
+  ::OutputDebugStringW(L"[mozc-left-context] context event (redacted)\n");
 }
 #endif  // defined(_WIN32) && defined(MOZC_LEFT_CONTEXT_DEBUG)
 
@@ -1206,6 +1189,23 @@ bool IsZenzPersistentPersonalizationContextAllowed(const ImeContext& context) {
          !context.GetRequest().is_incognito_mode();
 }
 
+// Existing profiles keep the previous explicit, read-only private-input
+// behavior. Once a correction level is chosen, restrict all Zenz requests,
+// including manual invocations and delayed callbacks, to ordinary fields.
+bool CanRunZenz(const ImeContext& context, bool manual = false) {
+  const auto& config = context.GetConfig();
+  const auto policy = rekey::Policy(config);
+  if (policy.configured &&
+      (!IsZenzPersistentPersonalizationContextAllowed(context) ||
+       context.client_context().is_private_input() ||
+       context.client_context().input_field_type() != commands::Context::NORMAL ||
+       context.composer().GetInputFieldType() != commands::Context::NORMAL)) {
+    return false;
+  }
+  return manual ? policy.manual_zenz()
+                : policy.automatic_zenz() && config.use_zenz_live_correction();
+}
+
 bool CanReuseZenzFeedbackAutomatically(const ImeContext& context) {
   return context.GetConfig().use_zenz_feedback_reuse() &&
          IsZenzPersistentPersonalizationContextAllowed(context);
@@ -2253,7 +2253,7 @@ bool Session::SendCommand(commands::Command* command) {
       break;
     }
     default:
-      LOG(WARNING) << "Unknown command" << *command;
+      LOG(WARNING) << "Unknown session command";
       result = DoNothing(command);
       break;
   }
@@ -3771,6 +3771,15 @@ void Session::SetTable(std::shared_ptr<const composer::Table> table) {
 void Session::SetConfig(std::shared_ptr<const config::Config> config) {
   DCHECK(config);
   ClearUndoContext();
+  const auto& old = context_->GetConfig();
+  if (pending_zenz_live_.pending &&
+      (old.has_rekey_correction_level() != config->has_rekey_correction_level() ||
+       old.rekey_correction_level() != config->rekey_correction_level() ||
+       old.incognito_mode() != config->incognito_mode() ||
+       old.use_zenz_live_correction() != config->use_zenz_live_correction() ||
+       old.use_live_conversion() != config->use_live_conversion())) {
+    CancelPendingZenzLiveCorrection();
+  }
   if (config->use_auto_conversion() || suppress_live_conversion_) {
     // Keep the shared user config unchanged. Also protect callers that
     // supply a Config directly instead of using ConfigHandler's normalization.
@@ -4555,7 +4564,7 @@ bool Session::MaybeStartLiveConversionAfterEditing(
     commands::Command* command) {
   const config::Config& config = context_->GetConfig();
   const bool suppress_zenz_for_edit =
-      config.use_zenz_live_correction() &&
+      CanRunZenz(*context_) &&
       config.defer_live_conversion_display_until_zenz_result();
   return MaybeStartLiveConversionInternal(
       command, /*allow_zenz_live_correction=*/!suppress_zenz_for_edit,
@@ -4608,7 +4617,7 @@ bool Session::MaybeStartLiveConversionInternal(
   // produced by Convert(), not against the previous hidden Mozc result.
   std::optional<DeferredZenzLivePresentation> deferred_zenz_presentation;
   const config::Config& config = context_->GetConfig();
-  if (allow_zenz_live_correction && config.use_zenz_live_correction() &&
+  if (allow_zenz_live_correction && CanRunZenz(*context_) &&
       config.defer_live_conversion_display_until_zenz_result()) {
     DeferredZenzLivePresentation state;
     state.previous_live_key = live_conversion_key_;
@@ -4745,7 +4754,7 @@ bool Session::MaybeStartLiveConversionInternal(
 
   pending_live_conversion_presentation_.reset();
   live_conversion_protected_spans_.clear();
-  if (context_->GetConfig().use_zenz_live_correction()) {
+  if (CanRunZenz(*context_)) {
     live_conversion_protected_spans_ = BuildZenzProtectedConversionSpans(
         context_->converter(), command->output(), live_conversion_key_,
         live_conversion_value_);
@@ -7086,7 +7095,7 @@ bool Session::MaybeApplyZenzFeedbackLiveCorrection(
     return false;
   }
 
-  if (!config.use_zenz_live_correction()) {
+  if (!CanRunZenz(*context_)) {
     return false;
   }
 
@@ -7342,7 +7351,8 @@ bool Session::ForceZenzLiveCorrection(
   // Explicit user action. Build a regular Mozc conversion as the baseline,
   // then run the existing asynchronous Zenz validation/adoption pipeline.
   // A manual request must never convert or export a password preedit.
-  if (context_->composer().GetInputFieldType() == commands::Context::PASSWORD) {
+  if (!CanRunZenz(*context_, /*manual=*/true) ||
+      context_->composer().GetInputFieldType() == commands::Context::PASSWORD) {
     return DoNothing(command);
   }
   const bool previously_live = live_conversion_active_;
@@ -7443,7 +7453,7 @@ bool Session::MaybeScheduleZenzLiveCorrection(
     const bool bypass_automatic_feedback) {
   const config::Config& config = context_->GetConfig();
 
-  if (!forced && !config.use_zenz_live_correction()) {
+  if (!CanRunZenz(*context_, forced)) {
     return false;
   }
 
@@ -7852,6 +7862,14 @@ bool Session::AdvancePendingZenzLiveCorrection(
 
   const config::Config& config = context_->GetConfig();
   const absl::Time now = Clock::GetAbslTime();
+  // Even a matching key and generation cannot authorize polling or adoption
+  // after the field or privacy policy has changed.
+  if (!CanRunZenz(*context_, pending_zenz_live_.forced) ||
+      context_->composer().GetInputFieldType() == commands::Context::PASSWORD) {
+    CancelPendingZenzLiveCorrection();
+    return OutputCurrentLiveConversionAfterZenzStop(
+        command, "zenz_policy_changed");
+  }
   const uint32_t timeout_msec = GetZenzLiveCorrectionTimeoutMsec(config);
   const uint32_t deferred_presentation_timeout_msec =
       GetZenzDeferredPresentationTimeoutMsec(config);
@@ -8782,7 +8800,7 @@ void Session::RefreshClientContextAfterCommitForNextInput(
 
 bool Session::InsertCharacter(commands::Command* command) {
   if (!command->input().has_key()) {
-    LOG(ERROR) << "No key event: " << command->input();
+    LOG(ERROR) << "No key event in command";
     return false;
   }
 
