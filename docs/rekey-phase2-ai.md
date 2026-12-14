@@ -1,3 +1,9 @@
 # Rekey v0.5 first parallel slice
 
 Adds five tightly scoped kana typo repairs to the existing alternate dictionary lookup path, preserving the original reading and excluding history. This is a deterministic fallback, not a new AI model, automatic commit correction, or proof of actual candidate ranking. Full-context AI correction, correction levels, prediction, and safe committed-text changes remain to implement. Existing Zenz protections are unchanged. Run `bazelisk test --config oss_windows --config release_build //converter:key_corrector_test` from src. Full Windows input tests and evaluation are required.
+
+## 2026-12-14 continuation — reading repair and privacy
+
+The user reports v0.1 works on their Windows PC. Continue the integrated branch from 982cdffc, preserving the installed product identity and settings. Expanded exact-composition reading repairs from 5 to 20, including business and daily greetings. Matching occurs once per conversion and only the uncommitted reading is considered, so preceding committed history is preserved and cannot complete a match. The original lattice and existing generic Mozc key correction remain available. The additional Rekey lookup is gated by the existing spelling-correction setting and disabled for private/incognito, password, telephone, numeric and predictor-realtime requests. No input transmission, external service, automatic commit or Zenz validator relaxation is introduced.
+
+Added request-policy and reading/history regression tests and wired them into the Windows draft workflow. This is a deterministic candidate lookup, not unrestricted contextual AI. Actual candidate ranking, live conversion experience and Windows CI must still be verified. Broader contextual correction, prediction, accuracy evaluation and UI remain pending. No release is approved by these source changes alone. The exact installed revision and coexistence/upgrade/removal results remain unconfirmed.

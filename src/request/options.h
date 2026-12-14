@@ -145,6 +145,10 @@ struct ConversionOptions {
   // Spelling correction. Populated from Config.
   bool use_spelling_correction = true;
 
+  // Rekey-specific alternate reading lookup; set by the request builder
+  // after checking privacy and input field policy.
+  bool enable_rekey_reading_repair = false;
+
   // Zip code conversion. Populated from Config.
   bool use_zip_code_conversion = true;
 

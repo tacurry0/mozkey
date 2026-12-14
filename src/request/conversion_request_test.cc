@@ -226,6 +226,74 @@ TEST(ConversionRequestTest, IncognitoModeTest) {
   }
 }
 
+TEST(ConversionRequestTest, RekeyReadingRepairRespectsRequestPolicy) {
+  config::Config config;
+  config.set_use_spelling_correction(true);
+  EXPECT_TRUE(ConversionRequestBuilder()
+                  .SetConfig(config)
+                  .Build()
+                  .options()
+                  .enable_rekey_reading_repair);
+  commands::Context context;
+  context.set_is_private_input(true);
+  EXPECT_FALSE(ConversionRequestBuilder()
+                   .SetConfig(config)
+                   .SetContext(context)
+                   .Build()
+                   .options()
+                   .enable_rekey_reading_repair);
+  context.set_is_private_input(false);
+  for (const auto type : {commands::Context::PASSWORD, commands::Context::TEL,
+                          commands::Context::NUMBER}) {
+    context.set_input_field_type(type);
+    EXPECT_FALSE(ConversionRequestBuilder()
+                     .SetConfig(config)
+                     .SetContext(context)
+                     .Build()
+                     .options()
+                     .enable_rekey_reading_repair);
+  }
+  // ComposerData can retain the field type when Context omits it.
+  composer::Composer composer;
+  composer.SetInputFieldType(commands::Context::PASSWORD);
+  EXPECT_FALSE(ConversionRequestBuilder()
+                   .SetConfig(config)
+                   .SetComposer(composer)
+                   .Build()
+                   .options()
+                   .enable_rekey_reading_repair);
+  config.set_incognito_mode(true);
+  EXPECT_FALSE(ConversionRequestBuilder()
+                   .SetConfig(config)
+                   .Build()
+                   .options()
+                   .enable_rekey_reading_repair);
+  config.set_incognito_mode(false);
+  config.set_use_spelling_correction(false);
+  EXPECT_FALSE(ConversionRequestBuilder()
+                   .SetConfig(config)
+                   .Build()
+                   .options()
+                   .enable_rekey_reading_repair);
+  config.set_use_spelling_correction(true);
+  ConversionRequest::Options options;
+  options.request_type = RequestType::SUGGESTION;
+  EXPECT_FALSE(ConversionRequestBuilder()
+                   .SetConfig(config)
+                   .SetOptions(options)
+                   .Build()
+                   .options()
+                   .enable_rekey_reading_repair);
+  options.request_type = RequestType::CONVERSION;
+  options.used_in_predictor_realtime_conversion = true;
+  EXPECT_FALSE(ConversionRequestBuilder()
+                   .SetConfig(config)
+                   .SetOptions(options)
+                   .Build()
+                   .options()
+                   .enable_rekey_reading_repair);
+}
+
 TEST(ConversionRequestTest, PrivateInputUsesReadOnlyMozcHistory) {
   config::Config config;
   config.set_history_learning_level(config::Config::DEFAULT_HISTORY);
