@@ -46,6 +46,21 @@ int main() {
   assert(InsertionRank(*FindTerm(3001), 2, 0) == 1);
   assert(InsertionRank(*FindTerm(2011), 1, 0) == 1);
 
+  // New infrastructure readings match the whole input and never ask for
+  // rank zero, even under the terminal profile.
+  for (const auto& [reading, surface] :
+       {std::pair{"えすえすえるぶいぴーえぬ", "SSL-VPN"},
+        std::pair{"はいぱーばっくあっぷぼーると", "Hyper Backup Vault"},
+        std::pair{"ふぉーてぃおーえす", "FortiOS"},
+        std::pair{"ふぉるてぃおーえす", "FortiOS"},
+        std::pair{"びっとろっかー", "BitLocker"}}) {
+    auto terms = FindTerms(reading);
+    assert(terms.size() == 1 && terms.front().text == surface);
+    assert(InsertionRank(terms.front(), 0, 0) == 2);
+    assert(InsertionRank(terms.front(), 5, 0) == 1);
+    assert(FindTerms(std::string(reading) + "の").empty());
+  }
+
   SelectionHistory history;
   const Selection key{AppScope("explorer.exe"), 1001};
   assert(!history.Learn({0, 0}, 1));
