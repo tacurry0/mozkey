@@ -65,12 +65,12 @@ TEST(ZenzContextRequestTest, PasswordRequestsNothing) {
 
 TEST(ZenzContextRequestTest, RekeyDoesNotCollectUnusedOrPrivateContext) {
   auto config = EnabledConfig();
-  for (const int level : {0, 1, 2, 3, 4}) {
+  for (const int level : {0, 1, 2, 3, 4, 5}) {
     config.set_rekey_correction_level(level);
     const auto request =
         GetZenzContextRequest(config, commands::Context::NORMAL, true);
-    EXPECT_EQ(request.preceding_length, level == 2 || level == 3 ? 24 : 0);
-    EXPECT_EQ(request.following_length, level == 2 || level == 3 ? 6 : 0);
+    EXPECT_EQ(request.preceding_length, level >= 2 && level <= 4 ? 24 : 0);
+    EXPECT_EQ(request.following_length, level >= 2 && level <= 4 ? 6 : 0);
     for (auto type : {commands::Context::NUMBER, commands::Context::TEL,
                       commands::Context::PASSWORD}) {
       const auto limited = GetZenzContextRequest(config, type, true);

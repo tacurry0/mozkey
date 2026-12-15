@@ -5,26 +5,13 @@ $ErrorActionPreference = 'Stop'
 $path = (Resolve-Path -LiteralPath $MsiPath).Path
 $installer = New-Object -ComObject WindowsInstaller.Installer
 $db = $installer.OpenDatabase($path, 0)
-function Read-MsiProperty([string]$Name) {
-    # SQL identifiers use literal backticks. Construct with single quotes
-    # so PowerShell cannot treat them as escape characters.
-    $sql = 'SELECT `Value` FROM `Property` WHERE `Property` = ''{0}''' -f $Name
-    $view = $db.OpenView($sql)
-    try {
-        $view.Execute()
-        $record = $view.Fetch()
-        if ($null -eq $record) { throw "Missing MSI property: $Name" }
-        return [string]$record.StringData(1)
-    } finally {
-        $view.Close()
-    }
-}
-$name = Read-MsiProperty 'ProductName'
-$manufacturer = Read-MsiProperty 'Manufacturer'
-$upgradeCode = Read-MsiProperty 'UpgradeCode'
-$productCode = Read-MsiProperty 'ProductCode'
-$version = Read-MsiProperty 'ProductVersion'
-if ($name -cne 'Rekey') { throw "Unexpected ProductName: $name" }
+. "$PSScriptRoot/InstallerChecks.ps1"
+$name = Read-MsiProperty $db 'ProductName'
+$manufacturer = Read-MsiProperty $db 'Manufacturer'
+$upgradeCode = Read-MsiProperty $db 'UpgradeCode'
+$productCode = Read-MsiProperty $db 'ProductCode'
+$version = Read-MsiProperty $db 'ProductVersion'
+if ($name -cne 'Rekey') { throw "Unexpected ProductName: [$name] (length $($name.Length))" }
 if ($manufacturer -cne 'Rekey Project') { throw "Unexpected Manufacturer: $manufacturer" }
 if ($upgradeCode.Trim('{}') -ine 'C4E6D9B2-7A13-4F85-9D20-8B6A3C7E14F5') {
     throw "Unexpected UpgradeCode: $upgradeCode"
@@ -55,14 +42,14 @@ if ((Get-AuthenticodeSignature -LiteralPath $path).Status -ne 'NotSigned') {
 $view = $db.OpenView('SELECT `FileName`, `Version` FROM `File`')
 $versions = @{}
 try {
-    $view.Execute()
+    [void]$view.Execute()
     while ($row = $view.Fetch()) {
         $file = ([string]$row.StringData(1) -split '\|')[-1]
         if ($versions.ContainsKey($file)) { throw "Duplicate MSI file: $file" }
         $versions[$file] = [string]$row.StringData(2)
     }
 } finally {
-    $view.Close()
+    [void]$view.Close()
 }
 foreach ($file in @('rekey_server.exe','rekey_renderer.exe','mozc_tip32.dll','mozc_tip64.dll',
                     'mozc_tool.exe','mozc_broker.exe','mozc_cache_service.exe','mozc_zenz_scorer.exe')) {
@@ -77,7 +64,7 @@ foreach ($file in @('llama-server.exe','zenz-v3.2-small-Q5_K_M.gguf','credits_en
 $view = $db.OpenView('SELECT `UpgradeCode`, `VersionMin`, `VersionMax`, `Attributes`, `ActionProperty` FROM `Upgrade`')
 $upgradeRules = @{}
 try {
-    $view.Execute()
+    [void]$view.Execute()
     while ($row = $view.Fetch()) {
         $key = [string]$row.StringData(5)
         if ($upgradeRules.ContainsKey($key) -or $row.StringData(1) -ine $upgradeCode) {
@@ -86,7 +73,7 @@ try {
         $upgradeRules[$key] = @([string]$row.StringData(2), [string]$row.StringData(3), [int]$row.IntegerData(4))
     }
 } finally {
-    $view.Close()
+    [void]$view.Close()
 }
 if ($upgradeRules.Count -ne 2 -or
     ($upgradeRules['UPGRADING'] -join ':') -cne "0.0.0.0:${expected}:768" -or

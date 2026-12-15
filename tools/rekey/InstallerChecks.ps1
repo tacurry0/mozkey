@@ -29,18 +29,37 @@ function Assert-MsiHash([string]$Path, [string]$Expected) {
     }
 }
 
+# Discard COM lifecycle output. Return the raw scalar without trimming.
+function Read-MsiProperty($Database, [string]$Name) {
+    if ($Name -cnotmatch '^[A-Za-z][A-Za-z0-9_]*$') {
+        throw "Invalid MSI property identifier: $Name"
+    }
+    # SQL identifiers use literal backticks. Construct with single quotes
+    # so PowerShell cannot treat them as escape characters.
+    $sql = 'SELECT `Value` FROM `Property` WHERE `Property` = ''{0}''' -f $Name
+    $view = $Database.OpenView($sql)
+    try {
+        [void]$view.Execute()
+        $record = $view.Fetch()
+        if ($null -eq $record) { throw "Missing MSI property: $Name" }
+        return [string]$record.StringData(1)
+    } finally {
+        [void]$view.Close()
+    }
+}
+
 function Get-MsiFields([string]$Path) {
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $database = $installer.OpenDatabase($Path, 0)
     $fields = @{}
     $view = $database.OpenView('SELECT `Property`,`Value` FROM `Property`')
     try {
-        $view.Execute()
+        [void]$view.Execute()
         while ($record = $view.Fetch()) {
             $fields[[string]$record.StringData(1)] = [string]$record.StringData(2)
         }
     } finally {
-        $view.Close()
+        [void]$view.Close()
     }
     return $fields
 }

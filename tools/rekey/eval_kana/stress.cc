@@ -44,7 +44,7 @@ int main() {
     dict.calls = 0;
     auto result = Suggest(
         {s, {true, level}, bool(i % 2), app, bool(i % 7)}, dict);
-    if (level < 2 || level > 3 || app >= 4) {
+    if (level < 2 || level > 4 || app >= 4) {
       assert(!result && dict.calls == 0);
     }
     if (result) assert(!result->value.empty());

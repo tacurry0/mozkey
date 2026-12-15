@@ -423,7 +423,8 @@ message Config {
   // Missing = retain independent pre-upgrade Zenz and spelling settings.
   // 0 = disable Rekey additions; 1 = exact repairs and manual Zenz only;
   // 2 = contextual suggestions; 3 = also offer grammar/style alternatives.
-  // Neither 2 nor 3 implicitly turns on live conversion or Zenz.
+  // 4 = also offer wider, bounded spelling repairs on explicit conversion.
+  // None of these levels implicitly turns on live conversion or Zenz.
   optional uint32 rekey_correction_level = 11002 [default = 1];
 
   // Debounce in milliseconds before submitting a zenz live correction request

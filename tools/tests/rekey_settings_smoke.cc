@@ -159,12 +159,14 @@ int main(int argc, char** argv) {
   assert(tabs->currentWidget()->isAncestorOf(dialog.focusWidget()));
   assert(saved.count() == 0);
   assert(changes == 0);
-  for (auto value : {0u, 1u, 2u, 3u, std::numeric_limits<uint32_t>::max()}) {
+  for (auto value : {0u, 1u, 2u, 3u, 4u, 5u, std::numeric_limits<uint32_t>::max()}) {
     panel->LoadCorrection(value);
     assert(panel->Correction() == value);
   }
   panel->LoadCorrection(std::nullopt);
-  assert(!panel->Correction() && level->count() == 5);
+  assert(!panel->Correction() && level->count() == 6);
+  level->setCurrentIndex(level->findData(4));
+  assert(panel->Correction() == 4 && level->currentText() == QStringLiteral("最強"));
   level->setCurrentIndex(3);
   assert(panel->Correction() == 2 && changes > 0);
   search->clear();

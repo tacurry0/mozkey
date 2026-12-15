@@ -159,16 +159,39 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   auto suggestion = rekey::Suggest(
       {reading, rekey::Policy(request.config()), predict,
        request.request().rekey_app_style(), polite}, dictionary);
-  // Projection only when every earlier native segment stays byte-identical.
-  // In particular, never move a replacement into submitted/history segments.
-  if (!suggestion || !suggestion->value.starts_with(prefix) ||
-      suggestion->value.size() == prefix.size()) {
-    return false;
+  if (!suggestion) return false;
+  size_t target_segment = last;
+  size_t span = 1;
+  if (suggestion->value.starts_with(prefix) &&
+      suggestion->value.size() > prefix.size()) {
+    suggestion->value.erase(0, prefix.size());
+  } else {
+    // Strong explicit conversion can offer a full reading repair when Mozc
+    // split it through the typo. Consume the span only if explicitly selected.
+    // Do not extend this to stylistic edits or live/partial predictions.
+    if (last == 0 || predict || !rekey::Policy(request.config()).strong_candidates() ||
+        suggestion->kind != rekey::Kind::kReading) {
+      return false;
+    }
+    for (size_t i = 0; i <= last; ++i) {
+      const Segment& part = segments->conversion_segment(i);
+      for (size_t j = 0; j < part.candidates_size(); ++j) {
+        if (part.candidate(j).attributes &
+            (Attribute::USER_DICTIONARY | Attribute::NO_MODIFICATION)) {
+          return false;
+        }
+      }
+    }
+    target_segment = 0;
+    span = last + 1;
   }
-  suggestion->value.erase(0, prefix.size());
-  Segment* segment = segments->mutable_conversion_segment(last);
+  Segment* segment = segments->mutable_conversion_segment(target_segment);
   for (size_t i = 0; i < segment->candidates_size(); ++i) {
-    if (segment->candidate(i).value == suggestion->value) return false;
+    const auto& existing = segment->candidate(i);
+    if (existing.value == suggestion->value &&
+        existing.effective_converted_segment_count() == span) {
+      return false;
+    }
   }
   const auto lid = segment->candidate(0).lid;
   const auto rid = segment->candidate(0).rid;
@@ -185,7 +208,9 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   candidate->rid = rid;
   candidate->cost = cost;
   candidate->key = std::string(segment->key());
+  if (span > 1) candidate->key = reading;
   candidate->content_key = candidate->key;
+  candidate->converted_segment_count = static_cast<uint32_t>(span);
   candidate->value = std::move(suggestion->value);
   candidate->content_value = candidate->value;
   candidate->category = converter::Candidate::OTHER;

@@ -97,7 +97,8 @@ constexpr Pair kExpressions[] = {
 };
 
 // Typed and target are already known to be hiragana. A single local edit is
-// admissible; no recursion, edit-distance matrix, regex or inference on the
+// admissible (strong may also reorder three adjacent kana). No recursion,
+// edit-distance matrix, regex or inference on the
 // input thread. A partial word is a possible completion, NOT a misspelling.
 int EditCost(View typed, View target, bool strong) {
   if (typed == target) return 0;
@@ -121,6 +122,12 @@ int EditCost(View typed, View target, bool strong) {
     if (n >= kKana && typed.substr(n - kKana, kKana) == typed.substr(n, kKana)) {
       return 1;
     }
+    // Strong only: a stray non-repeated kana inside an otherwise complete
+    // ending. Keep its start and final two kana intact (e.g. tense/negation).
+    if (strong && target.size() >= 4 * kKana && n >= 2 * kKana &&
+        n + 2 * kKana <= target.size()) {
+      return 4;
+    }
     return kNoMatch;
   }
   if (n + 2 * kKana <= target.size() &&
@@ -128,6 +135,20 @@ int EditCost(View typed, View target, bool strong) {
       typed.substr(n, kKana) == target.substr(n + kKana, kKana) &&
       typed.substr(n + kKana, kKana) == target.substr(n, kKana)) {
     return 2;
+  }
+  if (strong && n >= 2 * kKana && n + 3 * kKana <= target.size() &&
+      typed.substr(n + 3 * kKana) == target.substr(n + 3 * kKana)) {
+    const View a = typed.substr(n, 3 * kKana);
+    const View b = target.substr(n, 3 * kKana);
+    if ((a.substr(0, kKana) == b.substr(2 * kKana) &&
+         a.substr(kKana) == b.substr(0, 2 * kKana)) ||
+        (a.substr(0, 2 * kKana) == b.substr(kKana) &&
+         a.substr(2 * kKana) == b.substr(0, kKana)) ||
+        (a.substr(0, kKana) == b.substr(2 * kKana) &&
+         a.substr(kKana, kKana) == b.substr(kKana, kKana) &&
+         a.substr(2 * kKana) == b.substr(0, kKana))) {
+      return 4;
+    }
   }
   if (typed.substr(n + kKana) != target.substr(n + kKana)) return kNoMatch;
   const View a = typed.substr(n, kKana);
@@ -163,6 +184,49 @@ int EditCost(View typed, View target, bool strong) {
     }
   }
   return kNoMatch;
+}
+
+// Opt-in wider search, only after an explicit conversion request. Keep two
+// start kana and the final kana intact, reject simple completions, and compare
+// only the small differing interior. The fixed arrays bound CPU and memory.
+int AggressiveEditCost(View typed, View target) {
+  constexpr size_t kMaxInterior = 12;
+  constexpr int kMaxEdits = 2;
+  if (target.size() < 4 * kKana || typed.size() < 4 * kKana ||
+      typed.size() + 2 * kKana < target.size() ||
+      target.size() + 2 * kKana < typed.size() || target.starts_with(typed) ||
+      !typed.starts_with(target.substr(0, 2 * kKana)) ||
+      !typed.ends_with(target.substr(target.size() - kKana))) {
+    return kNoMatch;
+  }
+  // Trim only mandatory anchors. The remaining context must still allow an
+  // adjacent transposition touching an otherwise matching interior kana.
+  typed.remove_prefix(2 * kKana);
+  target.remove_prefix(2 * kKana);
+  typed.remove_suffix(kKana);
+  target.remove_suffix(kKana);
+  const size_t a = typed.size() / kKana;
+  const size_t b = target.size() / kKana;
+  if (a > kMaxInterior || b > kMaxInterior) return kNoMatch;
+  std::array<std::array<int, kMaxInterior + 1>, 3> rows{};
+  for (size_t j = 0; j <= b; ++j) rows[0][j] = static_cast<int>(j);
+  for (size_t i = 1; i <= a; ++i) {
+    auto& row = rows[i % 3];
+    const auto& prev = rows[(i - 1) % 3];
+    row[0] = static_cast<int>(i);
+    const View x = typed.substr((i - 1) * kKana, kKana);
+    for (size_t j = 1; j <= b; ++j) {
+      const View y = target.substr((j - 1) * kKana, kKana);
+      row[j] = std::min({prev[j] + 1, row[j - 1] + 1,
+                         prev[j - 1] + (x == y ? 0 : 2)});
+      if (i > 1 && j > 1 && x == target.substr((j - 2) * kKana, kKana) &&
+          y == typed.substr((i - 2) * kKana, kKana)) {
+        row[j] = std::min(row[j], rows[(i - 2) % 3][j - 2] + 1);
+      }
+    }
+  }
+  const int edits = rows[a % 3][b];
+  return edits > 0 && edits <= kMaxEdits ? 6 + edits : kNoMatch;
 }
 
 struct Choice {
@@ -216,6 +280,21 @@ Action SplitPrefix(View key) {
     return {key.substr(kKana), "ご"};
   }
   return {key, ""};
+}
+
+struct ActionHead {
+  Action action;
+  View particle;
+};
+
+ActionHead SplitEndingHead(View head) {
+  View particle;
+  // Preserve an explicit object marker, and never invent or replace one.
+  if (head.ends_with("を")) {
+    head.remove_suffix(kKana);
+    particle = "を";
+  }
+  return {SplitPrefix(head), particle};
 }
 
 // For a complete, well-formed inflection, we can separately test mistakes
@@ -358,7 +437,14 @@ std::optional<Suggestion> Suggest(const Input& input,
       !IsKana(key) || key.size() < 2 * kKana) {
     return std::nullopt;
   }
-  const bool strong = input.policy.level == 3;
+  const bool strong = input.policy.strong_candidates();
+  const bool aggressive = !input.prediction &&
+                          input.policy.aggressive_candidates();
+  const auto edit_cost = [&](View typed, View target) {
+    const int cost = EditCost(typed, target, strong);
+    return cost == kNoMatch && aggressive ? AggressiveEditCost(typed, target)
+                                         : cost;
+  };
   const bool chat = input.app_style == 2;
   const bool polite = input.app_style == 1 || (!chat && input.polite_context);
   LookupBudget lookup(dictionary);
@@ -369,7 +455,7 @@ std::optional<Suggestion> Suggest(const Input& input,
   Choice repair;
   for (const auto& [target, surface] : kExpressions) {
     const View prefix = key.starts_with("いつも") ? "いつも" : "";
-    const int cost = EditCost(key.substr(prefix.size()), target, strong);
+    const int cost = edit_cost(key.substr(prefix.size()), target);
     if (cost == 0) return std::nullopt;
     if (cost < kNoMatch) {
       repair.Offer(cost, std::string(prefix).append(surface));
@@ -414,25 +500,33 @@ std::optional<Suggestion> Suggest(const Input& input,
   for (const auto& ending : kEndings) {
     if (!key.ends_with(ending.key)) continue;
     const View head = key.substr(0, key.size() - ending.key.size());
-    if (head.empty() || head.ends_with("を")) return std::nullopt;
-    const auto* stem = lookup.Get(SplitPrefix(head).key);
+    if (head.empty()) return std::nullopt;
+    const auto* stem = lookup.Get(SplitEndingHead(head).action.key);
     if (stem && stem->known) return std::nullopt;
     exact = ending;
     break;
   }
   for (auto [tail, surface] : kEndings) {
     if (tail.size() < 4 * kKana) continue;
-    for (int delta : {0, -1, 1}) {
+    for (int delta : {0, -1, 1, -2, 2}) {
+      if (!aggressive && (delta < -1 || delta > 1)) continue;
       const size_t bytes = static_cast<size_t>(
           static_cast<int>(tail.size() / kKana) + delta) * kKana;
       if (key.size() < bytes + 3 * kKana) continue;
-      const auto action = SplitPrefix(key.substr(0, key.size() - bytes));
+      const auto [action, particle] = SplitEndingHead(
+          key.substr(0, key.size() - bytes));
       const auto typed = key.substr(key.size() - bytes);
-      const int cost = EditCost(typed, tail, strong);
+      const int cost = edit_cost(typed, tail);
       if (cost == 0 || cost >= kNoMatch) continue;
+      if (!particle.empty() && !tail.starts_with("おねがい") &&
+          !tail.starts_with("して") && !tail.starts_with("しま") &&
+          !tail.starts_with("いたし")) {
+        continue;
+      }
       const auto* stem = lookup.Get(action.key);
       if (!stem || stem->surface.empty()) continue;
-      repair.Offer(cost, std::string(action.prefix).append(stem->surface).append(surface));
+      repair.Offer(cost, std::string(action.prefix).append(stem->surface)
+                             .append(particle).append(surface));
     }
   }
   if (repair.ambiguous) return std::nullopt;
@@ -440,7 +534,9 @@ std::optional<Suggestion> Suggest(const Input& input,
     return Suggestion{Kind::kReading, std::move(repair.surface)};
   }
   if (exact) {
-    const auto action = SplitPrefix(key.substr(0, key.size() - exact->key.size()));
+    const auto [action, particle] = SplitEndingHead(
+        key.substr(0, key.size() - exact->key.size()));
+    if (!particle.empty()) return std::nullopt;
     const auto repaired = RepairStem(action.key, strong, lookup);
     if (!repaired.empty()) {
       return Suggestion{Kind::kReading,

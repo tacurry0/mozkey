@@ -288,6 +288,7 @@ RekeySettings::RekeySettings(QDialog* dialog, QTabWidget* tabs,
   level_->addItem(QStringLiteral("弱"), 1);
   level_->addItem(QStringLiteral("標準"), 2);
   level_->addItem(QStringLiteral("強"), 3);
+  level_->addItem(QStringLiteral("最強"), 4);
   ai->addWidget(level_);
   auto* explanation = Note(QString());
   ai->addWidget(explanation);
@@ -297,7 +298,8 @@ RekeySettings::RekeySettings(QDialog* dialog, QTabWidget* tabs,
         QStringLiteral("Rekey の追加補正と手動・自動の Zenz を停止します。通常の誤り訂正は別設定です。"),
         QStringLiteral("明らかな読み間違いを候補に加えます。Zenz は手動でのみ利用できます。"),
         QStringLiteral("読みの揺れや前後の文脈に基づく予測を候補に加えます。"),
-        QStringLiteral("標準の候補に加え、助詞や敬語などの言い換えを提案します。")};
+        QStringLiteral("標準の候補に加え、助詞や敬語などの言い換えを提案します。"),
+        QStringLiteral("変換キーを押したとき、脱字・余分な文字・順序の間違いを広めに拾います。原文は残り、自動確定しません。誤った提案が増えることがあります。")};
     const int i = level_->currentIndex();
     explanation->setText(i >= 0 && i < notes.size() ? notes.at(i)
         : QStringLiteral("このバージョンで不明な値です。変更しなければそのまま保存します。"));
@@ -532,11 +534,19 @@ void RekeySettings::resizeEvent(QResizeEvent* event) {
 }
 
 void RekeySettings::LoadCorrection(std::optional<uint32_t> value) {
-  if (level_->count() > 5) level_->removeItem(5);
-  if (value && *value > 3) {
+  constexpr int kBuiltInLevels = 6;  // Includes the unset/legacy entry.
+  if (level_->count() > kBuiltInLevels) level_->removeItem(kBuiltInLevels);
+  if (!value) {
+    level_->setCurrentIndex(0);
+    return;
+  }
+  int index = *value < kBuiltInLevels - 1
+                  ? level_->findData(static_cast<int>(*value)) : -1;
+  if (index < 0) {
+    index = level_->count();
     level_->addItem(QStringLiteral("未対応（%1）").arg(*value), *value);
   }
-  level_->setCurrentIndex(value ? (*value > 3 ? 5 : static_cast<int>(*value) + 1) : 0);
+  level_->setCurrentIndex(index);
 }
 
 std::optional<uint32_t> RekeySettings::Correction() const {

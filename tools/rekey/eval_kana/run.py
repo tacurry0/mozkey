@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Local C++20 kana-candidate microbenchmark. Reads only the synthetic set."""
+import argparse
 from pathlib import Path
 import os
 import platform
@@ -28,6 +29,10 @@ def legacy_coverage() -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline", metavar="GIT_REF",
+                        help="compare the extra regression set with a prior revision")
+    args = parser.parse_args()
     cxx = os.environ.get("CXX", "g++")
     print(platform.platform(),
           subprocess.check_output([cxx, "--version"], text=True).splitlines()[0],
@@ -35,10 +40,32 @@ def main() -> None:
     legacy_coverage()
     with tempfile.TemporaryDirectory() as temp:
         binary = Path(temp) / "kana_eval"
-        subprocess.run([cxx, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-I", SRC, SRC / "rewriter/rekey_kana.cc",
-                        HERE / "bench.cc", "-o", binary], check=True)
+        def build(source: Path) -> None:
+            subprocess.run([cxx, "-std=c++20", "-O2", "-Wall", "-Wextra",
+                            "-Werror", "-I", SRC, source, HERE / "bench.cc",
+                            "-o", binary], check=True)
+
+        if args.baseline:
+            previous = Path(temp) / "previous.cc"
+            previous.write_bytes(subprocess.check_output(
+                ["git", "show", f"{args.baseline}:src/rewriter/rekey_kana.cc"],
+                cwd=SRC.parent))
+            build(previous)
+            print("baseline: extra regression set", flush=True)
+            baseline = subprocess.run([binary, SRC / "data/dictionary_oss",
+                                       HERE / "strong.tsv"])
+            if baseline.returncode not in (0, 1):
+                baseline.check_returncode()
+
+        build(SRC / "rewriter/rekey_kana.cc")
+        print("candidate: original regression set", flush=True)
         subprocess.run([binary, SRC / "data/dictionary_oss", CASES], check=True)
+        print("candidate: extra regression set", flush=True)
+        subprocess.run([binary, SRC / "data/dictionary_oss", HERE / "strong.tsv"],
+                       check=True)
+        print("candidate: opt-in maximum regression set", flush=True)
+        subprocess.run([binary, SRC / "data/dictionary_oss", HERE / "max.tsv"],
+                       check=True)
 
 
 if __name__ == "__main__":

@@ -79,7 +79,7 @@ TEST_F(RekeyCorrectionTest, AlternativesAreExplicitAndDoNotLearn) {
   const std::string reading = "ていしゅつおねがします";
   Add(reading, reading);
   EXPECT_FALSE(Run(reading));  // Pre-upgrade settings.
-  for (int level : {0, 1, 4}) {
+  for (int level : {0, 1, 5}) {
     config_.set_rekey_correction_level(level);
     EXPECT_FALSE(Run(reading));
   }
@@ -165,6 +165,57 @@ TEST_F(RekeyCorrectionTest, NoProjectionAcrossAnUnverifiedPrefix) {
   segments_.mutable_conversion_segment(0)->set_segment_type(Segment::FIXED_VALUE);
   EXPECT_FALSE(Run("かくにんおねがいします"));
   EXPECT_EQ(segments_.conversion_segment(1).candidates_size(), 1);
+}
+
+TEST_F(RekeyCorrectionTest, StrongReadingRepairCanSpanNativeSegments) {
+  const std::string key = "おせわになております";
+  Add("おせわになて", "お世話に名手");
+  Add("おります", "おります");
+  config_.set_rekey_correction_level(2);
+  EXPECT_FALSE(Run(key));
+  config_.set_rekey_correction_level(3);
+  options_.request_type = RequestType::SUGGESTION;
+  EXPECT_FALSE(Run(key));
+  options_.request_type = RequestType::CONVERSION;
+  auto* protected_alt = segments_.mutable_conversion_segment(0)->add_candidate();
+  protected_alt->attributes = converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run(key));
+  protected_alt->attributes = 0;
+  ASSERT_TRUE(Run(key));
+  EXPECT_FALSE(Run(key));
+  ASSERT_EQ(segments_.conversion_segments_size(), 2);
+  const auto& first = segments_.conversion_segment(0);
+  EXPECT_EQ(first.candidate(0).value, "お世話に名手");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(0).value, "おります");
+  const auto& repair = first.candidate(1);
+  EXPECT_EQ(repair.key, key);
+  EXPECT_EQ(repair.value, "お世話になっております");
+  EXPECT_EQ(repair.effective_converted_segment_count(), 2);
+  EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(repair.attributes & converter::Attribute::NO_LEARNING);
+}
+
+TEST_F(RekeyCorrectionTest, MaximumRepairsMultipleSlipsOnlyOnExplicitConvert) {
+  const std::string key = "おせわになておりります";
+  Add(key, key);
+  config_.set_rekey_correction_level(3);
+  EXPECT_FALSE(Run(key));
+  config_.set_rekey_correction_level(4);
+  options_.request_type = RequestType::SUGGESTION;
+  EXPECT_FALSE(Run(key));
+  options_.request_type = RequestType::CONVERSION;
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run(key));
+  context_.set_is_private_input(false);
+  context_.set_input_field_type(commands::Context::PASSWORD);
+  EXPECT_FALSE(Run(key));
+  context_.set_input_field_type(commands::Context::NORMAL);
+  ASSERT_TRUE(Run(key));
+  const auto& segment = segments_.conversion_segment(0);
+  EXPECT_EQ(segment.candidate(0).value, key);
+  EXPECT_EQ(segment.candidate(1).value, "お世話になっております");
+  EXPECT_TRUE(segment.candidate(1).ranking_constraints &
+              converter::RankingConstraint::NO_TOP);
 }
 
 TEST(RekeyStemTest, AmbiguousNamesAndUsersBlockCorrections) {

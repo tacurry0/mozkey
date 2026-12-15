@@ -102,6 +102,13 @@ jobs:
           //session:zenz_context_request_test
           //rewriter:rekey_lexicon_rewriter_test //renderer/win32:rekey_candidate_label_test
 
+      - name: Verify explicit selection of a reading-repair span
+        working-directory: src
+        run: >-
+          bazelisk test --config oss_windows --config release_build --test_output=errors
+          --test_filter=ConverterTest.RekeyReadingRepairRequiresExplicitSelection
+          //converter:converter_test
+
       - name: Run Qt assistant regression tests with the built Qt runtime
         working-directory: src
         shell: pwsh
