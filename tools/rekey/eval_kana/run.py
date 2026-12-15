@@ -32,6 +32,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", metavar="GIT_REF",
                         help="compare the extra regression set with a prior revision")
+    parser.add_argument("--holdout", action="store_true",
+                        help="report held-out results at both levels without a recall gate")
     args = parser.parse_args()
     cxx = os.environ.get("CXX", "g++")
     print(platform.platform(),
@@ -66,6 +68,26 @@ def main() -> None:
         print("candidate: opt-in maximum regression set", flush=True)
         subprocess.run([binary, SRC / "data/dictionary_oss", HERE / "max.tsv"],
                        check=True)
+
+        if args.holdout:
+            fixture = HERE / "holdout.tsv"
+            rows = [s.split("\t") for s in fixture.read_text(encoding="utf-8").splitlines()
+                    if s and not s.startswith("#")]
+            if len(rows) != 41 or any(len(r) != 7 for r in rows):
+                raise RuntimeError("The frozen holdout changed.")
+            for level in (3, 4):
+                print(f"holdout: level={level}", flush=True)
+                run = subprocess.run([binary, SRC / "data/dictionary_oss",
+                                      fixture, str(level)],
+                                     check=False, text=True, stdout=subprocess.PIPE)
+                print(run.stdout, end="", flush=True)
+                if run.returncode not in (0, 1):
+                    run.check_returncode()
+                probes = re.search(r"\bprobes_max=(\d+)\b", run.stdout)
+                if not probes or int(probes[1]) > 16:
+                    raise RuntimeError("Holdout exceeded the dictionary lookup budget.")
+                if any(int(n) for n in re.findall(r"\bunwanted=(\d+)\b", run.stdout)):
+                    raise RuntimeError("Holdout produced unwanted candidates.")
 
 
 if __name__ == "__main__":

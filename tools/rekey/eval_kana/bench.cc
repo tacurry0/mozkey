@@ -94,7 +94,10 @@ struct Totals {
 };
 
 int main_impl(int argc, char** argv) {
-  if (argc != 3) return 2;
+  if (argc != 3 && argc != 4) return 2;
+  // Override only maximum rows so the identical fixtures can run as Strong.
+  const int override_max = argc == 4 ? Number(argv[3]) : 4;
+  if (override_max != 3 && override_max != 4) return 2;
   Dictionary dictionary(argv[1]);
   std::ifstream file(argv[2]);
   std::vector<Record> records;
@@ -105,7 +108,9 @@ int main_impl(int argc, char** argv) {
     if (row.size() < 7 || row.size() > 8) return 2;
     if (row.size() == 8 && (row[7] != "abstain" || row[2] == "-")) return 2;
     records.push_back({std::string(row[0]), std::string(row[1]),
-                       std::string(row[2]), Number(row[3]), Number(row[4]),
+                       std::string(row[2]),
+                       row[3] == "4" ? override_max : Number(row[3]),
+                       Number(row[4]),
                        Number(row[5]) != 0, PoliteContext(row[6]),
                        row.size() == 8});
   }
