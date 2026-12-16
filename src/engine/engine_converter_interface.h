@@ -401,6 +401,9 @@ class EngineConverterInterface {
     return false;
   }
 
+  // Explicit Rekey Space only; no new conversion or persistent pin.
+  virtual bool PreferRekeyGreetingCandidate() { return false; }
+
   // Retrieves proper-noun lexical spans of the currently selected normal
   // Mozc conversion, with absolute UTF-8 byte offsets in the full reading
   // and selected surface.  False means no trustworthy snapshot is available.

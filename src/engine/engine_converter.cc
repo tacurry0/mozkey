@@ -2027,6 +2027,70 @@ bool EngineConverter::CanPinCandidate(int candidate_id,
   return false;
 }
 
+bool EngineConverter::PreferRekeyGreetingCandidate() {
+  // The session verifies the explicit key, configuration, and privacy.
+  // Only move the existing validated full-reading alternative. Do not create
+  // a candidate, erase its covered segments, or drop the original choice.
+  constexpr absl::string_view reading = "よおしくおねがいします";
+  constexpr absl::string_view corrected = "よろしくお願いします";
+  absl::string_view remaining_key = reading;
+  absl::string_view remaining_native = "夜惜しくお願いします";
+  const size_t span = segments_.conversion_segments_size();
+  if (!CheckState(CONVERSION) ||
+      request_type_ != ConversionRequest::CONVERSION || segments_.resized() ||
+      segment_index_ != 0 || span == 0 || span > 8 ||
+      selected_candidate_indices_.size() != span ||
+      candidate_list_.size() == 0 || candidate_list_.focused_id() != 0 ||
+      std::any_of(selected_candidate_indices_.begin(),
+                  selected_candidate_indices_.end(),
+                  [](int index) { return index != 0; })) {
+    return false;
+  }
+  constexpr uint32_t protected_candidate =
+      converter::Attribute::USER_DICTIONARY |
+      converter::Attribute::NO_MODIFICATION |
+      converter::Attribute::COMMAND_CANDIDATE |
+      converter::Attribute::PARTIALLY_KEY_CONSUMED;
+  for (const Segment& part : segments_.conversion_segments()) {
+    if (part.segment_type() != Segment::FREE || part.candidates_size() == 0 ||
+        part.key().empty() || !remaining_key.starts_with(part.key())) {
+      return false;
+    }
+    const auto& top = part.candidate(0);
+    if (top.effective_converted_segment_count() != 1 ||
+        (top.attributes & protected_candidate) || top.value.empty() ||
+        !top.proper_noun_spans.empty() ||
+        !remaining_native.starts_with(top.value)) {
+      return false;
+    }
+    remaining_key.remove_prefix(part.key().size());
+    remaining_native.remove_prefix(top.value.size());
+  }
+  if (!remaining_key.empty() || !remaining_native.empty()) return false;
+
+  Segment* head = segments_.mutable_conversion_segment(0);
+  for (size_t i = 1; i < head->candidates_size(); ++i) {
+    const auto& candidate = head->candidate(i);
+    if (candidate.key != reading || candidate.value != corrected ||
+        candidate.effective_converted_segment_count() != span ||
+        candidate.description != "Rekey 読み補正" ||
+        (candidate.attributes & converter::Attribute::NO_LEARNING) !=
+            converter::Attribute::NO_LEARNING ||
+        !(candidate.ranking_constraints & converter::RankingConstraint::NO_TOP) ||
+        (candidate.attributes & protected_candidate)) {
+      continue;
+    }
+    // IDs are rebuilt from this list, as with pinned normal candidates.
+    head->move_candidate(i, 0);
+    UpdateCandidateList();
+    if (!candidate_list_.MoveToId(0)) return false;
+    UpdateSelectedCandidateIndex();
+    ResetResult();
+    return true;
+  }
+  return false;
+}
+
 bool EngineConverter::PromotePinnedCandidate(int candidate_id,
                                              absl::string_view reading,
                                              absl::string_view value) {

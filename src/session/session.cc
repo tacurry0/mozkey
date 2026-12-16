@@ -1742,6 +1742,53 @@ bool IsPureSpaceKey(const commands::KeyEvent& key) {
   return true;
 }
 
+bool PreferRekeyGreetingOnSpace(ImeContext& context,
+                                const commands::Input& input) {
+  const auto& key = input.key();
+  if (input.type() != commands::Input::SEND_KEY || !input.has_key() ||
+      !IsPureSpaceKey(key) ||
+      (key.has_modifiers() && key.modifiers() != 0) ||
+      key.input_style() != commands::KeyEvent::FOLLOW_MODE) {
+    return false;
+  }
+  const auto& cfg = context.GetConfig();
+  const auto& client = context.client_context();
+  const auto& composer = context.composer();
+  // Limit the user's requested first-candidate exception to the full,
+  // uncommitted typo. Independent spelling and 最強 remain opt-in.
+  if (!rekey::Policy(cfg).aggressive_candidates() ||
+      !cfg.use_spelling_correction() || cfg.incognito_mode() ||
+      cfg.presentation_mode() || context.GetRequest().is_incognito_mode() ||
+      context.GetRequest().rekey_app_style() >= 4 ||
+      composer.GetInputFieldType() != commands::Context::NORMAL ||
+      composer.GetCursor() != composer.GetLength() ||
+      composer.GetQueryForConversion() != "よおしくおねがいします") {
+    return false;
+  }
+  // Conversion mode keeps an earlier client snapshot. Also inspect the
+  // supplied Space context without overwriting that snapshot.
+  const auto allowed_context = [](const commands::Context& client) {
+    if (client.is_private_input() ||
+        client.input_field_type() != commands::Context::NORMAL) {
+      return false;
+    }
+    const absl::string_view before = client.preceding_text();
+    const absl::string_view after = client.following_text();
+    for (const absl::string_view open : {"「", "『", "（", "\"", "'", "`"}) {
+      if (before.ends_with(open)) return false;
+    }
+    for (const absl::string_view close : {"」", "』", "）", "\"", "'", "`"}) {
+      if (after.starts_with(close)) return false;
+    }
+    return true;
+  };
+  if (!allowed_context(client) ||
+      (input.has_context() && !allowed_context(input.context()))) {
+    return false;
+  }
+  return context.mutable_converter()->PreferRekeyGreetingCandidate();
+}
+
 // Set session state to the given state and also update related status.
 void SetSessionState(const ImeContext::State state, ImeContext* context) {
   const ImeContext::State prev_state = context->state();
@@ -3458,6 +3505,21 @@ bool Session::SendKeyConversionState(commands::Command* command) {
         IsPureSpaceKey(input_key) &&
         HasVisibleZenzLiveCorrection()) {
       return RevertZenzLiveCorrectionToNormalConversion(command);
+    }
+
+    // Only normal live conversion, on its first explicit plain Space.
+    // The deferred/visible Zenz paths above retain their original behavior.
+    if (live_keymap_active && command_sequence.size() == 1 &&
+        key_command == keymap::ConversionState::CONVERT_NEXT &&
+        PreferRekeyGreetingOnSpace(*context_, command->input())) {
+      ClearZenzLiveCorrectionState();
+      live_conversion_active_ = false;
+      live_conversion_from_composition_ = false;
+      manual_zenz_commit_on_next_input_ = false;
+      context_->mutable_converter()->SetCandidateListVisible(true);
+      command->mutable_output()->set_consumed(true);
+      Output(command);
+      return true;
     }
 
     // IME-off commits the current user-visible presentation before switching
@@ -10727,6 +10789,7 @@ bool Session::DeleteSelectedCandidate(commands::Command* command) {
 bool Session::Convert(commands::Command* command) {
   CancelPendingLiveConversion();
   command->mutable_output()->set_consumed(true);
+  const bool initial_composition = context_->state() == ImeContext::COMPOSITION;
   const std::string composition = context_->composer().GetQueryForConversion();
   const bool should_show_candidate_window_on_initial_conversion =
       context_->state() == ImeContext::COMPOSITION &&
@@ -10788,7 +10851,9 @@ bool Session::Convert(commands::Command* command) {
   // Re-conversion supersedes the hiragana choice implied by an earlier Cancel.
   ClearPendingRerankedPreeditCommitAfterConvertCancel();
   SetSessionState(ImeContext::CONVERSION, context_.get());
-  if (should_show_candidate_window_on_initial_conversion) {
+  const bool preferred_greeting =
+      initial_composition && PreferRekeyGreetingOnSpace(*context_, command->input());
+  if (should_show_candidate_window_on_initial_conversion || preferred_greeting) {
     context_->mutable_converter()->SetCandidateListVisible(true);
   }
   Output(command);
