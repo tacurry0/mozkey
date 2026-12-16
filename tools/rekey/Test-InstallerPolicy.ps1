@@ -59,6 +59,7 @@ $scenarios = @{
     UpgradeFrom051 = 'i Previous051,i Candidate,reject Previous051,x Candidate'
     UpgradeFrom052 = 'i Previous052,i Candidate,reject Previous052,x Candidate'
     UpgradeFrom053 = 'i Previous053,i Candidate,reject Previous053,x Candidate'
+    UpgradeFrom054 = 'i Previous054,i Candidate,reject Previous054,x Candidate'
     RemoveRekey = 'i Peer,i Candidate,x Candidate,x Peer'
     RemoveMozkey = 'i Candidate,i Peer,x Peer,x Candidate'
 }
@@ -82,7 +83,7 @@ Assert-MsiHash $path $hash.ToLowerInvariant()
 Assert-Rejected { Assert-MsiHash $path ('0' * 64) } 'digest mismatch'
 Assert-Rejected { Assert-MsiHash $path '' } 'digest mismatch'
 $pins = Get-Content -Raw $path | ConvertFrom-Json
-$expectedKeys = @{Upgrade='First'; UpgradeFrom051='Previous051'; UpgradeFrom052='Previous052'; UpgradeFrom053='Previous053'; RemoveRekey='Peer'; RemoveMozkey='Peer'}
+$expectedKeys = @{Upgrade='First'; UpgradeFrom051='Previous051'; UpgradeFrom052='Previous052'; UpgradeFrom053='Previous053'; UpgradeFrom054='Previous054'; RemoveRekey='Peer'; RemoveMozkey='Peer'}
 foreach ($key in $expectedKeys.Keys) {
     if ((Get-HistoryKey $key) -cne $expectedKeys[$key]) { throw "Incorrect fixture: $key" }
 }
@@ -90,15 +91,15 @@ Assert-Rejected { Get-HistoryKey 'Clean' } 'Unexpected history'
 Assert-Rejected { Get-HistoryKey 'unknown' } 'Unexpected history'
 $testProduct = '{11111111-1111-1111-1111-111111111111}'
 $family = $pins.First.upgrade
-Assert-UpgradeLineage $pins '102.5.4' $testProduct $family
-foreach ($blocked in '101.1.0', '102.5.0', '102.5.1', '102.5.2', '102.5.3') {
+Assert-UpgradeLineage $pins '102.5.5' $testProduct $family
+foreach ($blocked in '101.1.0', '102.5.0', '102.5.1', '102.5.2', '102.5.3', '102.5.4') {
     Assert-Rejected { Assert-UpgradeLineage $pins $blocked $testProduct $family } 'Not a newer'
 }
-foreach ($used in $pins.First.product, $pins.Previous051.product, $pins.Previous052.product, $pins.Previous053.product, $pins.Peer.product) {
-    Assert-Rejected { Assert-UpgradeLineage $pins '102.5.4' $used $family } 'Not a newer|collision'
+foreach ($used in $pins.First.product, $pins.Previous051.product, $pins.Previous052.product, $pins.Previous053.product, $pins.Previous054.product, $pins.Peer.product) {
+    Assert-Rejected { Assert-UpgradeLineage $pins '102.5.5' $used $family } 'Not a newer|collision'
 }
-Assert-Rejected { Assert-UpgradeLineage $pins '102.5.4' $testProduct $pins.Peer.upgrade } 'Not a newer'
-foreach ($name in 'First','Previous051','Previous052','Previous053','Peer') {
+Assert-Rejected { Assert-UpgradeLineage $pins '102.5.5' $testProduct $pins.Peer.upgrade } 'Not a newer'
+foreach ($name in 'First','Previous051','Previous052','Previous053','Previous054','Peer') {
     $pin = $pins.$name
     $fields = @{ ProductName=$pin.name; ProductVersion=$pin.version; ProductCode=$pin.product; UpgradeCode=$pin.upgrade }
     Assert-HistoricalIdentity $fields $pin
@@ -114,4 +115,4 @@ foreach ($script in 'Verify-RekeyDraft.ps1','Test-RekeyLifecycle.ps1') {
         (Join-Path $PSScriptRoot $script), [ref]$null, [ref]$errors)
     if ($errors.Count) { throw ($errors -join '; ') }
 }
-Write-Host 'Installer policy: 7 lifecycle sequences, upgrade ordering, environment gate, digest and identity rejection, PowerShell syntax passed (no MSI executed)'
+Write-Host 'Installer policy: 8 lifecycle sequences, upgrade ordering, environment gate, digest and identity rejection, PowerShell syntax passed (no MSI executed)'
