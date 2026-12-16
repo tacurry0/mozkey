@@ -1174,3 +1174,26 @@ mozc_cc_test(
         "//testing:mozctest",
     ],
 )
+
+# Offline, isolated synthetic sessions. Not part of the installer.
+mozc_cc_binary(
+    name = "rekey_session_probe",
+    testonly = 1,
+    srcs = ["rekey_session_probe.cc"],
+    tags = ["manual", "noandroid"],
+    deps = [
+        ":session_handler",
+        "//base:init_mozc",
+        "//base:system_util",
+        "//base/file:temp_dir",
+        "//config:config_handler",
+        "//data_manager",
+        "//data_manager/oss:oss_data_manager",
+        "//engine",
+        "//protocol:candidate_window_cc_proto",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//protocol:rekey_app_profile",
+        "@com_google_absl//absl/flags:flag",
+    ],
+)
