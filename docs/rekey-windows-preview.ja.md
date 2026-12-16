@@ -39,6 +39,10 @@ Get-AuthenticodeSignature -LiteralPath $msi[0].FullName | Select-Object Status
 - 初期ドラフト相当と Mozkey の両 MSI の実物をオフラインで読み、どちらも技術版 101.1.0、主要 8 ファイルの版は 101.1.0.0、各 28 件の Component GUID の共通要素は 0 件と確認。UpgradeCode、サービス名、ディレクトリ、Run / SysProcs の名前は異なります。これは候補の検査結果ではありません。
 - [0.5.1 の実物](https://github.com/tacurry0/mozkey/actions/runs/49473172299) は技術版 102.5.1。旧候補の SHA-256 と製品コードを固定し、候補版には異なる製品コードとより大きな版番号を要求します。0.5.1 の一時成果物は 2026-12-22 16:04（日本時間）に失効予定です。失効後の同一ハッシュの比較元がなければ更新試験は保留し、別ビルドで代用しません。
 
+## ビルド用辞書の取得が停止した場合
+
+`Prepare daily dictionary` は、日付を固定した日本語版 Wikipedia の索引をビルド時だけ取得します。Wikimedia が応答しない場合は [Wikimedia 掲載の Your.org ミラー](https://meta.wikimedia.org/wiki/Mirroring_Wikimedia_project_XML_dumps) と [同じ SHA-256・容量を固定する FreeBSD ports の配布キャッシュ](https://cgit.freebsd.org/ports/commit/?id=19cbb11ea49150c9c2394566efd127beec65ca0b) を順に試します。取得元に関係なく `tools/dictionary/locks/daily_sources.json` のサイズと SHA-256 に一致した場合のみ採用し、不一致はビルド停止です。最新版、別日の索引、`sample` 辞書では代用しません。すでに検証済みの同一ファイルが手元にあれば、`dist/dictionary/locked-sources/` に元のファイル名で配置すると同じ照合を行って再利用します。インストール後の入力・変換にネット通信は追加されません。
+
 ## 同梱モデル・ライセンス
 
 ローカル読み評価用は Zenz v3.2 small Q5_K_M と Windows x64 のパッチ済み llama.cpp。対象リビジョンとハッシュは `llama_runtime.lock.json` を参照。別の大規模言語モデル、翻訳・音声モデルはこの MSI に追加していません。ライセンスは `LICENSE` と `THIRD_PARTY_NOTICES.md`、導入先の `licenses`（モデル通知・Apache-2.0・llama.cpp MIT 等）、`documents`（クレジット・辞書通知・SudachiDict）を参照。

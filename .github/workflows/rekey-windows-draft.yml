@@ -51,6 +51,9 @@ jobs:
       - name: Verify pinned Zenz runtime
         run: python tools/zenz_runtime/runtime_lock.py check
 
+      - name: Check dictionary mirror integrity
+        run: python -B tools/dictionary/tests/test_pin_dictionary_inputs.py
+
       - name: Prepare daily dictionary
         shell: pwsh
         run: ./tools/dictionary/prepare_daily_dictionary.ps1
