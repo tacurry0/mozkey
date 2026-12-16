@@ -62,6 +62,39 @@ class MozcStems final : public rekey::StemDictionary {
     return ranker.Finish();
   }
 
+  bool ConfirmsPrefixedAction(std::string_view reading,
+                              std::string_view native_value) const {
+    // Some compound actions (e.g. 再+接続) have a noun-prefix left POS
+    // and a verbal-noun right POS. This is a stricter native-surface check,
+    // not a candidate selection or a relaxation of generic stem repair.
+    if (native_value.size() < 6 || native_value.size() > 18 ||
+        Util::GetScriptType(native_value) != Util::KANJI) {
+      return false;
+    }
+    size_t seen = 0;
+    bool blocked = false;
+    bool matched = false;
+    dictionary::InlineCallback callback;
+    callback.OnToken([&](absl::string_view key, absl::string_view actual,
+                         const dictionary::Token& token) {
+      if (key != reading || actual != reading || token.key != reading) {
+        return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+      }
+      if (++seen > 48 ||
+          (token.attributes & dictionary::Token::USER_DICTIONARY) ||
+          pos_.IsUniqueNoun(token.lid) || pos_.IsUniqueNoun(token.rid)) {
+        blocked = true;
+        return DictionaryInterface::Callback::TRAVERSE_DONE;
+      }
+      matched |= token.value == native_value && token.cost <= 4200 &&
+                 token.attributes == dictionary::Token::NONE &&
+                 pos_.IsNounPrefix(token.lid) && pos_.IsUnknown(token.rid);
+      return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+    });
+    dictionary_.LookupExact(reading, options_, &callback);
+    return matched && !blocked;
+  }
+
  private:
   const DictionaryInterface& dictionary_;
   dictionary::PosMatcher pos_;
@@ -135,11 +168,16 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
        composer.GetQueryForConversion() != request.key())) {
     return false;
   }
+  const bool predict = request.request_type() != ConversionRequest::CONVERSION;
+  const auto policy = rekey::Policy(request.config());
+  const bool aggressive = !predict && policy.aggressive_candidates();
   const size_t last = segments->conversion_segments_size() - 1;
   std::string prefix;
   std::string reading;
   size_t action_start = 0;
   size_t action_offset = 0;
+  size_t subject_start = 0;
+  size_t subject_offset = 0;
   for (size_t i = 0; i <= last; ++i) {
     const Segment& segment = segments->conversion_segment(i);
     if (segment.segment_type() != Segment::FREE ||
@@ -156,10 +194,16 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
         action_start = i + 1;
         action_offset = reading.size();
       }
+      constexpr std::string_view ga = "が";
+      if (aggressive && segment.key().size() > ga.size() &&
+          segment.key().ends_with(ga) && top.key == segment.key() &&
+          top.value.ends_with(ga)) {
+        subject_start = i + 1;
+        subject_offset = reading.size();
+      }
     }
   }
   if (reading != request.key()) return false;
-  const bool predict = request.request_type() != ConversionRequest::CONVERSION;
   const bool polite = predict && request.config().use_history_suggest() &&
       request.options().enable_user_history_for_conversion &&
       request.config().history_learning_level() != config::Config::NO_HISTORY &&
@@ -167,27 +211,56 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       rekey::PoliteContext(request.converter_history_value(1));
   const MozcStems dictionary(dictionary_, pos_, request.options());
   std::string_view action_top;
-  if (!predict && rekey::Policy(request.config()).aggressive_candidates() &&
-      action_start != 0) {
+  if (aggressive && action_start != 0) {
     const Segment& action = segments->conversion_segment(action_start);
     if (action.candidate(0).key == action.key()) {
       action_top = action.candidate(0).value;
     }
   }
   auto suggestion = rekey::Suggest(
-      {reading, rekey::Policy(request.config()), predict,
+      {reading, policy, predict,
        request.request().rekey_app_style(), polite, action_top}, dictionary);
+  bool after_subject = false;
+  if (!suggestion && subject_start != 0) {
+    // Do not use adjacent kana alone: e.g. 会議で聞きました is valid. A
+    // separate, unchanged native noun+が and the exact dictionary token
+    // must agree before a single auxiliary kana may be removed.
+    const auto tail = rekey::RepairRepeatedPotentialAuxiliary(
+        std::string_view(reading).substr(subject_offset));
+    if (tail && Util::GetScriptType(reading) == Util::HIRAGANA) {
+      constexpr size_t ga_size = std::string_view("が").size();
+      const Segment& subject = segments->conversion_segment(subject_start - 1);
+      const auto& top = subject.candidate(0);
+      std::string_view noun_key(subject.key());
+      std::string_view noun_value(top.value);
+      noun_key.remove_suffix(ga_size);
+      noun_value.remove_suffix(ga_size);
+      if (noun_key.size() >= 3 * ga_size && noun_key.size() <= 9 * ga_size) {
+        const auto noun = dictionary.Lookup(noun_key);
+        const bool confirmed =
+            (!noun.surface.empty() && noun.cost <= 4200 &&
+             noun.surface == noun_value) ||
+            (noun.known && noun.surface.empty() && pos_.IsNounPrefix(top.lid) &&
+             dictionary.ConfirmsPrefixedAction(noun_key, noun_value));
+        if (confirmed) {
+          suggestion =
+              rekey::Suggestion{rekey::Kind::kReading, std::string(*tail)};
+          after_subject = true;
+        }
+      }
+    }
+  }
   if (!suggestion) return false;
   size_t target_segment = last;
   size_t span = 1;
-  if (suggestion->after_object) {
-    // The user can still select a different object. Only the action tail is
-    // offered and only its segments can be consumed on explicit selection.
-    if (action_top.empty()) return false;
-    target_segment = action_start;
-    span = last - action_start + 1;
+  if (suggestion->after_object || after_subject) {
+    // The prefix remains a native selection. Only the tail can be consumed
+    // on explicit selection; it is never ranked above the native first.
+    if (suggestion->after_object && action_top.empty()) return false;
+    target_segment = after_subject ? subject_start : action_start;
+    span = last - target_segment + 1;
     std::string native_action;
-    for (size_t i = action_start; i <= last; ++i) {
+    for (size_t i = target_segment; i <= last; ++i) {
       native_action += segments->conversion_segment(i).candidate(0).value;
     }
     if (native_action == suggestion->value) return false;
@@ -198,14 +271,14 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
     // Strong explicit conversion can offer a full reading repair when Mozc
     // split it through the typo. Consume the span only if explicitly selected.
     // Do not extend this to stylistic edits or live/partial predictions.
-    if (last == 0 || predict || !rekey::Policy(request.config()).strong_candidates() ||
+    if (last == 0 || predict || !policy.strong_candidates() ||
         suggestion->kind != rekey::Kind::kReading) {
       return false;
     }
     target_segment = 0;
     span = last + 1;
   }
-  if (span > 1 || suggestion->after_object) {
+  if (span > 1 || suggestion->after_object || after_subject) {
     for (size_t i = 0; i <= last; ++i) {
       const Segment& part = segments->conversion_segment(i);
       for (size_t j = 0; j < part.candidates_size(); ++j) {
@@ -240,7 +313,9 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   candidate->cost = cost;
   candidate->key = std::string(segment->key());
   if (span > 1) {
-    candidate->key = reading.substr(suggestion->after_object ? action_offset : 0);
+    const size_t offset = after_subject ? subject_offset
+                          : suggestion->after_object ? action_offset : 0;
+    candidate->key = reading.substr(offset);
   }
   candidate->content_key = candidate->key;
   candidate->converted_segment_count = static_cast<uint32_t>(span);

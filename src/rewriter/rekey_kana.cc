@@ -479,6 +479,28 @@ bool PoliteContext(View previous) {
          previous.ends_with("ました") || previous.ends_with("ください");
 }
 
+std::optional<std::string_view> RepairRepeatedPotentialAuxiliary(View typed) {
+  constexpr View endings[] = {"できます", "できました", "できません",
+                              "できませんでした"};
+  for (const View ending : endings) {
+    if (typed.size() != ending.size() + kKana ||
+        !typed.starts_with(ending.substr(0, kKana)) ||
+        !typed.ends_with(ending.substr(ending.size() - kKana))) {
+      continue;
+    }
+    // Only a repetition, never an arbitrary deletion/transposition, and do
+    // not change the final kana (which can encode tense or negation).
+    for (size_t i = kKana; i < ending.size(); i += kKana) {
+      if (typed.substr(i - kKana, kKana) == typed.substr(i, kKana) &&
+          typed.substr(0, i) == ending.substr(0, i) &&
+          typed.substr(i + kKana) == ending.substr(i)) {
+        return ending;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 std::optional<Suggestion> Suggest(const Input& input,
                                   const StemDictionary& dictionary) {
   const View key = input.reading;

@@ -64,6 +64,10 @@ class StemRanker {
 };
 
 bool PoliteContext(std::string_view previous);
+// Correct exactly one repeated internal hiragana in a complete polite
+// potential auxiliary. Call only after verifying a grammatical native prefix.
+std::optional<std::string_view> RepairRepeatedPotentialAuxiliary(
+    std::string_view reading);
 std::optional<Suggestion> Suggest(const Input& input,
                                   const StemDictionary& dictionary);
 
