@@ -29,6 +29,46 @@ class InstallerPolicyTest(unittest.TestCase):
         self.assertIn(history['First']['upgrade'].strip('{}'), builder)
         self.assertNotIn(history['Peer']['upgrade'].strip('{}'), builder)
 
+    def test_upgrade_matrix_preserves_both_rekey_baselines(self):
+        # These are the original x64 artifacts, not a later build with the
+        # same display version. Keep this guard independent of PyYAML in CI.
+        pins = json.loads((TOOLS / 'installer_history.json').read_text())
+        workflow = (ROOT / '.github/workflows/rekey-windows-draft.yml').read_text(encoding='utf8')
+        lifecycle = workflow.split('\n  lifecycle:\n', 1)[1]
+        matrix = lifecycle.split('include:\n', 1)[1].split('    steps:\n', 1)[0]
+        rows = re.findall(r"^          - scenario: (\w+)(?:\n            run: '(\d+)'"
+                          r"\n            artifact: '(\d+)')?$", matrix, re.M)
+        self.assertCountEqual(rows, [
+            ('Clean', '', ''), ('Upgrade', '46383430527', '15365051323'),
+            ('UpgradeFrom051', '49473172299', '16852034523'),
+            ('RemoveRekey', '46375074180', '15360092509'),
+            ('RemoveMozkey', '46375074180', '15360092509'),
+        ])
+        for scenario, run, artifact in rows:
+            if scenario == 'Clean':
+                continue
+            key = {'Upgrade': 'First', 'UpgradeFrom051': 'Previous051'}.get(scenario, 'Peer')
+            self.assertEqual((int(run), int(artifact)), (pins[key]['run'], pins[key]['artifact']))
+        previous = pins['Previous051']
+        self.assertEqual(previous['version'], '102.5.1')
+        self.assertEqual(previous['name'], 'Rekey')
+        self.assertEqual(previous['upgrade'], pins['First']['upgrade'])
+        self.assertEqual(len({p['product'] for p in pins.values()}), 3)
+        self.assertEqual(previous['sha256'],
+                         'ad443b79857875678498d7c5fb85a691663433a2a19411314bda193062f4a45c')
+        self.assertIn("history/Rekey-DRAFT-VM-only-x64-" + previous['commit'][:12] + ".msi", lifecycle)
+        self.assertIn("history/Mozc64.msi", lifecycle)
+        self.assertEqual(lifecycle.count("digest-mismatch: error"), 2)
+        self.assertNotIn("continue-on-error: true", lifecycle)
+        self.assertIn("REKEY_HISTORY_RUN: ${{ matrix.run }}", lifecycle)
+        self.assertIn("REKEY_HISTORY_ARTIFACT: ${{ matrix.artifact }}", lifecycle)
+        script = (TOOLS / 'Test-RekeyLifecycle.ps1').read_text(encoding='utf8')
+        self.assertIn('Assert-MsiHash $msi[$kind] $digests[$kind]', script)
+        self.assertIn('Assert-HistoricalIdentity $metadata[$kind] $pins.$kind', script)
+        self.assertIn("$code -ne 1603", script)
+        self.assertIn("-SimpleMatch 'NewerVersionError'", script)
+        self.assertIn("Assert-UpgradeLineage", (TOOLS / 'Verify-RekeyDraft.ps1').read_text())
+
     def test_wire_boundaries(self):
         self.assertEqual(fixtures.varint(0), b'\x00')
         self.assertEqual(fixtures.varint(127), b'\x7f')
@@ -44,6 +84,8 @@ class InstallerPolicyTest(unittest.TestCase):
             self.assertNotEqual(first[name], peer[name])
         self.assertIn('確認用定型文'.encode(), first['config1.db'])
         self.assertNotIn('確認用定型文'.encode(), peer['config1.db'])
+        self.assertIn(fixtures.field(11002, 4), first['config1.db'])
+        self.assertNotIn(fixtures.field(11002, 4), peer['config1.db'])
         self.assertIn(b'Mozkey', peer['user_dictionary.db'])
         self.assertIn(b'Rekey', first['user_dictionary.db'])
         source = (ROOT / 'src/protocol/config.proto').read_text(encoding='utf8')
@@ -51,7 +93,7 @@ class InstallerPolicyTest(unittest.TestCase):
                             ('candidate_window_color_theme', 136),
                             ('use_zenz_live_correction', 1003),
                             ('zenz_live_correction_delay_msec', 1004),
-                            ('rekey_phrases', 11001)]:
+                            ('rekey_phrases', 11001), ('rekey_correction_level', 11002)]:
             self.assertRegex(source, rf'\b{key}\s*=\s*{number}\b')
 
     def test_profile_and_registrations_match_runtime(self):

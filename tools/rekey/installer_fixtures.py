@@ -32,6 +32,8 @@ def profile(rekey: bool) -> dict[str, bytes]:
     # Preserve a forward-compatible repeated RekeyPhrase unknown to old Mozc.
     if rekey:
         config += field(11001, field(1, 'かくにん') + field(2, '確認用定型文'))
+        # Retain opt-in maximum across updates without enabling it by default.
+        config += field(11002, 4)
     # UserDictionaryStorage -> UserDictionary -> Entry.
     label = 'Rekey' if rekey else 'Mozkey'
     entry = field(1, 'どうさしけん') + field(2, label + '動作試験') + field(5, 1)

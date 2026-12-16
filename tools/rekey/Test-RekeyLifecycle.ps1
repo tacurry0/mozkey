@@ -1,7 +1,7 @@
 # Destructive by design: restricted to clean, ephemeral hosted Windows CI jobs.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Clean','Upgrade','RemoveRekey','RemoveMozkey')][string]$Scenario,
+    [Parameter(Mandatory)][ValidateSet('Clean','Upgrade','UpgradeFrom051','RemoveRekey','RemoveMozkey')][string]$Scenario,
     [Parameter(Mandatory)][string]$CandidateMsi,
     [Parameter(Mandatory)][string]$CandidateSha256,
     [string]$HistoricalMsi
@@ -18,7 +18,13 @@ Assert-MsiHash $msi.Candidate $digests.Candidate
 & "$PSScriptRoot/Verify-RekeyDraft.ps1" -MsiPath $msi.Candidate
 $metadata = @{Candidate = Get-MsiFields $msi.Candidate}
 if ($Scenario -ne 'Clean') {
-    $kind = if ($Scenario -eq 'Upgrade') { 'First' } else { 'Peer' }
+    $kind = Get-HistoryKey $Scenario
+    $pin = $pins.$kind
+    if ($env:REKEY_HISTORY_RUN -cne [string]$pin.run -or
+        $env:REKEY_HISTORY_ARTIFACT -cne [string]$pin.artifact -or
+        (Get-Item -LiteralPath $HistoricalMsi).Length -ne $pin.bytes) {
+        throw 'Historical source or size mismatch; refusing execution'
+    }
     $msi[$kind] = (Resolve-Path -LiteralPath $HistoricalMsi).Path
     $digests[$kind] = $pins.$kind.sha256
     Assert-MsiHash $msi[$kind] $digests[$kind]

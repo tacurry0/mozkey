@@ -206,6 +206,9 @@ jobs:
           - scenario: Upgrade
             run: '46383430527'
             artifact: '15365051323'
+          - scenario: UpgradeFrom051
+            run: '49473172299'
+            artifact: '16852034523'
           - scenario: RemoveRekey
             run: '46375074180'
             artifact: '15360092509'
@@ -239,9 +242,15 @@ jobs:
         shell: pwsh
         env:
           REKEY_CASE: ${{ matrix.scenario }}
+          REKEY_HISTORY_RUN: ${{ matrix.run }}
+          REKEY_HISTORY_ARTIFACT: ${{ matrix.artifact }}
           REKEY_DIGEST: ${{ needs.baseline.outputs.candidate_sha256 }}
           PYTHONUTF8: '1'
         run: |
           $candidate = Join-Path $env:RUNNER_TEMP "candidate/Rekey-DRAFT-VM-only-x64-$($env:GITHUB_SHA.Substring(0,12)).msi"
-          $history = Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
+          $history = if ($env:REKEY_CASE -ceq 'UpgradeFrom051') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-27c191fce845.msi'
+          } else {
+            Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
+          }
           ./tools/rekey/Test-RekeyLifecycle.ps1 -Scenario $env:REKEY_CASE -CandidateMsi $candidate -CandidateSha256 $env:REKEY_DIGEST -HistoricalMsi $history

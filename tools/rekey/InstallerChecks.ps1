@@ -16,9 +16,35 @@ function Get-InstallerPlan([string]$Scenario) {
     switch ($Scenario) {
         'Clean' { 'i Candidate'; 'x Candidate'; 'i Candidate'; 'x Candidate' }
         'Upgrade' { 'i First'; 'i Candidate'; 'reject First'; 'x Candidate' }
+        'UpgradeFrom051' { 'i Previous051'; 'i Candidate'; 'reject Previous051'; 'x Candidate' }
         'RemoveRekey' { 'i Peer'; 'i Candidate'; 'x Candidate'; 'x Peer' }
         'RemoveMozkey' { 'i Candidate'; 'i Peer'; 'x Peer'; 'x Candidate' }
         default { throw "Unexpected scenario: $Scenario" }
+    }
+}
+
+function Get-HistoryKey([string]$Scenario) {
+    switch ($Scenario) {
+        'Upgrade' { 'First' }
+        'UpgradeFrom051' { 'Previous051' }
+        'RemoveRekey' { 'Peer' }
+        'RemoveMozkey' { 'Peer' }
+        default { throw "Unexpected history scenario: $Scenario" }
+    }
+}
+
+# Same-version rebuilds share the inclusive WiX upgrade boundary and cannot
+# establish that old binaries are rejected. Never use one as an update.
+function Assert-UpgradeLineage($Pins, [string]$Version, [string]$ProductCode, [string]$UpgradeCode) {
+    foreach ($key in 'First', 'Previous051') {
+        $pin = $Pins.$key
+        if (!$pin -or $pin.name -cne 'Rekey' -or $UpgradeCode -ine $pin.upgrade -or
+            $ProductCode -ieq $pin.product -or [version]$Version -le [version]$pin.version) {
+            throw "Not a newer, distinct MSI in the existing Rekey upgrade family: $key"
+        }
+    }
+    if ($ProductCode -ieq $Pins.Peer.product -or $UpgradeCode -ieq $Pins.Peer.upgrade) {
+        throw 'Unexpected collision with Mozkey'
     }
 }
 

@@ -30,7 +30,9 @@ Write-Host "Verified Rekey MSI identity and upgrade version ordering: $version"
 
 # Verify the MSI itself, not only the version generator. The first release's
 # versioned binaries are all 101.1.0.0. A lower PE version can leave stale files.
-$pin = (Get-Content -Raw (Join-Path $PSScriptRoot 'installer_history.json') | ConvertFrom-Json).First
+$pins = Get-Content -Raw (Join-Path $PSScriptRoot 'installer_history.json') | ConvertFrom-Json
+Assert-UpgradeLineage $pins $version $productCode $upgradeCode
+$pin = $pins.First
 if ($productCode -notmatch '^\{[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}\}$' -or
     $productCode -ieq $pin.product -or $upgradeCode -ine $pin.upgrade) {
     throw 'Expected a new ProductCode in the existing Rekey upgrade family'
