@@ -212,6 +212,9 @@ jobs:
           - scenario: UpgradeFrom051
             run: '49473172299'
             artifact: '16852034523'
+          - scenario: UpgradeFrom052
+            run: '49709775081'
+            artifact: '16962094652'
           - scenario: RemoveRekey
             run: '46375074180'
             artifact: '15360092509'
@@ -253,6 +256,8 @@ jobs:
           $candidate = Join-Path $env:RUNNER_TEMP "candidate/Rekey-DRAFT-VM-only-x64-$($env:GITHUB_SHA.Substring(0,12)).msi"
           $history = if ($env:REKEY_CASE -ceq 'UpgradeFrom051') {
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-27c191fce845.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom052') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-315deb93acca.msi'
           } else {
             Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
           }

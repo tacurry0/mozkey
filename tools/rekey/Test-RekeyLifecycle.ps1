@@ -1,7 +1,7 @@
 # Destructive by design: restricted to clean, ephemeral hosted Windows CI jobs.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Clean','Upgrade','UpgradeFrom051','RemoveRekey','RemoveMozkey')][string]$Scenario,
+    [Parameter(Mandatory)][ValidateSet('Clean','Upgrade','UpgradeFrom051','UpgradeFrom052','RemoveRekey','RemoveMozkey')][string]$Scenario,
     [Parameter(Mandatory)][string]$CandidateMsi,
     [Parameter(Mandatory)][string]$CandidateSha256,
     [string]$HistoricalMsi
@@ -63,7 +63,9 @@ public static class RekeyTestHost {
 $low = ''
 [RekeyTestHost]::SHGetKnownFolderPath([guid]'A520A1A4-1780-4FF6-BD18-167343C5AF16', 0, [IntPtr]::Zero, [ref]$low)
 if (!$low -or !$programs) { throw 'Unknown profile or application directory' }
-$fixtures = python -B "$PSScriptRoot/installer_fixtures.py" | ConvertFrom-Json
+$fixtureArgs = @()
+if ($Scenario -ceq 'UpgradeFrom052') { $fixtureArgs += '--rekey-spelling-off' }
+$fixtures = python -B "$PSScriptRoot/installer_fixtures.py" @fixtureArgs | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic profile generation failed' }
 $seeded = @{}
 $active = @{}

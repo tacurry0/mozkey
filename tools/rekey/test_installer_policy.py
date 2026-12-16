@@ -29,7 +29,7 @@ class InstallerPolicyTest(unittest.TestCase):
         self.assertIn(history['First']['upgrade'].strip('{}'), builder)
         self.assertNotIn(history['Peer']['upgrade'].strip('{}'), builder)
 
-    def test_upgrade_matrix_preserves_both_rekey_baselines(self):
+    def test_upgrade_matrix_preserves_all_rekey_baselines(self):
         # These are the original x64 artifacts, not a later build with the
         # same display version. Keep this guard independent of PyYAML in CI.
         pins = json.loads((TOOLS / 'installer_history.json').read_text())
@@ -41,22 +41,36 @@ class InstallerPolicyTest(unittest.TestCase):
         self.assertCountEqual(rows, [
             ('Clean', '', ''), ('Upgrade', '46383430527', '15365051323'),
             ('UpgradeFrom051', '49473172299', '16852034523'),
+            ('UpgradeFrom052', '49709775081', '16962094652'),
             ('RemoveRekey', '46375074180', '15360092509'),
             ('RemoveMozkey', '46375074180', '15360092509'),
         ])
         for scenario, run, artifact in rows:
             if scenario == 'Clean':
                 continue
-            key = {'Upgrade': 'First', 'UpgradeFrom051': 'Previous051'}.get(scenario, 'Peer')
+            key = {'Upgrade': 'First', 'UpgradeFrom051': 'Previous051',
+                   'UpgradeFrom052': 'Previous052'}.get(scenario, 'Peer')
             self.assertEqual((int(run), int(artifact)), (pins[key]['run'], pins[key]['artifact']))
         previous = pins['Previous051']
         self.assertEqual(previous['version'], '102.5.1')
         self.assertEqual(previous['name'], 'Rekey')
         self.assertEqual(previous['upgrade'], pins['First']['upgrade'])
-        self.assertEqual(len({p['product'] for p in pins.values()}), 3)
+        self.assertEqual(len({p['product'] for p in pins.values()}), 4)
         self.assertEqual(previous['sha256'],
                          'ad443b79857875678498d7c5fb85a691663433a2a19411314bda193062f4a45c')
         self.assertIn("history/Rekey-DRAFT-VM-only-x64-" + previous['commit'][:12] + ".msi", lifecycle)
+        previous052 = pins['Previous052']
+        self.assertEqual(previous052['commit'], '315deb93accaced9670c119ad745325b3cac8562')
+        self.assertEqual(previous052['version'], '102.5.2')
+        self.assertEqual(previous052['name'], 'Rekey')
+        self.assertEqual(previous052['upgrade'], pins['First']['upgrade'])
+        self.assertEqual(previous052['product'], '{1ACAE728-3C16-4B20-83FB-899F0694C090}')
+        self.assertEqual(previous052['bytes'], 114987008)
+        self.assertEqual(previous052['archive_sha256'],
+                         '06b2e90c187dffff602c8be93a13f35426ad3fd30fdc14c07d5a1ef99cc8d3cc')
+        self.assertEqual(previous052['sha256'],
+                         'b843aa6de4f4b98afdb976e3a90a0591614553a28d550fdd0d432846c19f16c5')
+        self.assertIn("history/Rekey-DRAFT-VM-only-x64-" + previous052['commit'][:12] + ".msi", lifecycle)
         self.assertIn("history/Mozc64.msi", lifecycle)
         self.assertEqual(lifecycle.count("digest-mismatch: error"), 2)
         self.assertNotIn("continue-on-error: true", lifecycle)
@@ -65,6 +79,7 @@ class InstallerPolicyTest(unittest.TestCase):
         script = (TOOLS / 'Test-RekeyLifecycle.ps1').read_text(encoding='utf8')
         self.assertIn('Assert-MsiHash $msi[$kind] $digests[$kind]', script)
         self.assertIn('Assert-HistoricalIdentity $metadata[$kind] $pins.$kind', script)
+        self.assertIn("if ($Scenario -ceq 'UpgradeFrom052') { $fixtureArgs += '--rekey-spelling-off' }", script)
         self.assertIn("$code -ne 1603", script)
         self.assertIn("-SimpleMatch 'NewerVersionError'", script)
         self.assertIn("Assert-UpgradeLineage", (TOOLS / 'Verify-RekeyDraft.ps1').read_text())
@@ -79,6 +94,7 @@ class InstallerPolicyTest(unittest.TestCase):
 
     def test_profile_isolation_and_config_contract(self):
         first, peer = fixtures.profile(True), fixtures.profile(False)
+        spelling_off = fixtures.profile(True, spelling_off=True)
         self.assertEqual(set(first), {'config1.db', 'user_dictionary.db'})
         for name in first:
             self.assertNotEqual(first[name], peer[name])
@@ -86,10 +102,16 @@ class InstallerPolicyTest(unittest.TestCase):
         self.assertNotIn('確認用定型文'.encode(), peer['config1.db'])
         self.assertIn(fixtures.field(11002, 4), first['config1.db'])
         self.assertNotIn(fixtures.field(11002, 4), peer['config1.db'])
+        self.assertEqual(spelling_off['config1.db'], first['config1.db'] + fixtures.field(88, 0))
+        self.assertEqual(spelling_off['user_dictionary.db'], first['user_dictionary.db'])
+        self.assertNotIn(fixtures.field(88, 0), peer['config1.db'])
+        with self.assertRaises(ValueError):
+            fixtures.profile(False, spelling_off=True)
         self.assertIn(b'Mozkey', peer['user_dictionary.db'])
         self.assertIn(b'Rekey', first['user_dictionary.db'])
         source = (ROOT / 'src/protocol/config.proto').read_text(encoding='utf8')
         for key, number in [('session_keymap', 41), ('use_live_conversion', 69),
+                            ('use_spelling_correction', 88),
                             ('candidate_window_color_theme', 136),
                             ('use_zenz_live_correction', 1003),
                             ('zenz_live_correction_delay_msec', 1004),
