@@ -4,6 +4,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -29,6 +30,8 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <utility>
+
+#include "request/rekey_policy.h"
 
 namespace mozc::gui {
 namespace {
@@ -291,22 +294,39 @@ RekeySettings::RekeySettings(QDialog* dialog, QTabWidget* tabs,
   level_->addItem(QStringLiteral("最強"), 4);
   ai->addWidget(level_);
   auto* explanation = Note(QString());
+  explanation->setObjectName("rekeyCorrectionDescription");
   ai->addWidget(explanation);
-  const auto describe = [this, explanation] {
+  // This shared spelling switch remains in 辞書・学習. The settings page
+  // can explain a blocked selection but must never change the switch for it.
+  const auto* spelling = tabs_->findChild<QCheckBox*>("spellingCorrectionCheckBox");
+  const auto describe = [this, explanation, spelling] {
     const QStringList notes = {
         QStringLiteral("更新前と同じ動作です。強さを選ぶまで Zenz の設定を優先します。"),
         QStringLiteral("Rekey の追加補正と手動・自動の Zenz を停止します。通常の誤り訂正は別設定です。"),
         QStringLiteral("明らかな読み間違いを候補に加えます。Zenz は手動でのみ利用できます。"),
         QStringLiteral("読みの揺れや前後の文脈に基づく予測を候補に加えます。"),
         QStringLiteral("標準の候補に加え、助詞や敬語などの言い換えを提案します。"),
-        QStringLiteral("変換キーを押したとき、脱字・余分な文字・順序の間違いを広めに拾います。原文は残り、自動確定しません。誤った提案が増えることがあります。")};
+        QStringLiteral("変換キーを押すと、脱字などを広めに探します。\n"
+                      "使うときは「読み補正」を、使わないときは通常候補を選んで確定します。")};
     const int i = level_->currentIndex();
-    explanation->setText(i >= 0 && i < notes.size() ? notes.at(i)
-        : QStringLiteral("このバージョンで不明な値です。変更しなければそのまま保存します。"));
+    const auto selected = Correction();
+    const rekey::CorrectionPolicy policy{selected.has_value(),
+                                         selected.value_or(0)};
+    QString message = i >= 0 && i < notes.size()
+                          ? notes.at(i)
+                          : QStringLiteral("このバージョンで不明な値です。変更しなければそのまま保存します。");
+    if (policy.contextual_candidates() && spelling && !spelling->isChecked()) {
+      message = QStringLiteral(
+                    "Rekey の読み補正候補は停止中です。\n「辞書・学習」で %1 をオンにすると使えます。"
+                    "Zenz ライブ補正とは別の設定です。")
+                    .arg(spelling->text());
+    }
+    explanation->setText(message);
     level_->setAccessibleDescription(explanation->text());
   };
   connect(level_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
           [describe, changed = actions.changed] { describe(); changed(); });
+  if (spelling) connect(spelling, &QCheckBox::toggled, this, describe);
   describe();
   ai->addWidget(Note(QStringLiteral(
       "自動の Zenz 補正には「入力サポート」のライブ変換と下のライブ補正の両方が必要です。"
@@ -387,7 +407,7 @@ RekeySettings::RekeySettings(QDialog* dialog, QTabWidget* tabs,
   page("inputsupport_tab", QStringLiteral("入力サポート"), QStringLiteral("ライブ変換 全角 半角 自動確定 Shift"));
   page("rekeyCorrection", QStringLiteral("AI 補正"), QStringLiteral("Zenz 誤字 脱字 敬語 文脈 フィードバック"));
   page("suggestionsTab", QStringLiteral("予測候補"), QStringLiteral("サジェスト 履歴 候補数"));
-  page("dictionaryTab", QStringLiteral("辞書・学習"), QStringLiteral("ユーザー辞書 英字 定型文 変換履歴 計算 日付 TSV"));
+  page("dictionaryTab", QStringLiteral("辞書・学習"), QStringLiteral("ユーザー辞書 英字 定型文 変換履歴 計算 日付 TSV もしかして 誤り訂正"));
   page("rekeyProfiles", QStringLiteral("アプリ別設定"), QStringLiteral("追加辞書 専門用語 IT プロファイル"));
   page("rekeyUtils", QStringLiteral("ツール"), QStringLiteral("AI 文章アシスタント 翻訳 音声入力 定型文 絵文字 顔文字 クリップボード 統計"));
   page("inputAppearanceTab", QStringLiteral("外観"), QStringLiteral("テーマ 配色 フォント ルビ プレビュー インジケーター"));

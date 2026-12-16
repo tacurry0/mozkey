@@ -5,9 +5,11 @@
 #include "ui_config_dialog.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QListWidget>
 #include <QMenu>
 #include <QScrollBar>
@@ -137,6 +139,8 @@ int main(int argc, char** argv) {
   auto* search = panel->findChild<QLineEdit*>("rekeySearch");
   auto* rail = panel->findChild<QListWidget*>("rekeySections");
   auto* level = panel->findChild<QComboBox*>("rekeyCorrectionLevel");
+  auto* help = panel->findChild<QLabel*>("rekeyCorrectionDescription");
+  auto* spelling = ui.spellingCorrectionCheckBox;
   auto* compact = panel->findChild<QComboBox*>("rekeyCompactSections");
   auto* quick = panel->findChild<QPushButton*>("rekeyQuickTools");
   assert(tabs->currentWidget()->objectName() == "rekeyHome");
@@ -165,8 +169,60 @@ int main(int argc, char** argv) {
   }
   panel->LoadCorrection(std::nullopt);
   assert(!panel->Correction() && level->count() == 6);
+  assert(help && ui.dictionaryTab->isAncestorOf(spelling));
+  assert(spelling->text().contains(QStringLiteral("もしかして")));
+  spelling->setChecked(false);
+  const bool zenz_before = ui.zenzLiveCorrectionCheckBox->isChecked();
+  QSignalSpy spell_toggles(spelling, &QCheckBox::toggled);
+  const auto expect_blocked = [&] {
+    assert(help->text().contains(QStringLiteral("停止中")));
+    assert(help->text().contains(QStringLiteral("辞書・学習")));
+    assert(help->text().contains(spelling->text()));
+    assert(help->text().contains(QStringLiteral("Zenz ライブ補正とは別")));
+    assert(level->accessibleDescription() == help->text());
+  };
+  for (auto level_value : {2u, 3u, 4u}) {
+    panel->LoadCorrection(level_value);
+    expect_blocked();
+    assert(panel->Correction() == level_value && !spelling->isChecked());
+  }
+  for (auto level_value : {0u, 1u, 65536u}) {
+    panel->LoadCorrection(level_value);
+    assert(panel->Correction() == level_value && !spelling->isChecked());
+    assert(!help->text().contains(QStringLiteral("停止中")));
+  }
+  panel->LoadCorrection(std::nullopt);
+  assert(!panel->Correction() && !spelling->isChecked());
+  assert(!help->text().contains(QStringLiteral("停止中")));
   level->setCurrentIndex(level->findData(4));
   assert(panel->Correction() == 4 && level->currentText() == QStringLiteral("最強"));
+  expect_blocked();
+  assert(spell_toggles.count() == 0 && saved.count() == 0);
+  shot("correction-spelling-off");
+  search->setText(QStringLiteral("もしかして"));
+  assert(tabs->currentWidget() == ui.dictionaryTab);
+  spelling->setFocus();
+  QTest::keyClick(spelling, Qt::Key_Space);
+  assert(spell_toggles.count() == 1 && spelling->isChecked());
+  assert(panel->Correction() == 4 && saved.count() == 0);
+  search->setText(QStringLiteral("AI 補正"));
+  assert(tabs->currentWidget()->objectName() == "rekeyCorrection");
+  assert(!help->text().contains(QStringLiteral("停止中")));
+  assert(help->text().contains(QStringLiteral("読み補正")));
+  assert(help->text().contains(QStringLiteral("通常候補")));
+  assert(level->accessibleDescription() == help->text());
+  assert(ui.zenzLiveCorrectionCheckBox->isChecked() == zenz_before);
+  shot("correction-spelling-on");
+  // ConfigDialog reloads the selected level first, then applies the saved
+  // spelling switch. Neither configuration value may override the other.
+  panel->LoadCorrection(4);
+  spelling->setChecked(false);
+  expect_blocked();
+  panel->LoadCorrection(4);
+  spelling->setChecked(true);
+  assert(panel->Correction() == 4 && spelling->isChecked());
+  assert(spell_toggles.count() == 3 && saved.count() == 0);
+  assert(!help->text().contains(QStringLiteral("停止中")));
   level->setCurrentIndex(3);
   assert(panel->Correction() == 2 && changes > 0);
   search->clear();

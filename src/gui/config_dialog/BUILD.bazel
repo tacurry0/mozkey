@@ -278,6 +278,7 @@ mozc_cc_qt_library(
         "//renderer:conversion_status_indicator",
         "//renderer:renderer_color_theme",
         "//renderer:renderer_style_handler",
+        "//request:rekey_policy",
         "//rewriter:rekey_lexicon",
         "//rewriter:rekey_tools",
         "//session:keymap",
