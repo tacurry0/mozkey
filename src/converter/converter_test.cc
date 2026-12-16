@@ -1058,6 +1058,39 @@ TEST_F(ConverterTest, RekeyReadingRepairRequiresExplicitSelection) {
       candidate->value = candidate->content_value = std::string(value);
       return segment;
     };
+    // A repair starting after an uncommitted object must not consume it,
+    // regardless of whether the original or the repair is selected.
+    {
+      add(Segment::FREE, "せっていを", "設定を");
+      auto* action = add(Segment::FREE, "かくにんして", "確認して");
+      auto* tail = action->add_candidate();
+      tail->key = tail->content_key = "かくにんしてくたさい";
+      tail->value = tail->content_value = "確認してください";
+      tail->converted_segment_count = 2;
+      tail->attributes = Attribute::NO_LEARNING;
+      tail->ranking_constraints = RankingConstraint::NO_TOP;
+      add(Segment::FREE, "くたさい", "くたさい");
+      ASSERT_TRUE(converter->CommitSegmentValue(
+          &segments, 1, choose_repair ? 1 : 0));
+      EXPECT_EQ(segments.conversion_segments_size(), 3);
+      converter->FinishConversion(request, &segments);
+      ASSERT_EQ(segments.history_segments_size(), choose_repair ? 2 : 3);
+      EXPECT_EQ(segments.history_segment(0).key(), "せっていを");
+      EXPECT_EQ(segments.history_segment(0).candidate(0).value, "設定を");
+      const auto& committed = segments.history_segment(1);
+      if (choose_repair) {
+        EXPECT_EQ(committed.key(), "かくにんしてくたさい");
+        EXPECT_EQ(committed.candidate(0).value, "確認してください");
+        EXPECT_EQ(committed.candidate(0).effective_converted_segment_count(), 1);
+        EXPECT_EQ(committed.candidate(0).attributes & Attribute::NO_LEARNING,
+                  Attribute::NO_LEARNING);
+      } else {
+        EXPECT_EQ(committed.key(), "かくにんして");
+        EXPECT_EQ(committed.candidate(0).value, "確認して");
+        EXPECT_EQ(segments.history_segment(2).candidate(0).value, "くたさい");
+      }
+      segments.Clear();
+    }
     add(Segment::HISTORY, "いつも", "いつも");
     auto* first = add(Segment::FREE, "おせわになて", "お世話に名手");
     auto* repair = first->add_candidate();

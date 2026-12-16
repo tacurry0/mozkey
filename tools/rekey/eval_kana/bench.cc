@@ -85,6 +85,7 @@ struct Record {
   bool predict;
   bool polite;
   bool known_abstention;
+  std::string action_top;
 };
 
 struct Totals {
@@ -106,19 +107,30 @@ int main_impl(int argc, char** argv) {
     if (line.empty() || line[0] == '#') continue;
     const auto row = Split(line);
     if (row.size() < 7 || row.size() > 8) return 2;
-    if (row.size() == 8 && (row[7] != "abstain" || row[2] == "-")) return 2;
+    bool abstain = false;
+    View top;
+    if (row.size() == 8) {
+      if (row[7] == "abstain" && row[2] != "-") {
+        abstain = true;
+      } else if (row[7].starts_with("top=") && row[7].size() > 4) {
+        top = row[7].substr(4);
+      } else {
+        return 2;
+      }
+    }
     records.push_back({std::string(row[0]), std::string(row[1]),
                        std::string(row[2]),
                        row[3] == "4" ? override_max : Number(row[3]),
                        Number(row[4]),
                        Number(row[5]) != 0, PoliteContext(row[6]),
-                       row.size() == 8});
+                       abstain, std::string(top)});
   }
   if (records.empty()) return 2;
   std::map<std::string, Totals> totals;
   const auto run = [&](const Record& r) {
     return Suggest({r.reading, {true, static_cast<uint32_t>(r.level)}, r.predict,
-                    static_cast<uint32_t>(r.style), r.polite}, dictionary);
+                    static_cast<uint32_t>(r.style), r.polite, r.action_top},
+                   dictionary);
   };
   int max_probes = 0;
   size_t failures = 0;
@@ -130,7 +142,8 @@ int main_impl(int argc, char** argv) {
     auto& t = totals[r.group];
     ++t.count;
     const auto actual = suggestion ? suggestion->value : "-";
-    if (actual == r.surface) {
+    if (actual == r.surface &&
+        (!suggestion || suggestion->after_object == !r.action_top.empty())) {
       ++t.correct;
     } else {
       if (!r.known_abstention || suggestion) ++failures;

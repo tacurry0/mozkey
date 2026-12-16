@@ -218,6 +218,72 @@ TEST_F(RekeyCorrectionTest, MaximumRepairsMultipleSlipsOnlyOnExplicitConvert) {
               converter::RankingConstraint::NO_TOP);
 }
 
+TEST_F(RekeyCorrectionTest, MaximumPreservesObjectsAndOnlyCoversAction) {
+  const std::string key = "きのうのせっていをかくにんしてくたさい";
+  Add("きのうの", "昨日の");
+  Add("せっていを", "設定を");
+  Add("かくにんして", "確認して");
+  Add("くたさい", "くたさい");
+  config_.set_rekey_correction_level(3);
+  EXPECT_FALSE(Run(key));
+  config_.set_rekey_correction_level(4);
+  options_.request_type = RequestType::SUGGESTION;
+  EXPECT_FALSE(Run(key));
+  options_.request_type = RequestType::CONVERSION;
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run(key));
+  context_.set_is_private_input(false);
+  context_.set_input_field_type(commands::Context::PASSWORD);
+  EXPECT_FALSE(Run(key));
+  context_.set_input_field_type(commands::Context::NORMAL);
+  auto* alternative = segments_.mutable_conversion_segment(1)->add_candidate();
+  alternative->attributes = converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run(key));
+  alternative->attributes = converter::Attribute::NO_MODIFICATION;
+  EXPECT_FALSE(Run(key));
+  alternative->attributes = 0;
+  ASSERT_TRUE(Run(key));
+  EXPECT_FALSE(Run(key));
+  ASSERT_EQ(segments_.conversion_segments_size(), 4);
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value, "昨日の");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(0).value, "設定を");
+  EXPECT_EQ(segments_.conversion_segment(3).candidate(0).value, "くたさい");
+  const auto& segment = segments_.conversion_segment(2);
+  ASSERT_EQ(segment.candidates_size(), 2);
+  EXPECT_EQ(segment.candidate(0).value, "確認して");
+  const auto& repair = segment.candidate(1);
+  EXPECT_EQ(repair.key, "かくにんしてくたさい");
+  EXPECT_EQ(repair.value, "確認してください");
+  EXPECT_EQ(repair.effective_converted_segment_count(), 2);
+  EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(repair.attributes & converter::Attribute::NO_LEARNING);
+}
+
+TEST_F(RekeyCorrectionTest, MaximumRejectsUnverifiedOrCorrectNativeAction) {
+  config_.set_rekey_correction_level(4);
+  const std::string key = "しりょうをていしゅつしてくたさい";
+  auto* object = Add("しりょうを", "資料を");
+  auto* verb = Add("ていしゅつ", "提出");
+  auto* tail = Add("してくたさい", "してください");
+  EXPECT_FALSE(Run(key));  // Already the native surface across segments.
+  tail->value = "してくたさい";
+  verb->value = "ていしゅつ";
+  EXPECT_FALSE(Run(key));  // No verified kanji stem.
+  verb->value = "提出者";
+  EXPECT_FALSE(Run(key));  // A common prefix is not enough.
+  verb->value = "提出";
+  object->value = "資料";
+  EXPECT_FALSE(Run(key));  // Missing native particle.
+  object->value = "資料を";
+  verb->key = "ていしゅ";
+  EXPECT_FALSE(Run(key));  // Native action reading does not match.
+  verb->key = "ていしゅつ";
+  ASSERT_TRUE(Run(key));
+  const auto& segment = segments_.conversion_segment(1);
+  ASSERT_EQ(segment.candidates_size(), 2);
+  EXPECT_EQ(segment.candidate(1).value, "提出してください");
+}
+
 TEST(RekeyStemTest, AmbiguousNamesAndUsersBlockCorrections) {
   rekey::StemRanker rank;
   EXPECT_TRUE(rank.Consider("確認", 2000, true, false, false));

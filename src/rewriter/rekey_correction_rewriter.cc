@@ -138,6 +138,8 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   const size_t last = segments->conversion_segments_size() - 1;
   std::string prefix;
   std::string reading;
+  size_t action_start = 0;
+  size_t action_offset = 0;
   for (size_t i = 0; i <= last; ++i) {
     const Segment& segment = segments->conversion_segment(i);
     if (segment.segment_type() != Segment::FREE ||
@@ -146,7 +148,15 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       return false;
     }
     reading.append(segment.key());
-    if (i != last) prefix += segment.candidate(0).value;
+    if (i != last) {
+      const auto& top = segment.candidate(0);
+      prefix += top.value;
+      if (reading.ends_with("を") && top.key == segment.key() &&
+          top.value.ends_with("を")) {
+        action_start = i + 1;
+        action_offset = reading.size();
+      }
+    }
   }
   if (reading != request.key()) return false;
   const bool predict = request.request_type() != ConversionRequest::CONVERSION;
@@ -156,14 +166,33 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       request.converter_history_size() != 0 &&
       rekey::PoliteContext(request.converter_history_value(1));
   const MozcStems dictionary(dictionary_, pos_, request.options());
+  std::string_view action_top;
+  if (!predict && rekey::Policy(request.config()).aggressive_candidates() &&
+      action_start != 0) {
+    const Segment& action = segments->conversion_segment(action_start);
+    if (action.candidate(0).key == action.key()) {
+      action_top = action.candidate(0).value;
+    }
+  }
   auto suggestion = rekey::Suggest(
       {reading, rekey::Policy(request.config()), predict,
-       request.request().rekey_app_style(), polite}, dictionary);
+       request.request().rekey_app_style(), polite, action_top}, dictionary);
   if (!suggestion) return false;
   size_t target_segment = last;
   size_t span = 1;
-  if (suggestion->value.starts_with(prefix) &&
-      suggestion->value.size() > prefix.size()) {
+  if (suggestion->after_object) {
+    // The user can still select a different object. Only the action tail is
+    // offered and only its segments can be consumed on explicit selection.
+    if (action_top.empty()) return false;
+    target_segment = action_start;
+    span = last - action_start + 1;
+    std::string native_action;
+    for (size_t i = action_start; i <= last; ++i) {
+      native_action += segments->conversion_segment(i).candidate(0).value;
+    }
+    if (native_action == suggestion->value) return false;
+  } else if (suggestion->value.starts_with(prefix) &&
+             suggestion->value.size() > prefix.size()) {
     suggestion->value.erase(0, prefix.size());
   } else {
     // Strong explicit conversion can offer a full reading repair when Mozc
@@ -173,6 +202,10 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
         suggestion->kind != rekey::Kind::kReading) {
       return false;
     }
+    target_segment = 0;
+    span = last + 1;
+  }
+  if (span > 1 || suggestion->after_object) {
     for (size_t i = 0; i <= last; ++i) {
       const Segment& part = segments->conversion_segment(i);
       for (size_t j = 0; j < part.candidates_size(); ++j) {
@@ -182,8 +215,6 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
         }
       }
     }
-    target_segment = 0;
-    span = last + 1;
   }
   Segment* segment = segments->mutable_conversion_segment(target_segment);
   for (size_t i = 0; i < segment->candidates_size(); ++i) {
@@ -208,7 +239,9 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   candidate->rid = rid;
   candidate->cost = cost;
   candidate->key = std::string(segment->key());
-  if (span > 1) candidate->key = reading;
+  if (span > 1) {
+    candidate->key = reading.substr(suggestion->after_object ? action_offset : 0);
+  }
   candidate->content_key = candidate->key;
   candidate->converted_segment_count = static_cast<uint32_t>(span);
   candidate->value = std::move(suggestion->value);

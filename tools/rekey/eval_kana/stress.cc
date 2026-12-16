@@ -39,11 +39,14 @@ int main() {
       }
       s += endings[rng() % 8];
     }
+    if (i % 5 == 0) {
+      s += "をかくにんしてくたさい";
+    }
     const unsigned int level = i % 6;
     const unsigned int app = (i / 6) % 6;
     dict.calls = 0;
     auto result = Suggest(
-        {s, {true, level}, bool(i % 2), app, bool(i % 7)}, dict);
+        {s, {true, level}, bool(i % 2), app, bool(i % 7), "確認して"}, dict);
     if (level < 2 || level > 4 || app >= 4) {
       assert(!result && dict.calls == 0);
     }

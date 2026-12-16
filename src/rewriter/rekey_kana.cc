@@ -352,6 +352,55 @@ std::string RepairStem(View key, bool strong, LookupBudget& lookup) {
   return second - best >= 700 ? value : std::string();
 }
 
+// A longer sentence can end in a normal object followed by an action whose
+// inflection was mistyped. Never guess how to translate the object, change
+// the action noun, or try general two-edit matching on arbitrary suffixes.
+// The caller has already verified a native segment boundary at the particle.
+std::optional<Suggestion> RepairObjectTail(View key, View native_top,
+                                           LookupBudget& lookup) {
+  const size_t marker = key.find("を");
+  if (marker == View::npos || marker < 2 * kKana ||
+      key.find("を", marker + kKana) != View::npos) {
+    return std::nullopt;
+  }
+  const View action = key.substr(marker + kKana);
+  std::string result;
+  for (const auto& [tail, surface] : kEndings) {
+    if (!(tail.starts_with("して") || tail.starts_with("いたし") ||
+          tail.starts_with("しま") || tail.starts_with("でき"))) {
+      continue;
+    }
+    if (action.ends_with(tail)) return std::nullopt;
+    if (tail.size() < 4 * kKana) continue;
+    for (int delta : {0, -1, 1}) {
+      const size_t bytes = static_cast<size_t>(
+          static_cast<int>(tail.size() / kKana) + delta) * kKana;
+      if (action.size() < bytes + 3 * kKana) continue;
+      const View typed = action.substr(action.size() - bytes);
+      if (!typed.starts_with(tail.substr(0, 2 * kKana)) ||
+          !typed.ends_with(tail.substr(tail.size() - kKana)) ||
+          EditCost(typed, tail, /*strong=*/false) > 2) {
+        continue;
+      }
+      const auto* stem = lookup.Get(action.substr(0, action.size() - bytes));
+      if (!stem || stem->surface.empty() || stem->cost > 4200 ||
+          !native_top.starts_with(stem->surface)) {
+        continue;
+      }
+      // A longer native kanji compound merely starting with this noun is
+      // not evidence that Mozc recognized the same action.
+      const View inflection = native_top.substr(stem->surface.size());
+      if (!inflection.empty() && !IsKana(inflection)) continue;
+      std::string candidate(stem->surface);
+      candidate.append(surface);
+      if (!result.empty() && candidate != result) return std::nullopt;
+      result = std::move(candidate);
+    }
+  }
+  if (result.empty()) return std::nullopt;
+  return Suggestion{Kind::kReading, std::move(result), /*after_object=*/true};
+}
+
 std::optional<Suggestion> Complete(View key, bool polite, bool chat,
                                    LookupBudget& lookup) {
   const auto offer = [](View value) {
@@ -543,6 +592,9 @@ std::optional<Suggestion> Suggest(const Input& input,
                         std::string(action.prefix).append(repaired).append(
                             exact->surface)};
     }
+  }
+  if (aggressive && !input.after_object_top.empty()) {
+    return RepairObjectTail(key, input.after_object_top, lookup);
   }
   return std::nullopt;
 }

@@ -53,11 +53,15 @@ def main() -> None:
                 ["git", "show", f"{args.baseline}:src/rewriter/rekey_kana.cc"],
                 cwd=SRC.parent))
             build(previous)
-            print("baseline: extra regression set", flush=True)
-            baseline = subprocess.run([binary, SRC / "data/dictionary_oss",
-                                       HERE / "strong.tsv"])
-            if baseline.returncode not in (0, 1):
-                baseline.check_returncode()
+            fixtures = ["strong.tsv", "object.tsv"]
+            if args.holdout:
+                fixtures.append("object_holdout.tsv")
+            for fixture in fixtures:
+                print(f"baseline: {fixture}", flush=True)
+                baseline = subprocess.run([binary, SRC / "data/dictionary_oss",
+                                           HERE / fixture])
+                if baseline.returncode not in (0, 1):
+                    baseline.check_returncode()
 
         build(SRC / "rewriter/rekey_kana.cc")
         print("candidate: original regression set", flush=True)
@@ -69,6 +73,9 @@ def main() -> None:
         subprocess.run([binary, SRC / "data/dictionary_oss", HERE / "max.tsv"],
                        check=True)
 
+        print("candidate: explicit object-tail regression set", flush=True)
+        subprocess.run([binary, SRC / "data/dictionary_oss", HERE / "object.tsv"],
+                       check=True)
         if args.holdout:
             fixture = HERE / "holdout.tsv"
             rows = [s.split("\t") for s in fixture.read_text(encoding="utf-8").splitlines()
@@ -88,6 +95,29 @@ def main() -> None:
                     raise RuntimeError("Holdout exceeded the dictionary lookup budget.")
                 if any(int(n) for n in re.findall(r"\bunwanted=(\d+)\b", run.stdout)):
                     raise RuntimeError("Holdout produced unwanted candidates.")
+
+            # Separate fixed pairs: verified native boundaries with different
+            # action nouns from the development set. Never relax the original.
+            fixture = HERE / "object_holdout.tsv"
+            rows = [s.split("\t") for s in fixture.read_text(encoding="utf-8").splitlines()
+                    if s and not s.startswith("#")]
+            if len(rows) != 30 or any(len(r) != 8 for r in rows):
+                raise RuntimeError("Object holdout changed.")
+            for level in (3, 4):
+                print(f"object holdout: level={level}", flush=True)
+                run = subprocess.run([binary, SRC / "data/dictionary_oss",
+                                      fixture, str(level)],
+                                     check=False, text=True, stdout=subprocess.PIPE)
+                print(run.stdout, end="", flush=True)
+                if run.returncode not in (0, 1):
+                    run.check_returncode()
+                probes = re.search(r"\bprobes_max=(\d+)\b", run.stdout)
+                if not probes or int(probes[1]) > 16:
+                    raise RuntimeError("Object holdout exceeded lookup budget.")
+                if any(int(n) for n in re.findall(r"\bunwanted=(\d+)\b", run.stdout)):
+                    raise RuntimeError("Unwanted object holdout candidates.")
+                if level == 3 and " offered=0 " not in run.stdout:
+                    raise RuntimeError("Object repairs require explicit maximum mode.")
 
 
 if __name__ == "__main__":

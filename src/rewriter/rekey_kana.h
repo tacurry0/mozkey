@@ -15,6 +15,8 @@ enum class Kind { kReading, kStyle, kCompletion };
 struct Suggestion {
   Kind kind;
   std::string value;
+  // Only replace the action segment(s) following the native object boundary.
+  bool after_object = false;
 };
 
 struct Input {
@@ -25,6 +27,9 @@ struct Input {
   // Computed from immediately preceding allowed Mozc history, never raw
   // document contents. No user data is retained beyond this Rewrite call.
   bool polite_context = false;
+  // First native candidate immediately following a verified を boundary.
+  // Empty when no such boundary exists. Never include committed text.
+  std::string_view after_object_top = {};
 };
 
 // Keep scoring and bounds identical in the native rewriter and offline tests.
