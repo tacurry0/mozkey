@@ -17,6 +17,10 @@ struct Suggestion {
   std::string value;
   // Only replace the action segment(s) following the native object boundary.
   bool after_object = false;
+  bool reversible_live_preview = false;
+  // If a dynamic ending was repaired, the native surface must corroborate
+  // its unchanged lexical head before a preview is safe.
+  std::string live_preview_required_prefix = {};
 };
 
 struct Input {
@@ -63,6 +67,11 @@ class StemRanker {
   std::string value_;
 };
 
+// Conservative subset of existing typo candidates. Never qualifies arbitrary
+// substitutions, completions, edits to a stem, or generalized two-edit matches.
+bool IsReversibleLiveReadingEdit(std::string_view typed,
+                                 std::string_view target,
+                                 bool known_expression = false);
 bool PoliteContext(std::string_view previous);
 // Correct exactly one repeated internal hiragana in a complete polite
 // potential auxiliary. Call only after verifying a grammatical native prefix.

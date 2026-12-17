@@ -30,7 +30,10 @@
 #ifndef MOZC_WIN32_TIP_TIP_THREAD_CONTEXT_H_
 #define MOZC_WIN32_TIP_TIP_THREAD_CONTEXT_H_
 
+#include <msctf.h>
+
 #include <cstdint>
+#include <optional>
 
 #include "win32/tip/tip_input_mode_manager.h"
 
@@ -47,6 +50,12 @@ class TipThreadContext {
   int32_t GetFocusRevision() const { return focus_revision_; }
   void IncrementFocusRevision();
 
+  // This epoch only applies to the new reading preview, not to the existing
+  // focus revision for history/Zenz. No document text participates.
+  void InvalidateRekeyLiveTextOwner();
+  std::optional<uint64_t> GetRekeyLiveTextOwnerGeneration(
+      ITfThreadMgr* thread_manager, ITfContext* context) const;
+
   void set_use_async_lock_in_key_handler(bool value) {
     use_async_lock_in_key_handler_ = value;
   }
@@ -57,6 +66,7 @@ class TipThreadContext {
  private:
   TipInputModeManager input_mode_manager_;
   int32_t focus_revision_ = 0;
+  uint64_t rekey_live_text_owner_generation_ = 1;
 
   // A workaround for MS Word's failure mode.
   // See https://github.com/google/mozc/issues/819 for details.

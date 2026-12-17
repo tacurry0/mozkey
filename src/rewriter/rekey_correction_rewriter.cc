@@ -243,14 +243,23 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
             (noun.known && noun.surface.empty() && pos_.IsNounPrefix(top.lid) &&
              dictionary.ConfirmsPrefixedAction(noun_key, noun_value));
         if (confirmed) {
-          suggestion =
-              rekey::Suggestion{rekey::Kind::kReading, std::string(*tail)};
+          suggestion = rekey::Suggestion{
+              rekey::Kind::kReading, std::string(*tail), /*after_object=*/false,
+              rekey::IsReversibleLiveReadingEdit(
+                  std::string_view(reading).substr(subject_offset), *tail)};
           after_subject = true;
         }
       }
     }
   }
   if (!suggestion) return false;
+  bool preview_qualified = aggressive &&
+                           suggestion->kind == rekey::Kind::kReading &&
+                           suggestion->reversible_live_preview;
+  if (preview_qualified && !suggestion->live_preview_required_prefix.empty()) {
+    const std::string native = prefix + segments->conversion_segment(last).candidate(0).value;
+    preview_qualified = native.starts_with(suggestion->live_preview_required_prefix);
+  }
   size_t target_segment = last;
   size_t span = 1;
   if (suggestion->after_object || after_subject) {
@@ -323,6 +332,10 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   candidate->content_value = candidate->value;
   candidate->category = converter::Candidate::OTHER;
   candidate->ranking_constraints |= converter::RankingConstraint::NO_TOP;
+  if (preview_qualified) {
+    candidate->ranking_constraints |=
+        converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW;
+  }
   candidate->attributes |= Attribute::NO_LEARNING |
                            Attribute::NO_VARIANTS_EXPANSION |
                            Attribute::NO_EXTRA_DESCRIPTION;

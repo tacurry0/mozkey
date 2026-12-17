@@ -38,6 +38,11 @@ ABSL_FLAG(bool, probe_auxiliary_repeat, false,
 ABSL_FLAG(bool, probe_greeting, false, "Run explicit greeting ordering fixtures");
 ABSL_FLAG(bool, probe_greeting_live, false, "Run live conversion before explicit Space");
 ABSL_FLAG(bool, probe_greeting_history, false, "Exercise history-enabled synthetic profile");
+ABSL_FLAG(bool, probe_typing_preview, false, "Observe live preview, editing and commit");
+ABSL_FLAG(int, probe_preview_delay, 0, "Live delay for typing preview replay");
+ABSL_FLAG(bool, probe_preview_zenz, false, "Exercise existing deferred Zenz path");
+
+
 
 namespace mozc {
 namespace {
@@ -250,10 +255,14 @@ class Probe {
         out().config().rekey_correction_level() != level ||
         out().config().incognito_mode() != (mode == "incognito") ||
         out().config().use_live_conversion() != absl::GetFlag(FLAGS_probe_greeting_live) ||
-        out().config().use_zenz_live_correction()) {
+        out().config().use_zenz_live_correction() != absl::GetFlag(FLAGS_probe_preview_zenz)) {
       return false;
     }
     auto* create = Begin(Input::CREATE_SESSION);
+    if (absl::GetFlag(FLAGS_probe_typing_preview)) {
+      create->mutable_capability()->set_text_deletion(
+          commands::Capability::DELETE_PRECEDING_TEXT);
+    }
     if (mode == "code") {
       create->mutable_application_info()->set_rekey_client_scope(
           rekey::AppScope("Rekey-QA-editor.exe"));
@@ -263,6 +272,7 @@ class Probe {
     if (!Special(KeyEvent::ON)) return false;
     std::cout << (audit_ ? "rekey-session-audit-v1\t" : "rekey-session-v1\t")
               << mode << "\n";
+    if (absl::GetFlag(FLAGS_probe_typing_preview)) return TypingPreviewReplay();
     if (absl::GetFlag(FLAGS_probe_greeting)) return GreetingReplay(mode);
     if (absl::GetFlag(FLAGS_probe_auxiliary_repeat)) {
       bool ok = true;
@@ -310,7 +320,7 @@ class Probe {
     if (id_) in->set_id(id_);
     if (greeting_context_.has_preceding_text() ||
         greeting_context_.has_following_text() ||
-        greeting_context_.has_input_field_type()) {
+        greeting_context_.has_input_field_type() || greeting_context_.has_revision()) {
       *in->mutable_context() = greeting_context_;
     }
     if (is_private_ && (type == Input::SEND_COMMAND || type == Input::SEND_KEY)) {
@@ -385,6 +395,291 @@ class Probe {
   bool Commit() {
     return Special(KeyEvent::ENTER) && out().consumed() && !out().has_preedit() &&
            out().has_result() && !out().result().value().empty();
+  }
+
+  bool TypingPreviewReplay() {
+    const auto reset = [&]() {
+      greeting_context_.Clear();
+      greeting_context_.set_revision(42);
+      // Synthetic attestation. This does not certify actual Windows TSF.
+      greeting_context_.set_rekey_live_native_focus_generation(421);
+      greeting_context_.set_preceding_text("");
+      greeting_context_.set_following_text("");
+      Begin(Input::SEND_COMMAND)->mutable_command()->set_type(
+          SessionCommand::RESET_CONTEXT);
+      return Eval() && !out().has_preedit();
+    };
+    const auto type = [&](std::string_view keys) {
+      for (const char ch : keys) {
+        Begin(Input::SEND_KEY)->mutable_key()->set_key_code(ch);
+        if (!Eval() || !out().consumed() || out().has_result()) return false;
+      }
+      return true;
+    };
+    const auto write = [&](std::string_view id, std::string_view stage) {
+      std::cout << "preview\t" << id << '\t' << stage << '\t'
+                << Preedit() << '\t'
+                << (out().has_result() ? out().result().value() : "") << '\t'
+                << (out().has_result() ? out().result().key() : "") << '\t'
+                << out().preedit().cursor() << '\t'
+                << out().live_conversion() << '\t'
+                << (out().has_callback()
+                        ? static_cast<int>(out().callback().session_command().type())
+                        : 0)
+                << '\t' << elapsed_ << '\n';
+    };
+    const auto mature = [&]() {
+      if (out().has_callback() &&
+          out().callback().session_command().type() ==
+              SessionCommand::APPLY_LIVE_CONVERSION) {
+        const auto callback = out().callback().session_command();
+        *Begin(Input::SEND_COMMAND)->mutable_command() = callback;
+        return Eval() && !out().has_result();
+      }
+      return !out().has_result();
+    };
+    constexpr std::string_view greeting = "yooshikuonegaishimasu";
+    // Independently written synthetic sentences. Some plausible native and
+    // human-ambiguous strings intentionally do not have a correction.
+    const std::pair<std::string_view,std::string_view> cases[] = {
+        {"greeting_si", "yoosikuonegaisimasu"},
+        {"greeting_shi", greeting},
+        {"konnichiwa_omission_si", "konitiha"},
+        {"konnichiwa_omission_shi", "konichiha"},
+        {"konnichiwa_clean", "konnichiha"},
+        {"konbanwa_omission", "kobanwa"},
+        {"leftover_latin_short", "yroshiku"},
+        {"leftover_latin_long", "yroshikuonegaishimasu"},
+        {"ascii_identifiers", "youroshikufunction"},
+        {"heldout_good_morning", "ohayougozamasu"},
+        {"heldout_apology", "mousiwakegozamimasenn"},
+        {"heldout_return", "mataasita"},
+        {"omitted_office_greeting", "itumoosewaninateorimasu"},
+        {"omitted_polite_i", "gotaiouarigatougozamasu"},
+        {"swap_report", "houkokusimaistashita"},
+        {"dup_report", "houkokusimasishita"},
+        {"object_analysis", "genninnwobunnsekisimasishita"},
+        {"object_export", "siryouwosyuturyokusimasishita"},
+        {"object_contact", "tantousyaniiraisimasishita"},
+        {"subject_confirm", "kakuninngadekikimasita"},
+        {"subject_participation", "sannkagadekikimasita"},
+        {"subject_measure", "sokuteigadekikimasita"},
+        {"subject_reconnect", "saisetuzokugadekikimasita"},
+        {"subject_reserved_clean", "yoyakugadekimasita"},
+        {"letter_native_clean", "yoroshikuonegaishimasu"},
+        {"keigo_native_clean", "osewaninatteorimasu"},
+        {"chat_intent", "arigatoone"},
+        {"slang_intent", "yorosikune"},
+        {"meeting_heard", "kaigidekikimasita"},
+        {"heard_contact", "setuzokudekikimasita"},
+        {"heard_actual_class", "kyousitudekikimashita"},
+        {"heard_actual_meeting_negation", "kaigidekikimasendeshita"},
+        {"heard_actual_counter", "madoguchidekikimasita"},
+        {"heard_actual_object_in_meeting", "setumeiwokaigidekikimasita"},
+        {"duplicate_verified_action", "sagyouwokakuninnsimasishita"},
+        {"polite_ending_intact", "siryouwohaifusimasita"},
+        {"not_a_completion", "sagyouwokakuninnsimasu"},
+        {"kanji_literal_common", "moushiagemasita"},
+        {"name_intent", "tanakasanngadekikimasita"},
+        {"it_accurate", "kanrisaabaawoninnshousimasita"},
+        {"date_number", "12gatuniyorosikuonegaishimasu"},
+        {"raw_ascii", "qzxyooshikuonegaishimasu"},
+        {"regular_partial", "yooshikuonegaishim"},
+        {"followed_clause", "yoosikuonegaishimasuga"},
+    };
+    for (const auto& [id, keys] : cases) {
+      if (!reset() || !type(keys)) return false;
+      write(id, "after-typing");
+      if (!mature()) return false;
+      write(id, "ready");
+      if (!Special(KeyEvent::ENTER)) return false;
+      write(id, "enter");
+    }
+    // An old-generation timer may fire after editing, and a same-generation
+    // timer is not permission to show the old text after a focus transition.
+    if (absl::GetFlag(FLAGS_probe_preview_delay) > 0 &&
+        absl::GetFlag(FLAGS_probe_greeting_live)) {
+      for (const std::string_view scenario :
+           {"timer_stale_generation", "timer_changed_focus", "timer_no_focus",
+            "timer_background_same_revision", "timer_regained_same_revision",
+            "timer_other_owner_same_revision", "timer_scope_became_private"}) {
+        if (!reset() || !type(greeting)) return false;
+        if (out().has_callback() &&
+            out().callback().session_command().type() ==
+                SessionCommand::APPLY_LIVE_CONVERSION) {
+          const auto callback = out().callback().session_command();
+          if (scenario == "timer_stale_generation" && !type("ga")) return false;
+          if (scenario == "timer_changed_focus") greeting_context_.set_revision(43);
+          if (scenario == "timer_no_focus") greeting_context_.Clear();
+          if (scenario == "timer_background_same_revision" ||
+              scenario == "timer_scope_became_private") {
+            greeting_context_.clear_rekey_live_native_focus_generation();
+          }
+          if (scenario == "timer_regained_same_revision") {
+            greeting_context_.set_rekey_live_native_focus_generation(422);
+          }
+          if (scenario == "timer_other_owner_same_revision") {
+            greeting_context_.set_rekey_live_native_focus_generation(423);
+          }
+          if (scenario == "timer_scope_became_private") {
+            greeting_context_.set_is_private_input(true);
+          }
+          *Begin(Input::SEND_COMMAND)->mutable_command() = callback;
+          if (!Eval() || out().has_result() ||
+              Preedit() == "よろしくお願いします") return false;
+          std::cout << "timer-protected\t" << scenario << '\n';
+        }
+      }
+    }
+    for (const std::string_view scenario :
+         {"quoted", "suffix", "partial_suffix", "password",
+          "untrusted_context", "missing_scope", "moved_focus", "late_private",
+          "late_missing_scope", "late_other_owner",
+          "same_focus_doc_edit", "tsf_preedit_in_left_context",
+          "escape", "backspace", "cursor", "next_key", "ime_off",
+          "submit_command", "space_then_enter", "undo", "test_enter"}) {
+      if (!reset()) return false;
+      if (scenario == "quoted") greeting_context_.set_preceding_text("引用「途中。");
+      if (scenario == "suffix") greeting_context_.set_following_text("だった。");
+      if (scenario == "partial_suffix") greeting_context_.set_following_text("お願いします");
+      if (scenario == "password") greeting_context_.set_input_field_type(commands::Context::PASSWORD);
+      if (scenario == "untrusted_context") greeting_context_.clear_following_text();
+      if (scenario == "missing_scope") {
+        greeting_context_.clear_rekey_live_native_focus_generation();
+      }
+      // PASSWORD may commit individual typed characters; never record them.
+      if (scenario == "password") {
+        Begin(Input::SEND_KEY)->mutable_key()->set_key_code('y');
+        if (!Eval()) return false;
+        std::cout << "protected\tpassword\t" << out().live_conversion() << '\n';
+        continue;
+      }
+      if (!type(scenario == "partial_suffix" ? std::string_view("yooshiku") : greeting) ||
+          !mature()) return false;
+      write(scenario, "ready");
+      if (scenario == "missing_scope" && Preedit() == "よろしくお願いします") {
+        return false;
+      }
+      if (scenario == "moved_focus") greeting_context_.set_revision(43);
+      if (scenario == "late_private") greeting_context_.set_is_private_input(true);
+      if (scenario == "late_missing_scope") {
+        greeting_context_.clear_rekey_live_native_focus_generation();
+      }
+      if (scenario == "late_other_owner") {
+        greeting_context_.set_rekey_live_native_focus_generation(424);
+      }
+      if (scenario == "same_focus_doc_edit") greeting_context_.set_preceding_text("別の文章。");
+      if (scenario == "tsf_preedit_in_left_context")
+        greeting_context_.set_preceding_text("よろしくお願いします");
+      if (scenario == "next_key") {
+        if (!type("ga")) return false;
+      } else if (scenario == "submit_command") {
+        Begin(Input::SEND_COMMAND)->mutable_command()->set_type(SessionCommand::SUBMIT);
+        if (!Eval()) return false;
+      } else if (scenario == "test_enter") {
+        Begin(Input::TEST_SEND_KEY)->mutable_key()->set_special_key(KeyEvent::ENTER);
+        if (!Eval() || out().has_result()) return false;
+        write(scenario, "test");
+        if (!Special(KeyEvent::ENTER)) return false;
+      } else if (scenario == "undo") {
+        if (!Special(KeyEvent::ENTER) || !out().has_result()) return false;
+        write(scenario, "committed-once");
+        Begin(Input::SEND_COMMAND)->mutable_command()->set_type(SessionCommand::UNDO);
+        if (!Eval()) return false;
+      } else if (scenario == "space_then_enter") {
+        if (!Special(KeyEvent::SPACE) || out().has_result()) return false;
+        write(scenario, "explicit-space");
+        if (!Special(KeyEvent::ENTER)) return false;
+      } else {
+        if (!Special(scenario == "escape" ? KeyEvent::ESCAPE :
+                     scenario == "cursor" ? KeyEvent::LEFT :
+                     scenario == "backspace" ? KeyEvent::BACKSPACE :
+                     scenario == "ime_off" ? KeyEvent::OFF : KeyEvent::ENTER))
+          return false;
+      }
+      if ((scenario == "missing_scope" || scenario == "late_missing_scope" ||
+           scenario == "late_other_owner") &&
+          out().has_result() && out().result().value() == "よろしくお願いします") {
+        return false;
+      }
+      write(scenario, "action");
+    }
+    // Verify the real commit entrypoint with same-owner document edits.
+    // Empty and full left anchors remain possible; a shorter suffix is not
+    // evidence that the original left context survived.
+    if (absl::GetFlag(FLAGS_probe_mode) == "max" &&
+        absl::GetFlag(FLAGS_probe_greeting_live) &&
+        !absl::GetFlag(FLAGS_probe_preview_zenz)) {
+      struct AnchorCase {
+        const char* id;
+        const char* before;
+        const char* before_enter;
+        const char* after;
+        const char* after_enter;
+        bool accept;
+      };
+      constexpr AnchorCase kAnchorCases[] = {
+          {"empty_without_echo", "", "", "", "", true},
+          {"empty_with_echo", "", "よろしくお願いします", "", "", true},
+          {"exact_left_without_echo", "受領しました。", "受領しました。",
+           "", "", true},
+          {"exact_left_with_echo", "受領しました。",
+           "受領しました。よろしくお願いします", "", "", true},
+          {"unchanged_right_space", "", "よろしくお願いします", " ", " ",
+           true},
+          {"deleted_left_with_echo", "受領しました。", "よろしくお願いします",
+           "", "", false},
+          {"shortened_left_with_echo", "先ほど受領しました。",
+           "受領しました。よろしくお願いします", "", "", false},
+          {"long_anchor_truncated_with_echo", "先ほど先方から文書を受領しました。",
+           "文書を受領しました。よろしくお願いします", "", "", false},
+          {"replaced_left_with_echo", "受領しました。",
+           "発送しました。よろしくお願いします", "", "", false},
+          {"shortened_left_without_echo", "先ほど受領しました。",
+           "受領しました。", "", "", false},
+          {"changed_right_space", "", "よろしくお願いします", " ", "\t",
+           false},
+          {"removed_right_space", "", "よろしくお願いします", " ", "",
+           false},
+      };
+      for (const auto& item : kAnchorCases) {
+        if (!reset()) return false;
+        greeting_context_.set_preceding_text(item.before);
+        greeting_context_.set_following_text(item.after);
+        if (!type(greeting) || !mature() || out().has_result() ||
+            Preedit() != "よろしくお願いします") {
+          std::cerr << "No visible preview for anchor control: " << item.id
+                    << '\n';
+          return false;
+        }
+        greeting_context_.set_preceding_text(item.before_enter);
+        greeting_context_.set_following_text(item.after_enter);
+        if (!Special(KeyEvent::ENTER) || !out().consumed() ||
+            !out().has_result() || out().has_preedit() ||
+            (out().result().value() == "よろしくお願いします") != item.accept) {
+          std::cerr << "Unsafe or missing anchor commit: " << item.id << '\n';
+          return false;
+        }
+        std::cout << "anchor-protected\t" << item.id << '\t'
+                  << (item.accept ? "corrected" : "native") << '\n';
+      }
+    }
+
+    if (absl::GetFlag(FLAGS_probe_greeting_history)) {
+      if (!reset() || !type(greeting) || !mature() ||
+          Preedit() != "よろしくお願いします" ||
+          !Special(KeyEvent::ENTER) ||
+          out().result().value() != "よろしくお願いします") return false;
+      write("preview-history", "accepted");
+      auto cfg = config::ConfigHandler::GetCopiedConfig();
+      cfg.set_rekey_correction_level(3);
+      *Begin(Input::SET_CONFIG)->mutable_config() = cfg;
+      if (!Eval() || !reset() || !type(greeting) || !mature() ||
+          Preedit() != "夜惜しくお願いします") return false;
+      write("preview-history", "without-preview");
+    }
+    Begin(Input::DELETE_SESSION);
+    return Eval();
   }
 
   bool GreetingReplay(std::string_view /*mode*/) {
@@ -637,7 +932,8 @@ bool Run() {
   const std::string mode = absl::GetFlag(FLAGS_probe_mode);
   if (mode != "off" && mode != "strong" && mode != "max" &&
       mode != "private" && mode != "incognito" &&
-      !((absl::GetFlag(FLAGS_probe_auxiliary_repeat) || absl::GetFlag(FLAGS_probe_greeting)) &&
+      !((absl::GetFlag(FLAGS_probe_auxiliary_repeat) || absl::GetFlag(FLAGS_probe_greeting) ||
+         absl::GetFlag(FLAGS_probe_typing_preview)) &&
         (mode == "weak" || mode == "standard" || mode == "spelling_off" || mode == "code"))) {
     return false;
   }
@@ -648,14 +944,16 @@ bool Run() {
   cfg.set_preedit_method(config::Config::ROMAN);
   cfg.set_session_keymap(config::Config::MSIME);
   cfg.set_use_live_conversion(absl::GetFlag(FLAGS_probe_greeting_live));
-  cfg.set_live_conversion_delay_msec(0);
+  cfg.set_live_conversion_delay_msec(absl::GetFlag(FLAGS_probe_preview_delay));
   if (mode == "code") {
     auto* profile = cfg.add_rekey_app_profiles();
     profile->set_executable("Rekey-QA-editor.exe");
     profile->set_style(4);
   }
   cfg.set_use_auto_conversion(false);
-  cfg.set_use_zenz_live_correction(false);
+  cfg.set_use_zenz_live_correction(absl::GetFlag(FLAGS_probe_preview_zenz));
+  cfg.set_defer_live_conversion_display_until_zenz_result(
+      absl::GetFlag(FLAGS_probe_preview_zenz));
   const bool history = absl::GetFlag(FLAGS_probe_greeting_history);
   cfg.set_history_learning_level(history ? config::Config::DEFAULT_HISTORY
                                         : config::Config::NO_HISTORY);

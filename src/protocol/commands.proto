@@ -552,6 +552,13 @@ message Context {
   // context must not be persisted as new personalization.
   optional bool is_private_input = 1004 [default = false];
 
+  // Rekey's editing-only preview. For a physical key, the TSF client attests
+  // foreground ownership and an explicit ordinary native input scope; a
+  // delayed edit callback rechecks both without reading document text.
+  // Absent/zero does not change ordinary Mozc, Space conversion or Zenz.
+  // This token is per client thread and is never sent to any model.
+  optional fixed64 rekey_live_native_focus_generation = 1005;
+
   // If this is true, suggestion feature is disabled regardless the
   // configuration.  If this is false, suggestion feature is followed
   // by the user's configuration.  If you want to omit interim

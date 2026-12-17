@@ -404,6 +404,13 @@ class EngineConverterInterface {
   // Explicit Rekey Space only; no new conversion or persistent pin.
   virtual bool PreferRekeyGreetingCandidate() { return false; }
 
+  // Return the unique qualified reading repair without changing the
+  // converter's default, selection, candidates, or learning.
+  virtual std::string GetRekeyReversibleLivePreview(
+      absl::string_view reading) const {
+    return {};
+  }
+
   // Retrieves proper-noun lexical spans of the currently selected normal
   // Mozc conversion, with absolute UTF-8 byte offsets in the full reading
   // and selected surface.  False means no trustworthy snapshot is available.

@@ -231,17 +231,45 @@ int AggressiveEditCost(View typed, View target) {
 
 struct Choice {
   int cost = kNoMatch;
+  int alternative_cost = kNoMatch;
   std::string surface;
   bool ambiguous = false;
+  bool preview = false;
+  bool preview_scope_conflict = false;
+  std::string preview_prefix;
 
-  void Offer(int score, std::string candidate) {
+  void Offer(int score, std::string candidate, bool eligible = false,
+             std::string prefix = {}) {
+    if (candidate == surface) {
+      if (score == cost && eligible && !preview_scope_conflict) {
+        if (preview && preview_prefix != prefix) {
+          preview = false;  // Two equal origins disagree about scope.
+          preview_scope_conflict = true;
+        } else {
+          preview = true;
+          preview_prefix = std::move(prefix);
+        }
+      }
+      if (score > cost) return;
+    } else if (score >= cost) {
+      alternative_cost = std::min(alternative_cost, score);
+      ambiguous |= score == cost;
+      return;
+    } else {
+      alternative_cost = std::min(alternative_cost, cost);
+    }
     if (score < cost) {
       cost = score;
       surface = std::move(candidate);
       ambiguous = false;
-    } else if (score == cost && surface != candidate) {
-      ambiguous = true;
+      preview = eligible;
+      preview_scope_conflict = false;
+      preview_prefix = std::move(prefix);
     }
+  }
+
+  bool ConfidentPreview() const {
+    return preview && alternative_cost - cost >= 2;
   }
 };
 
@@ -365,6 +393,7 @@ std::optional<Suggestion> RepairObjectTail(View key, View native_top,
   }
   const View action = key.substr(marker + kKana);
   std::string result;
+  bool preview = false;
   for (const auto& [tail, surface] : kEndings) {
     if (!(tail.starts_with("して") || tail.starts_with("いたし") ||
           tail.starts_with("しま") || tail.starts_with("でき"))) {
@@ -394,11 +423,17 @@ std::optional<Suggestion> RepairObjectTail(View key, View native_top,
       std::string candidate(stem->surface);
       candidate.append(surface);
       if (!result.empty() && candidate != result) return std::nullopt;
+      // A locative で+聞きました is real Japanese (including after を).
+      // It can sound like a duplicated auxiliary, so keep this branch's
+      // でき… repairs selectable but never automatically overlaid.
+      preview |= !tail.starts_with("でき") &&
+                 IsReversibleLiveReadingEdit(typed, tail);
       result = std::move(candidate);
     }
   }
   if (result.empty()) return std::nullopt;
-  return Suggestion{Kind::kReading, std::move(result), /*after_object=*/true};
+  return Suggestion{Kind::kReading, std::move(result),
+                    /*after_object=*/true, preview};
 }
 
 std::optional<Suggestion> Complete(View key, bool polite, bool chat,
@@ -472,6 +507,46 @@ Stem StemRanker::Finish() const {
   return {true, value_, best_};
 }
 
+bool IsReversibleLiveReadingEdit(View typed, View target,
+                                 bool known_expression) {
+  if (!IsKana(typed) || !IsKana(target) || target.size() < 4 * kKana ||
+      typed == target || target.starts_with(typed)) {
+    return false;
+  }
+  size_t at = 0;
+  while (at < std::min(typed.size(), target.size()) &&
+         typed.substr(at, kKana) == target.substr(at, kKana)) {
+    at += kKana;
+  }
+  // Preserve at least two unchanged final kana. The independent dictionary
+  // proof for a dynamic ending must also keep its first two kana unchanged.
+  if (at < (known_expression ? 1 : 2) * kKana) return false;
+  if (typed.size() + kKana == target.size()) {
+    return target.size() >= at + 3 * kKana &&
+           typed.substr(at) == target.substr(at + kKana);
+  }
+  if (typed.size() == target.size() + kKana) {
+    // The preserved copy at at-kKana can count as an unchanged kana
+    // before the last one. Appended repetition (changing the final kana
+    // or marking a partial composition) still does not qualify.
+    return target.size() >= at + kKana &&
+           typed.substr(at, kKana) == typed.substr(at - kKana, kKana) &&
+           typed.substr(at + kKana) == target.substr(at);
+  }
+  if (typed.size() != target.size()) return false;
+  if (target.size() >= at + 4 * kKana &&
+      typed.substr(at, kKana) == target.substr(at + kKana, kKana) &&
+      typed.substr(at + kKana, kKana) == target.substr(at, kKana) &&
+      typed.substr(at + 2 * kKana) == target.substr(at + 2 * kKana)) {
+    return true;
+  }
+  // Only a known full conventional expression may treat a bare vowel as a
+  // dropped consonant. An arbitrary substitution or voiced variant is not
+  // enough to silently change a lexical choice in a document.
+  return known_expression && target.size() >= at + 4 * kKana &&
+         EditCost(typed, target, /*strong=*/false) == 3;
+}
+
 bool PoliteContext(View previous) {
   if (previous.size() > 128) return false;
   if (previous.ends_with("。")) previous.remove_suffix(kKana);
@@ -524,16 +599,33 @@ std::optional<Suggestion> Suggest(const Input& input,
   }
   if (key.size() < 4 * kKana) return std::nullopt;
   Choice repair;
-  for (const auto& [target, surface] : kExpressions) {
+  const auto consider_expression = [&](View target, View surface) {
     const View prefix = key.starts_with("いつも") ? "いつも" : "";
-    const int cost = edit_cost(key.substr(prefix.size()), target);
-    if (cost == 0) return std::nullopt;
+    const View typed = key.substr(prefix.size());
+    const int cost = edit_cost(typed, target);
+    if (cost == 0) return true;
     if (cost < kNoMatch) {
-      repair.Offer(cost, std::string(prefix).append(surface));
+      repair.Offer(cost, std::string(prefix).append(surface),
+                   aggressive &&
+                       IsReversibleLiveReadingEdit(
+                           typed, target, /*known_expression=*/true));
     }
+    return false;
+  };
+  for (const auto& [target, surface] : kExpressions) {
+    if (consider_expression(target, surface)) return std::nullopt;
+  }
+  // These are conventional whole readings for the new maximum-mode repair,
+  // not predictions and not a reason to change weaker-mode candidates.
+  if (aggressive &&
+      (consider_expression("こんにちは", "こんにちは") ||
+       consider_expression("こんばんは", "こんばんは"))) {
+    return std::nullopt;
   }
   if (!repair.surface.empty() && !repair.ambiguous) {
-    return Suggestion{Kind::kReading, std::move(repair.surface)};
+    return Suggestion{Kind::kReading, std::move(repair.surface),
+                      /*after_object=*/false, repair.ConfidentPreview(),
+                      std::move(repair.preview_prefix)};
   }
 
   // A style alternative is not a claim that a well-formed request is wrong.
@@ -596,13 +688,21 @@ std::optional<Suggestion> Suggest(const Input& input,
       }
       const auto* stem = lookup.Get(action.key);
       if (!stem || stem->surface.empty()) continue;
-      repair.Offer(cost, std::string(action.prefix).append(stem->surface)
-                             .append(particle).append(surface));
+      const bool eligible = aggressive && stem->cost <= 4200 &&
+                            !tail.starts_with("でき") &&
+                            IsReversibleLiveReadingEdit(typed, tail);
+      std::string prefix =
+          std::string(action.prefix).append(stem->surface).append(particle);
+      std::string value = std::string(prefix).append(surface);
+      repair.Offer(cost, std::move(value), eligible,
+                   eligible ? std::move(prefix) : std::string());
     }
   }
   if (repair.ambiguous) return std::nullopt;
   if (!repair.surface.empty()) {
-    return Suggestion{Kind::kReading, std::move(repair.surface)};
+    return Suggestion{Kind::kReading, std::move(repair.surface),
+                      /*after_object=*/false, repair.ConfidentPreview(),
+                      std::move(repair.preview_prefix)};
   }
   if (exact) {
     const auto [action, particle] = SplitEndingHead(

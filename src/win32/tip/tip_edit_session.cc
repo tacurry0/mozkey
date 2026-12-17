@@ -29,6 +29,7 @@
 
 #include "win32/tip/tip_edit_session.h"
 
+#include <inputscope.h>
 #include <msctf.h>
 #include <wil/com.h>
 #include <windows.h>
@@ -300,9 +301,37 @@ class AsyncSessionCommandEditSessionImpl final
     if (private_context == nullptr) {
       return E_FAIL;
     }
-    if (!private_context->GetClient()->SendCommand(session_command_, &output)) {
-      return E_FAIL;
+    client::ClientInterface* client = private_context->GetClient();
+    const TipThreadContext* thread = text_service_->GetThreadContext();
+    commands::Context focus_context;
+    if (thread != nullptr &&
+        session_command_.type() == SessionCommand::APPLY_LIVE_CONVERSION) {
+      const auto generation = thread->GetRekeyLiveTextOwnerGeneration(
+          text_service_->GetThreadManager(), context_.get());
+      if (generation) {
+        // Check *only* InputScope metadata with the current edit cookie.
+        // No new edit session, selected text or surrounding text retrieval.
+        wil::com_ptr_nothrow<ITfRange> selected_range;
+        std::vector<InputScope> input_scopes;
+        if (SUCCEEDED(TipRangeUtil::GetDefaultSelection(
+                context_.get(), write_cookie, &selected_range, nullptr)) &&
+            selected_range &&
+            SUCCEEDED(TipRangeUtil::GetInputScopes(
+                selected_range.get(), write_cookie, &input_scopes)) &&
+            TipSurroundingTextUtil::IsRekeyExplicitOrdinaryScope(input_scopes) &&
+            thread->GetRekeyLiveTextOwnerGeneration(
+                text_service_->GetThreadManager(), context_.get()) ==
+                generation) {
+          focus_context.set_revision(thread->GetFocusRevision());
+          focus_context.set_rekey_live_native_focus_generation(*generation);
+        }
+      }
     }
+    const bool sent = focus_context.has_rekey_live_native_focus_generation()
+                          ? client->SendCommandWithContext(
+                                session_command_, focus_context, &output)
+                          : client->SendCommand(session_command_, &output);
+    if (!sent) return E_FAIL;
 
     // A delayed session command may produce another delayed callback.
     // Example:

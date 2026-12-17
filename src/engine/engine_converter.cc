@@ -2091,6 +2091,115 @@ bool EngineConverter::PreferRekeyGreetingCandidate() {
   return false;
 }
 
+std::string EngineConverter::GetRekeyReversibleLivePreview(
+    absl::string_view reading) const {
+  const size_t count = segments_.conversion_segments_size();
+  if (!CheckState(CONVERSION) ||
+      request_type_ != ConversionRequest::CONVERSION || segments_.resized() ||
+      segment_index_ != 0 || count == 0 || count > 8 ||
+      selected_candidate_indices_.size() != count ||
+      std::any_of(selected_candidate_indices_.begin(),
+                  selected_candidate_indices_.end(),
+                  [](int index) { return index != 0; })) {
+    return {};
+  }
+  constexpr uint8_t preview_mask =
+      converter::RankingConstraint::NO_TOP |
+      converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW;
+  // The ordinary non-repair path does not allocate, copy native surfaces,
+  // or inspect attributes of every alternative at every Roman key.
+  const bool has_evidence = std::any_of(
+      segments_.conversion_segments().begin(),
+      segments_.conversion_segments().end(), [](const Segment& segment) {
+        const size_t scan = std::min<size_t>(8, segment.candidates_size());
+        for (size_t j = 1; j < scan; ++j) {
+          if ((segment.candidate(j).ranking_constraints & preview_mask) ==
+              preview_mask) return true;
+        }
+        return false;
+      });
+  if (!has_evidence ||
+      (count == 1 &&
+       PinnedCandidateStore::Instance().Lookup(reading).has_value())) {
+    return {};
+  }
+  constexpr uint32_t protected_attrs =
+      converter::Attribute::USER_DICTIONARY |
+      converter::Attribute::NO_MODIFICATION |
+      converter::Attribute::COMMAND_CANDIDATE |
+      converter::Attribute::USER_SEGMENT_HISTORY_REWRITER |
+      converter::Attribute::RERANKED | converter::Attribute::NO_LEARNING |
+      converter::Attribute::PARTIALLY_KEY_CONSUMED |
+      converter::Attribute::NUMBER | converter::Attribute::ENGLISH;
+  const auto is_japanese = [](absl::string_view value) {
+    if (value.empty() || value.size() > 192 || !Util::IsValidUtf8(value)) {
+      return false;
+    }
+    for (ConstChar32Iterator it(value); !it.Done(); it.Next()) {
+      const auto script = Util::GetScriptType(it.Get());
+      if (script != Util::HIRAGANA && script != Util::KATAKANA &&
+          script != Util::KANJI) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // Inspect all native segments before considering a replacement. A clean
+  // prefix remains untouched, and protected/native learned choices win.
+  absl::string_view remainder = reading;
+  std::string before;
+  for (const Segment& segment : segments_.conversion_segments()) {
+    if (segment.segment_type() != Segment::FREE || segment.key().empty() ||
+        segment.candidates_size() == 0 || !remainder.starts_with(segment.key())) {
+      return {};
+    }
+    const auto& top = segment.candidate(0);
+    if (top.key != segment.key() || !is_japanese(top.value) ||
+        top.effective_converted_segment_count() != 1 ||
+        (top.attributes & protected_attrs) || !top.proper_noun_spans.empty()) {
+      return {};
+    }
+    for (size_t j = 1; j < segment.candidates_size(); ++j) {
+      if (segment.candidate(j).attributes &
+          (converter::Attribute::USER_DICTIONARY |
+           converter::Attribute::NO_MODIFICATION)) {
+        return {};
+      }
+    }
+    remainder.remove_prefix(segment.key().size());
+    before += top.value;
+  }
+  if (!remainder.empty()) return {};
+
+  std::string prefix;
+  std::string unique;
+  remainder = reading;
+  for (size_t i = 0; i < count; ++i) {
+    const Segment& segment = segments_.conversion_segment(i);
+    for (size_t j = 1; j < segment.candidates_size(); ++j) {
+      const auto& candidate = segment.candidate(j);
+      if ((candidate.ranking_constraints & preview_mask) != preview_mask ||
+          candidate.description != "Rekey 読み補正" ||
+          candidate.key != remainder ||
+          candidate.effective_converted_segment_count() != count - i ||
+          (candidate.attributes & converter::Attribute::NO_LEARNING) !=
+              converter::Attribute::NO_LEARNING ||
+          !candidate.proper_noun_spans.empty() || !is_japanese(candidate.value)) {
+        continue;
+      }
+      std::string preview = prefix + candidate.value;
+      if (preview == before || (!unique.empty() && preview != unique)) {
+        return {};
+      }
+      unique = std::move(preview);
+    }
+    remainder.remove_prefix(segment.key().size());
+    prefix += segment.candidate(0).value;
+  }
+  return unique;
+}
+
 bool EngineConverter::PromotePinnedCandidate(int candidate_id,
                                              absl::string_view reading,
                                              absl::string_view value) {
