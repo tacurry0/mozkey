@@ -1,0 +1,737 @@
+// Licensed under the same terms as Mozc.
+#include "rewriter/rekey_kana.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace mozc::rekey {
+namespace {
+
+using View = std::string_view;
+constexpr size_t kKana = 3;  // UTF-8, U+3041..U+3096 only.
+constexpr size_t kMaxKana = 48;
+constexpr int kNoMatch = 1000;
+constexpr int kLowConfidence = 5500;
+
+bool IsKana(View key) {
+  if (key.empty() || key.size() % kKana != 0 ||
+      key.size() > kMaxKana * kKana) {
+    return false;
+  }
+  for (size_t i = 0; i < key.size(); i += kKana) {
+    const auto a = static_cast<unsigned char>(key[i]);
+    const auto b = static_cast<unsigned char>(key[i + 1]);
+    const auto c = static_cast<unsigned char>(key[i + 2]);
+    if (a != 0xe3 || !((b == 0x81 && c >= 0x81 && c <= 0xbf) ||
+                       (b == 0x82 && c >= 0x80 && c <= 0x96))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Limit dynamic expansions to short common kanji words. Never propose an
+// imported Latin spelling, number, control, URL, or unvalidated script mix.
+bool IsActionSurface(View value) {
+  if (value.size() < 2 * kKana || value.size() > 6 * kKana ||
+      value.size() % kKana != 0) {
+    return false;
+  }
+  for (size_t i = 0; i < value.size(); i += kKana) {
+    const auto a = static_cast<unsigned char>(value[i]);
+    const auto b = static_cast<unsigned char>(value[i + 1]);
+    const auto c = static_cast<unsigned char>(value[i + 2]);
+    if (a < 0xe4 || a > 0xe9 || b < (a == 0xe4 ? 0xb8 : 0x80) ||
+        b > 0xbf || c < 0x80 || c > 0xbf) {
+      return false;
+    }
+  }
+  return true;
+}
+
+struct Pair {
+  View key;
+  View surface;
+};
+
+// These are correct morphemes, not a list of typo->fixed sentence pairs.
+// An action ending can be attached to any unambiguous verbal noun returned
+// by the local Mozc dictionary. Never accept an arbitrary unmatched prefix.
+constexpr Pair kEndings[] = {
+    {"ありがとうございます", "ありがとうございます"},
+    {"ありがとうございました", "ありがとうございました"},
+    {"いただきありがとうございます", "いただきありがとうございます"},
+    {"おねがいいたします", "お願いいたします"},
+    {"おねがいします", "お願いします"},
+    {"してください", "してください"},
+    {"いたしました", "いたしました"},
+    {"いたします", "いたします"},
+    {"しております", "しております"},
+    {"できました", "できました"},
+    {"しました", "しました"},
+    {"します", "します"},
+};
+
+constexpr Pair kExpressions[] = {
+    {"おせわになっております", "お世話になっております"},
+    {"おせわになってます", "お世話になってます"},
+    {"おつかれさまです", "お疲れ様です"},
+    {"おつかれさまでした", "お疲れ様でした"},
+    {"おはようございます", "おはようございます"},
+    {"もうしわけございません", "申し訳ございません"},
+    {"よろしくおねがいします", "よろしくお願いします"},
+    {"よろしくおねがいいたします", "よろしくお願いいたします"},
+    {"かしこまりました", "かしこまりました"},
+    {"おまたせしました", "お待たせしました"},
+    {"ありがとうございます", "ありがとうございます"},
+    {"ありがとうございました", "ありがとうございました"},
+    {"おやすみなさい", "おやすみなさい"},
+    {"いってきます", "行ってきます"},
+    {"またあした", "また明日"},
+    {"きをつけてください", "気をつけてください"},
+};
+
+// Typed and target are already known to be hiragana. A single local edit is
+// admissible (strong may also reorder three adjacent kana). No recursion,
+// edit-distance matrix, regex or inference on the
+// input thread. A partial word is a possible completion, NOT a misspelling.
+int EditCost(View typed, View target, bool strong) {
+  if (typed == target) return 0;
+  if (typed.size() < 3 * kKana || target.starts_with(typed) ||
+      typed.size() + kKana < target.size() ||
+      target.size() + kKana < typed.size()) {
+    return kNoMatch;
+  }
+  size_t n = 0;
+  while (n < std::min(typed.size(), target.size()) &&
+         typed.substr(n, kKana) == target.substr(n, kKana)) {
+    n += kKana;
+  }
+  if (typed.size() < target.size()) {
+    if (n == 0 || typed.substr(n) != target.substr(n + kKana)) return kNoMatch;
+    // Avoid treating a different valid inflection as a missing word.
+    return target.size() >= 5 * kKana ? 2 : kNoMatch;
+  }
+  if (typed.size() > target.size()) {
+    if (typed.substr(n + kKana) != target.substr(n)) return kNoMatch;
+    if (n >= kKana && typed.substr(n - kKana, kKana) == typed.substr(n, kKana)) {
+      return 1;
+    }
+    // Strong only: a stray non-repeated kana inside an otherwise complete
+    // ending. Keep its start and final two kana intact (e.g. tense/negation).
+    if (strong && target.size() >= 4 * kKana && n >= 2 * kKana &&
+        n + 2 * kKana <= target.size()) {
+      return 4;
+    }
+    return kNoMatch;
+  }
+  if (n + 2 * kKana <= target.size() &&
+      typed.substr(n + 2 * kKana) == target.substr(n + 2 * kKana) &&
+      typed.substr(n, kKana) == target.substr(n + kKana, kKana) &&
+      typed.substr(n + kKana, kKana) == target.substr(n, kKana)) {
+    return 2;
+  }
+  if (strong && n >= 2 * kKana && n + 3 * kKana <= target.size() &&
+      typed.substr(n + 3 * kKana) == target.substr(n + 3 * kKana)) {
+    const View a = typed.substr(n, 3 * kKana);
+    const View b = target.substr(n, 3 * kKana);
+    if ((a.substr(0, kKana) == b.substr(2 * kKana) &&
+         a.substr(kKana) == b.substr(0, 2 * kKana)) ||
+        (a.substr(0, 2 * kKana) == b.substr(kKana) &&
+         a.substr(2 * kKana) == b.substr(0, kKana)) ||
+        (a.substr(0, kKana) == b.substr(2 * kKana) &&
+         a.substr(kKana, kKana) == b.substr(kKana, kKana) &&
+         a.substr(2 * kKana) == b.substr(0, kKana))) {
+      return 4;
+    }
+  }
+  if (typed.substr(n + kKana) != target.substr(n + kKana)) return kNoMatch;
+  const View a = typed.substr(n, kKana);
+  const View b = target.substr(n, kKana);
+  // Japanese modifier slips and the kana left by a dropped consonant.
+  constexpr View groups[] = {
+      "かが", "きぎ", "くぐ", "けげ", "こご", "さざ", "しじ", "すず", "せぜ",
+      "そぞ", "ただ", "ちぢ", "つづ", "てで", "とど", "はばぱ", "ひびぴ",
+      "ふぶぷ", "へべぺ", "ほぼぽ", "やゃ", "ゆゅ", "よょ", "つっ",
+      "あぁ", "いぃ", "うぅ", "えぇ", "おぉ"};
+  for (View group : groups) {
+    if (group.find(a) != View::npos && group.find(b) != View::npos) return 2;
+  }
+  constexpr View vowels[] = {"あかさたなはまやらわがざだばぱ",
+                             "いきしちにひみりぎじぢびぴ",
+                             "うくすつぬふむゆるぐずづぶぷ",
+                             "えけせてねへめれげぜでべぺ",
+                             "おこそとのほもよろをごぞどぼぽ"};
+  for (View group : vowels) {
+    if (a == group.substr(0, kKana) && group.find(b) != View::npos) {
+      return target.size() >= 4 * kKana ? 3 : kNoMatch;
+    }
+  }
+  // An adjacent wrong vowel in a long ending is lower-confidence. Don't
+  // touch a final kana: that can instead encode tense, negation or intent.
+  constexpr View rows[] = {"かきくけこ", "さしすせそ", "たちつてと",
+                           "なにぬねの", "はひふへほ", "まみむめも",
+                           "らりるれろ", "がぎぐげご", "ざじずぜぞ"};
+  if (strong && n != 0 && n + kKana < typed.size() &&
+      typed.size() >= 6 * kKana) {
+    for (View group : rows) {
+      if (group.find(a) != View::npos && group.find(b) != View::npos) return 4;
+    }
+  }
+  return kNoMatch;
+}
+
+// Opt-in wider search, only after an explicit conversion request. Keep two
+// start kana and the final kana intact, reject simple completions, and compare
+// only the small differing interior. The fixed arrays bound CPU and memory.
+int AggressiveEditCost(View typed, View target) {
+  constexpr size_t kMaxInterior = 12;
+  constexpr int kMaxEdits = 2;
+  if (target.size() < 4 * kKana || typed.size() < 4 * kKana ||
+      typed.size() + 2 * kKana < target.size() ||
+      target.size() + 2 * kKana < typed.size() || target.starts_with(typed) ||
+      !typed.starts_with(target.substr(0, 2 * kKana)) ||
+      !typed.ends_with(target.substr(target.size() - kKana))) {
+    return kNoMatch;
+  }
+  // Trim only mandatory anchors. The remaining context must still allow an
+  // adjacent transposition touching an otherwise matching interior kana.
+  typed.remove_prefix(2 * kKana);
+  target.remove_prefix(2 * kKana);
+  typed.remove_suffix(kKana);
+  target.remove_suffix(kKana);
+  const size_t a = typed.size() / kKana;
+  const size_t b = target.size() / kKana;
+  if (a > kMaxInterior || b > kMaxInterior) return kNoMatch;
+  std::array<std::array<int, kMaxInterior + 1>, 3> rows{};
+  for (size_t j = 0; j <= b; ++j) rows[0][j] = static_cast<int>(j);
+  for (size_t i = 1; i <= a; ++i) {
+    auto& row = rows[i % 3];
+    const auto& prev = rows[(i - 1) % 3];
+    row[0] = static_cast<int>(i);
+    const View x = typed.substr((i - 1) * kKana, kKana);
+    for (size_t j = 1; j <= b; ++j) {
+      const View y = target.substr((j - 1) * kKana, kKana);
+      row[j] = std::min({prev[j] + 1, row[j - 1] + 1,
+                         prev[j - 1] + (x == y ? 0 : 2)});
+      if (i > 1 && j > 1 && x == target.substr((j - 2) * kKana, kKana) &&
+          y == typed.substr((i - 2) * kKana, kKana)) {
+        row[j] = std::min(row[j], rows[(i - 2) % 3][j - 2] + 1);
+      }
+    }
+  }
+  const int edits = rows[a % 3][b];
+  return edits > 0 && edits <= kMaxEdits ? 6 + edits : kNoMatch;
+}
+
+struct Choice {
+  int cost = kNoMatch;
+  int alternative_cost = kNoMatch;
+  std::string surface;
+  bool ambiguous = false;
+  bool preview = false;
+  bool preview_scope_conflict = false;
+  std::string preview_prefix;
+
+  void Offer(int score, std::string candidate, bool eligible = false,
+             std::string prefix = {}) {
+    if (candidate == surface) {
+      if (score == cost && eligible && !preview_scope_conflict) {
+        if (preview && preview_prefix != prefix) {
+          preview = false;  // Two equal origins disagree about scope.
+          preview_scope_conflict = true;
+        } else {
+          preview = true;
+          preview_prefix = std::move(prefix);
+        }
+      }
+      if (score > cost) return;
+    } else if (score >= cost) {
+      alternative_cost = std::min(alternative_cost, score);
+      ambiguous |= score == cost;
+      return;
+    } else {
+      alternative_cost = std::min(alternative_cost, cost);
+    }
+    if (score < cost) {
+      cost = score;
+      surface = std::move(candidate);
+      ambiguous = false;
+      preview = eligible;
+      preview_scope_conflict = false;
+      preview_prefix = std::move(prefix);
+    }
+  }
+
+  bool ConfidentPreview() const {
+    return preview && alternative_cost - cost >= 2;
+  }
+};
+
+// A request-local cache only. Configuration, dictionaries and learned state
+// can change between keystrokes; no key or value lives across requests.
+class LookupBudget {
+ public:
+  explicit LookupBudget(const StemDictionary& dictionary)
+      : dictionary_(dictionary) {}
+
+  const Stem* Get(View key) {
+    if (key.size() < 3 * kKana || key.size() > 9 * kKana) return nullptr;
+    for (size_t i = 0; i < used_; ++i) {
+      if (cache_[i].first == key) return &cache_[i].second;
+    }
+    if (used_ == cache_.size()) return nullptr;
+    auto& entry = cache_[used_++];
+    entry.first = key;
+    entry.second = dictionary_.Lookup(key);
+    return &entry.second;
+  }
+
+ private:
+  const StemDictionary& dictionary_;
+  std::array<std::pair<std::string, Stem>, 16> cache_;
+  size_t used_ = 0;
+};
+
+struct Action {
+  View key;
+  View prefix;
+};
+
+Action SplitPrefix(View key) {
+  if (key.starts_with("ご") && key.size() >= 4 * kKana) {
+    return {key.substr(kKana), "ご"};
+  }
+  return {key, ""};
+}
+
+struct ActionHead {
+  Action action;
+  View particle;
+};
+
+ActionHead SplitEndingHead(View head) {
+  View particle;
+  // Preserve an explicit object marker, and never invent or replace one.
+  if (head.ends_with("を")) {
+    head.remove_suffix(kKana);
+    particle = "を";
+  }
+  return {SplitPrefix(head), particle};
+}
+
+// For a complete, well-formed inflection, we can separately test mistakes
+// *in* the action noun. Never edit a recognized reading (even an ambiguous
+// or protected one). Require a clear cost gap over other spellings.
+std::string RepairStem(View key, bool strong, LookupBudget& lookup) {
+  if (key.size() < 4 * kKana || key.size() > 8 * kKana) return {};
+  const Stem* original = lookup.Get(key);
+  if (original == nullptr || original->known) return {};
+  int best = 100000;
+  int second = 100000;
+  std::string value;
+  auto probe = [&](std::string trial) {
+    const auto* stem = lookup.Get(trial);
+    if (stem == nullptr || stem->surface.empty() || stem->cost > 4200 ||
+        stem->surface == value) {
+      return;
+    }
+    if (stem->cost < best) {
+      second = best;
+      best = stem->cost;
+      value = stem->surface;
+    } else {
+      second = std::min(second, stem->cost);
+    }
+  };
+  for (size_t i = kKana; i < key.size(); i += kKana) {
+    const View a = key.substr(i - kKana, kKana);
+    const View b = key.substr(i, kKana);
+    std::string trial(key);
+    if (a == b) {
+      trial.erase(i, kKana);
+      probe(std::move(trial));
+    } else {
+      trial.replace(i, kKana, a);
+      trial.replace(i - kKana, kKana, b);
+      probe(std::move(trial));
+    }
+  }
+  if (strong) {
+    constexpr View full = "やゆよつかきくけこさしすせそたちてとはひふへほ";
+    constexpr View alt  = "ゃゅょっがぎぐげござじずぜぞだぢでどばびぶべぼ";
+    for (size_t i = 0; i < key.size(); i += kKana) {
+      const auto c = key.substr(i, kKana);
+      const auto j = full.find(c);
+      const auto k = alt.find(c);
+      if (j != View::npos || k != View::npos) {
+        std::string trial(key);
+        trial.replace(i, kKana, j != View::npos ? alt.substr(j, kKana)
+                                                : full.substr(k, kKana));
+        probe(std::move(trial));
+      }
+    }
+  }
+  return second - best >= 700 ? value : std::string();
+}
+
+// A longer sentence can end in a normal object followed by an action whose
+// inflection was mistyped. Never guess how to translate the object, change
+// the action noun, or try general two-edit matching on arbitrary suffixes.
+// The caller has already verified a native segment boundary at the particle.
+std::optional<Suggestion> RepairObjectTail(View key, View native_top,
+                                           LookupBudget& lookup) {
+  const size_t marker = key.find("を");
+  if (marker == View::npos || marker < 2 * kKana ||
+      key.find("を", marker + kKana) != View::npos) {
+    return std::nullopt;
+  }
+  const View action = key.substr(marker + kKana);
+  std::string result;
+  bool preview = false;
+  for (const auto& [tail, surface] : kEndings) {
+    if (!(tail.starts_with("して") || tail.starts_with("いたし") ||
+          tail.starts_with("しま") || tail.starts_with("でき"))) {
+      continue;
+    }
+    if (action.ends_with(tail)) return std::nullopt;
+    if (tail.size() < 4 * kKana) continue;
+    for (int delta : {0, -1, 1}) {
+      const size_t bytes = static_cast<size_t>(
+          static_cast<int>(tail.size() / kKana) + delta) * kKana;
+      if (action.size() < bytes + 3 * kKana) continue;
+      const View typed = action.substr(action.size() - bytes);
+      if (!typed.starts_with(tail.substr(0, 2 * kKana)) ||
+          !typed.ends_with(tail.substr(tail.size() - kKana)) ||
+          EditCost(typed, tail, /*strong=*/false) > 2) {
+        continue;
+      }
+      const auto* stem = lookup.Get(action.substr(0, action.size() - bytes));
+      if (!stem || stem->surface.empty() || stem->cost > 4200 ||
+          !native_top.starts_with(stem->surface)) {
+        continue;
+      }
+      // A longer native kanji compound merely starting with this noun is
+      // not evidence that Mozc recognized the same action.
+      const View inflection = native_top.substr(stem->surface.size());
+      if (!inflection.empty() && !IsKana(inflection)) continue;
+      std::string candidate(stem->surface);
+      candidate.append(surface);
+      if (!result.empty() && candidate != result) return std::nullopt;
+      // A locative で+聞きました is real Japanese (including after を).
+      // It can sound like a duplicated auxiliary, so keep this branch's
+      // でき… repairs selectable but never automatically overlaid.
+      preview |= !tail.starts_with("でき") &&
+                 IsReversibleLiveReadingEdit(typed, tail);
+      result = std::move(candidate);
+    }
+  }
+  if (result.empty()) return std::nullopt;
+  return Suggestion{Kind::kReading, std::move(result),
+                    /*after_object=*/true, preview};
+}
+
+std::optional<Suggestion> Complete(View key, bool polite, bool chat,
+                                   LookupBudget& lookup) {
+  const auto offer = [](View value) {
+    return Suggestion{Kind::kCompletion, std::string(value)};
+  };
+  if (key.size() >= 4 * kKana) {
+    for (auto [reading, value] : kExpressions) {
+      if (reading.size() > key.size() && reading.starts_with(key)) {
+        if (polite && View("よろしくおねがいいたします").starts_with(key)) {
+          return offer("よろしくお願いいたします");
+        }
+        return offer(value);
+      }
+    }
+  }
+  if (key == "しょ" && polite) return offer("承知いたしました。");
+  if (key == "また" && chat) return offer("またあとで！");
+  // An incomplete request ending cannot be used for automatic conversion.
+  for (View start : {"おね", "おねが", "おねがい", "おねがいし", "おねがいしま",
+                     "いた", "いたし", "いたしま", "ありが", "ありがとう"}) {
+    if (!key.ends_with(start)) continue;
+    const auto action = SplitPrefix(key.substr(0, key.size() - start.size()));
+    const auto* stem = lookup.Get(action.key);
+    if (!stem || stem->surface.empty()) continue;
+    std::string value(action.prefix);
+    value += stem->surface;
+    if (start.starts_with("あり")) {
+      value += "ありがとうございます";
+    } else if (start.starts_with("いた")) {
+      value += "いたします";
+    } else {
+      value += polite && !start.starts_with("おねがいし")
+                   ? "お願いいたします"
+                   : "お願いします";
+    }
+    return offer(value);
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+bool StemRanker::Consider(View value, int cost, bool verbal_noun,
+                          bool user_entry, bool proper_noun) {
+  if (++seen_ > 48 || user_entry) {
+    blocked_ = true;
+    return false;
+  }
+  if (proper_noun) name_ = std::min(name_, cost);
+  if (!verbal_noun || proper_noun || cost > kLowConfidence ||
+      !IsActionSurface(value) || value == value_) {
+    return true;
+  }
+  if (cost < best_) {
+    second_ = best_;
+    best_ = cost;
+    value_ = value;
+  } else {
+    second_ = std::min(second_, cost);
+  }
+  return true;
+}
+
+Stem StemRanker::Finish() const {
+  if (blocked_ || value_.empty() || second_ - best_ < 350 ||
+      name_ - best_ < 700) {
+    return {seen_ != 0, {}, 0};
+  }
+  return {true, value_, best_};
+}
+
+bool IsReversibleLiveReadingEdit(View typed, View target,
+                                 bool known_expression) {
+  if (!IsKana(typed) || !IsKana(target) || target.size() < 4 * kKana ||
+      typed == target || target.starts_with(typed)) {
+    return false;
+  }
+  // These are exact misspellings of fixed, complete forms. The explicit
+  // candidate already exists; this only qualifies its reversible preview.
+  // Unlike generic edits, these may affect the penultimate kana, so do not
+  // generalize to other endings or to shortened prefixes such as してくださ.
+  if (target == "してください" &&
+      (typed == "してくたさい" || typed == "してくだい" ||
+       typed == "してくさだい")) {
+    return true;
+  }
+  if (known_expression && target == "おせわになっております" &&
+      typed == "おせわになっておりす") {
+    return true;
+  }
+  size_t at = 0;
+  while (at < std::min(typed.size(), target.size()) &&
+         typed.substr(at, kKana) == target.substr(at, kKana)) {
+    at += kKana;
+  }
+  // Preserve at least two unchanged final kana. The independent dictionary
+  // proof for a dynamic ending must also keep its first two kana unchanged.
+  if (at < (known_expression ? 1 : 2) * kKana) return false;
+  if (typed.size() + kKana == target.size()) {
+    return target.size() >= at + 3 * kKana &&
+           typed.substr(at) == target.substr(at + kKana);
+  }
+  if (typed.size() == target.size() + kKana) {
+    // The preserved copy at at-kKana can count as an unchanged kana
+    // before the last one. Appended repetition (changing the final kana
+    // or marking a partial composition) still does not qualify.
+    return target.size() >= at + kKana &&
+           typed.substr(at, kKana) == typed.substr(at - kKana, kKana) &&
+           typed.substr(at + kKana) == target.substr(at);
+  }
+  if (typed.size() != target.size()) return false;
+  if (target.size() >= at + 4 * kKana &&
+      typed.substr(at, kKana) == target.substr(at + kKana, kKana) &&
+      typed.substr(at + kKana, kKana) == target.substr(at, kKana) &&
+      typed.substr(at + 2 * kKana) == target.substr(at + 2 * kKana)) {
+    return true;
+  }
+  // Only a known full conventional expression may treat a bare vowel as a
+  // dropped consonant. An arbitrary substitution or voiced variant is not
+  // enough to silently change a lexical choice in a document.
+  return known_expression && target.size() >= at + 4 * kKana &&
+         EditCost(typed, target, /*strong=*/false) == 3;
+}
+
+bool PoliteContext(View previous) {
+  if (previous.size() > 128) return false;
+  if (previous.ends_with("。")) previous.remove_suffix(kKana);
+  return previous.ends_with("ます") || previous.ends_with("です") ||
+         previous.ends_with("ました") || previous.ends_with("ください");
+}
+
+std::optional<std::string_view> RepairRepeatedPotentialAuxiliary(View typed) {
+  constexpr View endings[] = {"できます", "できました", "できません",
+                              "できませんでした"};
+  for (const View ending : endings) {
+    if (typed.size() != ending.size() + kKana ||
+        !typed.starts_with(ending.substr(0, kKana)) ||
+        !typed.ends_with(ending.substr(ending.size() - kKana))) {
+      continue;
+    }
+    // Only a repetition, never an arbitrary deletion/transposition, and do
+    // not change the final kana (which can encode tense or negation).
+    for (size_t i = kKana; i < ending.size(); i += kKana) {
+      if (typed.substr(i - kKana, kKana) == typed.substr(i, kKana) &&
+          typed.substr(0, i) == ending.substr(0, i) &&
+          typed.substr(i + kKana) == ending.substr(i)) {
+        return ending;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<Suggestion> Suggest(const Input& input,
+                                  const StemDictionary& dictionary) {
+  const View key = input.reading;
+  if (!input.policy.contextual_candidates() || input.app_style >= 4 ||
+      !IsKana(key) || key.size() < 2 * kKana) {
+    return std::nullopt;
+  }
+  const bool strong = input.policy.strong_candidates();
+  const bool aggressive = !input.prediction &&
+                          input.policy.aggressive_candidates();
+  const auto edit_cost = [&](View typed, View target) {
+    const int cost = EditCost(typed, target, strong);
+    return cost == kNoMatch && aggressive ? AggressiveEditCost(typed, target)
+                                         : cost;
+  };
+  const bool chat = input.app_style == 2;
+  const bool polite = input.app_style == 1 || (!chat && input.polite_context);
+  LookupBudget lookup(dictionary);
+  if (input.prediction) {
+    if (auto result = Complete(key, polite, chat, lookup)) return result;
+  }
+  if (key.size() < 4 * kKana) return std::nullopt;
+  Choice repair;
+  const auto consider_expression = [&](View target, View surface) {
+    const View prefix = key.starts_with("いつも") ? "いつも" : "";
+    const View typed = key.substr(prefix.size());
+    const int cost = edit_cost(typed, target);
+    if (cost == 0) return true;
+    if (cost < kNoMatch) {
+      repair.Offer(cost, std::string(prefix).append(surface),
+                   aggressive &&
+                       IsReversibleLiveReadingEdit(
+                           typed, target, /*known_expression=*/true));
+    }
+    return false;
+  };
+  for (const auto& [target, surface] : kExpressions) {
+    if (consider_expression(target, surface)) return std::nullopt;
+  }
+  // These are conventional whole readings for the new maximum-mode repair,
+  // not predictions and not a reason to change weaker-mode candidates.
+  if (aggressive &&
+      (consider_expression("こんにちは", "こんにちは") ||
+       consider_expression("こんばんは", "こんばんは"))) {
+    return std::nullopt;
+  }
+  if (!repair.surface.empty() && !repair.ambiguous) {
+    return Suggestion{Kind::kReading, std::move(repair.surface),
+                      /*after_object=*/false, repair.ConfidentPreview(),
+                      std::move(repair.preview_prefix)};
+  }
+
+  // A style alternative is not a claim that a well-formed request is wrong.
+  // Keep intentional chat expressions, and never insert a particle after ご.
+  if (strong && !chat) {
+    constexpr Pair forms[] = {
+        {"をおねがいします", "をお願いいたします"},
+        {"おねがいします", "をお願いいたします"},
+        {"をおねがいいたします", "をお願いいたします"},
+        {"におねがいします", "をお願いします"},
+        {"をしましたです", "をしました"},
+        {"しましたです", "しました"},
+        {"させていただきます", "いたします"},
+    };
+    for (auto [tail, replacement] : forms) {
+      if (!key.ends_with(tail)) continue;
+      const auto action = SplitPrefix(key.substr(0, key.size() - tail.size()));
+      const auto* stem = lookup.Get(action.key);
+      if (!stem || stem->surface.empty()) continue;
+      if (!action.prefix.empty() && replacement.starts_with("を")) {
+        if (tail.starts_with("に")) continue;
+        replacement.remove_prefix(kKana);
+      }
+      if (tail == "をおねがいいたします") return std::nullopt;
+      std::string value(action.prefix);
+      value.append(stem->surface).append(replacement);
+      return Suggestion{Kind::kStyle, std::move(value)};
+    }
+  }
+
+  // Reject valid endings on a recognized action before attempting an edit.
+  // A shorter suffix such as します can itself be part of おねが[い]します:
+  // do not test the stem for misspellings until after longer tails.
+  std::optional<Pair> exact;
+  for (const auto& ending : kEndings) {
+    if (!key.ends_with(ending.key)) continue;
+    const View head = key.substr(0, key.size() - ending.key.size());
+    if (head.empty()) return std::nullopt;
+    const auto* stem = lookup.Get(SplitEndingHead(head).action.key);
+    if (stem && stem->known) return std::nullopt;
+    exact = ending;
+    break;
+  }
+  for (auto [tail, surface] : kEndings) {
+    if (tail.size() < 4 * kKana) continue;
+    for (int delta : {0, -1, 1, -2, 2}) {
+      if (!aggressive && (delta < -1 || delta > 1)) continue;
+      const size_t bytes = static_cast<size_t>(
+          static_cast<int>(tail.size() / kKana) + delta) * kKana;
+      if (key.size() < bytes + 3 * kKana) continue;
+      const auto [action, particle] = SplitEndingHead(
+          key.substr(0, key.size() - bytes));
+      const auto typed = key.substr(key.size() - bytes);
+      const int cost = edit_cost(typed, tail);
+      if (cost == 0 || cost >= kNoMatch) continue;
+      if (!particle.empty() && !tail.starts_with("おねがい") &&
+          !tail.starts_with("して") && !tail.starts_with("しま") &&
+          !tail.starts_with("いたし")) {
+        continue;
+      }
+      const auto* stem = lookup.Get(action.key);
+      if (!stem || stem->surface.empty()) continue;
+      const bool eligible = aggressive && stem->cost <= 4200 &&
+                            !tail.starts_with("でき") &&
+                            IsReversibleLiveReadingEdit(typed, tail);
+      std::string prefix =
+          std::string(action.prefix).append(stem->surface).append(particle);
+      std::string value = std::string(prefix).append(surface);
+      repair.Offer(cost, std::move(value), eligible,
+                   eligible ? std::move(prefix) : std::string());
+    }
+  }
+  if (repair.ambiguous) return std::nullopt;
+  if (!repair.surface.empty()) {
+    return Suggestion{Kind::kReading, std::move(repair.surface),
+                      /*after_object=*/false, repair.ConfidentPreview(),
+                      std::move(repair.preview_prefix)};
+  }
+  if (exact) {
+    const auto [action, particle] = SplitEndingHead(
+        key.substr(0, key.size() - exact->key.size()));
+    if (!particle.empty()) return std::nullopt;
+    const auto repaired = RepairStem(action.key, strong, lookup);
+    if (!repaired.empty()) {
+      return Suggestion{Kind::kReading,
+                        std::string(action.prefix).append(repaired).append(
+                            exact->surface)};
+    }
+  }
+  if (aggressive && !input.after_object_top.empty()) {
+    return RepairObjectTail(key, input.after_object_top, lookup);
+  }
+  return std::nullopt;
+}
+
+}  // namespace mozc::rekey

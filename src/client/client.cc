@@ -37,6 +37,7 @@
 #include <memory>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "absl/log/check.h"
@@ -45,8 +46,6 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
 #include "base/const.h"
-#include "base/file_stream.h"
-#include "base/file_util.h"
 #include "base/process.h"
 #include "base/system_util.h"
 #include "base/util.h"
@@ -57,6 +56,7 @@
 #include "config/config_handler.h"
 #include "ipc/ipc.h"
 #include "protocol/commands.pb.h"
+#include "protocol/rekey_app_profile.h"
 #include "protocol/dictionary_cost_limits.h"
 #include "protocol/config.pb.h"
 #include "session/key_info_util.h"
@@ -234,29 +234,6 @@ bool Client::EnsureSession() {
   return true;
 }
 
-void Client::DumpQueryOfDeath() {
-  LOG(ERROR) << "The playback history looks like a query of death";
-  constexpr char kFilename[] = "query_of_death.log";
-  constexpr char kLabel[] = "Query of Death";
-  DumpHistorySnapshot(kFilename, kLabel);
-  ResetHistory();
-}
-
-void Client::DumpHistorySnapshot(const absl::string_view filename,
-                                 const absl::string_view label) const {
-  const std::string snapshot_file =
-      FileUtil::JoinPath(SystemUtil::GetUserProfileDirectory(), filename);
-  // open with append mode
-  OutputFileStream output(snapshot_file, std::ios::app);
-
-  output << "---- Start history snapshot for " << label << std::endl;
-  output << "Version " << Version::GetMozcVersion() << std::endl;
-  for (size_t i = 0; i < history_inputs_.size(); ++i) {
-    output << absl::StrCat(history_inputs_[i]);
-  }
-  output << "---- End history snapshot for " << label << std::endl;
-}
-
 void Client::PlaybackHistory() {
   if (history_inputs_.size() >= kMaxPlayBackSize) {
     ResetHistory();
@@ -268,7 +245,7 @@ void Client::PlaybackHistory() {
   for (size_t i = 0; i < history_inputs_.size(); ++i) {
     history_inputs_[i].set_id(id_);
     if (!Call(history_inputs_[i], &output)) {
-      LOG(ERROR) << "playback history failed: " << history_inputs_[i];
+      LOG(ERROR) << "Playback failed at command index " << i;
       break;
     }
   }
@@ -276,7 +253,17 @@ void Client::PlaybackHistory() {
 
 void Client::PushHistory(const commands::Input &input,
                          const commands::Output &output) {
-  if (!output.has_consumed() || !output.consumed()) {
+  // Preflight can run before TSF reports the field type. It does not
+  // modify the composition, so never retain or replay it.
+  if (output.rekey_skip_playback() || input.context().is_private_input() ||
+      input.context().input_field_type() != commands::Context::NORMAL ||
+      (request_ && request_->is_incognito_mode()) ||
+      input.config().incognito_mode() || output.config().incognito_mode()) {
+    ResetHistory();
+    return;
+  }
+  if (input.type() == commands::Input::TEST_SEND_KEY ||
+      !output.has_consumed() || !output.consumed()) {
     // Do not remember unconsumed input.
     return;
   }
@@ -289,7 +276,17 @@ void Client::PushHistory(const commands::Input &input,
   // don't insert a new input when history_inputs_.size()
   // reaches to the maximum size. This prevents DOS attack.
   if (history_inputs_.size() < kMaxPlayBackSize) {
-    history_inputs_.push_back(input);
+    commands::Input& item = history_inputs_.emplace_back(input);
+    // Replay needs the current keystrokes, not nearby document text,
+    // additional settings, user-defined templates or dictionary paths.
+    item.clear_config();
+    item.clear_context();
+    if (input.context().has_revision()) {
+      item.mutable_context()->set_revision(input.context().revision());
+    }
+    if (input.context().vertical_writing()) {
+      item.mutable_context()->set_vertical_writing(true);
+    }
   }
 
   // found context boundary.
@@ -386,6 +383,17 @@ bool Client::CheckVersionOrRestartServer() {
 
 bool Client::EnsureCallCommand(commands::Input *input,
                                commands::Output *output) {
+  // Clear before any reconnect/playback, including for unconsumed events.
+  // A normal context must never carry another field's composition across
+  // a focus change. The client still sends the current event unchanged.
+  if (input->context().is_private_input() ||
+      input->context().input_field_type() != commands::Context::NORMAL ||
+      (request_ && request_->is_incognito_mode()) ||
+      (!history_inputs_.empty() && input->context().has_revision() &&
+       history_inputs_.back().context().revision() !=
+           input->context().revision())) {
+    ResetHistory();
+  }
   if (!EnsureSession()) {
     LOG(ERROR) << "EnsureSession failed";
     return false;
@@ -413,21 +421,12 @@ bool Client::EnsureCallCommand(commands::Input *input,
       PlaybackHistory();
       InitInput(input);
 #ifdef DEBUG
-      // The debug binary dumps query of death at the first trial.
-      history_inputs_.push_back(*input);
-      DumpQueryOfDeath();
+      ResetHistory();
 #endif  // DEBUG
-      // second trial
       if (!CallAndCheckVersion(*input, output)) {
-#ifndef DEBUG
-        // if second trial failed, record the input
-        history_inputs_.push_back(*input);
-        // Opt or release binaries refrain from dumping query of death
-        // at the first trial, but dumps it at the second trial.
-        //
-        // TODO(komatsu, taku): Should release binary dump query of death?
-        DumpQueryOfDeath();
-#endif  // DEBUG
+        // A failed request is not authorization to write the user's
+        // composition to disk. Keep diagnostics metadata-only.
+        ResetHistory();
         return false;
       }
     } else {
@@ -479,6 +478,18 @@ bool Client::CreateSession() {
   DCHECK(info);
 
 #ifdef _WIN32
+  // TIP runs in the editing process. Do not inspect other processes or
+  // query foreground windows; a stale focus must never change this identity.
+  // Fail closed for long paths or unsupported names. No path goes over IPC.
+  wchar_t path[1024] = {};
+  const DWORD path_length = ::GetModuleFileNameW(nullptr, path, 1024);
+  if (path_length != 0 && path_length < 1024) {
+    std::wstring_view name(path, path_length);
+    const auto sep = name.find_last_of(L"\\/");
+    if (sep != std::wstring_view::npos) name.remove_prefix(sep + 1);
+    const uint64_t scope = rekey::AppScope(win32::WideToUtf8(name));
+    if (scope != 0) info->set_rekey_client_scope(scope);
+  }
   info->set_process_id(static_cast<uint32_t>(::GetCurrentProcessId()));
   info->set_thread_id(static_cast<uint32_t>(::GetCurrentThreadId()));
 #else   // _WIN32
@@ -577,6 +588,29 @@ bool Client::LookupDictionaryCostEntries(
     return false;
   }
   *result = incoming;
+  return true;
+}
+
+bool Client::RekeyLexiconHistory(std::string* snapshot,
+                                 const std::string* replacement) {
+  if (snapshot == nullptr) return false;
+  commands::Input input;
+  InitInput(&input);
+  input.set_type(commands::Input::REKEY_LEXICON_HISTORY);
+  if (replacement) {
+    if (snapshot->size() > rekey::kMaxSnapshotBytes ||
+        replacement->size() > rekey::kMaxSnapshotBytes) return false;
+    input.set_rekey_lexicon_expected(*snapshot);
+    input.set_rekey_lexicon_replacement(*replacement);
+  }
+  commands::Output output;
+  if (!Call(input, &output) ||
+      output.error_code() != commands::Output::SESSION_SUCCESS ||
+      !output.has_rekey_lexicon_snapshot() ||
+      output.rekey_lexicon_snapshot().size() > rekey::kMaxSnapshotBytes ||
+      (replacement && output.rekey_lexicon_snapshot() != *replacement))
+    return false;
+  *snapshot = output.rekey_lexicon_snapshot();
   return true;
 }
 
@@ -723,12 +757,7 @@ bool Client::CallAndCheckVersion(const commands::Input &input,
 }
 
 bool Client::Call(const commands::Input &input, commands::Output *output) {
-  const bool has_config = input.has_config() || input.has_expected_config();
-  if (has_config) {
-    MOZC_VLOG(2) << "Config command: " << input.type();
-  } else {
-    MOZC_VLOG(2) << "commands::Input: " << std::endl << input;
-  }
+  MOZC_VLOG(2) << "IPC request type: " << input.type();
 
   // don't repeat Call() if the status is either
   // SERVER_FATAL, SERVER_TIMEOUT, or SERVER_BROKEN_MESSAGE
@@ -811,13 +840,8 @@ bool Client::Call(const commands::Input &input, commands::Output *output) {
          server_status_ == SERVER_UNKNOWN /* during StartServer() */)
       << " " << server_status_;
 
-  if (has_config || output->has_config()) {
-    MOZC_VLOG(2) << "Config response, command type: " << input.type()
-                 << ", error: " << output->error_code();
-  } else {
-    MOZC_VLOG(2) << "commands::Output: " << std::endl << *output;
-  }
-
+  MOZC_VLOG(2) << "IPC response type: " << input.type()
+               << ", error: " << output->error_code();
   return true;
 }
 

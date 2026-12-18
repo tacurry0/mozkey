@@ -1334,6 +1334,52 @@ TEST_F(SessionPlaybackTest, PushAndResetHistoryWithDirectTest) {
   EXPECT_EQ(history.size(), 0);
 }
 
+TEST_F(SessionPlaybackTest, RekeyGuardsCrashPlayback) {
+  const int id = 123;
+  ASSERT_TRUE(SetupConnection(id));
+  commands::KeyEvent key;
+  key.set_key_code('a');
+  commands::Output reply;
+  reply.set_id(id);
+  reply.set_consumed(true);
+  SetMockOutput(reply);
+  commands::Context context;
+  context.set_revision(42);
+  context.set_zenz_preceding_text("synthetic prefix");
+  context.set_following_text("synthetic suffix");
+  commands::Output output;
+  std::vector<commands::Input> history;
+  ASSERT_TRUE(client_->TestSendKeyWithContext(key, context, &output));
+  client_peer().GetHistoryInputs(&history);
+  EXPECT_TRUE(history.empty());
+  ASSERT_TRUE(client_->SendKeyWithContext(key, context, &output));
+  client_peer().GetHistoryInputs(&history);
+  ASSERT_EQ(history.size(), 1);
+  EXPECT_FALSE(history[0].context().has_zenz_preceding_text());
+  EXPECT_FALSE(history[0].context().has_following_text());
+  EXPECT_EQ(history[0].context().revision(), 42);
+  context.set_revision(43);
+  ASSERT_TRUE(client_->SendKeyWithContext(key, context, &output));
+  client_peer().GetHistoryInputs(&history);
+  ASSERT_EQ(history.size(), 1);
+  EXPECT_EQ(history[0].context().revision(), 43);
+  context.set_is_private_input(true);
+  ASSERT_TRUE(client_->SendKeyWithContext(key, context, &output));
+  client_peer().GetHistoryInputs(&history);
+  EXPECT_TRUE(history.empty());
+  context.clear_is_private_input();
+  context.set_input_field_type(commands::Context::PASSWORD);
+  ASSERT_TRUE(client_->SendKeyWithContext(key, context, &output));
+  client_peer().GetHistoryInputs(&history);
+  EXPECT_TRUE(history.empty());
+  context.clear_input_field_type();
+  reply.set_rekey_skip_playback(true);
+  SetMockOutput(reply);
+  ASSERT_TRUE(client_->SendKeyWithContext(key, context, &output));
+  client_peer().GetHistoryInputs(&history);
+  EXPECT_TRUE(history.empty());
+}
+
 TEST_F(SessionPlaybackTest, PlaybackHistoryTest) {
   const int mock_id = 123;
   EXPECT_TRUE(SetupConnection(mock_id));

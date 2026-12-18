@@ -434,6 +434,22 @@ void FillMozcContextForOnKey(
     return;
   }
 
+  // Reuse the existing generic text and InputScope results. No new content
+  // collection is needed. A transitory, unknown or selected range cannot
+  // opt into an automatic reading preview.
+  if (generic_info->rekey_has_explicit_ordinary_input_scope &&
+      generic_info->has_selected_text && generic_info->selected_text.empty() &&
+      generic_info->has_preceding_text && generic_info->has_following_text) {
+    const auto* thread = text_service->GetThreadContext();
+    if (thread != nullptr) {
+      const auto generation = thread->GetRekeyLiveTextOwnerGeneration(
+          text_service->GetThreadManager(), context);
+      if (generation) {
+        mozc_context->set_rekey_live_native_focus_generation(*generation);
+      }
+    }
+  }
+
   if (zenz_context_request.empty()) {
     return;
   }

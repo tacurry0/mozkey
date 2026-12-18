@@ -55,6 +55,7 @@
 #include "engine/engine_interface.h"
 #include "engine/engine_mock.h"
 #include "engine/mock_data_engine_factory.h"
+#include "protocol/rekey_app_profile.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "protocol/engine_builder.pb.h"
@@ -724,6 +725,48 @@ TEST_F(SessionHandlerTest, UpdateComposition) {
     EXPECT_TRUE(command.output().consumed());
     EXPECT_EQ(command.output().preedit().segment(0).value(), "かん字");
   }
+}
+
+TEST_F(SessionHandlerTest, RekeyProfilesStayLocalToMatchingSessions) {
+  absl::SetFlag(&FLAGS_create_session_min_interval, 0);
+  config::Config config = config::ConfigHandler::GetCopiedConfig();
+  auto* profile = config.add_rekey_app_profiles();
+  profile->set_executable("Demo-App.exe");
+  profile->set_style(4);
+  ASSERT_TRUE(config::ConfigHandler::SetConfig(config));
+  SessionHandler handler(CreateMockDataEngine());
+  commands::Command create;
+  create.mutable_input()->set_type(commands::Input::CREATE_SESSION);
+  const uint64_t scope = rekey::AppScope("demo-app.EXE");
+  create.mutable_input()->mutable_application_info()->set_rekey_client_scope(
+      scope);
+  ASSERT_TRUE(handler.EvalCommand(&create));
+  ASSERT_EQ(create.output().error_code(), commands::Output::SESSION_SUCCESS);
+  uint64_t plain_id = 0;
+  ASSERT_TRUE(CreateSession(handler, &plain_id));
+  KeyMapManagerAccessorTestPeer peer(handler);
+  auto* profiled = peer.session_map_()->MutableLookup(create.output().id());
+  auto* normal = peer.session_map_()->MutableLookup(plain_id);
+  ASSERT_NE(profiled, nullptr);
+  ASSERT_NE(normal, nullptr);
+
+  // A global request must not be able to impersonate another session.
+  commands::Command request;
+  request.mutable_input()->set_type(commands::Input::SET_REQUEST);
+  request.mutable_input()->mutable_request()->set_rekey_app_scope(1);
+  request.mutable_input()->mutable_request()->set_rekey_app_style(2);
+  ASSERT_TRUE(handler.EvalCommand(&request));
+  EXPECT_EQ((*normal)->context().GetRequest().rekey_app_scope(), 0);
+  EXPECT_EQ((*normal)->context().GetRequest().rekey_app_style(), 0);
+  EXPECT_EQ((*profiled)->context().GetRequest().rekey_app_scope(), scope);
+  EXPECT_EQ((*profiled)->context().GetRequest().rekey_app_style(), 4);
+  config.clear_rekey_app_profiles();
+  commands::Command save;
+  save.mutable_input()->set_type(commands::Input::SET_CONFIG);
+  *save.mutable_input()->mutable_config() = config;
+  ASSERT_TRUE(handler.EvalCommand(&save));
+  EXPECT_EQ((*profiled)->context().GetRequest().rekey_app_scope(), 0);
+  EXPECT_EQ((*profiled)->context().GetRequest().rekey_app_style(), 0);
 }
 
 TEST_F(SessionHandlerTest, SuppressLiveConversionIsSessionLocal) {

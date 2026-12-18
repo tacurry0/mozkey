@@ -257,6 +257,19 @@ message Config {
   // and preedit restoration are unaffected.  The existing behavior is default.
   optional bool preserve_learning_on_commit_undo = 1064 [default = false];
 
+  // User-defined local ranking preferences. Empty means normal defaults.
+  // The basename is a display setting, never an access-control identity.
+  message RekeyAppProfile {
+    optional string executable = 1;
+    // 0 normal, 1 business, 2 chat, 3 writing, 4 development, 5 terminal.
+    optional uint32 style = 2 [default = 0];
+  }
+  repeated RekeyAppProfile rekey_app_profiles = 11020;
+  optional bool enable_rekey_lexicon = 11021 [default = true];
+  // Independent consent for bounded selection counters; never overrides
+  // stricter Mozc history-learning or privacy settings.
+  optional bool learn_rekey_lexicon = 11022 [default = false];
+
   // The style of candidate selection shortcut.
   // Note that if the current Request has SpecialRomajiTable (== the keyevent
   // is from a virtual keyboard), shortcut is no-op.
@@ -406,6 +419,13 @@ message Config {
   // Use asynchronous zenz live correction after normal live conversion.
   // Mozkey enables this by default in ConfigHandler.
   optional bool use_zenz_live_correction = 1003 [default = false];
+
+  // Missing = retain independent pre-upgrade Zenz and spelling settings.
+  // 0 = disable Rekey additions; 1 = exact repairs and manual Zenz only;
+  // 2 = contextual suggestions; 3 = also offer grammar/style alternatives.
+  // 4 = also offer wider, bounded spelling repairs on explicit conversion.
+  // None of these levels implicitly turns on live conversion or Zenz.
+  optional uint32 rekey_correction_level = 11002 [default = 1];
 
   // Debounce in milliseconds before submitting a zenz live correction request
   // after normal live conversion has been computed. Normally the Mozc result is
@@ -743,6 +763,11 @@ message Config {
       [default = RENDERER_WINDOW_COLOR_AUTO];
   optional RubyWindowColorPalette ruby_window_custom_color_palette = 141;
 
+  // Windows candidate and suggestion windows. Extra logical pixels on
+  // either side of a row, also applied to the gap in vertical text (0..6).
+  // An absent/zero field keeps the renderer defaults and existing geometry.
+  optional uint32 rekey_candidate_extra_spacing = 11040 [default = 0];
+
   // Window corner radius. 0 means square corners.
   optional uint32 candidate_window_custom_corner_radius = 142 [default = 6];
   optional uint32 suggest_window_custom_corner_radius = 143 [default = 6];
@@ -884,15 +909,20 @@ message Config {
 
   //////////////////////////////////////////////////////////////
   //
-  // Cloud (300-319)
-  //
-  // Configuration for cloud sync feature. This field is obsolete.
+  // Local-only Rekey tools. Do not enable usage transmission.
+  optional bool rekey_context_symbols = 11010 [default = false];
+  optional bool rekey_local_typing_stats = 11011 [default = false];
+  // Bounded picker preferences; only catalog symbols, not composed text.
+  optional string rekey_picker_preferences = 11012;
   message RekeyPhrase {
     optional string reading = 1;
     optional string phrase = 2;
+    optional string category = 3;
+    optional bool favorite = 4 [default = false];
   }
   repeated RekeyPhrase rekey_phrases = 11001;
 
+  // Obsolete cloud sync fields.
   reserved 300;
   reserved "sync_config";
   reserved 301;

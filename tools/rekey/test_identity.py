@@ -52,12 +52,29 @@ class RekeyIdentityTest(unittest.TestCase):
 
     def test_config_dialog_targets_rekey(self):
         gui = source("src/gui/config_dialog/config_dialog.cc")
-        self.assertEqual(gui.count("A7B6E142-5F83-4A9D-B721-0F8E4C6D239A"), 2)
-        self.assertEqual(gui.count("DA4C7E19-8B25-4F63-A9D0-5E217BC846F2"), 2)
+        self.assertIn("ImeUtil::GetTsfProfileSubKey()", gui)
+        self.assertIn("TsfProfile::GetTextServiceGuid()", gui)
+        self.assertIn("TsfProfile::GetProfileGuid()", gui)
         self.assertNotIn("10A67BC8-22FA-4A59-90DC-2546652C56BF", gui)
         self.assertIn(r"Software\\Rekey\\DefaultImeOverrideBackup", gui)
         self.assertIn('QObject::tr("Rekey")', source("src/gui/base/util.cc"))
         self.assertIn("MOZKEY_RELEASE_VERSION_MAJOR = 0", source("src/version.bzl"))
+
+    def test_elevated_icon_writer_only_changes_own_index(self):
+        tool = source("src/gui/tool/mozc_tool_libmain.cc")
+        helper = source("src/win32/base/imm_util.cc")
+        key = helper.split("ImeUtil::GetTsfProfileSubKey() {")[1].split("\n}")[0]
+        self.assertIn("TsfProfile::GetTextServiceGuid()", key)
+        self.assertIn("TsfProfile::GetProfileGuid()", key)
+        self.assertIn(r"LanguageProfile\\0x00000411", key)
+        for old in ("10A67BC8-22FA-4A59-90DC-2546652C56BF",
+                    "186F700C-71CF-43FE-A00E-AACB1D9E6D3D"):
+            self.assertNotIn(old, tool + helper)
+        self.assertIn("ImeUtil::GetTsfProfileSubKey()", tool)
+        self.assertIn("KEY_SET_VALUE | KEY_WOW64_64KEY", tool)
+        self.assertIn('L"IconIndex"', tool)
+        self.assertNotIn('L"IconFile"', tool)
+        self.assertNotIn(r"\\Mozc\\mozc_tip32.dll", tool)
 
     def test_zenz_pipe(self):
         for path in ("src/zenz_scorer/main.cc", "src/protocol/config.proto"):

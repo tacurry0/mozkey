@@ -1,0 +1,84 @@
+// Licensed under the same terms as Mozc.
+#ifndef MOZC_REWRITER_REKEY_KANA_H_
+#define MOZC_REWRITER_REKEY_KANA_H_
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "request/rekey_policy.h"
+
+namespace mozc::rekey {
+
+enum class Kind { kReading, kStyle, kCompletion };
+struct Suggestion {
+  Kind kind;
+  std::string value;
+  // Only replace the action segment(s) following the native object boundary.
+  bool after_object = false;
+  bool reversible_live_preview = false;
+  // If a dynamic ending was repaired, the native surface must corroborate
+  // its unchanged lexical head before a preview is safe.
+  std::string live_preview_required_prefix = {};
+};
+
+struct Input {
+  std::string_view reading;
+  CorrectionPolicy policy;
+  bool prediction = false;
+  uint32_t app_style = 0;
+  // Computed from immediately preceding allowed Mozc history, never raw
+  // document contents. No user data is retained beyond this Rewrite call.
+  bool polite_context = false;
+  // First native candidate immediately following a verified を boundary.
+  // Empty when no such boundary exists. Never include committed text.
+  std::string_view after_object_top = {};
+};
+
+// Keep scoring and bounds identical in the native rewriter and offline tests.
+// "known" includes ambiguous and non-verbal words: don't modify their spelling.
+struct Stem {
+  bool known = false;
+  std::string surface;
+  int cost = 0;
+};
+
+class StemDictionary {
+ public:
+  virtual ~StemDictionary() = default;
+  virtual Stem Lookup(std::string_view reading) const = 0;
+};
+
+class StemRanker {
+ public:
+  // Return false to stop iterating as soon as the spelling is protected or
+  // traversal budget exhausted. The ranker accepts system verbal nouns only.
+  bool Consider(std::string_view value, int cost, bool verbal_noun,
+                bool user_entry, bool proper_noun);
+  Stem Finish() const;
+
+ private:
+  int seen_ = 0;
+  bool blocked_ = false;
+  int best_ = 100000;
+  int second_ = 100000;
+  int name_ = 100000;
+  std::string value_;
+};
+
+// Conservative subset of existing typo candidates. Never qualifies arbitrary
+// substitutions, completions, edits to a stem, or generalized two-edit matches.
+bool IsReversibleLiveReadingEdit(std::string_view typed,
+                                 std::string_view target,
+                                 bool known_expression = false);
+bool PoliteContext(std::string_view previous);
+// Correct exactly one repeated internal hiragana in a complete polite
+// potential auxiliary. Call only after verifying a grammatical native prefix.
+std::optional<std::string_view> RepairRepeatedPotentialAuxiliary(
+    std::string_view reading);
+std::optional<Suggestion> Suggest(const Input& input,
+                                  const StemDictionary& dictionary);
+
+}  // namespace mozc::rekey
+#endif  // MOZC_REWRITER_REKEY_KANA_H_

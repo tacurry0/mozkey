@@ -1,0 +1,108 @@
+# Read-only helpers; no dependency on Windows until an MSI database is opened.
+function Assert-DisposableDraftHost {
+    if (!$IsWindows -or ![Environment]::Is64BitProcess -or
+        $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64' -or
+        $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+        $env:GITHUB_REPOSITORY -cne 'tacurry0/mozkey' -or
+        $env:GITHUB_REF -cnotin @('refs/heads/dev/rekey-phase1', 'refs/heads/codex/rekey-v1') -or
+        $env:GITHUB_EVENT_NAME -cnotin @('push','workflow_dispatch') -or
+        $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'MSI lifecycle requires the dedicated GitHub-hosted Windows x64 draft job'
+    }
+}
+
+function Get-InstallerPlan([string]$Scenario) {
+    # The old product must disappear on upgrade, not by a prior manual uninstall.
+    switch ($Scenario) {
+        'Clean' { 'i Candidate'; 'x Candidate'; 'i Candidate'; 'x Candidate' }
+        'Upgrade' { 'i First'; 'i Candidate'; 'reject First'; 'x Candidate' }
+        'UpgradeFrom051' { 'i Previous051'; 'i Candidate'; 'reject Previous051'; 'x Candidate' }
+        'UpgradeFrom052' { 'i Previous052'; 'i Candidate'; 'reject Previous052'; 'x Candidate' }
+        'UpgradeFrom053' { 'i Previous053'; 'i Candidate'; 'reject Previous053'; 'x Candidate' }
+        'UpgradeFrom054' { 'i Previous054'; 'i Candidate'; 'reject Previous054'; 'x Candidate' }
+        'UpgradeFrom055' { 'i Previous055'; 'i Candidate'; 'reject Previous055'; 'x Candidate' }
+        'UpgradeFrom057' { 'i Previous057'; 'i Candidate'; 'reject Previous057'; 'x Candidate' }
+        'RemoveRekey' { 'i Peer'; 'i Candidate'; 'x Candidate'; 'x Peer' }
+        'RemoveMozkey' { 'i Candidate'; 'i Peer'; 'x Peer'; 'x Candidate' }
+        default { throw "Unexpected scenario: $Scenario" }
+    }
+}
+
+function Get-HistoryKey([string]$Scenario) {
+    switch ($Scenario) {
+        'Upgrade' { 'First' }
+        'UpgradeFrom051' { 'Previous051' }
+        'UpgradeFrom052' { 'Previous052' }
+        'UpgradeFrom053' { 'Previous053' }
+        'UpgradeFrom054' { 'Previous054' }
+        'UpgradeFrom055' { 'Previous055' }
+        'UpgradeFrom057' { 'Previous057' }
+        'RemoveRekey' { 'Peer' }
+        'RemoveMozkey' { 'Peer' }
+        default { throw "Unexpected history scenario: $Scenario" }
+    }
+}
+
+# Same-version rebuilds share the inclusive WiX upgrade boundary and cannot
+# establish that old binaries are rejected. Never use one as an update.
+function Assert-UpgradeLineage($Pins, [string]$Version, [string]$ProductCode, [string]$UpgradeCode) {
+    foreach ($key in 'First', 'Previous051', 'Previous052', 'Previous053', 'Previous054', 'Previous055', 'Previous057') {
+        $pin = $Pins.$key
+        if (!$pin -or $pin.name -cne 'Rekey' -or $UpgradeCode -ine $pin.upgrade -or
+            $ProductCode -ieq $pin.product -or [version]$Version -le [version]$pin.version) {
+            throw "Not a newer, distinct MSI in the existing Rekey upgrade family: $key"
+        }
+    }
+    if ($ProductCode -ieq $Pins.Peer.product -or $UpgradeCode -ieq $Pins.Peer.upgrade) {
+        throw 'Unexpected collision with Mozkey'
+    }
+}
+
+function Assert-MsiHash([string]$Path, [string]$Expected) {
+    if ($Expected -notmatch '^[0-9a-fA-F]{64}$' -or
+        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ine $Expected) {
+        throw 'MSI digest mismatch; refusing execution'
+    }
+}
+
+# Discard COM lifecycle output. Return the raw scalar without trimming.
+function Read-MsiProperty($Database, [string]$Name) {
+    if ($Name -cnotmatch '^[A-Za-z][A-Za-z0-9_]*$') {
+        throw "Invalid MSI property identifier: $Name"
+    }
+    # SQL identifiers use literal backticks. Construct with single quotes
+    # so PowerShell cannot treat them as escape characters.
+    $sql = 'SELECT `Value` FROM `Property` WHERE `Property` = ''{0}''' -f $Name
+    $view = $Database.OpenView($sql)
+    try {
+        [void]$view.Execute()
+        $record = $view.Fetch()
+        if ($null -eq $record) { throw "Missing MSI property: $Name" }
+        return [string]$record.StringData(1)
+    } finally {
+        [void]$view.Close()
+    }
+}
+
+function Get-MsiFields([string]$Path) {
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $database = $installer.OpenDatabase($Path, 0)
+    $fields = @{}
+    $view = $database.OpenView('SELECT `Property`,`Value` FROM `Property`')
+    try {
+        [void]$view.Execute()
+        while ($record = $view.Fetch()) {
+            $fields[[string]$record.StringData(1)] = [string]$record.StringData(2)
+        }
+    } finally {
+        [void]$view.Close()
+    }
+    return $fields
+}
+
+function Assert-HistoricalIdentity($Fields, $Pin) {
+    if ($Fields.ProductName -cne $Pin.name -or $Fields.ProductVersion -cne $Pin.version -or
+        $Fields.ProductCode -ine $Pin.product -or $Fields.UpgradeCode -ine $Pin.upgrade) {
+        throw 'Historical product identity mismatch; refusing execution'
+    }
+}

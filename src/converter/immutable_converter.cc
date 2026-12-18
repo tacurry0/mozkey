@@ -2108,8 +2108,7 @@ bool ImmutableConverter::ResegmentArabicNumberAndSuffix(
 
       // insert suffix into the lattice
       inserter.Insert(pos + number_node->key.size(), suffix_node);
-      MOZC_VLOG(1) << "Resegmented: " << compound_node->value << " "
-                   << number_node->value << " " << suffix_node->value;
+      MOZC_VLOG(1) << "Resegmented number and suffix";
     }
   }
 
@@ -2170,8 +2169,7 @@ bool ImmutableConverter::ResegmentPrefixAndArabicNumber(
 
       // insert number into the lattice
       inserter.Insert(pos + prefix_node->key.size(), number_node);
-      MOZC_VLOG(1) << "Resegmented: " << compound_node->value << " "
-                   << prefix_node->value << " " << number_node->value;
+      MOZC_VLOG(1) << "Resegmented prefix and number";
     }
   }
 
@@ -2294,8 +2292,7 @@ bool ImmutableConverter::ResegmentPersonalName(size_t pos,
     // insert first_name into the lattice
     inserter.Insert(pos + last_name_node->key.size(), first_name_node);
 
-    MOZC_VLOG(2) << "Resegmented: " << compound_node->value << " "
-                 << last_name_node->value << " " << first_name_node->value;
+    MOZC_VLOG(2) << "Resegmented name";
   }
 
   return inserter.IsInserted();
@@ -2773,7 +2770,7 @@ bool ImmutableConverter::MakeLattice(const ConversionOptions& options,
   const size_t max_char_len =
       is_reverse ? kMaxCharLengthForReverseConversion : kMaxCharLength;
   if (conversion_key.empty() || conversion_key.size() >= max_char_len) {
-    LOG(WARNING) << "Conversion key is empty or too long: " << conversion_key;
+    LOG(WARNING) << "Empty or overlong conversion key";
     return false;
   }
 
@@ -2993,7 +2990,7 @@ bool ImmutableConverter::MakeLatticeNodesForHistorySegments(
         // Added as new node
         lattice->Insert(segments_pos + rnode->key.size(), new_node);
 
-        MOZC_VLOG(2) << "Added: " << new_node->key << " " << new_node->value;
+        MOZC_VLOG(2) << "Added contextual node";
       }
     }
 
@@ -3965,7 +3962,7 @@ bool ImmutableConverter::Convert(const ConversionOptions& options,
     }
   }
 
-  MOZC_VLOG(2) << lattice->DebugString();
+  MOZC_VLOG(2) << "Prepared conversion lattice";
   if (!MakeSegments(options, *lattice, segments)) {
     LOG(WARNING) << "make segments failed";
     return false;

@@ -36,6 +36,11 @@ load("//bazel:stubs.bzl", "jspb_proto_library")
 package(default_visibility = ["//visibility:public"])
 
 cc_library(
+    name = "rekey_app_profile",
+    hdrs = ["rekey_app_profile.h"],
+)
+
+cc_library(
     name = "dictionary_cost_limits",
     hdrs = ["dictionary_cost_limits.h"],
 )

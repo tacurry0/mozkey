@@ -1,0 +1,223 @@
+// Synthetic-only Qt6 regression harness. No real system clipboard, host
+// profile, network, key hooks, or Windows installation is needed.
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDir>
+#include <QFile>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QTabWidget>
+#include <QTemporaryDir>
+#include <QTimer>
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <sstream>
+
+#include "gui/config_dialog/rekey_tools_panel.h"
+#include "rewriter/rekey_stats.h"
+#include "rewriter/rekey_tools.h"
+
+#define REQUIRE(test) do { if (!(test)) { \
+  fprintf(stderr, "check failed at %s:%d\n", __FILE__, __LINE__); \
+  std::abort(); } } while (false)
+
+using namespace mozc::gui;
+using namespace mozc::gui::tools_panel;
+
+QPushButton* Button(QWidget* p, const QString& text) {
+  for (auto* b : p->findChildren<QPushButton*>()) {
+    if (b->text() == text && b->isVisible()) return b;
+  }
+  std::abort();
+}
+
+int main(int argc, char** argv) {
+  QApplication app(argc, argv);
+  REQUIRE(QApplication::platformName() == "offscreen");
+  QTemporaryDir temp;
+  REQUIRE(temp.isValid());
+
+  // Existing v0.1 rows contain no optional metadata.
+  QWidget settings;
+  auto* edit = new QPlainTextEdit(&settings);
+  auto* private_box = new QCheckBox(&settings);
+  private_box->setObjectName("incognitoModeCheckBox");
+  auto* level = new QComboBox(&settings);
+  level->setObjectName("historyLearningLevelComboBox");
+  level->addItem("default");
+  edit->setProperty("rekeyLearning", true);
+  edit->setProperty("rekeyPrivacyProbe", QVariant::fromValue(RekeyPrivacyProbe([] { return true; })));
+  edit->setProperty("rekeyStatsPath", temp.filePath("stats"));
+  edit->setProperty("rekeyClipPath", temp.filePath("synthetic.dpapi"));
+  RekeyToolsDraft draft;
+  draft.phrases.append(QJsonObject{{"reading", "ていけい"}, {"phrase", "お世話になっております。"}});
+  draft.phrases.append(QJsonObject{{"reading", "にってい"}, {"category", "日程調整"},
+      {"phrase", "候補日時をお知らせください。\nよろしくお願いいたします。"}, {"favorite", true}});
+  draft.Set(edit);
+  REQUIRE(RekeyToolsDraft::Get(edit).phrases == draft.phrases);
+  QJsonArray imported;
+  REQUIRE(ImportPhrases(ExportPhrases(draft.phrases), &imported));
+  REQUIRE(ImportPhrases(ExportPhrases(draft.phrases), &imported));
+  REQUIRE(imported.size() == 2);
+  auto invalid = imported;
+  invalid.prepend(QJsonObject{{"reading", "ありがとう"}, {"phrase", "新しい行"}});
+  invalid.append(QJsonObject{{"reading", ""}, {"phrase", "空欄のよみ"}});
+  REQUIRE(!ImportPhrases(ExportPhrases(invalid), &imported));
+  REQUIRE(imported.size() == 2);
+  REQUIRE(!ImportPhrases(QByteArray(512 * 1024 + 1, 'a'), &imported));
+  REQUIRE(!ImportPhrases("{broken", &imported));
+
+  Clips c;
+  constexpr qint64 now = 1800000000000LL;
+  REQUIRE(!c.Add("offline fixture", now));
+  c.enabled = true;
+  REQUIRE(c.Allowed("Notepad.EXE", false));
+  REQUIRE(!c.Allowed("notepad.exe", true));
+  REQUIRE(!c.Allowed("browser.exe", false));
+  REQUIRE(!c.Allowed("keepass.exe", false));
+  REQUIRE(!c.Allowed("", false));
+  c.excluded << "WINWORD.EXE";
+  REQUIRE(!c.Allowed("winword.exe", false));
+  for (const auto* unsafe : {"password=", "a@b.test", "123456", "10.1.2.3", "https://example.test"}) {
+    REQUIRE(!c.Add(unsafe, now));
+  }
+  c.limit = 2;
+  c.days = 1;
+  REQUIRE(c.Add("一", now));
+  c.entries[0].pinned = true;
+  c.entries[0].favorite = true;
+  REQUIRE(c.Add("二", now + 1));
+  REQUIRE(c.Add("三", now + 2));
+  REQUIRE(c.entries[0].text == "三" && c.entries[1].text == "一");
+  c.entries[0].pinned = true;
+  REQUIRE(!c.Add("四", now + 3));
+  REQUIRE(c.Add("一", now + 4));
+  REQUIRE(c.entries.size() == 2 && c.entries[0].favorite && c.entries[0].pinned);
+  Clips restored;
+  REQUIRE(restored.Decode(c.Encode()));
+  REQUIRE(restored.Encode() == c.Encode());
+  REQUIRE(!restored.Decode("not valid data"));
+  REQUIRE(restored.Prune(now + 86400004));
+  REQUIRE(restored.entries.isEmpty());
+
+  using namespace mozc::rekey_tools;
+  REQUIRE(Compute("1200*8%") == "96");
+  REQUIRE(Compute("1200+8%") == "1296");
+  REQUIRE(Compute("1200-8%") == "1104");
+  REQUIRE(Compute("-40℃") == "-40℉");
+  REQUIRE(Compute("1GiB") == "1024MiB");
+  REQUIRE(Compute("1.5km") == "1500m");
+  REQUIRE(Compute("1e2km").empty() && Compute("1....kg").empty());
+  REQUIRE(Normalize("１２３４５６７８９０＋＊％＝") == "1234567890+*%=");
+  const auto today = std::chrono::year{2024} / 2 / 28;
+  REQUIRE(Calendar("らいしゅう", today) == "2024年3月6日（水）");
+  REQUIRE(Calendar("きょう+1=", today) == "2024年2月29日（木）");
+  REQUIRE(Calendar("2024/01/01-1=", today) == "2023年12月31日（日）");
+  REQUIRE(Calendar("2025/02/29=", today).empty());
+  REQUIRE(Calendar("きょう+3661=", today).empty());
+  Pending stats;
+  stats.Add(20261214, 1000, 11, false, true, true);
+  stats.Add(20261214, 3000, 12, true, false, false);
+  stats.BreakInterval();
+  stats.Add(20261214, 5000, 4, false, true, false);
+  Ledger saved;
+  REQUIRE(stats.Apply(&saved));
+  REQUIRE(saved.Encode() == "1 0\n20261214 27 3 1 2 1 12 2000\n");
+  std::istringstream source(saved.Encode());
+  Ledger reread;
+  REQUIRE(Ledger::Decode(source, &reread) && reread.Encode() == saved.Encode());
+  reread.days.clear();
+  reread.cleared_ms = 9999;
+  REQUIRE(!stats.Apply(&reread) && reread.days.empty());
+  QFile fixture(temp.filePath("stats"));
+  REQUIRE(fixture.open(QIODevice::WriteOnly));
+  REQUIRE(fixture.write(QByteArray::fromStdString(saved.Encode())) > 0);
+  fixture.close();
+
+  auto screenshot = [&](QDialog* w, const QString& name) {
+    QApplication::processEvents();
+    if (argc > 1) REQUIRE(w->grab().save(QDir(argv[1]).filePath(name + ".png")));
+  };
+  QTimer::singleShot(30, [&] {
+    auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+    REQUIRE(w);
+    auto* tabs = w->findChild<QTabWidget*>();
+    REQUIRE(tabs && tabs->count() == 4);
+    auto* rows = w->findChild<QListWidget*>("rekeyPhraseList");
+    auto* search = w->findChild<QLineEdit*>("rekeyPhraseSearch");
+    REQUIRE(rows && rows->count() == 2 && search);
+    search->setText("日程");
+    REQUIRE(rows->count() == 1);
+    auto* preview = w->findChild<QPlainTextEdit*>("rekeyPhrasePreview");
+    REQUIRE(preview && preview->toPlainText().contains('\n'));
+    search->clear();
+    rows->setCurrentRow(1);
+    Button(w, "上へ")->click();
+    REQUIRE(rows->currentRow() == 0);
+    screenshot(w, "rekey-templates");
+    if (w->screen()->availableGeometry().width() >= 950) {
+      auto* area = qobject_cast<QScrollArea*>(tabs->currentWidget());
+      REQUIRE(area && !area->horizontalScrollBar()->isVisible());
+      REQUIRE(!area->verticalScrollBar()->isVisible());
+      auto* export_button = Button(w, "全件を書き出す");
+      REQUIRE(area->viewport()->rect().contains(QRect(
+          export_button->mapTo(area->viewport(), QPoint()), export_button->size())));
+    }
+    QTimer::singleShot(20, [&] {
+      auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+      REQUIRE(d && d != w);
+      auto* key = d->findChild<QLineEdit*>("rekeyShortcut");
+      auto* body = d->findChild<QPlainTextEdit*>("rekeyBody");
+      REQUIRE(key && body);
+      key->setText("てすと");
+      body->setPlainText("合成例文\n試験用");
+      d->accept();
+    });
+    Button(w, "新規")->click();
+    REQUIRE(rows->count() == 3);
+    tabs->setCurrentIndex(1);
+    auto* symbols = w->findChild<QListWidget*>("rekeySymbolList");
+    auto* query = w->findChild<QLineEdit*>("rekeySymbolSearch");
+    REQUIRE(symbols && query && symbols->count() >= 30);
+    query->setText("野球");
+    REQUIRE(symbols->count() == 1);
+    Button(w, "☆ お気に入り")->click();
+    query->clear();
+    screenshot(w, "rekey-emoji");
+    tabs->setCurrentIndex(3);
+    auto* report = w->findChild<QPlainTextEdit*>("rekeyStatsReport");
+    REQUIRE(report && report->toPlainText().contains("27文字"));
+    auto* opt = w->findChild<QCheckBox*>("rekeyStatsEnabled");
+    REQUIRE(opt && !opt->isChecked());
+    opt->click();
+    screenshot(w, "rekey-stats-synthetic");
+    Button(w, "設定に戻る")->click();
+  });
+  OpenRekeyTools(edit);
+  const auto changed = RekeyToolsDraft::Get(edit);
+  REQUIRE(changed.typing_stats);
+  REQUIRE(changed.phrases.size() == 3);
+  REQUIRE(changed.phrases.first().toObject().value("favorite").toBool());
+  REQUIRE(changed.phrases.last().toObject().value("phrase").toString() == "合成例文\n試験用");
+  REQUIRE(changed.picker.value("⚾").toObject().value("star").toBool());
+  private_box->setChecked(true);
+  QTimer::singleShot(30, [&] {
+    auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+    REQUIRE(w);
+    REQUIRE(!w->findChild<QPlainTextEdit*>("rekeyStatsReport")->toPlainText().contains("27文字"));
+    w->findChild<QCheckBox*>("rekeyStatsEnabled")->click();
+    w->reject();
+  });
+  OpenRekeyTools(edit, 3);
+  REQUIRE(RekeyToolsDraft::Get(edit).typing_stats);
+  puts("PASS: templates, picker, clipboard policy, quick tools, aggregate statistics and native Qt panel.");
+}

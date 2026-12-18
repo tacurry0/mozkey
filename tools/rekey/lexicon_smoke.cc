@@ -1,0 +1,102 @@
+// Copyright 2026 Rekey contributors. See LICENSE.
+// C++20, no platform or third-party dependencies. Run with assertions on.
+#ifdef NDEBUG
+#error "Build this smoke test with assertions enabled."
+#endif
+#include <cassert>
+#include <cstdint>
+#include <iostream>
+#include <set>
+#include <string>
+#include <string_view>
+
+#include "rewriter/rekey_lexicon.h"
+
+int main() {
+  using namespace mozc::rekey;
+  std::set<uint16_t> ids;
+  size_t hits = 0;
+  for (const auto& entry : Lexicon()) {
+    assert(ids.emplace(entry.id).second && FindTerm(entry.id) == &entry);
+    const auto group = FindTerms(entry.key);
+    assert(!group.empty() && group.size() <= 4);
+    for (const auto& matched : group) {
+      assert(matched.key == entry.key);
+      if (matched.id == entry.id) ++hits;
+    }
+    assert(InsertionRank(entry, 0, 255) >= 1);
+  }
+  assert(hits == Lexicon().size() && hits >= 225);
+  for (auto key : {"", "あ", "なすび", "なす!", "変換", "192.0.2.8",
+                   "a@example.invalid", "https://example.invalid", "SQL",
+                   "ぎっとはぶの", "こしょうしました", "２０２６年"})
+    assert(FindTerms(key).empty());
+  for (auto name : {"", ".exe", "TEST", "foo.exe /a", "a..b.exe", "a*.exe",
+                    "c:\\a.exe", "/tmp/foo.exe", "name.exe ", "偽装.exe"})
+    assert(AppScope(name) == 0);
+  assert(AppScope(std::string(100, 'a') + ".exe") == 0);
+  assert(AppScope(std::string_view("a\0b.exe", 7)) == 0);
+  assert(AppScope("Code.EXE") && AppScope("code.exe") == AppScope("CODE.exe"));
+  assert(AppScope("outlook.exe") != AppScope("ms-teams.exe"));
+  assert(InsertionRank(*FindTerm(1001), 0, 0) == 2);
+  assert(InsertionRank(*FindTerm(1001), 4, 0) == 1);
+  assert(InsertionRank(*FindTerm(1001), 0, 3) == 1);
+  assert(InsertionRank(*FindTerm(1035), 4, 0) == 5);
+  assert(InsertionRank(*FindTerm(4009), 1, 250) == 6);
+  assert(InsertionRank(*FindTerm(3001), 2, 0) == 1);
+  assert(InsertionRank(*FindTerm(2011), 1, 0) == 1);
+
+  // New infrastructure readings match the whole input and never ask for
+  // rank zero, even under the terminal profile.
+  for (const auto& [reading, surface] :
+       {std::pair{"えすえすえるぶいぴーえぬ", "SSL-VPN"},
+        std::pair{"はいぱーばっくあっぷぼーると", "Hyper Backup Vault"},
+        std::pair{"ふぉーてぃおーえす", "FortiOS"},
+        std::pair{"ふぉるてぃおーえす", "FortiOS"},
+        std::pair{"びっとろっかー", "BitLocker"}}) {
+    auto terms = FindTerms(reading);
+    assert(terms.size() == 1 && terms.front().text == surface);
+    assert(InsertionRank(terms.front(), 0, 0) == 2);
+    assert(InsertionRank(terms.front(), 5, 0) == 1);
+    assert(FindTerms(std::string(reading) + "の").empty());
+  }
+
+  SelectionHistory history;
+  const Selection key{AppScope("explorer.exe"), 1001};
+  assert(!history.Learn({0, 0}, 1));
+  assert(!history.Learn({0, 4001}, 1));
+  assert(!history.Learn(key, 0));
+  assert(history.Learn(key, 7) && !history.Learn(key, 7));
+  assert(history.Count({0, 1001}) == 0);
+  assert(history.FinishUndo(7, true));
+  assert(history.Count(key) == 0 && history.counts().empty());
+  assert(history.Learn(key, 8) && !history.FinishUndo(8, false));
+  assert(!history.FinishUndo(8, true) && history.Count(key) == 1);
+  for (int i = 1; i < 255; ++i) assert(history.Learn(key, i + 10));
+  assert(!history.Learn(key, 9000) && history.Count(key) == 255);
+  assert(!history.FinishUndo(11, true));
+  history.Reset({});
+  for (size_t i = 0; i < kMaxSelections; ++i)
+    assert(history.Learn({UINT64_MAX - i, 1001}, i + 1));
+  assert(!history.Learn({0, 1001}, 1000));
+  auto data = history.counts();
+  for (auto& [entry, count] : data) count = 255;
+  auto bytes = EncodeCounts(data);
+  assert(bytes.size() <= kMaxSnapshotBytes && DecodeCounts(bytes) == data);
+  assert(bytes.find("explorer.exe") == std::string::npos);
+  assert(bytes.find("Active Directory") == std::string::npos);
+  for (size_t n = 0; n < bytes.size(); n += 61)
+    assert(!DecodeCounts(std::string_view(bytes).substr(0, n)));
+  assert(!DecodeCounts(bytes + "suffix"));
+  bytes[bytes.size() - 3] ^= 1;
+  assert(!DecodeCounts(bytes));
+  data[{1, 1001}] = 2;
+  assert(!DecodeCounts(EncodeCounts(data)));
+  assert(!DecodeCounts(EncodeCounts({{{0, 4001}, 1}})));
+  assert(!DecodeCounts(EncodeCounts({{{0, 9999}, 1}})));
+  assert(!DecodeCounts(EncodeCounts({{{0, 1001}, 0}})));
+  assert(DecodeCounts(EncodeCounts({}))->empty());
+  std::cout << "PASS: " << hits
+            << " exact lookups, profiles, ranks, opt-in count bounds, undo, "
+               "numeric-only backup and malformed inputs\n";
+}

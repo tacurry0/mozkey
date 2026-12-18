@@ -1,0 +1,109 @@
+"""Reject weakened Windows preview evidence without running a Windows host."""
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+import check_windows_typing_preview as gate
+
+PASS_SCOPE = (
+    '<testsuites><testsuite><testcase classname="TipSurroundingTextUtilTest" '
+    'name="RekeyPreviewNeedsExplicitOrdinaryScope" status="run" '
+    'result="completed"/></testsuite></testsuites>'
+)
+
+
+def sample(enabled):
+    mode = 'max' if enabled else 'standard'
+    rows = [f'rekey-session-v1\t{mode}']
+
+    def event(case, stage, before='', result=''):
+        rows.append('\t'.join(('preview', case, stage, before, result, '', '0',
+                               '0', '0', '0')))
+
+    for case, expected in gate.POSITIVES.items():
+        value = expected if enabled else '通常候補'
+        event(case, 'ready', before=value)
+        event(case, 'enter', result=value)
+    for i in range(144):
+        event(f'other{i}', 'after-typing', before='仮')
+    if enabled:
+        for case in gate.BLOCKED_ENTER:
+            event(case, 'action', result='通常候補')
+        event('undo', 'action', before='よおしくおねがいします')
+        event('test_enter', 'action', result=gate.GREETING)
+        event('space_then_enter', 'explicit-space', before=gate.GREETING)
+        event('space_then_enter', 'action', result=gate.GREETING)
+        event('meeting_heard', 'ready', before='会議で聞きました')
+        rows.extend(f'timer-protected\t{x}' for x in sorted(gate.TIMER_CASES))
+        rows.extend(f'anchor-protected\t{x}\t{y}' for x, y in gate.ANCHORS.items())
+    return '\n'.join(rows)
+
+
+class WindowsPreviewGateTest(unittest.TestCase):
+    def test_scope_must_be_present_executed_and_passed(self):
+        gate.verify_scope_xml(PASS_SCOPE)
+        for xml in (
+            '<testsuites/>', PASS_SCOPE.replace('status="run"', 'status="notrun"'),
+            PASS_SCOPE.replace('result="completed"', 'result="suppressed"'),
+            PASS_SCOPE.replace('/></testsuite>', '><failure/></testcase></testsuite>'),
+            PASS_SCOPE.replace('/></testsuite>', '><skipped/></testcase></testsuite>'),
+        ):
+            with self.subTest(xml=xml), self.assertRaises(ValueError):
+                gate.verify_scope_xml(xml)
+
+    def test_exact_data_pin_never_falls_back(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, 'sample.data')
+            with self.assertRaises(ValueError):
+                gate.verify_dataset(path)
+            path.write_bytes(b'bad')
+            with self.assertRaises(ValueError):
+                gate.verify_dataset(path)
+            with mock.patch.object(gate, 'DAILY_SIZE', 3):
+                with self.assertRaises(ValueError):
+                    gate.verify_dataset(path)
+                digest = hashlib.sha256(b'bad').hexdigest()
+                with mock.patch.object(gate, 'DAILY_SHA', digest):
+                    self.assertEqual(gate.verify_dataset(path), digest)
+
+    def test_replay_rejects_missing_or_unsafe_events(self):
+        good = sample(True)
+        gate.verify_trace(good, 'max', 228, live=True, zenz=False)
+        for damaged in (
+            good.replace('timer-protected\ttimer_background_same_revision\n', ''),
+            good.replace('anchor-protected\tdeleted_left_with_echo\tnative',
+                         'anchor-protected\tdeleted_left_with_echo\tcorrected'),
+            good.replace('preview\tother0\tafter-typing\t仮\t\t',
+                         'preview\tother0\tafter-typing\t仮\t早期確定\t'),
+            good.replace('preview\tlate_other_owner\taction\t\t通常候補',
+                         f'preview\tlate_other_owner\taction\t\t{gate.GREETING}'),
+            good.replace('preview\tother1\t', 'preview\tother0\t'),
+            'rekey-session-v1\tmax',
+        ):
+            with self.subTest(damaged_marked=(damaged != good)), self.assertRaises(ValueError):
+                gate.verify_trace(damaged, 'max', 228, live=True, zenz=False)
+
+    def test_object_request_must_keep_native_object(self):
+        good = sample(True)
+        self.assertIn('機能の設定を確認してください', good)
+        for wrong in ('昨日の設定を確認してください', '機能の設定を確認してくたさい'):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(
+                ValueError, 'object_request_missing_dakuten'
+            ):
+                gate.verify_trace(
+                    good.replace('機能の設定を確認してください', wrong),
+                    'max', 228, live=True, zenz=False
+                )
+
+    def test_standard_mode_cannot_enable_preview(self):
+        good = sample(False)
+        gate.verify_trace(good, 'standard', 228, live=True, zenz=False)
+        bad = good.replace('greeting_si\tready\t通常候補', f'greeting_si\tready\t{gate.GREETING}')
+        with self.assertRaises(ValueError):
+            gate.verify_trace(bad, 'standard', 228, live=True, zenz=False)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,1018 @@
+// Copyright 2026 Rekey contributors. BSD-3-Clause (see LICENSE).
+#include "gui/config_dialog/rekey_tools_panel.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QLockFile>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QScreen>
+#include <QScrollArea>
+#include <QSpinBox>
+#include <QTabWidget>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <cwchar>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <utility>
+
+#include "rewriter/rekey_stats.h"
+#include "rewriter/rekey_tools.h"
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dpapi.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "Crypt32.lib")
+#endif
+#else
+#include <QClipboard>
+#endif
+
+namespace mozc::gui {
+namespace {
+QByteArray Compact(const QJsonObject& obj) {
+  return QJsonDocument(obj).toJson(QJsonDocument::Compact);
+}
+}  // namespace
+
+void RekeyToolsDraft::Set(QPlainTextEdit* edit) const {
+  const auto data = Compact({{"phrases", phrases}, {"picker", picker},
+                             {"symbols", context_symbols}, {"stats", typing_stats}});
+  // Qt plain text can normalize U+2028/U+2029; preserve exact payload bytes.
+  edit->setPlainText(QString::fromLatin1(data.toBase64()));
+}
+RekeyToolsDraft RekeyToolsDraft::Get(const QPlainTextEdit* edit) {
+  const auto source = QByteArray::fromBase64(edit->toPlainText().toLatin1());
+  const auto obj = QJsonDocument::fromJson(source).object();
+  return {obj.value("phrases").toArray(), obj.value("picker").toObject(),
+          obj.value("symbols").toBool(), obj.value("stats").toBool()};
+}
+
+namespace tools_panel {
+namespace {
+constexpr int kMaxFile = 512 * 1024;
+bool ValidPhrase(const QJsonObject& obj) {
+  const auto reading = obj.value("reading").toString();
+  const auto phrase = obj.value("phrase").toString();
+  const auto category = obj.value("category").toString();
+  static const QRegularExpression invalid(
+      QStringLiteral("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1F\\x7F-\\x9F"
+                     "\\x{061C}\\x{200E}\\x{200F}\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}]"));
+  return !reading.trimmed().isEmpty() && reading == reading.trimmed() &&
+         reading.toUtf8().size() <= 96 && !reading.contains(QChar('\n')) &&
+         !reading.contains(QChar('\r')) && !reading.contains(QChar('\t')) &&
+         !phrase.trimmed().isEmpty() && phrase.size() <= 4096 &&
+         category.size() <= 48 && !category.contains(QChar('\n')) &&
+         !category.contains(QChar('\r')) && !category.contains(QChar('\t')) &&
+         !reading.contains(invalid) && !phrase.contains(invalid) &&
+         !category.contains(invalid) &&
+         (!obj.contains("category") || obj.value("category").isString()) &&
+         (!obj.contains("favorite") || obj.value("favorite").isBool());
+}
+
+QJsonObject Phrase(QString reading, QString text, QString category, bool favorite) {
+  return {{"reading", reading}, {"phrase", text}, {"category", category},
+          {"favorite", favorite}};
+}
+bool SamePhrase(const QJsonObject& a, const QJsonObject& b) {
+  return a.value("reading") == b.value("reading") &&
+         a.value("phrase") == b.value("phrase");
+}
+bool WriteFile(const QString& path, const QByteArray& bytes) {
+  if (path.isEmpty() || bytes.isEmpty()) return false;
+  QSaveFile file(path);
+  file.setDirectWriteFallback(false);
+  return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() &&
+         file.commit();
+}
+}  // namespace
+
+QByteArray ExportPhrases(const QJsonArray& phrases) {
+  return Compact({{"format", "Rekey.Phrases.1"}, {"entries", phrases}});
+}
+
+bool ImportPhrases(const QByteArray& data, QJsonArray* dest) {
+  if (data.isEmpty() || data.size() > kMaxFile || !dest) return false;
+  const auto doc = QJsonDocument::fromJson(data).object();
+  if (doc.value("format") != "Rekey.Phrases.1" || !doc.value("entries").isArray()) {
+    return false;
+  }
+  const auto entries = doc.value("entries").toArray();
+  if (entries.isEmpty() || entries.size() > 500) return false;
+  QJsonArray merged = *dest;
+  for (const auto& item : entries) {
+    const auto row = item.toObject();
+    if (!ValidPhrase(row)) return false;
+    if (std::any_of(merged.cbegin(), merged.cend(), [&](const auto& current) {
+          return SamePhrase(row, current.toObject());
+        })) continue;
+    merged.append(Phrase(row.value("reading").toString(), row.value("phrase").toString(),
+                         row.value("category").toString(), row.value("favorite").toBool()));
+  }
+  if (merged.size() > 500 || ExportPhrases(merged).size() > kMaxFile) return false;
+  *dest = merged;
+  return true;
+}
+
+bool Clips::Allowed(const QString& process, bool private_or_sensitive) const {
+  if (!enabled || private_or_sensitive || process.isEmpty() ||
+      excluded.contains(process, Qt::CaseInsensitive)) return false;
+  // Strict source allowlist, not a blacklist. Browsers, password managers,
+  // remote desktops, intermediary clipboard utilities and unknown owners fail closed.
+  return process.compare(QStringLiteral("notepad.exe"), Qt::CaseInsensitive) == 0 ||
+         process.compare(QStringLiteral("winword.exe"), Qt::CaseInsensitive) == 0 ||
+         process.compare(QStringLiteral("excel.exe"), Qt::CaseInsensitive) == 0;
+}
+bool Clips::Prune(qint64 now) {
+  const int old = static_cast<int>(entries.size());
+  entries.removeIf([&](const Clip& c) {
+    return c.created <= 0 || c.created > now ||
+           now - c.created >= qint64(days) * 86400000;
+  });
+  while (entries.size() > limit) {
+    auto it = std::find_if(entries.crbegin(), entries.crend(),
+                           [](const Clip& c) { return !c.pinned; });
+    if (it == entries.crend()) entries.removeLast();
+    else entries.removeAt(std::distance(it, entries.crend()) - 1);
+  }
+  return entries.size() != old;
+}
+bool Clips::Add(const QString& text, qint64 now) {
+  if (!enabled || text.trimmed().isEmpty() || text.size() > 2048 ||
+      text.contains(QChar(0))) return false;
+  // Additional guard, never a guarantee. No untrusted pattern execution.
+  static const QRegularExpression sensitive(
+      QStringLiteral("password|passwd|passphrase|token|secret|api[ _-]?key|"
+                     "bearer|パスワード|暗証番号|認証コード|ワンタイム|"
+                     "https?://|@|[0-9]{4,}|[A-Za-z0-9_+/=-]{16,}|"
+                     "[0-9]{1,3}(?:\\.[0-9]{1,3}){3}|[a-z]:[\\\\/]"),
+      QRegularExpression::CaseInsensitiveOption);
+  if (text.contains(sensitive)) return false;
+  Prune(now);
+  const auto same = std::find_if(entries.cbegin(), entries.cend(),
+                                 [&](const Clip& c) { return c.text == text; });
+  Clip item{text, now};
+  if (same != entries.cend()) {
+    item.favorite = same->favorite;
+    item.pinned = same->pinned;
+    entries.removeAt(std::distance(entries.cbegin(), same));
+  } else if (entries.size() >= limit &&
+             std::all_of(entries.cbegin(), entries.cend(),
+                         [](const Clip& c) { return c.pinned; })) {
+    return false;
+  }
+  entries.prepend(item);
+  Prune(now);
+  return true;
+}
+QByteArray Clips::Encode() const {
+  QJsonArray items;
+  for (const auto& c : entries) {
+    items.append(QJsonObject{{"text", c.text}, {"created", c.created},
+                             {"pin", c.pinned}, {"favorite", c.favorite}});
+  }
+  return Compact({{"v", 1}, {"limit", limit}, {"days", days}, {"items", items},
+                  {"excluded", QJsonArray::fromStringList(excluded)}, {"enabled", enabled}});
+}
+bool Clips::Decode(const QByteArray& bytes) {
+  if (bytes.isEmpty() || bytes.size() > 2 * 1024 * 1024) return false;
+  const auto obj = QJsonDocument::fromJson(bytes).object();
+  if (obj.value("v") != 1 || !obj.value("enabled").isBool() ||
+      !obj.value("items").isArray() || !obj.value("excluded").isArray()) return false;
+  Clips result;
+  result.enabled = obj.value("enabled").toBool();
+  result.limit = obj.value("limit").toInt();
+  result.days = obj.value("days").toInt();
+  const auto array = obj.value("items").toArray();
+  if (result.limit < 1 || result.limit > 100 || result.days < 1 ||
+      result.days > 30 || array.size() > 100) return false;
+  for (const auto& item : array) {
+    const auto t = item.toObject();
+    Clip c{t.value("text").toString(), t.value("created").toInteger(),
+           t.value("pin").toBool(), t.value("favorite").toBool()};
+    if (c.text.isEmpty() || c.text.size() > 2048 || c.created <= 0) return false;
+    result.entries.append(c);
+  }
+  for (const auto& x : obj.value("excluded").toArray()) {
+    if (!x.isString() || x.toString().size() > 128 || result.excluded.size() >= 100) {
+      return false;
+    }
+    result.excluded.append(x.toString());
+  }
+  *this = std::move(result);
+  return true;
+}
+
+namespace {
+#ifdef _WIN32
+// DPAPI CurrentUser only. No machine scope, command-line secret, fallback
+// file, cloud service, or background subscription.
+QByteArray Seal(const QByteArray& bytes, bool encrypt) {
+  if (bytes.isEmpty() || bytes.size() > 2 * 1024 * 1024) return {};
+  DATA_BLOB in{static_cast<DWORD>(bytes.size()),
+               reinterpret_cast<BYTE*>(const_cast<char*>(bytes.constData()))};
+  DATA_BLOB out{};
+  const BOOL ok = encrypt
+      ? CryptProtectData(&in, L"Rekey local clipboard v1", nullptr, nullptr, nullptr,
+                         CRYPTPROTECT_UI_FORBIDDEN, &out)
+      : CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr,
+                           CRYPTPROTECT_UI_FORBIDDEN, &out);
+  if (!ok) return {};
+  QByteArray result(reinterpret_cast<const char*>(out.pbData), out.cbData);
+  SecureZeroMemory(out.pbData, out.cbData);
+  LocalFree(out.pbData);
+  return result;
+}
+struct OpenClip {
+  explicit OpenClip(QWidget* p) : open(OpenClipboard(reinterpret_cast<HWND>(p->winId()))) {}
+  ~OpenClip() { if (open) CloseClipboard(); }
+  BOOL open;
+};
+constexpr const wchar_t* kMarkers[] = {
+    L"ExcludeClipboardContentFromMonitorProcessing", L"CanIncludeInClipboardHistory",
+    L"CanUploadToCloudClipboard", L"Clipboard Viewer Ignore",
+    L"IsSensitive", L"PasswordManager"};
+bool InsertData(UINT format, const void* data, size_t size) {
+  HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, size);
+  if (!h) return false;
+  void* dst = GlobalLock(h);
+  if (dst) {
+    memcpy(dst, data, size);
+    GlobalUnlock(h);
+    if (SetClipboardData(format, h)) return true;  // ownership transferred
+  }
+  GlobalFree(h);
+  return false;
+}
+bool Copy(QWidget* parent, const QString& text) {
+  if (text.isEmpty() || text.contains(QChar(0))) return false;
+  OpenClip clip(parent);
+  if (!clip.open || !EmptyClipboard()) return false;
+  const DWORD no = 0;
+  for (int i = 0; i < 3; ++i) {
+    const UINT format = RegisterClipboardFormatW(kMarkers[i]);
+    if (!format || !InsertData(format, &no, sizeof(no))) return false;
+  }
+  return InsertData(CF_UNICODETEXT, text.utf16(), (text.size() + 1) * sizeof(wchar_t));
+}
+QString ReadClip(QWidget* parent, const Clips& settings, bool secret, DWORD sequence) {
+  if (!settings.enabled || secret || !sequence) return {};
+  OpenClip clip(parent);
+  if (!clip.open || GetClipboardSequenceNumber() != sequence ||
+      !IsClipboardFormatAvailable(CF_UNICODETEXT)) return {};
+  for (const auto* marker : kMarkers) {
+    const UINT id = RegisterClipboardFormatW(marker);
+    if (!id || IsClipboardFormatAvailable(id)) return {};
+  }
+  const HWND owner = GetClipboardOwner();
+  DWORD pid = 0;
+  if (!owner || !GetWindowThreadProcessId(owner, &pid) || !pid) return {};
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h) return {};
+  wchar_t path[32768];
+  DWORD len = 32768;
+  const BOOL ok = QueryFullProcessImageNameW(h, 0, path, &len);
+  CloseHandle(h);
+  if (!ok || !settings.Allowed(QFileInfo(QString::fromWCharArray(path, len)).fileName(),
+                               secret)) return {};
+  const auto handle = GetClipboardData(CF_UNICODETEXT);
+  if (!handle || GetClipboardOwner() != owner ||
+      GetClipboardSequenceNumber() != sequence) return {};
+  const size_t size = GlobalSize(handle);
+  if (size < sizeof(wchar_t) || size > 8192 || size % sizeof(wchar_t)) return {};
+  const auto* p = static_cast<const wchar_t*>(GlobalLock(handle));
+  if (!p) return {};
+  const size_t n = wcsnlen(p, size / sizeof(wchar_t));
+  const QString result = n < size / sizeof(wchar_t) && n <= 2048
+      ? QString::fromWCharArray(p, static_cast<qsizetype>(n)) : QString{};
+  GlobalUnlock(handle);
+  return result;
+}
+#else
+bool Copy(QWidget*, const QString& text) {
+  QApplication::clipboard()->setText(text);
+  return true;
+}
+#endif
+
+QLabel* Hint(const QString& text) {
+  auto* label = new QLabel(text);
+  label->setWordWrap(true);
+  label->setTextFormat(Qt::PlainText);
+  return label;
+}
+template <class F>
+QPushButton* Action(QLayout* layout, const QString& label, F action) {
+  auto* b = new QPushButton(label);
+  b->setAutoDefault(false);
+  QObject::connect(b, &QPushButton::clicked, b, action);
+  layout->addWidget(b);
+  return b;
+}
+QString Summary(QString s) {
+  return s.replace(QChar('\n'), QStringLiteral(" ↵ ")).simplified().left(66);
+}
+QString Str(const char* s) { return QString::fromUtf8(s); }
+class Tools final : public QDialog {
+ public:
+  Tools(QPlainTextEdit* edit, int initial_tab)
+      : QDialog(edit->window()), edit_(edit), draft_(RekeyToolsDraft::Get(edit)) {
+    setWindowTitle(QStringLiteral("Rekey  |  入力ツール"));
+    auto* layout = new QVBoxLayout(this);
+    const bool compact = screen()->availableGeometry().height() < 650;
+    const int inset = compact ? 8 : 18;
+    layout->setContentsMargins(inset, inset, inset, inset);
+    layout->setSpacing(compact ? 6 : 12);
+    auto* tabs = new QTabWidget;
+    layout->addWidget(tabs, 1);
+    auto page = [tabs, compact](const QString& name) {
+      auto* wrap = new QScrollArea;
+      wrap->setWidgetResizable(true);
+      wrap->setFrameShape(QFrame::NoFrame);
+      auto* content = new QWidget;
+      auto* box = new QVBoxLayout(content);
+      box->setSpacing(compact ? 5 : 10);
+      const int margin = compact ? 8 : 14;
+      box->setContentsMargins(margin, margin, margin, margin);
+      wrap->setWidget(content);
+      tabs->addTab(wrap, name);
+      return box;
+    };
+    BuildPhrases(page(QStringLiteral("定型文")));
+    BuildSymbols(page(QStringLiteral("絵文字・顔文字")));
+    auto* clips = page(QStringLiteral("クリップボード"));
+    auto* stats = page(QStringLiteral("入力統計"));
+    bool const learn = !Private() && Learning();
+    connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
+      if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
+      if (tab == 3 && stats->count() == 0) BuildStats(stats);
+    });
+    tabs->setCurrentIndex(initial_tab);
+    info_ = Hint(learn ? QStringLiteral("設定変更は「設定に戻る」の後、元の画面で適用してください。")
+                       : QStringLiteral("シークレットまたは学習停止中：使用履歴・統計は追加しません。"));
+    layout->addWidget(info_);
+    auto* buttons = new QDialogButtonBox;
+    buttons->addButton(QStringLiteral("設定に戻る"), QDialogButtonBox::AcceptRole);
+    buttons->addButton(QStringLiteral("設定変更を破棄"), QDialogButtonBox::RejectRole);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this] {
+      draft_.Set(edit_);
+      accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    layout->addWidget(buttons);
+    resize(QSize(710, 680).boundedTo(screen()->availableGeometry().size() * 0.92));
+  }
+
+ private:
+  bool Private() const {
+    auto* box = edit_->window()->findChild<QCheckBox*>("incognitoModeCheckBox");
+    const auto allowed = edit_->property("rekeyPrivacyProbe").value<RekeyPrivacyProbe>();
+    return !box || box->isChecked() || !allowed || !allowed();
+  }
+  bool Learning() const {
+    auto* level = edit_->window()->findChild<QComboBox*>("historyLearningLevelComboBox");
+    return level && level->currentIndex() == 0 &&
+           edit_->property("rekeyLearning").toBool();
+  }
+  void Notify(const QString& text) { if (info_) info_->setText(text); }
+  bool Confirm(const QString& text) {
+    return QMessageBox::question(this, windowTitle(), text,
+                                  QMessageBox::Yes | QMessageBox::No,
+                                  QMessageBox::No) == QMessageBox::Yes;
+  }
+  bool CopyText(const QString& text) {
+    const bool ok = Copy(this, text);
+    Notify(ok ? QStringLiteral("コピーしました。貼り付け先を確認して Ctrl+V を押してください。")
+              : QStringLiteral("コピーできません。クリップボードの状態を確認してください。"));
+    return ok;
+  }
+  void BuildPhrases(QVBoxLayout* v) {
+    auto* search = new QLineEdit;
+    search->setObjectName("rekeyPhraseSearch");
+    search->setPlaceholderText(QStringLiteral("よみ・本文・カテゴリーを検索"));
+    search->setClearButtonEnabled(true);
+    auto* star = new QCheckBox(QStringLiteral("お気に入りのみ"));
+    auto* bar = new QHBoxLayout;
+    bar->addWidget(search, 1);
+    bar->addWidget(star);
+    v->addLayout(bar);
+    auto* list = new QListWidget;
+    list->setObjectName("rekeyPhraseList");
+    list->setAlternatingRowColors(true);
+    list->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    list->setMinimumHeight(90);
+    v->addWidget(list, 1);
+    auto* preview = new QPlainTextEdit;
+    preview->setObjectName("rekeyPhrasePreview");
+    preview->setReadOnly(true);
+    preview->setFixedHeight(screen()->availableGeometry().height() < 650 ? 52 : 80);
+    v->addWidget(preview);
+    auto index = [list] {
+      auto* row = list->currentItem();
+      return row ? row->data(Qt::UserRole).toInt() : -1;
+    };
+    auto reload = [this, search, star, list](int selected) {
+      list->clear();
+      for (int i = 0; i < draft_.phrases.size(); ++i) {
+        const auto p = draft_.phrases.at(i).toObject();
+        const bool favorite = p.value("favorite").toBool();
+        if (star->isChecked() && !favorite) continue;
+        const QString body = p.value("phrase").toString();
+        const QString meta = p.value("category").toString() + "   " +
+                             p.value("reading").toString();
+        if (!(meta + body).contains(search->text(), Qt::CaseInsensitive)) continue;
+        auto* row = new QListWidgetItem((favorite ? "★  " : "    ") + meta +
+                                        "    " + Summary(body), list);
+        row->setData(Qt::UserRole, i);
+        if (i == selected) list->setCurrentItem(row);
+      }
+      if (!list->currentItem() && list->count()) list->setCurrentRow(0);
+    };
+    connect(list, &QListWidget::currentRowChanged, this, [this, index, preview] {
+      preview->setPlainText(index() < 0 ? QString{} :
+          draft_.phrases.at(index()).toObject().value("phrase").toString());
+    });
+    connect(search, &QLineEdit::textChanged, this, [reload] { reload(-1); });
+    connect(star, &QCheckBox::toggled, this, [reload] { reload(-1); });
+    auto* edit = new QHBoxLayout;
+    v->addLayout(edit);
+    auto edit_row = [this, reload](int i, QJsonObject data) {
+      QDialog d(this);
+      d.setWindowTitle(i < 0 ? QStringLiteral("定型文の登録") : QStringLiteral("定型文の編集"));
+      auto* form = new QFormLayout(&d);
+      auto* key = new QLineEdit(data.value("reading").toString());
+      key->setPlaceholderText(QStringLiteral("例：れんらく"));
+      key->setObjectName("rekeyShortcut");
+      auto* group = new QLineEdit(data.value("category").toString());
+      auto* mark = new QCheckBox(QStringLiteral("お気に入り"));
+      mark->setChecked(data.value("favorite").toBool());
+      auto* body = new QPlainTextEdit(data.value("phrase").toString());
+      body->setObjectName("rekeyBody");
+      form->addRow(QStringLiteral("よみ"), key);
+      form->addRow(QStringLiteral("カテゴリー"), group);
+      form->addRow(mark);
+      form->addRow(QStringLiteral("本文"), body);
+      form->addRow(Hint(QStringLiteral(
+          "本文は4,096文字以内。改行・タブを含む定型文はコピー専用です。"
+          "設定ファイルに保存されるため、機密情報は登録しないでください。")));
+      auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+      connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+      connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+      form->addRow(buttons);
+      d.resize(495, 370);
+      while (d.exec() == QDialog::Accepted) {
+        const auto row = Phrase(key->text().trimmed(), body->toPlainText(),
+                                group->text().trimmed(), mark->isChecked());
+        bool duplicate = false;
+        for (int j = 0; j < draft_.phrases.size(); ++j) {
+          if (j != i && SamePhrase(row, draft_.phrases.at(j).toObject())) duplicate = true;
+        }
+        auto tmp = draft_.phrases;
+        if (i >= 0) tmp.replace(i, row);
+        else tmp.append(row);
+        if (!ValidPhrase(row) || duplicate || tmp.size() > 500 ||
+            ExportPhrases(tmp).size() > kMaxFile) {
+          QMessageBox::warning(this, windowTitle(), QStringLiteral(
+              "空欄・重複・制御文字または上限超過です。よみ96バイト、カテゴリー48文字、"
+              "本文4,096文字、全体500件・512 KiB以内で登録してください。"));
+          continue;
+        }
+        draft_.phrases = tmp;
+        reload(i < 0 ? static_cast<int>(tmp.size()) - 1 : i);
+        break;
+      }
+    };
+    Action(edit, QStringLiteral("新規"), [edit_row] { edit_row(-1, {}); });
+    auto modify = [this, edit_row, index] {
+      if (index() >= 0) edit_row(index(), draft_.phrases.at(index()).toObject());
+    };
+    connect(list, &QListWidget::itemDoubleClicked, this, modify);
+    auto* change = Action(edit, QStringLiteral("編集"), modify);
+    auto* copy = Action(edit, QStringLiteral("コピー"), [this, index] {
+      if (index() >= 0) CopyText(draft_.phrases.at(index()).toObject().value("phrase").toString());
+    });
+    auto* remove = Action(edit, QStringLiteral("削除"), [this, reload, index] {
+      const int i = index();
+      if (i < 0 || !Confirm(QStringLiteral("選択中の定型文を削除しますか？"))) return;
+      draft_.phrases.removeAt(i);
+      reload(i);
+    });
+    auto move = [this, index, reload](int delta) {
+      const int i = index();
+      if (i < 0 || i + delta < 0 || i + delta >= draft_.phrases.size()) return;
+      const auto item = draft_.phrases.takeAt(i);
+      draft_.phrases.insert(i + delta, item);
+      reload(i + delta);
+    };
+    auto* up = Action(edit, QStringLiteral("上へ"), [move] { move(-1); });
+    auto* down = Action(edit, QStringLiteral("下へ"), [move] { move(1); });
+    connect(list, &QListWidget::currentRowChanged, this,
+            [this, index, search, star, change, copy, remove, up, down] {
+      const bool movable = index() >= 0 && search->text().isEmpty() && !star->isChecked();
+      change->setEnabled(index() >= 0);
+      copy->setEnabled(index() >= 0);
+      remove->setEnabled(index() >= 0);
+      up->setEnabled(movable && index() > 0);
+      down->setEnabled(movable && index() + 1 < draft_.phrases.size());
+    });
+    for (auto* b : {change, copy, remove, up, down}) b->setEnabled(false);
+    auto* starter = new QComboBox;
+    for (const auto& e : rekey_tools::kTemplates) {
+      starter->addItem(Str(e.category) + "  " + Str(e.key) + "  " + Str(e.value));
+    }
+    starter->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    starter->setMinimumContentsLength(18);
+    auto* stock = new QHBoxLayout;
+    v->addLayout(stock);
+    stock->addWidget(starter, 1);
+    Action(stock, QStringLiteral("例文から作る"), [edit_row, starter] {
+      const auto& e = rekey_tools::kTemplates[starter->currentIndex()];
+      edit_row(-1, Phrase(Str(e.key), Str(e.value), Str(e.category), false));
+    });
+    auto* files = new QHBoxLayout;
+    v->addLayout(files);
+    Action(files, QStringLiteral("読み込み・追加"), [this, reload] {
+      QFile f(QFileDialog::getOpenFileName(this, QStringLiteral("定型文を追加"), {},
+                                           QStringLiteral("Rekey (*.json)")));
+      if (f.fileName().isEmpty()) return;
+      const int old = static_cast<int>(draft_.phrases.size());
+      if (!f.open(QIODevice::ReadOnly) ||
+          !ImportPhrases(f.read(kMaxFile + 1), &draft_.phrases)) {
+        Notify(QStringLiteral("形式・サイズを確認してください。既存の定型文は変更していません。"));
+        return;
+      }
+      reload(old);
+      Notify(QStringLiteral("重複を除いて %1 件追加しました。元の画面で適用してください。")
+             .arg(draft_.phrases.size() - old));
+    });
+    Action(files, QStringLiteral("全件を書き出す"), [this] {
+      if (draft_.phrases.isEmpty()) { Notify(QStringLiteral("登録済みの定型文がありません。")); return; }
+      if (!Confirm(QStringLiteral("すべての登録済み定型文を平文の JSON に書き出します。個人情報と保存先にご注意ください。"))) return;
+      const auto path = QFileDialog::getSaveFileName(this, QStringLiteral("定型文を書き出す"),
+          QStringLiteral("Rekey-phrases.json"), QStringLiteral("Rekey (*.json)"));
+      if (!path.isEmpty()) Notify(WriteFile(path, ExportPhrases(draft_.phrases))
+                                  ? QStringLiteral("書き出しました。") : QStringLiteral("保存できませんでした。"));
+    });
+    v->addWidget(Hint(QStringLiteral(
+        "登録したよみを変換すると通常候補の後に表示。例文は登録なしでも使えます。改行・タブを含む本文はコピー専用です。")));
+    reload(0);
+  }
+
+  void BuildSymbols(QVBoxLayout* v) {
+    auto* search = new QLineEdit;
+    search->setObjectName("rekeySymbolSearch");
+    search->setPlaceholderText(QStringLiteral("日本語で検索  例：ありがとう、野球"));
+    search->setClearButtonEnabled(true);
+    auto* group = new QComboBox;
+    group->addItems({QStringLiteral("すべて"), QStringLiteral("お気に入り"),
+                     QStringLiteral("最近コピー"), QStringLiteral("よく使う")});
+    for (const auto& s : rekey_tools::kSymbols) {
+      if (group->findText(Str(s.group)) < 0) group->addItem(Str(s.group));
+    }
+    auto* bar = new QHBoxLayout;
+    bar->addWidget(group);
+    bar->addWidget(search, 1);
+    v->addLayout(bar);
+    auto* list = new QListWidget;
+    list->setObjectName("rekeySymbolList");
+    list->setViewMode(QListView::IconMode);
+    list->setMovement(QListView::Static);
+    list->setResizeMode(QListView::Adjust);
+    list->setGridSize(QSize(124, 58));
+    list->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    list->setMinimumHeight(120);
+    auto font = list->font();
+    font.setPointSize(14);
+    list->setFont(font);
+    v->addWidget(list, 1);
+    auto glyph = [list] {
+      return list->currentItem() ? list->currentItem()->data(Qt::UserRole).toString() : QString{};
+    };
+    auto refresh = [this, group, list, search](const QString& select) {
+      list->clear();
+      const int mode = group->currentIndex();
+      QStringList keys;
+      for (const auto& s : rekey_tools::kSymbols) {
+        const auto g = Str(s.glyph);
+        const auto pref = draft_.picker.value(g).toObject();
+        if (!(g + Str(s.terms) + Str(s.reading) + Str(s.group)).contains(search->text())) continue;
+        if (mode == 1 && !pref.value("star").toBool()) continue;
+        if ((mode == 2 || mode == 3) && !pref.value("count").toInt()) continue;
+        if (mode >= 4 && group->currentText() != Str(s.group)) continue;
+        keys.append(g);
+      }
+      if (mode == 2 || mode == 3) {
+        const auto field = mode == 2 ? "last" : "count";
+        std::stable_sort(keys.begin(), keys.end(), [&](const QString& a, const QString& b) {
+          return draft_.picker.value(a).toObject().value(field).toInteger() >
+                 draft_.picker.value(b).toObject().value(field).toInteger();
+        });
+      }
+      for (const auto& g : keys) {
+        const auto p = draft_.picker.value(g).toObject();
+        auto* row = new QListWidgetItem(g, list);
+        row->setData(Qt::UserRole, g);
+        row->setToolTip(QStringLiteral("コピー %1 回").arg(p.value("count").toInt()));
+        if (select == g) list->setCurrentItem(row);
+      }
+      if (!list->currentItem() && list->count()) list->setCurrentRow(0);
+    };
+    connect(search, &QLineEdit::textChanged, this, [refresh] { refresh({}); });
+    connect(group, &QComboBox::currentIndexChanged, this, [refresh] { refresh({}); });
+    auto* actions = new QHBoxLayout;
+    v->addLayout(actions);
+    auto select = [this, glyph, refresh] {
+      const auto g = glyph();
+      if (g.isEmpty() || !CopyText(g) || Private() || !Learning()) return;
+      auto p = draft_.picker.value(g).toObject();
+      p.insert("count", std::clamp(p.value("count").toInt(), 0, 999998) + 1);
+      // Relative order only; do not log timestamps.
+      qint64 last = 0;
+      for (auto it = draft_.picker.constBegin(); it != draft_.picker.constEnd(); ++it) {
+        last = std::max(last, it.value().toObject().value("last").toInteger());
+      }
+      p.insert("last", std::clamp<qint64>(last, 0, 1000000000) + 1);
+      draft_.picker.insert(g, p);
+      refresh(g);
+    };
+    connect(list, &QListWidget::itemDoubleClicked, this, select);
+    auto* copy = Action(actions, QStringLiteral("コピー"), select);
+    auto* star = Action(actions, QStringLiteral("お気に入り"), [this, glyph, refresh] {
+      auto g = glyph();
+      if (g.isEmpty()) return;
+      auto p = draft_.picker.value(g).toObject();
+      p.insert("star", !p.value("star").toBool());
+      draft_.picker.insert(g, p);
+      refresh(g);
+    });
+    Action(actions, QStringLiteral("使用履歴を消去"), [this, refresh] {
+      for (const auto& s : rekey_tools::kSymbols) {
+        const auto g = Str(s.glyph);
+        if (draft_.picker.value(g).toObject().value("star").toBool()) {
+          draft_.picker.insert(g, QJsonObject{{"star", true}});
+        } else draft_.picker.remove(g);
+      }
+      refresh({});
+    });
+    connect(list, &QListWidget::currentRowChanged, this, [this, copy, star, glyph] {
+      copy->setEnabled(!glyph().isEmpty());
+      star->setEnabled(!glyph().isEmpty());
+      star->setText(!glyph().isEmpty() && draft_.picker.value(glyph()).toObject().value("star").toBool()
+                      ? QStringLiteral("★ 解除") : QStringLiteral("☆ お気に入り"));
+    });
+    auto* opt = new QCheckBox(QStringLiteral("「ありがとう」などの変換時に絵文字付きの候補を追加"));
+    opt->setChecked(draft_.context_symbols);
+    connect(opt, &QCheckBox::toggled, this, [this](bool on) { draft_.context_symbols = on; });
+    v->addWidget(opt);
+    v->addWidget(Hint(QStringLiteral(
+        "絵文字・顔文字の変換設定に従います。業務・文書・開発・端末プロフィールでは追加しません。"
+        "最近の順と回数はこのパネルのコピーのみを対象とします。")));
+    refresh({});
+  }
+
+  void BuildClipboard(QVBoxLayout* v) {
+#ifndef _WIN32
+    v->addWidget(Hint(QStringLiteral(
+        "Windows のユーザー別暗号化が必要です。この環境では履歴の読み書きを行いません。")));
+    v->addStretch(1);
+#else
+    if (Private()) {
+      v->addWidget(Hint(QStringLiteral(
+          "設定を確認できないかシークレットモード中のため、履歴は開きません。")));
+      v->addStretch(1);
+      return;
+    }
+    const auto path = edit_->property("rekeyClipPath").toString();
+    if (path.isEmpty()) {
+      v->addWidget(Hint(QStringLiteral("ユーザー別保存先が見つかりません。")));
+      return;
+    }
+    clip_lock_ = std::make_unique<QLockFile>(path + ".lock");
+    clip_lock_->setStaleLockTime(0);
+    if (!clip_lock_->tryLock()) {
+      v->addWidget(Hint(QStringLiteral("履歴を開けません。別の設定画面を閉じてから再度お試しください。")));
+      return;
+    }
+    auto save = [this, path](const Clips& next) {
+      if (Private() || !WriteFile(path, Seal(next.Encode(), true))) {
+        Notify(QStringLiteral("暗号化して保存できませんでした。変更は反映していません。"));
+        return false;
+      }
+      clips_ = next;
+      return true;
+    };
+    auto* info = Hint(QStringLiteral(
+        "初期状態はオフ。履歴は自分で「今の内容を保存」を押した場合のみ、"
+        "Windows ユーザー別に暗号化して保持。別のアプリからも同じアカウントなら復号可能です。"
+        "設定変更・削除はこのタブで即時反映されます。"));
+    v->addWidget(info);
+    QFile file(path);
+    if (file.exists()) {
+      if (!file.open(QIODevice::ReadOnly) ||
+          !clips_.Decode(Seal(file.read(2 * 1024 * 1024 + 1), false))) {
+        file.close();
+        info->setText(QStringLiteral(
+            "履歴を復号・検証できません。既存ファイルを上書きせず停止しました。"));
+        Action(v, QStringLiteral("破損した履歴を削除"), [this, path] {
+          if (Confirm(QStringLiteral("暗号化した履歴ファイルを削除します。元には戻せません。"))) {
+            Notify(QFile::remove(path) ? QStringLiteral("削除しました。パネルを開き直してください。")
+                                       : QStringLiteral("削除に失敗しました。"));
+          }
+        });
+        return;
+      }
+      file.close();
+      if (clips_.Prune(QDateTime::currentMSecsSinceEpoch()) &&
+          !WriteFile(path, Seal(clips_.Encode(), true))) {
+        v->addWidget(Hint(QStringLiteral("期限切れの履歴を削除できません。履歴を開かず停止しました。")));
+        return;
+      }
+    }
+    auto* enabled = new QCheckBox(QStringLiteral("手動保存を有効にする"));
+    enabled->setChecked(clips_.enabled);
+    auto* limit = new QSpinBox;
+    limit->setRange(1, 100);
+    limit->setValue(clips_.limit);
+    limit->setSuffix(QStringLiteral(" 件"));
+    auto* days = new QSpinBox;
+    days->setRange(1, 30);
+    days->setValue(clips_.days);
+    days->setSuffix(QStringLiteral(" 日"));
+    auto* options = new QHBoxLayout;
+    options->addWidget(enabled, 1);
+    options->addWidget(limit);
+    options->addWidget(days);
+    v->addLayout(options);
+    auto* excluded = new QLineEdit(clips_.excluded.join(","));
+    excluded->setPlaceholderText(QStringLiteral("除外するコピー元（例：excel.exe,winword.exe）"));
+    excluded->setMaxLength(512);
+    auto* source_options = new QHBoxLayout;
+    source_options->addWidget(excluded, 1);
+    v->addLayout(source_options);
+    auto* filter = new QLineEdit;
+    filter->setPlaceholderText(QStringLiteral("履歴を検索"));
+    auto* stars = new QCheckBox(QStringLiteral("お気に入りのみ"));
+    auto* capture = new QHBoxLayout;
+    capture->addWidget(filter, 1);
+    capture->addWidget(stars);
+    v->addLayout(capture);
+    auto* list = new QListWidget;
+    list->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    list->setMinimumHeight(90);
+    list->setAlternatingRowColors(true);
+    v->addWidget(list, 1);
+    auto index = [list] {
+      return list->currentItem() ? list->currentItem()->data(Qt::UserRole).toInt() : -1;
+    };
+    auto refresh = [this, list, filter, stars](int selected) {
+      list->clear();
+      for (int i = 0; i < clips_.entries.size(); ++i) {
+        const auto& c = clips_.entries[i];
+        if ((stars->isChecked() && !c.favorite) ||
+            !c.text.contains(filter->text(), Qt::CaseInsensitive)) continue;
+        const auto date = QDateTime::fromMSecsSinceEpoch(c.created).toString("MM/dd HH:mm");
+        auto* item = new QListWidgetItem(date + (c.pinned ? "  [固定] " : "  ") +
+                                         (c.favorite ? "★ " : "") + Summary(c.text), list);
+        item->setData(Qt::UserRole, i);
+        if (selected == i) list->setCurrentItem(item);
+      }
+      if (!list->currentItem() && list->count()) list->setCurrentRow(0);
+    };
+    auto* take = Action(capture, QStringLiteral("今の内容を保存"), [this, save, refresh] {
+      const DWORD sequence = GetClipboardSequenceNumber();
+      if (!clips_.enabled || !sequence || Private() ||
+          !Confirm(QStringLiteral("直前に自分がコピーした、秘密ではないテキストですか？\n"
+              "パスワードやプライベートな内容は保存しないでください。自動判定には限界があります。"))) return;
+      auto next = clips_;
+      const auto text = ReadClip(this, next, Private(), sequence);
+      if (!next.Add(text, QDateTime::currentMSecsSinceEpoch())) {
+        Notify(QStringLiteral("保存しませんでした。コピー元・機密指定・長さ・固定件数をご確認ください。"));
+      } else if (save(next)) {
+        refresh(0);
+        Notify(QStringLiteral("このユーザーの履歴に保存しました。"));
+      }
+    });
+    take->setEnabled(clips_.enabled);
+    connect(enabled, &QCheckBox::clicked, this, [this, enabled, take, save](bool on) {
+      auto next = clips_;
+      next.enabled = on;
+      if (on && !Confirm(QStringLiteral(
+              "保存した内容は次回起動後も残ります。機密情報の判別は万全ではありません。"
+              "同じ Windows ユーザーで動く別のアプリも復号できることを理解し、手動保存を有効にしますか？"))) {
+        enabled->setChecked(false);
+        return;
+      }
+      save(next);
+      enabled->setChecked(clips_.enabled);
+      take->setEnabled(clips_.enabled);
+    });
+    Action(source_options, QStringLiteral("保存条件を反映"),
+           [this, save, limit, days, excluded, refresh] {
+      auto next = clips_;
+      next.limit = limit->value();
+      next.days = days->value();
+      next.excluded.clear();
+      for (const auto& piece : excluded->text().split(',', Qt::SkipEmptyParts)) {
+        const auto app = piece.trimmed().toLower();
+        if (app != "notepad.exe" && app != "winword.exe" && app != "excel.exe") {
+          Notify(QStringLiteral("除外できるコピー元：notepad.exe、winword.exe、excel.exe"));
+          return;
+        }
+        if (!next.excluded.contains(app)) next.excluded.append(app);
+      }
+      if (next.Prune(QDateTime::currentMSecsSinceEpoch()) &&
+          !Confirm(QStringLiteral("新しい上限で固定分を含む履歴が削除されます。続けますか？"))) return;
+      if (save(next)) {
+        refresh(0);
+        Notify(QStringLiteral("新しい保存条件を反映しました。"));
+      }
+    });
+    connect(filter, &QLineEdit::textChanged, this, [refresh] { refresh(-1); });
+    connect(stars, &QCheckBox::toggled, this, [refresh] { refresh(-1); });
+    auto* actions = new QHBoxLayout;
+    v->addLayout(actions);
+    auto* copy = Action(actions, QStringLiteral("コピー"), [this, index, save, refresh] {
+      auto next = clips_;
+      if (Private() || index() < 0) return;
+      if (next.Prune(QDateTime::currentMSecsSinceEpoch())) {
+        if (save(next)) refresh(0);
+        return;
+      }
+      CopyText(clips_.entries[index()].text);
+    });
+    auto mutate = [this, index, save, refresh](int op) {
+      auto next = clips_;
+      const int i = index();
+      if (i < 0) return;
+      if (op == 0) next.entries[i].pinned = !next.entries[i].pinned;
+      else if (op == 1) next.entries[i].favorite = !next.entries[i].favorite;
+      else next.entries.removeAt(i);
+      if (save(next)) refresh(i);
+    };
+    auto* pin = Action(actions, QStringLiteral("固定"), [mutate] { mutate(0); });
+    auto* star = Action(actions, QStringLiteral("お気に入り"), [mutate] { mutate(1); });
+    auto* del = Action(actions, QStringLiteral("削除"), [mutate] { mutate(2); });
+    auto* clear = Action(actions, QStringLiteral("全件消去"), [this, save, refresh] {
+      if (!Confirm(QStringLiteral("ピン留めとお気に入りを含むすべての履歴を削除しますか？"))) return;
+      auto next = clips_;
+      next.entries.clear();
+      if (save(next)) refresh(0);
+    });
+    for (auto* b : {copy, pin, star, del, clear}) b->setEnabled(false);
+    connect(list, &QListWidget::currentRowChanged, this,
+            [this, copy, pin, star, del, clear, index] {
+      const int i = index();
+      for (auto* b : {copy, pin, star, del}) b->setEnabled(i >= 0);
+      clear->setEnabled(!clips_.entries.isEmpty());
+      if (i >= 0 && i < clips_.entries.size()) {
+        pin->setText(clips_.entries[i].pinned ? QStringLiteral("固定解除") : QStringLiteral("固定"));
+        star->setText(clips_.entries[i].favorite ? QStringLiteral("★ 解除") : QStringLiteral("☆ お気に入り"));
+      }
+    });
+    v->addWidget(Hint(QStringLiteral(
+        "メモ帳・Word・Excel からのテキスト（最大2,048文字）のみ。"
+        "ピン留めも保存期限と件数上限の対象。オフは新規保存を停止します。")));
+    refresh(0);
+    auto* timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, [this, save, refresh, v, timer] {
+      if (Private()) {
+        clips_ = Clips{};
+        refresh(-1);
+        v->parentWidget()->setEnabled(false);
+        timer->stop();
+        Notify(QStringLiteral("設定を確認できないかシークレットモード中のため履歴を閉じました。"));
+        return;
+      }
+      auto next = clips_;
+      if (next.Prune(QDateTime::currentMSecsSinceEpoch())) {
+        if (!save(next)) clips_ = Clips{};
+        refresh(-1);
+      }
+    });
+    timer->start(30000);
+#endif
+  }
+
+  void BuildStats(QVBoxLayout* v) {
+    auto* opt = new QCheckBox(QStringLiteral("変換の確定回数・文字数をこの端末で集計する"));
+    opt->setObjectName("rekeyStatsEnabled");
+    opt->setChecked(draft_.typing_stats);
+    connect(opt, &QCheckBox::toggled, this, [this](bool on) { draft_.typing_stats = on; });
+    v->addWidget(opt);
+    v->addWidget(Hint(QStringLiteral(
+        "初期状態はオフ。入力した文章・アプリ名・キー操作は記録しません。"
+        "変換の確定だけが対象です。シークレット・保護入力・学習停止中は集計しません。")));
+    auto* report = new QPlainTextEdit;
+    report->setReadOnly(true);
+    report->setObjectName("rekeyStatsReport");
+    report->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    report->setMinimumHeight(115);
+    v->addWidget(report, 1);
+    const QString path = edit_->property("rekeyStatsPath").toString();
+    auto refresh = [this, report, path] {
+      if (Private() || path.isEmpty()) {
+        report->setPlainText(QStringLiteral("シークレットモードまたは保存先の確認が必要なため表示しません。"));
+        return;
+      }
+      rekey_tools::Ledger ledger;
+      QFile file(path);
+      if (file.exists()) {
+        if (!file.open(QIODevice::ReadOnly) || file.size() > 128 * 1024) {
+          report->setPlainText(QStringLiteral("集計ファイルを読み込めませんでした。"));
+          return;
+        }
+        std::istringstream in(file.readAll().toStdString());
+        if (!rekey_tools::Ledger::Decode(in, &ledger)) {
+          report->setPlainText(QStringLiteral("集計データの形式を確認できませんでした。"));
+          return;
+        }
+      }
+      if (ledger.days.empty()) {
+        report->setPlainText(QStringLiteral("まだ集計がありません。同期後に更新してください。"));
+        return;
+      }
+      auto format = [](const QString& label, const rekey_tools::Counts& c) {
+        return QStringLiteral("%1   %2文字   %3回確定   定型文 %4回\n"
+                              "速度 %5   読み・表現補正 %6 / %7（%8）\n")
+            .arg(label).arg(c.chars).arg(c.conversions).arg(c.templates)
+            .arg(c.active_ms ? QString::number(60000.0 * c.timed_chars / c.active_ms, 'f', 1) +
+                                QStringLiteral(" 文字/分") : QStringLiteral("未計測"))
+            .arg(c.accepted).arg(c.offered)
+            .arg(c.offered ? QString::number(100.0 * c.accepted / c.offered, 'f', 1) + "%"
+                           : QStringLiteral("対象なし"));
+      };
+      QString text;
+      std::map<int, rekey_tools::Counts> months;
+      for (const auto& [day, c] : ledger.days) months[day / 100].Add(c);
+      for (auto it = months.rbegin(); it != months.rend(); ++it) {
+        text += format(QDate::fromString(QString::number(it->first) + "01", "yyyyMMdd")
+                           .toString(QStringLiteral("yyyy年M月")), it->second) + "\n";
+      }
+      for (auto it = ledger.days.rbegin(); it != ledger.days.rend(); ++it) {
+        text += format(QDate::fromString(QString::number(it->first), "yyyyMMdd")
+                           .toString("yyyy/MM/dd"), it->second);
+      }
+      report->setPlainText(text);
+    };
+    auto* buttons = new QHBoxLayout;
+    v->addLayout(buttons);
+    Action(buttons, QStringLiteral("集計を更新"), refresh);
+    Action(buttons, QStringLiteral("統計だけを消去"), [this, refresh] {
+      if (!Confirm(QStringLiteral("集計された数値を今すぐ消去します。設定を破棄しても元には戻せません。"))) return;
+      const auto clear = edit_->property("rekeyClearStats").value<std::function<bool()>>();
+      if (!clear || !clear()) {
+        Notify(QStringLiteral("集計を消去できませんでした。しばらくしてから再度お試しください。"));
+        return;
+      }
+      Notify(QStringLiteral("統計を消去しました。"));
+      refresh();
+    });
+    v->addWidget(Hint(QStringLiteral(
+        "最大366日分。速度は直前確定から30秒以内の文字数と経過時間による概算。"
+        "補正は確定時の候補に残る「読み補正」「表現」の採用数／対象数で、Zenz の利用率ではありません。")));
+    refresh();
+  }
+  QPlainTextEdit* edit_;
+  RekeyToolsDraft draft_;
+  Clips clips_;
+  std::unique_ptr<QLockFile> clip_lock_;
+  QLabel* info_ = nullptr;
+};
+}  // namespace
+}  // namespace tools_panel
+
+void OpenRekeyTools(QPlainTextEdit* edit, int initial_tab) {
+  if (!edit) return;
+  tools_panel::Tools dialog(edit, initial_tab);
+  dialog.exec();
+}
+}  // namespace mozc::gui

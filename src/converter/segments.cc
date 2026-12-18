@@ -410,7 +410,7 @@ void Segments::InitForConvert(absl::string_view key) {
   segment->set_key(key);
   segment->set_segment_type(Segment::FREE);
 
-  MOZC_VLOG(2) << DebugString();
+  MOZC_VLOG(2) << "Initialized conversion segments";
 }
 
 void Segments::InitForCommit(absl::string_view key, absl::string_view value) {

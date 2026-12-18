@@ -2,54 +2,71 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 
 #include "absl/strings/string_view.h"
+#include "base/config_file_stream.h"
+#include "base/process_mutex.h"
 #include "base/util.h"
 #include "composer/composer.h"
 #include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
 #include "protocol/commands.pb.h"
+#include "protocol/config.pb.h"
 #include "request/conversion_request.h"
+#include "rewriter/rekey_tools.h"
 
 namespace mozc {
 namespace {
 
-struct TemplateEntry {
-  absl::string_view key;
-  absl::string_view value;
-};
-
-constexpr TemplateEntry kTemplates[] = {
-    {"ていけい", "お世話になっております。"},
-    {"ていけい", "ご確認のほどよろしくお願いいたします。"},
-    {"ていけい", "ありがとうございます。"},
-    {"ていけいおつかれ", "お疲れ様です。"},
-    {"ていけいおせわ", "いつもお世話になっております。"},
-    {"ていけいかくにん", "ご確認のほどよろしくお願いいたします。"},
-    {"ていけいおれい", "ご対応いただきありがとうございます。"},
-    {"ていけいかんりょう", "対応が完了いたしました。"},
-    {"ていけいしょうち", "承知いたしました。"},
-    {"ていけいへんしん", "ご返信ありがとうございます。"},
-};
-
 bool IsAllowed(const ConversionRequest& request) {
   return request.request_type() == ConversionRequest::CONVERSION &&
-         !request.incognito_mode() &&
-         !request.context().is_private_input() &&
-         request.composer().GetInputFieldType() != commands::Context::PASSWORD;
+         !request.options().used_in_predictor_realtime_conversion &&
+         !request.incognito_mode() && !request.context().is_private_input() &&
+         request.context().input_field_type() == commands::Context::NORMAL &&
+         request.composer().GetInputFieldType() == commands::Context::NORMAL;
 }
 
-bool Matches(const ConversionRequest& request, absl::string_view key) {
+bool HasPhrase(const ConversionRequest& request, absl::string_view key) {
   for (const auto& entry : request.config().rekey_phrases()) {
-    if (entry.reading() == key && !entry.phrase().empty()) return true;
+    // Multi-line text is available via explicit copy in the picker. Never
+    // bypass the candidate filter to inject newlines into an application.
+    if (entry.reading() == key && !entry.phrase().empty() &&
+        entry.phrase().find_first_of("\n\r\t") == std::string::npos) return true;
   }
-  for (const auto& entry : kTemplates) {
-    if (entry.key == key) return true;
+  for (const auto& entry : rekey_tools::kTemplates) {
+    if (key == entry.key) return true;
   }
   return false;
+}
+
+struct ToolResult {
+  std::string value;
+  std::string description;
+};
+
+ToolResult QuickTool(const ConversionRequest& request, absl::string_view key) {
+  if (key.size() > 96 || key.empty()) return {};
+  if (key == "らいしゅう" || key == "来週" ||
+      key.ends_with('=') || key.ends_with("＝")) {
+    const std::string expr = rekey_tools::Normalize(key);
+    if (request.config().use_date_conversion() &&
+        (expr.starts_with("きょう") || expr.starts_with("今日") ||
+         expr == "らいしゅう" || expr == "来週" || expr.find('/') != expr.npos)) {
+      std::string result = rekey_tools::Calendar(expr, rekey_tools::Today());
+      if (!result.empty()) return {std::move(result), "Rekey 日付"};
+    }
+    if (request.config().use_calculator() && expr.ends_with('=')) {
+      return {rekey_tools::Compute(std::string_view(expr).substr(0, expr.size() - 1)),
+              "Rekey 計算・単位"};
+    }
+  }
+  return {};
 }
 
 bool HasValue(const Segment& segment, absl::string_view value) {
@@ -73,7 +90,9 @@ RekeyTemplateRewriter::CheckResizeSegmentsRequest(
     key += segment.key();
     if (key.size() > 96) return std::nullopt;
   }
-  if (!Matches(request, key)) return std::nullopt;
+  if (!HasPhrase(request, key) && QuickTool(request, key).value.empty()) {
+    return std::nullopt;
+  }
   return ResizeSegmentsRequest{
       .segment_index = 0,
       .segment_sizes = {static_cast<uint8_t>(Util::CharsLen(key)),
@@ -85,7 +104,7 @@ bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
   if (!IsAllowed(request) || segments == nullptr ||
       segments->conversion_segments_size() != 1) return false;
   Segment* segment = segments->mutable_conversion_segment(0);
-  if (segment->candidates_size() == 0 || !Matches(request, segment->key())) return false;
+  if (segment->candidates_size() == 0 || segment->key().empty()) return false;
   const auto& baseline = segment->candidate(0);
   const auto lid = baseline.lid;
   const auto rid = baseline.rid;
@@ -93,8 +112,9 @@ bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
   const std::string key(segment->key());
   size_t position = 1;
   bool changed = false;
-  const auto insert = [&](absl::string_view value) {
-    if (value.empty() || HasValue(*segment, value)) return;
+  const auto insert = [&](absl::string_view value, absl::string_view label) {
+    if (value.empty() || value.find_first_of("\n\r\t") != value.npos ||
+        position > 32 || HasValue(*segment, value)) return;
     converter::Candidate* c = segment->insert_candidate(position);
     if (c == nullptr) return;
     c->lid = lid;
@@ -104,19 +124,98 @@ bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
     c->content_key = key;
     c->value = std::string(value);
     c->content_value = c->value;
-    c->description = "Rekey 定型文";
+    c->description = std::string(label);
     c->attributes |= converter::Attribute::NO_LEARNING;
     c->attributes |= converter::Attribute::NO_VARIANTS_EXPANSION;
     ++position;
     changed = true;
   };
   for (const auto& entry : request.config().rekey_phrases()) {
-    if (entry.reading() == key) insert(entry.phrase());
+    if (entry.reading() == key) insert(entry.phrase(), "Rekey 定型文");
   }
-  for (const auto& entry : kTemplates) {
-    if (entry.key == key) insert(entry.value);
+  for (const auto& entry : rekey_tools::kTemplates) {
+    if (key == entry.key) insert(entry.value, "Rekey 定型文");
+  }
+  const auto quick = QuickTool(request, key);
+  if (!quick.value.empty()) insert(quick.value, quick.description);
+
+  // Only suggest the symbol *in addition to* the original expression. Do not
+  // alter segment boundaries. Suppress even opted-in suggestions in business,
+  // document, code and terminal profiles.
+  const int style = request.request().rekey_app_style();
+  if (request.config().rekey_context_symbols() && (style == 0 || style == 2)) {
+    if (const auto* sym = rekey_tools::ContextSymbol(key)) {
+      const bool kaomoji = std::string_view(sym->group) == "顔文字";
+      if (kaomoji ? request.config().use_emoticon_conversion()
+                  : request.config().use_emoji_conversion()) {
+        std::string text = segment->candidate(0).value;
+        text += sym->glyph;
+        insert(text, kaomoji ? "Rekey 顔文字" : "Rekey 絵文字");
+      }
+    }
   }
   return changed;
+}
+
+void RekeyTemplateRewriter::Finish(const ConversionRequest& request,
+                                   const Segments& segments) {
+  if (!request.config().rekey_local_typing_stats() || !IsAllowed(request) ||
+      request.config().history_learning_level() != config::Config::DEFAULT_HISTORY) {
+    std::lock_guard lock(stats_mutex_);
+    pending_.BreakInterval();
+    return;
+  }
+  uint64_t chars = 0;
+  bool from_template = false, offered = false, accepted = false;
+  for (const Segment& s : segments.conversion_segments()) {
+    if (!s.candidates_size()) continue;
+    const auto& c = s.candidate(0);
+    chars += Util::CharsLen(c.value);
+    from_template |= c.description == "Rekey 定型文";
+    for (size_t i = 0; i < s.candidates_size(); ++i) {
+      const auto& label = s.candidate(i).description;
+      if (label == "Rekey 読み補正" || label == "Rekey 表現") {
+        offered = true;
+        accepted |= i == 0;
+        break;
+      }
+    }
+  }
+  if (chars == 0) return;
+  const auto today = rekey_tools::Today();
+  if (!today.ok()) return;
+  std::lock_guard lock(stats_mutex_);
+  pending_.Add(rekey_tools::DayKey(today), rekey_tools::NowMs(), chars,
+               from_template, offered, accepted);
+}
+
+bool RekeyTemplateRewriter::Sync() {
+  std::lock_guard sync(sync_mutex_);
+  rekey_tools::Pending batch;
+  {
+    std::lock_guard lock(stats_mutex_);
+    if (pending_.ledger.days.empty()) return true;
+  }
+  // Serialize read/merge/write with the settings panel's explicit clear.
+  // Do not block Finish while touching the file or acquiring a process lock.
+  ProcessMutex file_lock(rekey_tools::kStatsLock);
+  if (!file_lock.Lock()) return false;
+  rekey_tools::Ledger saved;
+  auto input = ConfigFileStream::OpenReadBinary(rekey_tools::kStatsPath);
+  if (input && !rekey_tools::Ledger::Decode(*input, &saved)) return false;
+  input.reset();
+  {
+    std::lock_guard lock(stats_mutex_);
+    batch = std::exchange(pending_, rekey_tools::Pending{});
+  }
+  if (!batch.Apply(&saved)) return true;
+  if (ConfigFileStream::AtomicUpdate(rekey_tools::kStatsPath, saved.Encode())) {
+    return true;
+  }
+  std::lock_guard lock(stats_mutex_);
+  pending_.ledger.Merge(batch.ledger);
+  pending_.first_ms = batch.first_ms;
+  return false;
 }
 
 }  // namespace mozc

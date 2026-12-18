@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "request/rekey_policy.h"
+
 namespace mozc {
 namespace session {
 namespace {
@@ -25,7 +27,9 @@ ZenzContextRequest GetZenzContextRequest(
   if (!may_snapshot_client_context ||
       !config.use_live_conversion() ||
       !config.use_zenz_live_correction() ||
-      input_field_type == commands::Context::PASSWORD) {
+      !rekey::Policy(config).automatic_zenz() ||
+      config.incognito_mode() ||
+      input_field_type != commands::Context::NORMAL) {
     return request;
   }
 

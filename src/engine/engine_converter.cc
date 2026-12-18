@@ -144,27 +144,9 @@ void PreferStandalonePostalLiteral(const composer::Composer& composer,
 }
 
 #if defined(_WIN32) && defined(MOZC_LEFT_CONTEXT_DEBUG)
-std::wstring Utf8ToWideForDebug(absl::string_view s) {
-  if (s.empty()) {
-    return std::wstring();
-  }
-
-  const int input_size = static_cast<int>(s.size());
-  const int wide_size =
-      ::MultiByteToWideChar(CP_UTF8, 0, s.data(), input_size, nullptr, 0);
-  if (wide_size <= 0) {
-    return L"<invalid utf8>";
-  }
-
-  std::wstring w(wide_size, L'\0');
-  ::MultiByteToWideChar(CP_UTF8, 0, s.data(), input_size, w.data(), wide_size);
-  return w;
-}
-
-void MozcLeftContextDebugOutput(absl::string_view message) {
-  std::wstring w = Utf8ToWideForDebug(message);
-  w.push_back(L'\n');
-  ::OutputDebugStringW(w.c_str());
+// Never forward free-form context strings to the system debugger.
+void MozcLeftContextDebugOutput(absl::string_view) {
+  ::OutputDebugStringW(L"[mozc-left-context] context event (redacted)\n");
 }
 #endif  // defined(_WIN32) && defined(MOZC_LEFT_CONTEXT_DEBUG)
 
@@ -660,7 +642,7 @@ bool EngineConverter::SwitchKanaType(const composer::Composer& composer) {
       if (!converter_->ResizeSegments(&segments_, conversion_request, 0,
                                       {offset})) {
         LOG(WARNING) << "ResizeSegment failed for segments.";
-        DLOG(WARNING) << segments_.DebugString();
+        DLOG(WARNING) << "No resize result";
       }
       UpdateCandidateList();
     }
@@ -2045,6 +2027,179 @@ bool EngineConverter::CanPinCandidate(int candidate_id,
   return false;
 }
 
+bool EngineConverter::PreferRekeyGreetingCandidate() {
+  // The session verifies the explicit key, configuration, and privacy.
+  // Only move the existing validated full-reading alternative. Do not create
+  // a candidate, erase its covered segments, or drop the original choice.
+  constexpr absl::string_view reading = "よおしくおねがいします";
+  constexpr absl::string_view corrected = "よろしくお願いします";
+  absl::string_view remaining_key = reading;
+  absl::string_view remaining_native = "夜惜しくお願いします";
+  const size_t span = segments_.conversion_segments_size();
+  if (!CheckState(CONVERSION) ||
+      request_type_ != ConversionRequest::CONVERSION || segments_.resized() ||
+      segment_index_ != 0 || span == 0 || span > 8 ||
+      selected_candidate_indices_.size() != span ||
+      candidate_list_.size() == 0 || candidate_list_.focused_id() != 0 ||
+      std::any_of(selected_candidate_indices_.begin(),
+                  selected_candidate_indices_.end(),
+                  [](int index) { return index != 0; })) {
+    return false;
+  }
+  constexpr uint32_t protected_candidate =
+      converter::Attribute::USER_DICTIONARY |
+      converter::Attribute::NO_MODIFICATION |
+      converter::Attribute::COMMAND_CANDIDATE |
+      converter::Attribute::PARTIALLY_KEY_CONSUMED;
+  for (const Segment& part : segments_.conversion_segments()) {
+    if (part.segment_type() != Segment::FREE || part.candidates_size() == 0 ||
+        part.key().empty() || !remaining_key.starts_with(part.key())) {
+      return false;
+    }
+    const auto& top = part.candidate(0);
+    if (top.effective_converted_segment_count() != 1 ||
+        (top.attributes & protected_candidate) || top.value.empty() ||
+        !top.proper_noun_spans.empty() ||
+        !remaining_native.starts_with(top.value)) {
+      return false;
+    }
+    remaining_key.remove_prefix(part.key().size());
+    remaining_native.remove_prefix(top.value.size());
+  }
+  if (!remaining_key.empty() || !remaining_native.empty()) return false;
+
+  Segment* head = segments_.mutable_conversion_segment(0);
+  for (size_t i = 1; i < head->candidates_size(); ++i) {
+    const auto& candidate = head->candidate(i);
+    if (candidate.key != reading || candidate.value != corrected ||
+        candidate.effective_converted_segment_count() != span ||
+        candidate.description != "Rekey 読み補正" ||
+        (candidate.attributes & converter::Attribute::NO_LEARNING) !=
+            converter::Attribute::NO_LEARNING ||
+        !(candidate.ranking_constraints & converter::RankingConstraint::NO_TOP) ||
+        (candidate.attributes & protected_candidate)) {
+      continue;
+    }
+    // IDs are rebuilt from this list, as with pinned normal candidates.
+    head->move_candidate(i, 0);
+    UpdateCandidateList();
+    if (!candidate_list_.MoveToId(0)) return false;
+    UpdateSelectedCandidateIndex();
+    ResetResult();
+    return true;
+  }
+  return false;
+}
+
+std::string EngineConverter::GetRekeyReversibleLivePreview(
+    absl::string_view reading) const {
+  const size_t count = segments_.conversion_segments_size();
+  if (!CheckState(CONVERSION) ||
+      request_type_ != ConversionRequest::CONVERSION || segments_.resized() ||
+      segment_index_ != 0 || count == 0 || count > 8 ||
+      selected_candidate_indices_.size() != count ||
+      std::any_of(selected_candidate_indices_.begin(),
+                  selected_candidate_indices_.end(),
+                  [](int index) { return index != 0; })) {
+    return {};
+  }
+  constexpr uint8_t preview_mask =
+      converter::RankingConstraint::NO_TOP |
+      converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW;
+  // The ordinary non-repair path does not allocate, copy native surfaces,
+  // or inspect attributes of every alternative at every Roman key.
+  const bool has_evidence = std::any_of(
+      segments_.conversion_segments().begin(),
+      segments_.conversion_segments().end(), [](const Segment& segment) {
+        const size_t scan = std::min<size_t>(8, segment.candidates_size());
+        for (size_t j = 1; j < scan; ++j) {
+          if ((segment.candidate(j).ranking_constraints & preview_mask) ==
+              preview_mask) return true;
+        }
+        return false;
+      });
+  if (!has_evidence ||
+      (count == 1 &&
+       PinnedCandidateStore::Instance().Lookup(reading).has_value())) {
+    return {};
+  }
+  constexpr uint32_t protected_attrs =
+      converter::Attribute::USER_DICTIONARY |
+      converter::Attribute::NO_MODIFICATION |
+      converter::Attribute::COMMAND_CANDIDATE |
+      converter::Attribute::USER_SEGMENT_HISTORY_REWRITER |
+      converter::Attribute::RERANKED | converter::Attribute::NO_LEARNING |
+      converter::Attribute::PARTIALLY_KEY_CONSUMED |
+      converter::Attribute::NUMBER | converter::Attribute::ENGLISH;
+  const auto is_japanese = [](absl::string_view value) {
+    if (value.empty() || value.size() > 192 || !Util::IsValidUtf8(value)) {
+      return false;
+    }
+    for (ConstChar32Iterator it(value); !it.Done(); it.Next()) {
+      const auto script = Util::GetScriptType(it.Get());
+      if (script != Util::HIRAGANA && script != Util::KATAKANA &&
+          script != Util::KANJI) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // Inspect all native segments before considering a replacement. A clean
+  // prefix remains untouched, and protected/native learned choices win.
+  absl::string_view remainder = reading;
+  std::string before;
+  for (const Segment& segment : segments_.conversion_segments()) {
+    if (segment.segment_type() != Segment::FREE || segment.key().empty() ||
+        segment.candidates_size() == 0 || !remainder.starts_with(segment.key())) {
+      return {};
+    }
+    const auto& top = segment.candidate(0);
+    if (top.key != segment.key() || !is_japanese(top.value) ||
+        top.effective_converted_segment_count() != 1 ||
+        (top.attributes & protected_attrs) || !top.proper_noun_spans.empty()) {
+      return {};
+    }
+    for (size_t j = 1; j < segment.candidates_size(); ++j) {
+      if (segment.candidate(j).attributes &
+          (converter::Attribute::USER_DICTIONARY |
+           converter::Attribute::NO_MODIFICATION)) {
+        return {};
+      }
+    }
+    remainder.remove_prefix(segment.key().size());
+    before += top.value;
+  }
+  if (!remainder.empty()) return {};
+
+  std::string prefix;
+  std::string unique;
+  remainder = reading;
+  for (size_t i = 0; i < count; ++i) {
+    const Segment& segment = segments_.conversion_segment(i);
+    for (size_t j = 1; j < segment.candidates_size(); ++j) {
+      const auto& candidate = segment.candidate(j);
+      if ((candidate.ranking_constraints & preview_mask) != preview_mask ||
+          candidate.description != "Rekey 読み補正" ||
+          candidate.key != remainder ||
+          candidate.effective_converted_segment_count() != count - i ||
+          (candidate.attributes & converter::Attribute::NO_LEARNING) !=
+              converter::Attribute::NO_LEARNING ||
+          !candidate.proper_noun_spans.empty() || !is_japanese(candidate.value)) {
+        continue;
+      }
+      std::string preview = prefix + candidate.value;
+      if (preview == before || (!unique.empty() && preview != unique)) {
+        return {};
+      }
+      unique = std::move(preview);
+    }
+    remainder.remove_prefix(segment.key().size());
+    prefix += segment.candidate(0).value;
+  }
+  return unique;
+}
+
 bool EngineConverter::PromotePinnedCandidate(int candidate_id,
                                              absl::string_view reading,
                                              absl::string_view value) {
@@ -2466,7 +2621,7 @@ void EngineConverter::AppendCandidateList() {
       return;
     }
     // For other modes, records |segment| just in case.
-    MOZC_VLOG(1) << "T13N is not initialized: " << segment.key();
+    MOZC_VLOG(1) << "T13N not initialized";
     return;
   }
 
@@ -2818,8 +2973,7 @@ void EngineConverter::OnStartComposition(const commands::Context& context) {
   // of revision mismatch. If it fails the history segments is cleared anyway.
   if (!converter_->ReconstructHistory(&segments_, preceding_text)) {
     LOG(WARNING) << "ReconstructHistory failed.";
-    DLOG(WARNING) << "preceding_text: " << preceding_text
-                  << ", segments: " << segments_.DebugString();
+    DLOG(WARNING) << "History reconstruction failed";
 
 #if defined(_WIN32) && defined(MOZC_LEFT_CONTEXT_DEBUG)
     MozcLeftContextDebugOutput(absl::StrCat(

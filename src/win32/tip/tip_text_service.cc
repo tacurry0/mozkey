@@ -790,20 +790,30 @@ class TipTextServiceImpl
   STDMETHODIMP OnSetFocus(ITfDocumentMgr* focused,
                           ITfDocumentMgr* previous) override {
     GetThreadContext()->IncrementFocusRevision();
+    GetThreadContext()->InvalidateRekeyLiveTextOwner();
     OnDocumentMgrChanged(focused);
     return S_OK;
   }
   STDMETHODIMP OnPushContext(ITfContext* context) override {
+    if (thread_context_ != nullptr) {
+      thread_context_->InvalidateRekeyLiveTextOwner();
+    }
     EnsurePrivateContextExists(context);
     return S_OK;
   }
   STDMETHODIMP OnPopContext(ITfContext* context) override {
+    if (thread_context_ != nullptr) {
+      thread_context_->InvalidateRekeyLiveTextOwner();
+    }
     RemovePrivateContextIfExists(context);
     return S_OK;
   }
 
   // ITfThreadFocusSink
   STDMETHODIMP OnSetThreadFocus() override {
+    if (thread_context_ != nullptr) {
+      thread_context_->InvalidateRekeyLiveTextOwner();
+    }
     EnsureKanaLockUnlocked();
 
     // A temporary workaround for b/24793812.  When previous attempt to
@@ -830,6 +840,9 @@ class TipTextServiceImpl
     return S_OK;
   }
   STDMETHODIMP OnKillThreadFocus() override {
+    if (thread_context_ != nullptr) {
+      thread_context_->InvalidateRekeyLiveTextOwner();
+    }
     // See the comment in OnSetThreadFocus().
     TipUiHandler::OnFocusChange(this, nullptr);
     return S_OK;
