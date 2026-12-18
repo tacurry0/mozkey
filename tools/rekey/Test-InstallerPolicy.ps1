@@ -61,6 +61,7 @@ $scenarios = @{
     UpgradeFrom053 = 'i Previous053,i Candidate,reject Previous053,x Candidate'
     UpgradeFrom054 = 'i Previous054,i Candidate,reject Previous054,x Candidate'
     UpgradeFrom055 = 'i Previous055,i Candidate,reject Previous055,x Candidate'
+    UpgradeFrom057 = 'i Previous057,i Candidate,reject Previous057,x Candidate'
     RemoveRekey = 'i Peer,i Candidate,x Candidate,x Peer'
     RemoveMozkey = 'i Candidate,i Peer,x Peer,x Candidate'
 }
@@ -84,7 +85,7 @@ Assert-MsiHash $path $hash.ToLowerInvariant()
 Assert-Rejected { Assert-MsiHash $path ('0' * 64) } 'digest mismatch'
 Assert-Rejected { Assert-MsiHash $path '' } 'digest mismatch'
 $pins = Get-Content -Raw $path | ConvertFrom-Json
-$expectedKeys = @{Upgrade='First'; UpgradeFrom051='Previous051'; UpgradeFrom052='Previous052'; UpgradeFrom053='Previous053'; UpgradeFrom054='Previous054'; UpgradeFrom055='Previous055'; RemoveRekey='Peer'; RemoveMozkey='Peer'}
+$expectedKeys = @{Upgrade='First'; UpgradeFrom051='Previous051'; UpgradeFrom052='Previous052'; UpgradeFrom053='Previous053'; UpgradeFrom054='Previous054'; UpgradeFrom055='Previous055'; UpgradeFrom057='Previous057'; RemoveRekey='Peer'; RemoveMozkey='Peer'}
 foreach ($key in $expectedKeys.Keys) {
     if ((Get-HistoryKey $key) -cne $expectedKeys[$key]) { throw "Incorrect fixture: $key" }
 }

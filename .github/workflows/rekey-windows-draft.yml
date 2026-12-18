@@ -242,6 +242,9 @@ jobs:
           - scenario: UpgradeFrom055
             run: '49756784413'
             artifact: '16987012421'
+          - scenario: UpgradeFrom057
+            run: '50220216425'
+            artifact: '17196131125'
           - scenario: RemoveRekey
             run: '46375074180'
             artifact: '15360092509'
@@ -291,6 +294,8 @@ jobs:
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e05ee5af6d79.msi'
           } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom055') {
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-0c1d3739f158.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom057') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-1aa6f455d2f8.msi'
           } else {
             Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
           }

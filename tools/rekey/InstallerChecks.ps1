@@ -21,6 +21,7 @@ function Get-InstallerPlan([string]$Scenario) {
         'UpgradeFrom053' { 'i Previous053'; 'i Candidate'; 'reject Previous053'; 'x Candidate' }
         'UpgradeFrom054' { 'i Previous054'; 'i Candidate'; 'reject Previous054'; 'x Candidate' }
         'UpgradeFrom055' { 'i Previous055'; 'i Candidate'; 'reject Previous055'; 'x Candidate' }
+        'UpgradeFrom057' { 'i Previous057'; 'i Candidate'; 'reject Previous057'; 'x Candidate' }
         'RemoveRekey' { 'i Peer'; 'i Candidate'; 'x Candidate'; 'x Peer' }
         'RemoveMozkey' { 'i Candidate'; 'i Peer'; 'x Peer'; 'x Candidate' }
         default { throw "Unexpected scenario: $Scenario" }
@@ -35,6 +36,7 @@ function Get-HistoryKey([string]$Scenario) {
         'UpgradeFrom053' { 'Previous053' }
         'UpgradeFrom054' { 'Previous054' }
         'UpgradeFrom055' { 'Previous055' }
+        'UpgradeFrom057' { 'Previous057' }
         'RemoveRekey' { 'Peer' }
         'RemoveMozkey' { 'Peer' }
         default { throw "Unexpected history scenario: $Scenario" }
