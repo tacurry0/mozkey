@@ -86,6 +86,7 @@ struct Record {
   bool polite;
   bool known_abstention;
   std::string action_top;
+  int preview = -1;  // -1 means this fixture does not test preview eligibility.
 };
 
 struct Totals {
@@ -106,14 +107,20 @@ int main_impl(int argc, char** argv) {
   while (std::getline(file, line)) {
     if (line.empty() || line[0] == '#') continue;
     const auto row = Split(line);
-    if (row.size() < 7 || row.size() > 8) return 2;
+    if (row.size() < 7 || row.size() > 9) return 2;
     bool abstain = false;
     View top;
-    if (row.size() == 8) {
-      if (row[7] == "abstain" && row[2] != "-") {
+    int preview = -1;
+    for (size_t field = 7; field < row.size(); ++field) {
+      const View option = row[field];
+      if (option == "abstain" && row[2] != "-" && !abstain) {
         abstain = true;
-      } else if (row[7].starts_with("top=") && row[7].size() > 4) {
-        top = row[7].substr(4);
+      } else if (option.starts_with("top=") && option.size() > 4 &&
+                 top.empty()) {
+        top = option.substr(4);
+      } else if ((option == "preview=0" || option == "preview=1") &&
+                 preview == -1) {
+        preview = option.back() - '0';
       } else {
         return 2;
       }
@@ -123,7 +130,7 @@ int main_impl(int argc, char** argv) {
                        row[3] == "4" ? override_max : Number(row[3]),
                        Number(row[4]),
                        Number(row[5]) != 0, PoliteContext(row[6]),
-                       abstain, std::string(top)});
+                       abstain, std::string(top), preview});
   }
   if (records.empty()) return 2;
   std::map<std::string, Totals> totals;
@@ -142,6 +149,11 @@ int main_impl(int argc, char** argv) {
     auto& t = totals[r.group];
     ++t.count;
     const auto actual = suggestion ? suggestion->value : "-";
+    const bool preview = suggestion && suggestion->reversible_live_preview;
+    if (r.preview >= 0 && preview != (r.preview == 1)) {
+      ++failures;
+      std::cout << "preview mismatch fixture=" << i + 1 << '\n';
+    }
     if (actual == r.surface &&
         (!suggestion || suggestion->after_object == !r.action_top.empty())) {
       ++t.correct;

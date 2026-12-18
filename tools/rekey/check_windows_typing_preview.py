@@ -17,6 +17,8 @@ POSITIVES = {
     'konnichiwa_omission_shi': 'こんにちは',
     'omitted_office_greeting': 'いつもお世話になっております',
     'dup_report': '報告しました',
+    'request_missing_dakuten': '確認してください',
+    'object_request_missing_dakuten': '昨日の設定を確認してください',
     'subject_reconnect': '再接続ができました',
 }
 TIMER_CASES = {

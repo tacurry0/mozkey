@@ -456,6 +456,8 @@ class Probe {
         {"heldout_return", "mataasita"},
         {"omitted_office_greeting", "itumoosewaninateorimasu"},
         {"omitted_polite_i", "gotaiouarigatougozamasu"},
+        {"request_missing_dakuten", "kakuninnsitekutasai"},
+        {"object_request_missing_dakuten", "kinounosetteiwokakuninnsitekutasai"},
         {"swap_report", "houkokusimaistashita"},
         {"dup_report", "houkokusimasishita"},
         {"object_analysis", "genninnwobunnsekisimasishita"},

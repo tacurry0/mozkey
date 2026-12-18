@@ -76,6 +76,9 @@ def main() -> None:
         print("candidate: explicit object-tail regression set", flush=True)
         subprocess.run([binary, SRC / "data/dictionary_oss", HERE / "object.tsv"],
                        check=True)
+        print("candidate: reversible request-typing preview", flush=True)
+        subprocess.run([binary, SRC / "data/dictionary_oss",
+                        HERE / "request_preview.tsv"], check=True)
         if args.holdout:
             fixture = HERE / "holdout.tsv"
             rows = [s.split("\t") for s in fixture.read_text(encoding="utf-8").splitlines()

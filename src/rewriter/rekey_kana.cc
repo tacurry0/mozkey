@@ -513,6 +513,19 @@ bool IsReversibleLiveReadingEdit(View typed, View target,
       typed == target || target.starts_with(typed)) {
     return false;
   }
+  // These are exact misspellings of fixed, complete forms. The explicit
+  // candidate already exists; this only qualifies its reversible preview.
+  // Unlike generic edits, these may affect the penultimate kana, so do not
+  // generalize to other endings or to shortened prefixes such as してくださ.
+  if (target == "してください" &&
+      (typed == "してくたさい" || typed == "してくだい" ||
+       typed == "してくさだい")) {
+    return true;
+  }
+  if (known_expression && target == "おせわになっております" &&
+      typed == "おせわになっておりす") {
+    return true;
+  }
   size_t at = 0;
   while (at < std::min(typed.size(), target.size()) &&
          typed.substr(at, kKana) == target.substr(at, kKana)) {

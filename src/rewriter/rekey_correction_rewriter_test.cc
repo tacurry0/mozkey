@@ -332,6 +332,30 @@ TEST_F(RekeyCorrectionTest, MaximumRepairsMultipleSlipsOnlyOnExplicitConvert) {
               converter::RankingConstraint::NO_TOP);
 }
 
+TEST_F(RekeyCorrectionTest, MissingDakutenPreviewKeepsOriginalUntilChosen) {
+  constexpr absl::string_view key = "かくにんしてくたさい";
+  Add(key, "確認してくたさい");
+  config_.set_rekey_correction_level(3);
+  ASSERT_TRUE(Run(key));
+  EXPECT_FALSE(segments_.conversion_segment(0).candidate(1).ranking_constraints &
+               converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  segments_.Clear();
+  Add(key, "確認してくたさい");
+  config_.set_rekey_correction_level(4);
+  ASSERT_TRUE(Run(key));
+  const auto& segment = segments_.conversion_segment(0);
+  ASSERT_EQ(segment.candidates_size(), 2);
+  EXPECT_EQ(segment.candidate(0).value, "確認してくたさい");
+  const auto& repair = segment.candidate(1);
+  EXPECT_EQ(repair.key, key);
+  EXPECT_EQ(repair.value, "確認してください");
+  EXPECT_TRUE(repair.ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_EQ(repair.attributes & converter::Attribute::NO_LEARNING,
+            converter::Attribute::NO_LEARNING);
+}
+
 TEST_F(RekeyCorrectionTest, MaximumPreservesObjectsAndOnlyCoversAction) {
   const std::string key = "きのうのせっていをかくにんしてくたさい";
   Add("きのうの", "昨日の");
@@ -371,6 +395,8 @@ TEST_F(RekeyCorrectionTest, MaximumPreservesObjectsAndOnlyCoversAction) {
   EXPECT_EQ(repair.effective_converted_segment_count(), 2);
   EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::NO_TOP);
   EXPECT_TRUE(repair.attributes & converter::Attribute::NO_LEARNING);
+  EXPECT_TRUE(repair.ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
 }
 
 TEST_F(RekeyCorrectionTest, MaximumRejectsUnverifiedOrCorrectNativeAction) {
