@@ -4966,6 +4966,19 @@ bool Session::MaybeStartLiveConversionInternal(
         command->mutable_output());
   }
 
+  // Prefer a settled dictionary repair only on the normal, attested timer.
+  // This never re-attests a Zenz callback and leaves the native candidates
+  // intact. For anything without a verified repair, keep the Zenz path below.
+  if (allow_zenz_live_correction && CanRunZenz(*context_) &&
+      !config.defer_live_conversion_display_until_zenz_result() &&
+      !should_hold_pending_roman_suggestion &&
+      command->input().type() == commands::Input::SEND_COMMAND &&
+      command->input().command().type() ==
+          commands::SessionCommand::APPLY_LIVE_CONVERSION) {
+    MaybeShowRekeyLiveReadingPreview(live_conversion_suggestion_input, command);
+    if (rekey_live_reading_preview_.has_value()) return true;
+  }
+
   if (allow_zenz_live_correction &&
       MaybeApplyZenzFeedbackLiveCorrection(command)) {
     return true;
