@@ -85,6 +85,18 @@ class WindowsPreviewGateTest(unittest.TestCase):
             with self.subTest(damaged_marked=(damaged != good)), self.assertRaises(ValueError):
                 gate.verify_trace(damaged, 'max', 228, live=True, zenz=False)
 
+    def test_object_request_must_keep_native_object(self):
+        good = sample(True)
+        self.assertIn('機能の設定を確認してください', good)
+        for wrong in ('昨日の設定を確認してください', '機能の設定を確認してくたさい'):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(
+                ValueError, 'object_request_missing_dakuten'
+            ):
+                gate.verify_trace(
+                    good.replace('機能の設定を確認してください', wrong),
+                    'max', 228, live=True, zenz=False
+                )
+
     def test_standard_mode_cannot_enable_preview(self):
         good = sample(False)
         gate.verify_trace(good, 'standard', 228, live=True, zenz=False)

@@ -18,7 +18,9 @@ POSITIVES = {
     'omitted_office_greeting': 'いつもお世話になっております',
     'dup_report': '報告しました',
     'request_missing_dakuten': '確認してください',
-    'object_request_missing_dakuten': '昨日の設定を確認してください',
+    # The exact daily dictionary picks 機能 for きのう in this sentence.
+    # The repair must preserve that top native object and only fix the tail.
+    'object_request_missing_dakuten': '機能の設定を確認してください',
     'subject_reconnect': '再接続ができました',
 }
 TIMER_CASES = {
@@ -106,7 +108,11 @@ def verify_trace(stdout, mode, delay, *, live, zenz):
             raise ValueError(f'No typed text or explicit commit: {case}')
         if enabled:
             if preedit != expected or result != expected:
-                raise ValueError(f'Missing opted-in preview or manual acceptance: {case}')
+                raise ValueError(
+                    f'Missing opted-in preview or manual acceptance: {case} '
+                    f'({mode}, {delay} ms): expected {expected!r}; '
+                    f'preedit={preedit!r}; Enter={result!r}'
+                )
         elif preedit == expected or result == expected:
             raise ValueError(f'Preview was enabled outside eligible settings: {case}')
     if enabled:
