@@ -407,7 +407,7 @@ class EngineConverterInterface {
   // Return the unique qualified reading repair without changing the
   // converter's default, selection, candidates, or learning.
   virtual std::string GetRekeyReversibleLivePreview(
-      absl::string_view reading) const {
+      absl::string_view reading, absl::string_view exact_raw = {}) const {
     return {};
   }
 

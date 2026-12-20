@@ -2092,7 +2092,7 @@ bool EngineConverter::PreferRekeyGreetingCandidate() {
 }
 
 std::string EngineConverter::GetRekeyReversibleLivePreview(
-    absl::string_view reading) const {
+    absl::string_view reading, absl::string_view exact_raw) const {
   const size_t count = segments_.conversion_segments_size();
   if (!CheckState(CONVERSION) ||
       request_type_ != ConversionRequest::CONVERSION || segments_.resized() ||
@@ -2101,6 +2101,54 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
       std::any_of(selected_candidate_indices_.begin(),
                   selected_candidate_indices_.end(),
                   [](int index) { return index != 0; })) {
+    return {};
+  }
+  // One explicitly supported missing-vowel greeting, not mixed-script
+  // conversion. Both the complete physical Roman sequence and settled
+  // reading must match. Keep the native candidate list unchanged.
+  const bool exact_short = reading == "yろしく" &&
+                           (exact_raw == "yroshiku" || exact_raw == "yrosiku");
+  const bool exact_long = reading == "yろしくおねがいします" &&
+      (exact_raw == "yroshikuonegaishimasu" ||
+       exact_raw == "yrosikuonegaisimasu");
+  if (exact_short || exact_long) {
+    if (PinnedCandidateStore::Instance().Lookup(reading).has_value()) return {};
+    constexpr uint32_t protected_top =
+        converter::Attribute::USER_DICTIONARY |
+        converter::Attribute::NO_MODIFICATION |
+        converter::Attribute::COMMAND_CANDIDATE |
+        converter::Attribute::USER_SEGMENT_HISTORY_REWRITER |
+        converter::Attribute::USER_HISTORY_PREDICTION |
+        converter::Attribute::RERANKED | converter::Attribute::NO_LEARNING |
+        converter::Attribute::PARTIALLY_KEY_CONSUMED |
+        converter::Attribute::NUMBER | converter::Attribute::ENGLISH;
+    absl::string_view rest = reading;
+    std::string native;
+    for (const Segment& segment : segments_.conversion_segments()) {
+      if (segment.segment_type() != Segment::FREE || segment.key().empty() ||
+          segment.candidates_size() == 0 || !rest.starts_with(segment.key())) {
+        return {};
+      }
+      const auto& top = segment.candidate(0);
+      if (top.key != segment.key() ||
+          top.effective_converted_segment_count() != 1 ||
+          (top.attributes & protected_top) || !top.proper_noun_spans.empty()) {
+        return {};
+      }
+      for (size_t j = 0; j < segment.candidates_size(); ++j) {
+        if (segment.candidate(j).attributes &
+            (converter::Attribute::USER_DICTIONARY |
+             converter::Attribute::NO_MODIFICATION)) {
+          return {};
+        }
+      }
+      native += top.value;
+      rest.remove_prefix(segment.key().size());
+    }
+    if (!rest.empty()) return {};
+    // Abstain on a different conversion result (learned/user/provider drift).
+    if (exact_short && native == "y路敷く") return "よろしく";
+    if (exact_long && native == "yロシクお願いします") return "よろしくお願いします";
     return {};
   }
   constexpr uint8_t preview_mask =

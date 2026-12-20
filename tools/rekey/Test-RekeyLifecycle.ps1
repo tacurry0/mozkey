@@ -1,7 +1,7 @@
 # Destructive by design: restricted to clean, ephemeral hosted Windows CI jobs.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Clean','Upgrade','UpgradeFrom051','UpgradeFrom052','UpgradeFrom053','UpgradeFrom054','UpgradeFrom055','UpgradeFrom057','RemoveRekey','RemoveMozkey')][string]$Scenario,
+    [Parameter(Mandatory)][ValidateSet('Clean','Upgrade','UpgradeFrom051','UpgradeFrom052','UpgradeFrom053','UpgradeFrom054','UpgradeFrom055','UpgradeFrom057','UpgradeFrom058','RemoveRekey','RemoveMozkey')][string]$Scenario,
     [Parameter(Mandatory)][string]$CandidateMsi,
     [Parameter(Mandatory)][string]$CandidateSha256,
     [string]$HistoricalMsi
@@ -64,7 +64,7 @@ $low = ''
 [RekeyTestHost]::SHGetKnownFolderPath([guid]'A520A1A4-1780-4FF6-BD18-167343C5AF16', 0, [IntPtr]::Zero, [ref]$low)
 if (!$low -or !$programs) { throw 'Unknown profile or application directory' }
 $fixtureArgs = @()
-if ($Scenario -cin @('UpgradeFrom052','UpgradeFrom053','UpgradeFrom054','UpgradeFrom055','UpgradeFrom057')) { $fixtureArgs += '--rekey-spelling-off' }
+if ($Scenario -cin @('UpgradeFrom052','UpgradeFrom053','UpgradeFrom054','UpgradeFrom055','UpgradeFrom057','UpgradeFrom058')) { $fixtureArgs += '--rekey-spelling-off' }
 $fixtures = python -B "$PSScriptRoot/installer_fixtures.py" @fixtureArgs | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic profile generation failed' }
 $seeded = @{}

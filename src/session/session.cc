@@ -1791,6 +1791,13 @@ bool IsRekeyLiveReadingPreviewEligible(const ImeContext& context) {
          composer.GetPendingRomanInputLength() == 0;
 }
 
+std::string RekeyExactGreetingRaw(absl::string_view reading,
+                                  const composer::Composer& composer) {
+  return reading == "yろしく" || reading == "yろしくおねがいします"
+             ? composer.GetRawString()
+             : std::string();
+}
+
 bool IsPlainRekeyLiveSendKey(const commands::Input& input) {
   return input.type() == commands::Input::SEND_KEY && input.has_key() &&
          input.key().input_style() == commands::KeyEvent::FOLLOW_MODE &&
@@ -5087,7 +5094,8 @@ void Session::MaybeShowRekeyLiveReadingPreview(
     return;
   }
   const std::string reading = context_->composer().GetQueryForConversion();
-  auto value = context_->converter().GetRekeyReversibleLivePreview(reading);
+  auto value = context_->converter().GetRekeyReversibleLivePreview(
+          reading, RekeyExactGreetingRaw(reading, context_->composer()));
   if (value.empty()) return;
 
   auto* output = command->mutable_output();
@@ -5141,7 +5149,8 @@ bool Session::CommitRekeyLiveReadingPreview(
     if (latest_before != original_before) return false;
   }
   const std::string reading = context_->composer().GetQueryForConversion();
-  if (context_->converter().GetRekeyReversibleLivePreview(reading) !=
+  if (context_->converter().GetRekeyReversibleLivePreview(
+          reading, RekeyExactGreetingRaw(reading, context_->composer())) !=
       preview.value) {
     return false;
   }

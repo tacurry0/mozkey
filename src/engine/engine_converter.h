@@ -245,7 +245,7 @@ class EngineConverter : public EngineConverterInterface {
                               absl::string_view value) override;
   bool PreferRekeyGreetingCandidate() override;
   std::string GetRekeyReversibleLivePreview(
-      absl::string_view reading) const override;
+      absl::string_view reading, absl::string_view exact_raw = {}) const override;
   bool GetSelectedProperNounSpans(
       std::vector<converter::ProperNounSpan>* spans) const override;
 
