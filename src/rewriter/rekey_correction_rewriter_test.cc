@@ -356,6 +356,40 @@ TEST_F(RekeyCorrectionTest, MissingDakutenPreviewKeepsOriginalUntilChosen) {
             converter::Attribute::NO_LEARNING);
 }
 
+TEST_F(RekeyCorrectionTest, RepeatedShiInPoliteEndingRequiresMaximum) {
+  constexpr absl::string_view key = "かくにんしましす";
+  constexpr absl::string_view raw = "確認しましす";
+  Add(key, raw);
+  config_.set_rekey_correction_level(3);
+  EXPECT_FALSE(Run(key));
+  config_.set_rekey_correction_level(4);
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run(key));
+  context_.set_is_private_input(false);
+  ASSERT_TRUE(Run(key));
+  const auto& segment = segments_.conversion_segment(0);
+  ASSERT_EQ(segment.candidates_size(), 2);
+  EXPECT_EQ(segment.candidate(0).value, raw);
+  const auto& repair = segment.candidate(1);
+  EXPECT_EQ(repair.key, key);
+  EXPECT_EQ(repair.value, "確認します");
+  EXPECT_TRUE(repair.ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(repair.attributes & converter::Attribute::NO_LEARNING);
+}
+
+TEST_F(RekeyCorrectionTest, ShortPoliteEndingIsNotACompletionOrGeneralEdit) {
+  config_.set_rekey_correction_level(4);
+  for (const auto input : {"かくにんします", "かくにんしまし",
+                           "かくにんしましあす", "ぐふわりしましす"}) {
+    SCOPED_TRACE(input);
+    segments_.Clear();
+    Add(input, input);
+    EXPECT_FALSE(Run(input));
+  }
+}
+
 TEST_F(RekeyCorrectionTest, MaximumPreservesObjectsAndOnlyCoversAction) {
   const std::string key = "きのうのせっていをかくにんしてくたさい";
   Add("きのうの", "昨日の");

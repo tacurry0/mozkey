@@ -531,6 +531,16 @@ bool IsReversibleLiveReadingEdit(View typed, View target,
          typed.substr(at, kKana) == target.substr(at, kKana)) {
     at += kKana;
   }
+  // A repeated し in a complete polite ending can leave only the final
+  // す unchanged. Accept just that duplication for preview, not arbitrary
+  // penultimate edits, and require the caller's vetted dictionary stem.
+  if (!known_expression && target.ends_with("します") &&
+      typed.ends_with("しましす") &&
+      typed.size() == target.size() + kKana &&
+      at == target.size() - kKana &&
+      typed.substr(at + kKana) == target.substr(at)) {
+    return true;
+  }
   // Preserve at least two unchanged final kana. The independent dictionary
   // proof for a dynamic ending must also keep its first two kana unchanged.
   if (at < (known_expression ? 1 : 2) * kKana) return false;
@@ -683,8 +693,13 @@ std::optional<Suggestion> Suggest(const Input& input,
     break;
   }
   for (auto [tail, surface] : kEndings) {
-    if (tail.size() < 4 * kKana) continue;
+    // The short します ending otherwise does not admit general edits.
+    // At strongest, allow only the same complete duplicated し as in
+    // いたしましす, and use the usual stem and ambiguity checks below.
+    const bool short_polite = aggressive && tail == "します";
+    if (tail.size() < 4 * kKana && !short_polite) continue;
     for (int delta : {0, -1, 1, -2, 2}) {
+      if (short_polite && delta != 1) continue;
       if (!aggressive && (delta < -1 || delta > 1)) continue;
       const size_t bytes = static_cast<size_t>(
           static_cast<int>(tail.size() / kKana) + delta) * kKana;
@@ -692,7 +707,8 @@ std::optional<Suggestion> Suggest(const Input& input,
       const auto [action, particle] = SplitEndingHead(
           key.substr(0, key.size() - bytes));
       const auto typed = key.substr(key.size() - bytes);
-      const int cost = edit_cost(typed, tail);
+      if (short_polite && typed != "しましす") continue;
+      const int cost = short_polite ? 2 : edit_cost(typed, tail);
       if (cost == 0 || cost >= kNoMatch) continue;
       if (!particle.empty() && !tail.starts_with("おねがい") &&
           !tail.starts_with("して") && !tail.starts_with("しま") &&
@@ -703,7 +719,8 @@ std::optional<Suggestion> Suggest(const Input& input,
       if (!stem || stem->surface.empty()) continue;
       const bool eligible = aggressive && stem->cost <= 4200 &&
                             !tail.starts_with("でき") &&
-                            IsReversibleLiveReadingEdit(typed, tail);
+                            (short_polite ||
+                             IsReversibleLiveReadingEdit(typed, tail));
       std::string prefix =
           std::string(action.prefix).append(stem->surface).append(particle);
       std::string value = std::string(prefix).append(surface);
