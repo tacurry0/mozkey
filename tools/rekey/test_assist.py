@@ -38,7 +38,18 @@ class AssistantContractTest(unittest.TestCase):
             self.assertIn(option, cmake)
         source = "\n".join(p.read_text(encoding="utf-8") for root in (GUI, HERE)
                            for p in root.glob("*.cc") if not p.name.endswith("test.cc"))
-        for forbidden in ["QClipboard", "SendInput(", "ShellExecute", "startDetached",
+        # Explicit, user-clicked copy of a valid preview is the sole clipboard
+        # exception. No clipboard reads, background writes or stale output.
+        copy_callback = (
+            'connect(copy_, &QPushButton::clicked, this, [this] {\n'
+            '      const QString result = target_->toPlainText();\n'
+            '      if (!Matches() || !SafePreview(task_, result)) return;\n'
+            '      QApplication::clipboard()->setText(result, QClipboard::Clipboard);'
+        )
+        self.assertEqual(source.count(copy_callback), 1)
+        self.assertEqual(source.count('#include <QClipboard>'), 1)
+        source = source.replace(copy_callback, '').replace('#include <QClipboard>', '')
+        for forbidden in ["QClipboard", "clipboard()", "SendInput(", "ShellExecute", "startDetached",
                           "QTemporaryFile", "QSettings", "qDebug(", "qWarning(",
                           "http://", "https://", "WinHttp", "WSAStartup", "curl_easy_"]:
             self.assertNotIn(forbidden, source)
