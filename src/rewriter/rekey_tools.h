@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <ctime>
 #include <optional>
 #include <string>
@@ -318,7 +319,193 @@ class Arithmetic {
   std::string_view remaining_;
 };
 
+// Explicit, offline IPv4 subnet utilities. Parse every character; no DNS,
+// interface inspection, network access, or persistence. A /31 has two usable
+// endpoints for point-to-point links; a /32 represents a single host.
+inline std::optional<unsigned> UnsignedDecimal(std::string_view text,
+                                               unsigned max) {
+  unsigned value = 0;
+  if (text.empty()) return std::nullopt;
+  const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+  if (parsed.ec != std::errc() || parsed.ptr != text.data() + text.size() ||
+      value > max) return std::nullopt;
+  return value;
+}
+
+inline std::string IPv4Text(uint32_t address) {
+  return std::to_string(address >> 24) + "." +
+         std::to_string((address >> 16) & 255u) + "." +
+         std::to_string((address >> 8) & 255u) + "." +
+         std::to_string(address & 255u);
+}
+
+inline std::optional<uint32_t> ParseIPv4(std::string_view ip) {
+  uint32_t address = 0;
+  for (int i = 0; i < 4; ++i) {
+    const size_t dot = ip.find('.');
+    if ((i < 3) != (dot != ip.npos)) return std::nullopt;
+    const auto octet = ip.substr(0, dot);
+    if (octet.size() > 3) return std::nullopt;
+    const auto value = UnsignedDecimal(octet, 255);
+    if (!value) return std::nullopt;
+    address = (address << 8) | *value;
+    if (i < 3) ip.remove_prefix(dot + 1);
+  }
+  return address;
+}
+
+inline std::string Subnet(std::string_view expr) {
+  const size_t colon = expr.find(':');
+  std::string_view command;
+  std::optional<uint32_t> probe;
+  if (colon != expr.npos) {
+    command = expr.substr(0, colon);
+    expr.remove_prefix(colon + 1);
+    if (command == "in") {
+      const size_t comma = expr.find(',');
+      if (comma == expr.npos) return {};
+      probe = ParseIPv4(expr.substr(0, comma));
+      if (!probe) return {};
+      expr.remove_prefix(comma + 1);
+    } else if (command != "net" && command != "mask" && command != "range" &&
+               command != "hosts" && command != "broadcast" && command != "cidr") {
+      return {};
+    }
+  } else {
+    command = "net";
+  }
+  const size_t slash = expr.find('/');
+  if (slash == expr.npos) return {};
+  const auto prefix = UnsignedDecimal(expr.substr(slash + 1), 32);
+  const auto address = ParseIPv4(expr.substr(0, slash));
+  if (!prefix || !address) return {};
+  const uint32_t mask = *prefix == 0 ? 0u : (~uint32_t{0}) << (32 - *prefix);
+  const uint32_t network = *address & mask;
+  const uint32_t last = network | ~mask;
+  const uint64_t total = uint64_t{1} << (32 - *prefix);
+  const uint64_t usable = *prefix >= 31 ? total : total - 2;
+  const uint32_t first_host = *prefix >= 31 ? network : network + 1;
+  const uint32_t last_host = *prefix >= 31 ? last : last - 1;
+  const std::string cidr = IPv4Text(network) + "/" + std::to_string(*prefix);
+  if (command == "in") {
+    if ((*probe & mask) != network) return "範囲外：" + cidr;
+    if (*prefix < 31 && *probe == network) return "範囲内（ネットワークアドレス）：" + cidr;
+    if (*prefix < 31 && *probe == last) return "範囲内（ブロードキャスト）：" + cidr;
+    return "範囲内：" + cidr;
+  }
+  if (command == "net") return cidr;
+  if (command == "mask") return IPv4Text(mask);
+  if (command == "broadcast") return *prefix >= 31 ? "該当なし" : IPv4Text(last);
+  if (command == "range") return IPv4Text(first_host) + " ～ " + IPv4Text(last_host);
+  if (command == "hosts") return std::to_string(usable);
+  return cidr + " / マスク " + IPv4Text(mask) + " / 使用可能 " + std::to_string(usable) + " IP";
+}
+
+// Explicit elapsed clock times with a single '~' separator and 24h clocks.
+// End earlier than start means the following day; equal means zero.
+inline std::optional<unsigned> TimeMinutes(std::string_view text,
+                                           unsigned max_hours) {
+  const size_t colon = text.find(':');
+  if (colon == text.npos || colon < 1 || colon > (max_hours < 100 ? 2u : 4u) ||
+      text.size() != colon + 3)
+    return std::nullopt;
+  const auto h = UnsignedDecimal(text.substr(0, colon), max_hours);
+  const auto m = UnsignedDecimal(text.substr(colon + 1), 59);
+  if (!h || !m) return std::nullopt;
+  return *h * 60 + *m;
+}
+
+inline std::string DurationText(unsigned minutes) {
+  return std::to_string(minutes / 60) + "時間" + std::to_string(minutes % 60) + "分";
+}
+
+inline std::optional<unsigned> ElapsedMinutes(std::string_view expr) {
+  const size_t sep = expr.find('~');
+  if (sep == expr.npos) return std::nullopt;
+  const auto start = TimeMinutes(expr.substr(0, sep), 23);
+  const auto end = TimeMinutes(expr.substr(sep + 1), 23);
+  if (!start || !end) return std::nullopt;
+  return (*end + 1440 - *start) % 1440;
+}
+
+inline std::string ElapsedTime(std::string_view expr) {
+  // Explicit work-time calculation: clock interval minus actual break.
+  if (expr.starts_with("work:")) {
+    expr.remove_prefix(5);
+    const size_t minus = expr.find('-');
+    if (minus == expr.npos) return {};
+    const auto elapsed = ElapsedMinutes(expr.substr(0, minus));
+    const auto rest = TimeMinutes(expr.substr(minus + 1), 23);
+    if (!elapsed || !rest || *rest > *elapsed) return {};
+    return DurationText(*elapsed - *rest);
+  }
+  // Explicit duration arithmetic: sum or subtract durations, not wall
+  // clock times. A duration can exceed 24 hours.
+  if (expr.starts_with("sum:")) {
+    expr.remove_prefix(4);
+    const auto first_sep = expr.find_first_of("+-");
+    const auto first = TimeMinutes(expr.substr(0, first_sep), 9999);
+    if (!first || first_sep == expr.npos) return {};
+    int64_t total = *first;
+    expr.remove_prefix(first_sep);
+    unsigned count = 1;
+    while (!expr.empty() && ++count <= 12) {
+      const char op = expr.front();
+      expr.remove_prefix(1);
+      const size_t sep = expr.find_first_of("+-");
+      const auto part = TimeMinutes(expr.substr(0, sep), 9999);
+      if (!part) return {};
+      total += op == '+' ? int64_t(*part) : -int64_t(*part);
+      if (sep == expr.npos) { expr = {}; break; }
+      expr.remove_prefix(sep);
+    }
+    if (!expr.empty() || total < 0 || total > 9999 * 60 + 59) return {};
+    return DurationText(static_cast<unsigned>(total));
+  }
+  const auto elapsed = ElapsedMinutes(expr);
+  return elapsed ? DurationText(*elapsed) : std::string();
+}
+
+// Theoretical transfer time from explicit data size / link speed. Decimal
+// units (GB, Gbps) and binary units (GiB, MiB/s) are not interchangeable.
+inline std::string TransferTime(std::string_view expr) {
+  const size_t slash = expr.find('/');
+  if (slash == expr.npos) return {};
+  struct Unit { std::string_view suffix; double multiplier; };
+  constexpr Unit sizes[] = {{"TiB",1099511627776.0}, {"GiB",1073741824.0},
+      {"MiB",1048576}, {"KiB",1024}, {"TB",1e12}, {"GB",1e9},
+      {"MB",1e6}, {"kB",1e3}, {"B",1}};
+  constexpr Unit rates[] = {{"Tbps",1e12/8}, {"Gbps",1e9/8},
+      {"Mbps",1e6/8}, {"kbps",1e3/8}, {"bps",1.0/8},
+      {"TiB/s",1099511627776.0}, {"GiB/s",1073741824.0},
+      {"MiB/s",1048576}, {"KiB/s",1024}, {"TB/s",1e12},
+      {"GB/s",1e9}, {"MB/s",1e6}, {"kB/s",1e3}, {"B/s",1}};
+  auto measure = [](std::string_view text, const auto& units) -> std::optional<double> {
+    for (const auto& u : units) {
+      if (!text.ends_with(u.suffix)) continue;
+      auto value = Number(text.substr(0, text.size() - u.suffix.size()));
+      if (value && *value > 0) return *value * u.multiplier;
+    }
+    return std::nullopt;
+  };
+  const auto bytes = measure(expr.substr(0, slash), sizes);
+  const auto rate = measure(expr.substr(slash + 1), rates);
+  if (!bytes || !rate) return {};
+  const double seconds = *bytes / *rate;
+  if (!std::isfinite(seconds) || seconds > 315576000000.0) return {};
+  if (seconds < 1) return "理論値：1秒未満";
+  const auto rounded = static_cast<uint64_t>(std::llround(seconds));
+  return "理論値：約" + (rounded >= 86400 ? std::to_string(rounded / 86400) + "日" : "") +
+      std::to_string(rounded / 3600 % 24) + "時間" +
+      std::to_string(rounded / 60 % 60) + "分" +
+      std::to_string(rounded % 60) + "秒";
+}
+
 inline std::string Compute(std::string_view expr) {
+  if (const auto subnet = Subnet(expr); !subnet.empty()) return subnet;
+  if (const auto elapsed = ElapsedTime(expr); !elapsed.empty()) return elapsed;
+  if (const auto transfer = TransferTime(expr); !transfer.empty()) return transfer;
+
   if (expr.ends_with('%')) {
     expr.remove_suffix(1);
     const size_t op = expr.find_first_of("*+-", 1);
@@ -359,15 +546,50 @@ inline std::string Compute(std::string_view expr) {
   return {};
 }
 
+// Explicit YYYY/MM/DD~YYYY/MM/DD calculates the elapsed calendar days,
+// not both inclusive endpoints. Reject invalid or reversed date intervals.
+inline std::string DateInterval(std::string_view expr) {
+  using namespace std::chrono;
+  const bool weekdays_only = expr.starts_with("weekdays:");
+  if (weekdays_only) expr.remove_prefix(9);
+  auto parse = [](std::string_view text) -> std::optional<sys_days> {
+    if (text.size() != 10 || text[4] != '/' || text[7] != '/') return std::nullopt;
+    const auto y = UnsignedDecimal(text.substr(0,4),9999);
+    const auto m = UnsignedDecimal(text.substr(5,2),12);
+    const auto d = UnsignedDecimal(text.substr(8,2),31);
+    if (!y || !m || !d || !*y) return std::nullopt;
+    const year_month_day date = year(static_cast<int>(*y)) / *m / *d;
+    if (!date.ok()) return std::nullopt;
+    return sys_days(date);
+  };
+  if (expr.size() != 21 || expr[10] != '~') return {};
+  const auto start = parse(expr.substr(0,10));
+  const auto end = parse(expr.substr(11));
+  if (!start || !end || *end < *start) return {};
+  const auto elapsed = (*end - *start).count();
+  if (!weekdays_only) return std::to_string(elapsed) + "日";
+  // Count Monday-Friday in (start,end], excluding the start date just
+  // like the elapsed-days command. Holidays are intentionally unknown.
+  auto count = elapsed / 7 * 5;
+  for (int i = 1; i <= elapsed % 7; ++i)
+    if (weekday(*start + days(i)).iso_encoding() <= 5) ++count;
+  return std::to_string(count) + "平日（祝日考慮なし）";
+}
+
 // Relative dates use calendar days, not 24-hour increments across DST.
 inline std::string Calendar(std::string_view expr,
                             std::chrono::year_month_day today) {
   using namespace std::chrono;
   if (!today.ok()) return {};
+  if (expr.ends_with('=')) {
+    if (auto interval = DateInterval(expr.substr(0, expr.size() - 1)); !interval.empty())
+      return interval;
+  }
   sys_days date(today);
   // Calendar commands such as 今週金曜日= / らいしゅうげつようび=
   // use Japanese business weeks starting Monday, not "next occurrence".
   bool named = false;
+  bool weekday_offset = false;
   if (expr.ends_with('=')) {
     auto command = expr.substr(0, expr.size() - 1);
     struct RelativeDay { std::string_view kana; std::string_view word; int delta; };
@@ -432,13 +654,22 @@ inline std::string Calendar(std::string_view expr,
       if (expr.front() != '+' && expr.front() != '-') return {};
       const int sign = expr.front() == '-' ? -1 : 1;
       expr.remove_prefix(1);
-      if (expr.ends_with("日")) expr.remove_suffix(sizeof("日") - 1);
+      weekday_offset = expr.ends_with("平日");
+      if (weekday_offset) expr.remove_suffix(sizeof("平日") - 1);
+      else if (expr.ends_with("日")) expr.remove_suffix(sizeof("日") - 1);
       if (expr.empty() || expr.size() > 4) return {};
       unsigned delta = 0;
       const auto r = std::from_chars(expr.data(), expr.data() + expr.size(), delta);
       if (r.ec != std::errc() || r.ptr != expr.data() + expr.size() ||
           delta > 3660) return {};
-      date += days(sign * static_cast<int>(delta));
+      if (weekday_offset) {
+        while (delta > 0) {
+          date += days(sign);
+          if (weekday(date).iso_encoding() <= 5) --delta;
+        }
+      } else {
+        date += days(sign * static_cast<int>(delta));
+      }
     }
   }
   const year_month_day d(date);
@@ -447,7 +678,8 @@ inline std::string Calendar(std::string_view expr,
   constexpr std::array kWeek = {"日", "月", "火", "水", "木", "金", "土"};
   return std::to_string(y) + "年" + std::to_string(static_cast<unsigned>(d.month())) +
       "月" + std::to_string(static_cast<unsigned>(d.day())) + "日（" +
-      kWeek[weekday(date).c_encoding()] + "）";
+      kWeek[weekday(date).c_encoding()] + "）" +
+      (weekday_offset ? "（祝日考慮なし）" : "");
 }
 
 // Expand only explicitly reserved Rekey fields in a user-registered phrase.

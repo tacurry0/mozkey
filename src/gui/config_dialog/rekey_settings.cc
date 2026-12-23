@@ -354,7 +354,8 @@ RekeySettings::RekeySettings(QDialog* dialog, QTabWidget* tabs,
   tools->addWidget(Heading(QStringLiteral("入力を助けるツール")));
   menu->addAction(QStringLiteral("文章アシスタント…"), this, actions.assistant);
   const QStringList tools_text = {QStringLiteral("定型文"), QStringLiteral("絵文字・顔文字"),
-                                  QStringLiteral("クリップボード"), QStringLiteral("統計")};
+                                  QStringLiteral("クリップボード"), QStringLiteral("統計"),
+                                  QStringLiteral("計算・変換")};
   for (int i = 0; i < tools_text.size(); ++i) {
 #ifndef _WIN32
     if (i == 2) continue;
@@ -409,7 +410,7 @@ RekeySettings::RekeySettings(QDialog* dialog, QTabWidget* tabs,
   page("suggestionsTab", QStringLiteral("予測候補"), QStringLiteral("サジェスト 履歴 候補数"));
   page("dictionaryTab", QStringLiteral("辞書・学習"), QStringLiteral("ユーザー辞書 英字 定型文 変換履歴 計算 日付 TSV もしかして 誤り訂正"));
   page("rekeyProfiles", QStringLiteral("アプリ別設定"), QStringLiteral("追加辞書 専門用語 IT プロファイル"));
-  page("rekeyUtils", QStringLiteral("ツール"), QStringLiteral("AI 文章アシスタント 翻訳 音声入力 定型文 絵文字 顔文字 クリップボード 統計"));
+  page("rekeyUtils", QStringLiteral("ツール"), QStringLiteral("AI 文章アシスタント 翻訳 音声入力 定型文 絵文字 顔文字 クリップボード 統計 計算 変換 サブネット IP 作業時間"));
   page("inputAppearanceTab", QStringLiteral("外観"), QStringLiteral("テーマ 配色 フォント ルビ プレビュー インジケーター"));
   page("rekeyKeyboard", QStringLiteral("キーボード"), QStringLiteral("キー設定 キーマップ ショートカット ローマ字テーブル"));
   page("privacyTab", QStringLiteral("プライバシー"), QStringLiteral("シークレット プレゼンテーション"));

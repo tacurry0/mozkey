@@ -345,7 +345,7 @@ ConfigDialog::ConfigDialog()
   rekeyPhrasesEdit->setUndoRedoEnabled(false);
   rekeyPhrasesGroup->setTitle(QStringLiteral("Rekey 入力ツール"));
   auto* tools_button = new QPushButton(
-      QStringLiteral("定型文・絵文字・クリップボード・統計…"), rekeyPhrasesGroup);
+      QStringLiteral("定型文・絵文字・クリップボード・統計・計算…"), rekeyPhrasesGroup);
   tools_button->setObjectName(QStringLiteral("rekeyToolsButton"));
   rekeyPhrasesLayout->addWidget(tools_button);
   rekeyPhrasesEdit->setProperty("rekeyPrivacyProbe",

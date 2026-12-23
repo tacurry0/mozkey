@@ -334,7 +334,14 @@ TEST(RekeyTemplateRewriterTest, ExplicitArithmeticAndStorageConversions) {
   for (const auto& [key, expected] : {
       std::pair{"（１２＋３）＊４＝", "60"},
       std::pair{"３ＴＢ＝", "3000GB"},
-      std::pair{"１．５ＴｉＢ＝", "1536GiB"}}) {
+      std::pair{"１．５ＴｉＢ＝", "1536GiB"},
+      std::pair{"１９２．１６８．１．１７／２６＝", "192.168.1.0/26"},
+      std::pair{"ｍａｓｋ：１９２．１６８．１．１７／２６＝", "255.255.255.192"},
+      std::pair{"９：５７～１０：５９＝", "1時間2分"},
+      std::pair{"work:9:00~18:00-1:00=", "8時間0分"},
+      std::pair{"sum:1:30+2:45-0:15=", "4時間0分"},
+      std::pair{"in:192.168.1.20,192.168.1.17/26=", "範囲内：192.168.1.0/26"},
+      std::pair{"３０ＴＢ／１Ｇｂｐｓ＝", "理論値：約2日18時間40分0秒"}}) {
     Segments s;
     AddSegment(&s, key);
     ASSERT_TRUE(rewriter.Rewrite(request, &s));
@@ -346,6 +353,26 @@ TEST(RekeyTemplateRewriterTest, ExplicitArithmeticAndStorageConversions) {
   Segments invalid;
   AddSegment(&invalid, "９／０＝");
   EXPECT_FALSE(rewriter.Rewrite(request, &invalid));
+}
+
+TEST(RekeyTemplateRewriterTest, DateIntervalRespectsDatePreference) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;
+  cfg.set_use_date_conversion(true);
+  Segments s;
+  AddSegment(&s, "２０２６／１２／１７～２０２６／１２／２３＝");
+  ASSERT_TRUE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &s));
+  EXPECT_EQ(s.conversion_segment(0).candidate(1).value, "6日");
+  EXPECT_TRUE(s.conversion_segment(0).candidate(1).attributes &
+              converter::Attribute::NO_LEARNING);
+  Segments weekdays;
+  AddSegment(&weekdays, "weekdays:2026/12/17~2026/12/23=");
+  ASSERT_TRUE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &weekdays));
+  EXPECT_EQ(weekdays.conversion_segment(0).candidate(1).value, "4平日（祝日考慮なし）");
+  cfg.set_use_date_conversion(false);
+  Segments off;
+  AddSegment(&off, "２０２６／１２／１７～２０２６／１２／２３＝");
+  EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &off));
 }
 
 TEST(RekeyTemplateRewriterTest, ContextSymbolsAreOptInAndSuppressedForWork) {

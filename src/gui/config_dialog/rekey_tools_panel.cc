@@ -375,6 +375,7 @@ class Tools final : public QDialog {
     BuildSymbols(page(QStringLiteral("絵文字・顔文字")));
     auto* clips = page(QStringLiteral("クリップボード"));
     auto* stats = page(QStringLiteral("入力統計"));
+    BuildCalculations(page(QStringLiteral("計算・変換")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -426,6 +427,84 @@ class Tools final : public QDialog {
         rekey_tools::LocalTemplateClock());
     if (!expanded) return std::nullopt;
     return QString::fromUtf8(expanded->data(), expanded->size());
+  }
+  void BuildCalculations(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral(
+        "入力した式だけをPC内で計算します。式や結果は保存しません。"
+        "IMEで使う場合は末尾に = を付けて変換し、候補から選択します。")));
+    auto* examples = new QComboBox;
+    examples->setAccessibleName(QStringLiteral("計算例"));
+    examples->addItem(QStringLiteral("計算例を選ぶ"), QString());
+    auto add = [examples](const char* label, const char* expression) {
+      examples->addItem(Str(label), Str(expression));
+    };
+    add("四則演算", "(12+3)*4");
+    add("容量換算（1024進）", "1.5TiB");
+    add("ネットワークアドレス", "192.168.1.17/26");
+    add("サブネットマスク", "mask:192.168.1.17/26");
+    add("使用可能IP範囲", "range:192.168.1.17/26");
+    add("使用可能IP数", "hosts:192.168.1.17/26");
+    add("ブロードキャスト", "broadcast:192.168.1.17/26");
+    add("ネットワーク情報一覧", "cidr:192.168.1.17/26");
+    add("IPがサブネット内か判定", "in:192.168.1.20,192.168.1.17/26");
+    add("作業時間の差（翌日にも対応）", "9:57~10:59");
+    add("休憩を除いた作業時間", "work:9:00~18:00-1:00");
+    add("作業時間の合計・差", "sum:1:30+2:45-0:15");
+    add("日数の差（開始日を含めない）", "2026/12/17~2026/12/23");
+    add("平日数（土日除外、祝日考慮なし）", "weekdays:2026/12/17~2026/12/23");
+    add("指定日から5平日後（祝日考慮なし）", "2026/12/23+5平日");
+    add("転送時間の理論値", "30TB/1Gbps");
+    add("来週の金曜日", "来週金曜日");
+    v->addWidget(examples);
+    auto* expression = new QLineEdit;
+    expression->setObjectName("rekeyCalculationExpression");
+    expression->setAccessibleName(QStringLiteral("計算式"));
+    expression->setInputMethodHints(Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
+    expression->setMaxLength(96);
+    expression->setPlaceholderText(QStringLiteral("例：192.168.1.17/26"));
+    v->addWidget(expression);
+    connect(examples, QOverload<int>::of(&QComboBox::activated), this, [examples, expression](int i) {
+      if (i > 0) expression->setText(examples->itemData(i).toString());
+      expression->setFocus();
+    });
+    auto* result = new QLineEdit;
+    result->setObjectName("rekeyCalculationResult");
+    result->setAccessibleName(QStringLiteral("計算結果"));
+    result->setReadOnly(true);
+    result->setPlaceholderText(QStringLiteral("結果"));
+    auto* status = Hint(QString());
+    auto calculate = [expression, result, status] {
+      const auto utf8 = expression->text().trimmed().toUtf8();
+      std::string expr = rekey_tools::Normalize(std::string_view(utf8.constData(), utf8.size()));
+      if (expr.ends_with('=')) expr.pop_back();
+      std::string answer;
+      if (!expr.empty() && expr.size() <= 95) {
+        answer = rekey_tools::Calendar(expr + "=", rekey_tools::Today());
+        if (answer.empty()) answer = rekey_tools::Compute(expr);
+      }
+      result->setText(QString::fromUtf8(answer.data(), answer.size()));
+      status->setText(answer.empty() ? QStringLiteral("式または単位を確認してください。") : QString());
+    };
+    Action(v, QStringLiteral("計算する"), calculate);
+    connect(expression, &QLineEdit::returnPressed, this, calculate);
+    v->addWidget(result);
+    auto* copy = Action(v, QStringLiteral("結果をコピー"), [this, result] {
+      if (!result->text().isEmpty()) CopyText(result->text());
+    });
+    copy->setEnabled(false);
+    connect(result, &QLineEdit::textChanged, copy, [copy](const QString& s) {
+      copy->setEnabled(!s.isEmpty());
+    });
+    connect(expression, &QLineEdit::textChanged, this, [result, status] {
+      result->clear();
+      status->clear();
+    });
+    v->addWidget(status);
+    v->addWidget(Hint(QStringLiteral(
+        "IPv4の /31 はポイントツーポイントの2端点、/32 は1アドレスとして扱います。"
+        "転送時間は速度が一定という理論値であり、実際のバックアップ・通信時間とは異なります。"
+        "通信先へのアクセスは行いません。平日の計算は土日のみ除外し、祝日・会社休日は含めます。")));
+    v->addStretch();
   }
   void BuildPhrases(QVBoxLayout* v) {
     auto* search = new QLineEdit;
