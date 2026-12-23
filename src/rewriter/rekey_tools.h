@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace mozc::rekey_tools {
 struct Phrase {
@@ -34,6 +35,67 @@ inline constexpr Phrase kTemplates[] = {
     {"ていけいおわび", "ご不便をおかけし、申し訳ございません。", "お詫び"},
     {"ていけいしょうがい", "現在、障害の原因と影響範囲を調査しております。", "障害報告"},
     {"ていけいにってい", "ご都合のよい日時をいくつかお知らせいただけますか。", "日程調整"},
+};
+
+// Natural-reading seeds; personal entries use exactly the same dynamic
+// prefix path. These are completions, not spelling corrections.
+inline constexpr Phrase kInlinePhrases[] = {
+    {"おつかれさまです", "お疲れ様です。", "挨拶"},
+    {"いつもおせわになっております", "いつもお世話になっております。", "挨拶"},
+    {"おせわになっております", "お世話になっております。", "挨拶"},
+    {"ごかくにんのほどよろしくおねがいいたします", "ご確認のほどよろしくお願いいたします。", "確認"},
+    {"ごかくにんいただきありがとうございます", "ご確認いただきありがとうございます。", "確認"},
+    {"しょうしょうおまちください", "少々お待ちください。", "確認"},
+    {"ごたいおういただきありがとうございます", "ご対応いただきありがとうございます。", "お礼"},
+    {"おてすうですがごかくにんをおねがいいたします", "お手数ですが、ご確認をお願いいたします。", "依頼"},
+    {"おてすうですがごたいおうをおねがいいたします", "お手数ですが、ご対応をお願いいたします。", "依頼"},
+    {"しゅうせいがかんりょうしました", "修正が完了しました。", "完了"},
+    {"どうさかくにんがかんりょうしました", "動作確認が完了しました。", "完了"},
+    {"かくにんしたところもんだいありませんでした", "確認したところ、問題ありませんでした。", "結果"},
+    {"げんざいげんいんをちょうさしています", "現在、原因を調査しています。", "障害"},
+    {"げんざいえいきょうはんいをかくにんしています", "現在、影響範囲を確認しています。", "障害"},
+    {"かくにんできしだいごれんらくいたします", "確認でき次第、ご連絡いたします。", "連絡"},
+    {"おりかえしごれんらくいたします", "折り返しご連絡いたします。", "連絡"},
+    {"ごつごうのよいにちじをおしえてください", "ご都合のよい日時を教えてください。", "日程"},
+    {"ごふべんをおかけしもうしわけございません", "ご不便をおかけし、申し訳ございません。", "お詫び"},
+    {"ひきつづきよろしくおねがいいたします", "引き続きよろしくお願いいたします。", "結び"},
+    {"よろしくおねがいいたします", "よろしくお願いいたします。", "結び"},
+};
+
+inline bool InlineReading(std::string_view key) {
+  // Restrict to ordinary UTF-8 hiragana, not partial romaji, code, URLs,
+  // digits, katakana or arbitrary text. Every valid hiragana is 3 bytes.
+  if (key.size() < 12 || key.size() > 192 || key.size() % 3) return false;
+  for (size_t i = 0; i < key.size(); i += 3) {
+    const auto c0 = static_cast<unsigned char>(key[i]);
+    const auto c1 = static_cast<unsigned char>(key[i + 1]);
+    const auto c2 = static_cast<unsigned char>(key[i + 2]);
+    if (c0 != 0xe3 ||
+        !((c1 == 0x81 && c2 >= 0x81 && c2 <= 0xbf) ||
+          (c1 == 0x82 && c2 >= 0x80 && c2 <= 0x96))) return false;
+  }
+  return true;
+}
+
+class InlinePhraseCollector {
+ public:
+  explicit InlinePhraseCollector(std::string_view typed) : typed_(typed) {}
+  void Offer(std::string_view reading, std::string_view value) {
+    if (values_.size() >= 3 || !InlineReading(typed_) ||
+        !InlineReading(reading) || reading.size() <= typed_.size() ||
+        !reading.starts_with(typed_) || value.empty() || value.size() > 240 ||
+        value.find("{{") != value.npos) return;
+    for (unsigned char byte : value) {
+      if (byte < 0x20 || byte == 0x7f) return;
+    }
+    if (std::find(values_.begin(), values_.end(), value) == values_.end()) {
+      values_.emplace_back(value);
+    }
+  }
+  const std::vector<std::string>& values() const { return values_; }
+ private:
+  std::string typed_;
+  std::vector<std::string> values_;
 };
 
 // Original compact picker catalog. Does not replace the full Mozc rewriters.

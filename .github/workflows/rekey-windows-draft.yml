@@ -229,13 +229,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Personal trial: verify clean install and upgrade from the last shipped MSI.
+        # Personal trial: verify clean install and upgrade from the two latest optional trials.
         # The historical scenarios remain available in Test-RekeyLifecycle.ps1.
         include:
           - scenario: Clean
           - scenario: UpgradeFrom0510
             run: '50712773762'
             artifact: '17404345909'
+          - scenario: UpgradeFrom0511
+            run: '51235433119'
+            artifact: '17626834128'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -287,6 +290,8 @@ jobs:
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-9f33b23dda6a.msi'
           } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0510') {
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-6e0d09458830.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0511') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-139d5d4a8c28.msi'
           } else {
             Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
           }

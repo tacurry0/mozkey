@@ -13,6 +13,7 @@ namespace mozc {
 // Explicit, local-only phrase shortcuts. Never changes the top candidate.
 class RekeyTemplateRewriter final : public RewriterInterface {
  public:
+  int capability(const ConversionRequest& request) const override;
   std::optional<ResizeSegmentsRequest> CheckResizeSegmentsRequest(
       const ConversionRequest& request,
       const Segments& segments) const override;

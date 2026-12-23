@@ -1689,6 +1689,7 @@ mozc_cc_test(
     deps = [
         ":rekey_template_rewriter",
         ":rekey_tools",
+        "//converter:attribute",
         "//converter:segments",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",

@@ -32,6 +32,21 @@ bool IsAllowed(const ConversionRequest& request) {
          request.composer().GetInputFieldType() == commands::Context::NORMAL;
 }
 
+bool AllowsInlinePrediction(const ConversionRequest& request) {
+  const auto level = request.config().rekey_correction_level();
+  return (request.request_type() == ConversionRequest::PREDICTION ||
+          request.request_type() == ConversionRequest::SUGGESTION) &&
+         request.config().has_rekey_correction_level() &&
+         level >= 2 && level <= 4 && request.config().use_dictionary_suggest() &&
+         !request.config().presentation_mode() &&
+         !request.incognito_mode() && !request.context().is_private_input() &&
+         request.context().input_field_type() == commands::Context::NORMAL &&
+         request.composer().GetInputFieldType() == commands::Context::NORMAL &&
+         request.request().rekey_app_style() < 4 &&
+         !request.options().used_in_predictor_realtime_conversion &&
+         rekey_tools::InlineReading(request.key());
+}
+
 bool HasPhrase(const ConversionRequest& request, absl::string_view key) {
   for (const auto& entry : request.config().rekey_phrases()) {
     // Multi-line text is available via explicit copy in the picker. Never
@@ -76,7 +91,77 @@ bool HasValue(const Segment& segment, absl::string_view value) {
   return false;
 }
 
+// Only the current fully resolved reading is replaced, and only when
+// the user picks a visible non-top candidate. Not a zero-query prediction.
+bool AddInlinePredictions(const ConversionRequest& request, Segments* segments) {
+  if (!AllowsInlinePrediction(request) || !segments || segments->resized() ||
+      segments->conversion_segments_size() != 1) return false;
+  const auto& composer = request.composer();
+  if (composer.GetCursor() != composer.GetLength() ||
+      (composer.GetLength() > 0 &&
+       composer.GetQueryForConversion() != request.key())) return false;
+  auto* segment = segments->mutable_conversion_segment(0);
+  if (segment->segment_type() != Segment::FREE ||
+      segment->key() != request.key() || segment->candidates_size() == 0)
+    return false;
+  const auto& native = segment->candidate(0);
+  constexpr uint32_t blocked = converter::Attribute::USER_DICTIONARY |
+      converter::Attribute::NO_MODIFICATION | converter::Attribute::COMMAND_CANDIDATE |
+      converter::Attribute::PARTIALLY_KEY_CONSUMED | converter::Attribute::NUMBER;
+  if ((native.attributes & blocked) || !native.proper_noun_spans.empty()) return false;
+
+  rekey_tools::InlinePhraseCollector picks(request.key());
+  for (bool favorite : {true, false}) {
+    for (const auto& entry : request.config().rekey_phrases()) {
+      if (entry.favorite() == favorite && Util::IsValidUtf8(entry.phrase()) &&
+          !HasValue(*segment, entry.phrase())) {
+        picks.Offer(entry.reading(), entry.phrase());
+      }
+    }
+  }
+  if (request.request().rekey_app_style() != 2) {
+    for (const auto& seed : rekey_tools::kInlinePhrases) {
+      if (!HasValue(*segment, seed.value)) picks.Offer(seed.key, seed.value);
+    }
+  }
+  const auto lid = native.lid;
+  const auto rid = native.rid;
+  const auto cost = native.cost;
+  size_t position = 1;
+  for (const auto& value : picks.values()) {
+    bool safe = true;
+    for (ConstChar32Iterator it(value); !it.Done(); it.Next()) {
+      if (!Util::IsAcceptableCharacterAsCandidate(it.Get())) {
+        safe = false;
+        break;
+      }
+    }
+    if (!safe) continue;
+    auto* c = segment->insert_candidate(position);
+    if (!c) break;
+    c->lid = lid;
+    c->rid = rid;
+    c->cost = cost;
+    c->key = c->content_key = std::string(request.key());
+    c->value = c->content_value = value;
+    c->category = converter::Candidate::OTHER;
+    c->ranking_constraints |= converter::RankingConstraint::NO_TOP;
+    c->attributes |= converter::Attribute::NO_LEARNING |
+                     converter::Attribute::NO_VARIANTS_EXPANSION |
+                     converter::Attribute::NO_EXTRA_DESCRIPTION;
+    c->description = "Rekey 予測";
+    ++position;
+  }
+  return position > 1;
+}
+
 }  // namespace
+
+int RekeyTemplateRewriter::capability(const ConversionRequest& request) const {
+  if (IsAllowed(request)) return CONVERSION;
+  if (AllowsInlinePrediction(request)) return PREDICTION | SUGGESTION;
+  return NOT_AVAILABLE;
+}
 
 std::optional<RewriterInterface::ResizeSegmentsRequest>
 RekeyTemplateRewriter::CheckResizeSegmentsRequest(
@@ -101,6 +186,9 @@ RekeyTemplateRewriter::CheckResizeSegmentsRequest(
 
 bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
                                     Segments* segments) const {
+  if (request.request_type() != ConversionRequest::CONVERSION) {
+    return AddInlinePredictions(request, segments);
+  }
   if (!IsAllowed(request) || segments == nullptr ||
       segments->conversion_segments_size() != 1) return false;
   Segment* segment = segments->mutable_conversion_segment(0);

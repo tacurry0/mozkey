@@ -6,6 +6,7 @@
 
 #include "rewriter/rekey_tools.h"
 
+#include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
 #include "protocol/commands.pb.h"
@@ -62,6 +63,67 @@ TEST(RekeyTemplateRewriterTest, CustomPhraseHonorsPrivacyAndOrdering) {
   ASSERT_TRUE(rewriter.Rewrite(
       ConversionRequestBuilder().SetConfig(config).Build(), &segments));
   EXPECT_EQ(segments.conversion_segment(0).candidate(1).value, phrase->phrase());
+}
+
+TEST(RekeyTemplateRewriterTest, PersonalPhrasesPredictWithoutReplacingTop) {
+  RekeyTemplateRewriter rewriter;
+  config::Config config;
+  config.set_rekey_correction_level(4);
+  config.set_use_dictionary_suggest(true);
+  for (const auto& value : {"接続確認が完了しました。", "接続確認をお願いします。",
+                            "接続確認の手順をご確認ください。"}) {
+    auto* phrase = config.add_rekey_phrases();
+    phrase->set_reading("せつぞくかくにん");
+    phrase->set_phrase(value);
+  }
+  config.mutable_rekey_phrases(1)->set_favorite(true);
+  const auto request = ConversionRequestBuilder().SetConfig(config)
+      .SetRequestType(ConversionRequest::SUGGESTION).SetKey("せつぞく").Build();
+  Segments segments;
+  AddSegment(&segments, "せつぞく");
+  ASSERT_TRUE(rewriter.Rewrite(request, &segments));
+  const auto& segment = segments.conversion_segment(0);
+  ASSERT_EQ(segment.candidates_size(), 4);
+  EXPECT_EQ(segment.candidate(0).value, "せつぞく");
+  EXPECT_EQ(segment.candidate(1).value, "接続確認をお願いします。");
+  for (size_t i = 1; i < segment.candidates_size(); ++i) {
+    const auto& c = segment.candidate(i);
+    EXPECT_EQ(c.key, "せつぞく");
+    EXPECT_EQ(c.description, "Rekey 予測");
+    EXPECT_TRUE(c.ranking_constraints & converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(c.attributes & converter::Attribute::NO_LEARNING);
+  }
+  EXPECT_FALSE(rewriter.Rewrite(request, &segments));
+}
+
+TEST(RekeyTemplateRewriterTest, NaturalPhrasePredictionRespectsInputScope) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;
+  cfg.set_rekey_correction_level(3);
+  cfg.set_use_dictionary_suggest(true);
+  commands::Context context;
+  Segments segments;
+  AddSegment(&segments, "おつかれ");
+  const auto run = [&] {
+    const auto request = ConversionRequestBuilder().SetConfig(cfg)
+        .SetContext(context).SetRequestType(ConversionRequest::SUGGESTION)
+        .SetKey("おつかれ").Build();
+    return rewriter.Rewrite(request, &segments);
+  };
+  context.set_is_private_input(true);
+  EXPECT_FALSE(run());
+  context.set_is_private_input(false);
+  context.set_input_field_type(commands::Context::PASSWORD);
+  EXPECT_FALSE(run());
+  context.set_input_field_type(commands::Context::NORMAL);
+  cfg.set_use_dictionary_suggest(false);
+  EXPECT_FALSE(run());
+  cfg.set_use_dictionary_suggest(true);
+  cfg.set_rekey_correction_level(1);
+  EXPECT_FALSE(run());
+  cfg.set_rekey_correction_level(3);
+  ASSERT_TRUE(run());
+  EXPECT_EQ(segments.conversion_segment(0).candidate(1).value, "お疲れ様です。");
 }
 
 TEST(RekeyTemplateRewriterTest, OrdinaryInputUnchanged) {
