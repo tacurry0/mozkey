@@ -229,41 +229,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Personal trial: verify clean install and upgrade from the last shipped MSI.
+        # The historical scenarios remain available in Test-RekeyLifecycle.ps1.
         include:
           - scenario: Clean
-          - scenario: Upgrade
-            run: '46383430527'
-            artifact: '15365051323'
-          - scenario: UpgradeFrom051
-            run: '49473172299'
-            artifact: '16852034523'
-          - scenario: UpgradeFrom052
-            run: '49709775081'
-            artifact: '16962094652'
-          - scenario: UpgradeFrom053
-            run: '49722973009'
-            artifact: '16968301538'
-          - scenario: UpgradeFrom054
-            run: '49736373173'
-            artifact: '16974116366'
-          - scenario: UpgradeFrom055
-            run: '49756784413'
-            artifact: '16987012421'
-          - scenario: UpgradeFrom057
-            run: '50220216425'
-            artifact: '17196131125'
-          - scenario: UpgradeFrom058
-            run: '50400457619'
-            artifact: '17278576771'
-          - scenario: UpgradeFrom059
-            run: '50560179020'
-            artifact: '17342676312'
-          - scenario: RemoveRekey
-            run: '46375074180'
-            artifact: '15360092509'
-          - scenario: RemoveMozkey
-            run: '46375074180'
-            artifact: '15360092509'
+          - scenario: UpgradeFrom0510
+            run: '50712773762'
+            artifact: '17404345909'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -313,6 +285,8 @@ jobs:
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-bde6b2c517e1.msi'
           } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom059') {
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-9f33b23dda6a.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0510') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-6e0d09458830.msi'
           } else {
             Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
           }

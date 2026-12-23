@@ -621,7 +621,42 @@ std::optional<Suggestion> Suggest(const Input& input,
     if (auto result = Complete(key, polite, chat, lookup)) return result;
   }
   if (key.size() < 4 * kKana) return std::nullopt;
+  if (aggressive) {
+    // These requests do not have a verbal-noun head. Qualify only the
+    // missing dakuten in their complete conventional reading, not くたさい
+    // as an arbitrary suffix, and never change a prediction.
+    constexpr Pair requests[] = {
+        {"おまちくたさい", "お待ちください"},
+        {"しょうしょうおまちくたさい", "少々お待ちください"},
+        {"しばらくおまちくたさい", "しばらくお待ちください"},
+    };
+    for (const auto& [reading, surface] : requests) {
+      if (key == reading) {
+        return Suggestion{Kind::kReading, std::string(surface),
+                          /*after_object=*/false,
+                          /*reversible_live_preview=*/true};
+      }
+    }
+  }
   Choice repair;
+  if (aggressive && key.starts_with("ご")) {
+    // Honorific requests can omit して: ご確認ください. Require an exact
+    // high-confidence verbal noun and the unchanged native surface before
+    // showing a repair. No generic standalone くたさい rewrite.
+    const View typo = key.ends_with("くたさい") ? "くたさい"
+                      : key.ends_with("くだささい") ? "くだささい"
+                                                    : "";
+    if (!typo.empty() && key.size() >= typo.size() + 4 * kKana) {
+      const View reading = key.substr(kKana, key.size() - kKana - typo.size());
+      const auto* stem = lookup.Get(reading);
+      if (stem && !stem->surface.empty() && stem->cost <= 4200) {
+        std::string prefix = std::string("ご").append(stem->surface);
+        std::string value = std::string(prefix).append("ください");
+        repair.Offer(typo == "くたさい" ? 3 : 1, std::move(value),
+                     /*eligible=*/true, std::move(prefix));
+      }
+    }
+  }
   const auto consider_expression = [&](View target, View surface) {
     const View prefix = key.starts_with("いつも") ? "いつも" : "";
     const View typed = key.substr(prefix.size());

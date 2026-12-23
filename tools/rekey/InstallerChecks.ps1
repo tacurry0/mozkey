@@ -24,6 +24,7 @@ function Get-InstallerPlan([string]$Scenario) {
         'UpgradeFrom057' { 'i Previous057'; 'i Candidate'; 'reject Previous057'; 'x Candidate' }
         'UpgradeFrom058' { 'i Previous058'; 'i Candidate'; 'reject Previous058'; 'x Candidate' }
         'UpgradeFrom059' { 'i Previous059'; 'i Candidate'; 'reject Previous059'; 'x Candidate' }
+        'UpgradeFrom0510' { 'i Previous0510'; 'i Candidate'; 'reject Previous0510'; 'x Candidate' }
         'RemoveRekey' { 'i Peer'; 'i Candidate'; 'x Candidate'; 'x Peer' }
         'RemoveMozkey' { 'i Candidate'; 'i Peer'; 'x Peer'; 'x Candidate' }
         default { throw "Unexpected scenario: $Scenario" }
@@ -41,6 +42,7 @@ function Get-HistoryKey([string]$Scenario) {
         'UpgradeFrom057' { 'Previous057' }
         'UpgradeFrom058' { 'Previous058' }
         'UpgradeFrom059' { 'Previous059' }
+        'UpgradeFrom0510' { 'Previous0510' }
         'RemoveRekey' { 'Peer' }
         'RemoveMozkey' { 'Peer' }
         default { throw "Unexpected history scenario: $Scenario" }
@@ -50,7 +52,7 @@ function Get-HistoryKey([string]$Scenario) {
 # Same-version rebuilds share the inclusive WiX upgrade boundary and cannot
 # establish that old binaries are rejected. Never use one as an update.
 function Assert-UpgradeLineage($Pins, [string]$Version, [string]$ProductCode, [string]$UpgradeCode) {
-    foreach ($key in 'First', 'Previous051', 'Previous052', 'Previous053', 'Previous054', 'Previous055', 'Previous057', 'Previous058', 'Previous059') {
+    foreach ($key in 'First', 'Previous051', 'Previous052', 'Previous053', 'Previous054', 'Previous055', 'Previous057', 'Previous058', 'Previous059', 'Previous0510') {
         $pin = $Pins.$key
         if (!$pin -or $pin.name -cne 'Rekey' -or $UpgradeCode -ine $pin.upgrade -or
             $ProductCode -ieq $pin.product -or [version]$Version -le [version]$pin.version) {

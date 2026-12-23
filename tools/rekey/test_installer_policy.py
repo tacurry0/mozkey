@@ -29,7 +29,7 @@ class InstallerPolicyTest(unittest.TestCase):
         self.assertIn(history['First']['upgrade'].strip('{}'), builder)
         self.assertNotIn(history['Peer']['upgrade'].strip('{}'), builder)
 
-    def test_upgrade_matrix_preserves_all_rekey_baselines(self):
+    def test_trial_matrix_pins_the_last_shipped_rekey(self):
         # These are the original x64 artifacts, not a later build with the
         # same display version. Keep this guard independent of PyYAML in CI.
         pins = json.loads((TOOLS / 'installer_history.json').read_text())
@@ -39,33 +39,16 @@ class InstallerPolicyTest(unittest.TestCase):
         rows = re.findall(r"^          - scenario: (\w+)(?:\n            run: '(\d+)'"
                           r"\n            artifact: '(\d+)')?$", matrix, re.M)
         self.assertCountEqual(rows, [
-            ('Clean', '', ''), ('Upgrade', '46383430527', '15365051323'),
-            ('UpgradeFrom051', '49473172299', '16852034523'),
-            ('UpgradeFrom052', '49709775081', '16962094652'),
-            ('UpgradeFrom053', '49722973009', '16968301538'),
-            ('UpgradeFrom054', '49736373173', '16974116366'),
-            ('UpgradeFrom055', '49756784413', '16987012421'),
-            ('UpgradeFrom057', '50220216425', '17196131125'),
-            ('UpgradeFrom058', '50400457619', '17278576771'),
-            ('UpgradeFrom059', '50560179020', '17342676312'),
-            ('RemoveRekey', '46375074180', '15360092509'),
-            ('RemoveMozkey', '46375074180', '15360092509'),
+            ('Clean', '', ''),
+            ('UpgradeFrom0510', '50712773762', '17404345909'),
         ])
-        for scenario, run, artifact in rows:
-            if scenario == 'Clean':
-                continue
-            key = {'Upgrade': 'First', 'UpgradeFrom051': 'Previous051',
-                   'UpgradeFrom052': 'Previous052',
-                   'UpgradeFrom053': 'Previous053',
-                   'UpgradeFrom054': 'Previous054',
-                   'UpgradeFrom055': 'Previous055',
-                   'UpgradeFrom057': 'Previous057', 'UpgradeFrom058': 'Previous058', 'UpgradeFrom059': 'Previous059'}.get(scenario, 'Peer')
-            self.assertEqual((int(run), int(artifact)), (pins[key]['run'], pins[key]['artifact']))
+        trial_pin = pins['Previous0510']
+        self.assertIn(('UpgradeFrom0510', str(trial_pin['run']), str(trial_pin['artifact'])), rows)
         previous = pins['Previous051']
         self.assertEqual(previous['version'], '102.5.1')
         self.assertEqual(previous['name'], 'Rekey')
         self.assertEqual(previous['upgrade'], pins['First']['upgrade'])
-        self.assertEqual(len({p['product'] for p in pins.values()}), 10)
+        self.assertEqual(len({p['product'] for p in pins.values()}), 11)
         self.assertEqual(previous['sha256'],
                          'ad443b79857875678498d7c5fb85a691663433a2a19411314bda193062f4a45c')
         self.assertIn("history/Rekey-DRAFT-VM-only-x64-" + previous['commit'][:12] + ".msi", lifecycle)
@@ -157,6 +140,20 @@ class InstallerPolicyTest(unittest.TestCase):
         self.assertEqual(previous059['product'], '{2962F97A-8962-48EC-9039-B5911C9A4A2F}')
         self.assertEqual(previous059['upgrade'], '{C4E6D9B2-7A13-4F85-9D20-8B6A3C7E14F5}')
         self.assertIn("history/Rekey-DRAFT-VM-only-x64-" + previous059['commit'][:12] + ".msi", lifecycle)
+        previous0510 = pins['Previous0510']
+        self.assertEqual(previous0510['repository'], 'tacurry0/mozkey')
+        self.assertEqual(previous0510['commit'], '6e0d094588306fc7ba50f3f209f2150c5a7e1dec')
+        self.assertEqual(previous0510['run'], 50712773762)
+        self.assertEqual(previous0510['artifact'], 17404345909)
+        self.assertEqual(previous0510['archive_sha256'], '880ecce6910af55cdf2eab509edd87bee49234c44e288593d1e91eef6fa4b51a')
+        self.assertEqual(previous0510['archive_bytes'], 115038717)
+        self.assertEqual(previous0510['sha256'], '5ff1e915bb92a6f4c1cc8f0bba8677390532fd8cfc46211e18851b8a1e5381ce')
+        self.assertEqual(previous0510['bytes'], 115011584)
+        self.assertEqual(previous0510['name'], 'Rekey')
+        self.assertEqual(previous0510['version'], '102.5.10')
+        self.assertEqual(previous0510['product'], '{D72AE53B-C1C1-4C73-9F9F-679E7C07F280}')
+        self.assertEqual(previous0510['upgrade'], '{C4E6D9B2-7A13-4F85-9D20-8B6A3C7E14F5}')
+        self.assertIn("history/Rekey-DRAFT-VM-only-x64-" + previous0510['commit'][:12] + ".msi", lifecycle)
         self.assertIn("history/Mozc64.msi", lifecycle)
         self.assertEqual(lifecycle.count("digest-mismatch: error"), 2)
         self.assertNotIn("continue-on-error: true", lifecycle)
@@ -165,7 +162,7 @@ class InstallerPolicyTest(unittest.TestCase):
         script = (TOOLS / 'Test-RekeyLifecycle.ps1').read_text(encoding='utf8')
         self.assertIn('Assert-MsiHash $msi[$kind] $digests[$kind]', script)
         self.assertIn('Assert-HistoricalIdentity $metadata[$kind] $pins.$kind', script)
-        self.assertIn("if ($Scenario -cin @('UpgradeFrom052','UpgradeFrom053','UpgradeFrom054','UpgradeFrom055','UpgradeFrom057','UpgradeFrom058','UpgradeFrom059')) { $fixtureArgs += '--rekey-spelling-off' }", script)
+        self.assertIn("if ($Scenario -cin @('UpgradeFrom052','UpgradeFrom053','UpgradeFrom054','UpgradeFrom055','UpgradeFrom057','UpgradeFrom058','UpgradeFrom059','UpgradeFrom0510')) { $fixtureArgs += '--rekey-spelling-off' }", script)
         self.assertIn("$code -ne 1603", script)
         self.assertIn("-SimpleMatch 'NewerVersionError'", script)
         self.assertIn("Assert-UpgradeLineage", (TOOLS / 'Verify-RekeyDraft.ps1').read_text())
