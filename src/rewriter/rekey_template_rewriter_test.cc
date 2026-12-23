@@ -313,6 +313,27 @@ TEST(RekeyTemplateRewriterTest, PasswordContextAndMultilineCannotInsertControls)
       ConversionRequestBuilder().SetConfig(cfg).Build(), &separate));
 }
 
+TEST(RekeyTemplateRewriterTest, TechToolsRequireExplicitNonPrivateConversion) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;
+  cfg.set_use_calculator(true);
+  for (const auto* key : {"hex:255", "hex:18446744073709551616=", "shl:1,64=", "perm:4755=", "mode:rwsr-xr-x="}) {
+    Segments s;
+    AddSegment(&s,key);
+    EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &s));
+  }
+  Segments disabled;
+  AddSegment(&disabled,"hex:255=");
+  cfg.set_use_calculator(false);
+  EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &disabled));
+  cfg.set_use_calculator(true);
+  commands::Context context;
+  context.set_is_private_input(true);
+  Segments priv;
+  AddSegment(&priv,"hex:255=");
+  EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).SetContext(context).Build(), &priv));
+}
+
 TEST(RekeyTemplateRewriterTest, QuickToolsHonorPreferences) {
   config::Config cfg;
   cfg.set_use_calculator(false);
@@ -341,7 +362,14 @@ TEST(RekeyTemplateRewriterTest, ExplicitArithmeticAndStorageConversions) {
       std::pair{"work:9:00~18:00-1:00=", "8時間0分"},
       std::pair{"sum:1:30+2:45-0:15=", "4時間0分"},
       std::pair{"in:192.168.1.20,192.168.1.17/26=", "範囲内：192.168.1.0/26"},
-      std::pair{"３０ＴＢ／１Ｇｂｐｓ＝", "理論値：約2日18時間40分0秒"}}) {
+      std::pair{"３０ＴＢ／１Ｇｂｐｓ＝", "理論値：約2日18時間40分0秒"},
+      std::pair{"ｈｅｘ：２５５＝", "0xFF"},
+      std::pair{"bin:0xA5=", "0b10100101"},
+      std::pair{"dec:0o755=", "493"},
+      std::pair{"and:0xff,0xf0=", "0xF0"},
+      std::pair{"shl:1,63=", "0x8000000000000000"},
+      std::pair{"perm:755=", "rwxr-xr-x"},
+      std::pair{"mode:rw-r-----=", "640"}}) {
     Segments s;
     AddSegment(&s, key);
     ASSERT_TRUE(rewriter.Rewrite(request, &s));

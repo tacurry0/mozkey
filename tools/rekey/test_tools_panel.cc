@@ -218,6 +218,15 @@ int main(int argc, char** argv) {
     expr->setText("weekdays:2026/12/17~2026/12/23");
     Button(w, "計算する")->click();
     REQUIRE(result->text() == "4平日（祝日考慮なし）");
+    expr->setText("hex:255");
+    Button(w, "計算する")->click();
+    REQUIRE(result->text() == "0xFF");
+    expr->setText("perm:755");
+    Button(w, "計算する")->click();
+    REQUIRE(result->text() == "rwxr-xr-x");
+    expr->setText("shl:1,64");
+    Button(w, "計算する")->click();
+    REQUIRE(result->text().isEmpty());
     screenshot(w, "rekey-calculations");
     expr->setText("1.2.3.256/24");
     Button(w, "計算する")->click();

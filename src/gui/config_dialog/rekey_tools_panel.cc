@@ -525,6 +525,17 @@ class Tools final : public QDialog {
     add("指定日から5平日後（祝日考慮なし）", "2026/12/23+5平日");
     add("転送時間の理論値", "30TB/1Gbps");
     add("来週の金曜日", "来週金曜日");
+    add("10進数を16進数へ", "hex:255");
+    add("16進数を2進数へ", "bin:0xA5");
+    add("2進数を10進数へ", "dec:0b11111111");
+    add("10進数を8進数へ", "oct:64");
+    add("ビットAND", "and:0xff,0xf0");
+    add("ビットOR", "or:0x80,1");
+    add("ビットXOR", "xor:0xff,0x55");
+    add("左シフト", "shl:1,8");
+    add("右シフト", "shr:0xff,4");
+    add("UNIX権限（通常のrwx）", "perm:755");
+    add("権限表記から数値", "mode:rwxr-xr-x");
     v->addWidget(examples);
     auto* expression = new QLineEdit;
     expression->setObjectName("rekeyCalculationExpression");

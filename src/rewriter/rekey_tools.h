@@ -503,7 +503,87 @@ inline std::string TransferTime(std::string_view expr) {
       std::to_string(rounded % 60) + "秒";
 }
 
+// Explicit, unsigned 64-bit IT conversions. Never executes a command.
+inline std::optional<uint64_t> ParseTechInteger(std::string_view text) {
+  int base = 10;
+  if (text.starts_with("0x") || text.starts_with("0X")) base = 16;
+  else if (text.starts_with("0b") || text.starts_with("0B")) base = 2;
+  else if (text.starts_with("0o") || text.starts_with("0O")) base = 8;
+  if (base != 10) text.remove_prefix(2);
+  if (text.empty() || text.size() > 64 ||
+      text.find_first_not_of("0123456789abcdefABCDEF") != text.npos)
+    return std::nullopt;
+  uint64_t number = 0;
+  const auto r = std::from_chars(text.data(), text.data()+text.size(), number, base);
+  if (r.ec != std::errc() || r.ptr != text.data()+text.size()) return std::nullopt;
+  return number;
+}
+inline std::string FormatTechInteger(uint64_t number, int base) {
+  char buf[64];
+  const auto r = std::to_chars(buf, buf+sizeof(buf), number, base);
+  if (r.ec != std::errc()) return {};
+  std::string out(buf,r.ptr);
+  for (char& c : out) if (c >= 'a' && c <= 'f') c -= 'a'-'A';
+  return std::string(base == 16 ? "0x" : base == 2 ? "0b" : base == 8 ? "0o" : "")+out;
+}
+inline std::string TechNumber(std::string_view expr) {
+  if (expr.size() > 95) return {};
+  const size_t colon = expr.find(':');
+  if (colon == expr.npos) return {};
+  const auto name = expr.substr(0,colon);
+  const auto args = expr.substr(colon+1);
+  // POSIX ordinary rwx permissions. Special mode bits deliberately unsupported.
+  if (name == "perm") {
+    if (args.size()!=3 || args.find_first_not_of("01234567")!=args.npos) return {};
+    std::string text;
+    for(char c:args) {
+      const unsigned n = c-'0';
+      text += (n&4) ? 'r' : '-';
+      text += (n&2) ? 'w' : '-';
+      text += (n&1) ? 'x' : '-';
+    }
+    return text;
+  }
+  if (name == "mode") {
+    if(args.size()!=9) return {};
+    std::string text;
+    for(size_t i=0;i<9;i+=3) {
+      unsigned n=0;
+      for(size_t j=0;j<3;++j) {
+        if(args[i+j]=="rwx"[j]) n |= 4u>>j;
+        else if(args[i+j]!='-') return {};
+      }
+      text+=static_cast<char>('0'+n);
+    }
+    return text;
+  }
+  const int base = name=="hex"?16:name=="bin"?2:name=="oct"?8:name=="dec"?10:0;
+  if(base) {
+    const auto v=ParseTechInteger(args);
+    return v?FormatTechInteger(*v,base):std::string();
+  }
+  if(name!="and" && name!="or" && name!="xor" && name!="shl" && name!="shr") return {};
+  const auto comma=args.find(',');
+  if(comma==args.npos || args.find(',',comma+1)!=args.npos) return {};
+  const auto a=ParseTechInteger(args.substr(0,comma));
+  const auto b=ParseTechInteger(args.substr(comma+1));
+  if(!a || !b) return {};
+  uint64_t v=0;
+  if(name=="and") v=*a & *b;
+  else if(name=="or") v=*a | *b;
+  else if(name=="xor") v=*a ^ *b;
+  else {
+    if(*b>=64) return {};
+    if(name=="shl") {
+      if(*a>(~uint64_t{0} >> *b)) return {};
+      v=*a << *b;
+    } else v=*a >> *b;
+  }
+  return FormatTechInteger(v,16);
+}
+
 inline std::string Compute(std::string_view expr) {
+  if (const auto tech = TechNumber(expr); !tech.empty()) return tech;
   if (const auto subnet = Subnet(expr); !subnet.empty()) return subnet;
   if (const auto elapsed = ElapsedTime(expr); !elapsed.empty()) return elapsed;
   if (const auto transfer = TransferTime(expr); !transfer.empty()) return transfer;
