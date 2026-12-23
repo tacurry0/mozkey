@@ -379,6 +379,31 @@ TEST_F(RekeyCorrectionTest, RepeatedShiInPoliteEndingRequiresMaximum) {
   EXPECT_TRUE(repair.attributes & converter::Attribute::NO_LEARNING);
 }
 
+TEST_F(RekeyCorrectionTest, ExtendedPoliteAuxiliaryKeepsNegationAndOriginal) {
+  config_.set_rekey_correction_level(4);
+  Add("かくにんしていただけまますか", "確認していただけまますか");
+  ASSERT_TRUE(Run("かくにんしていただけまますか"));
+  const auto& segment = segments_.conversion_segment(0);
+  ASSERT_EQ(segment.candidates_size(), 2);
+  EXPECT_EQ(segment.candidate(0).value, "確認していただけまますか");
+  EXPECT_EQ(segment.candidate(1).value, "確認していただけますか");
+  EXPECT_TRUE(segment.candidate(1).ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(segment.candidate(1).ranking_constraints &
+              converter::RankingConstraint::NO_TOP);
+  segments_.Clear();
+  Add("かくにんしていただけせんか", "確認していただけせんか");
+  ASSERT_TRUE(Run("かくにんしていただけせんか"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(1).value,
+            "確認していただけませんか");
+  for (const auto input : {"かくにんしていただけませんか", "かくにんしていただけま",
+                           "ぐふわりしていただけまますか"}) {
+    segments_.Clear();
+    Add(input,input);
+    EXPECT_FALSE(Run(input));
+  }
+}
+
 TEST_F(RekeyCorrectionTest, ShortPoliteEndingIsNotACompletionOrGeneralEdit) {
   config_.set_rekey_correction_level(4);
   for (const auto input : {"かくにんします", "かくにんしまし",

@@ -384,6 +384,73 @@ std::string RepairStem(View key, bool strong, LookupBudget& lookup) {
 // inflection was mistyped. Never guess how to translate the object, change
 // the action noun, or try general two-edit matching on arbitrary suffixes.
 // The caller has already verified a native segment boundary at the particle.
+// Additional polite auxiliaries for explicit strongest-mode correction.
+// One internal missing/repeated/adjacent swapped kana only; preserve the
+// first and last two kana. Keep negation/tense and the native lexical stem.
+// This is a family of grammatical endings, not word-specific replacements.
+std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
+                                               LookupBudget& lookup) {
+  constexpr Pair endings[] = {
+      {"していただけますか", "していただけますか"},
+      {"していただけませんか", "していただけませんか"},
+      {"していただきました", "していただきました"},
+      {"してもらえますか", "してもらえますか"},
+      {"してもらえませんか", "してもらえませんか"},
+      {"しておいてください", "しておいてください"},
+      {"しておきました", "しておきました"},
+      {"していませんでした", "していませんでした"},
+      {"していません", "していません"},
+      {"しませんでした", "しませんでした"},
+      {"できませんでした", "できませんでした"},
+  };
+  // Never rewrite already-complete legitimate endings, even if another
+  // grammar family is one edit away.
+  for (const auto& e : endings)
+    if (key.ends_with(e.key)) return std::nullopt;
+
+  auto try_action = [&](View action, bool after_object) -> std::optional<Suggestion> {
+    Choice repair;
+    for (const auto& [tail, surface] : endings) {
+      for (int delta : {-1, 0, 1}) {
+        const size_t size = (tail.size()/kKana + delta)*kKana;
+        if (action.size() < size + 3*kKana) continue;
+        const auto typed = action.substr(action.size()-size);
+        if (!typed.starts_with(tail.substr(0,2*kKana)) ||
+            !typed.ends_with(tail.substr(tail.size()-2*kKana)) ||
+            EditCost(typed,tail,false)>2 ||
+            !IsReversibleLiveReadingEdit(typed,tail)) continue;
+        const auto head = SplitEndingHead(action.substr(0,action.size()-size));
+        if (after_object && (!head.action.prefix.empty() ||
+                             !head.particle.empty())) continue;
+        const auto* stem = lookup.Get(head.action.key);
+        if (!stem || stem->surface.empty() || stem->cost>4200) continue;
+        std::string prefix = std::string(head.action.prefix)
+                                 .append(stem->surface).append(head.particle);
+        if (after_object) {
+          if (!native_top.starts_with(prefix)) continue;
+          const auto inflection = native_top.substr(prefix.size());
+          if (!inflection.empty() && !IsKana(inflection)) continue;
+        }
+        // Potential でき… stays explicit-only: it can be a valid locative.
+        const bool preview = !tail.starts_with("でき");
+        repair.Offer(EditCost(typed,tail,false),std::string(prefix).append(surface),
+                     preview, preview ? prefix : std::string());
+      }
+    }
+    if (repair.ambiguous || repair.surface.empty()) return std::nullopt;
+    return Suggestion{Kind::kReading,std::move(repair.surface),after_object,
+                      repair.ConfidentPreview(),std::move(repair.preview_prefix)};
+  };
+  if (auto direct = try_action(key,false)) return direct;
+  if (!native_top.empty()) {
+    const size_t marker = key.find("を");
+    if (marker != View::npos && marker >= 2*kKana &&
+        key.find("を",marker+kKana) == View::npos)
+      return try_action(key.substr(marker+kKana),true);
+  }
+  return std::nullopt;
+}
+
 std::optional<Suggestion> RepairObjectTail(View key, View native_top,
                                            LookupBudget& lookup) {
   const size_t marker = key.find("を");
@@ -684,6 +751,10 @@ std::optional<Suggestion> Suggest(const Input& input,
     return Suggestion{Kind::kReading, std::move(repair.surface),
                       /*after_object=*/false, repair.ConfidentPreview(),
                       std::move(repair.preview_prefix)};
+  }
+
+  if (aggressive) {
+    if (auto aux = RepairLongAuxiliary(key, input.after_object_top, lookup)) return aux;
   }
 
   // A style alternative is not a claim that a well-formed request is wrong.

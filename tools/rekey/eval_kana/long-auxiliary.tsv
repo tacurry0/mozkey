@@ -1,0 +1,21 @@
+# Synthetic candidate only.
+action	かくにんしていただけまますか	確認していただけますか	4	0	0	-	preview=1
+ambiguous	こうしんしていただけせんか	-	4	0	0	-	preview=0
+action	ほぞんしていただけせんか	保存していただけませんか	4	0	0	-	preview=1
+action	れんらくしておいいてください	連絡しておいてください	4	0	0	-	preview=1
+action	たいおうしていまませんでした	対応していませんでした	4	0	0	-	preview=1
+action	しゅうせいしてもらえまますか	修正してもらえますか	4	0	0	-	preview=1
+action	ほぞんしまませんでした	保存しませんでした	4	0	0	-	preview=1
+action	せっていできまませんでした	設定できませんでした	4	0	0	-	preview=0
+object	きのうのせっていをかくにんしていただけまますか	確認していただけますか	4	0	0	-	top=確認して	preview=1
+object	しりょうのないようをれんらくしておいいてください	連絡しておいてください	4	0	0	-	top=連絡	preview=1
+clean	かくにんしていただけますか	-	4	0	0	-	preview=0
+clean	こうしんしていただけませんか	-	4	0	0	-	preview=0
+clean	たいおうしていませんでした	-	4	0	0	-	preview=0
+clean	せっていできませんでした	-	4	0	0	-	preview=0
+partial	かくにんしていただけま	-	4	0	0	-	preview=0
+protected	てすとしていただけまますか	-	4	0	0	-	preview=0
+scope	きのうのせっていをかくにんしていただけまますか	-	4	0	0	-	preview=0
+scope	きのうのせっていをかくにんしていただけまますか	-	4	0	0	-	top=確認書	preview=0
+level	かくにんしていただけまますか	-	3	0	0	-	preview=0
+level	かくにんしていただけまますか	-	1	0	0	-	preview=0
