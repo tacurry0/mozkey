@@ -75,6 +75,60 @@ int main() {
   }
   for (const auto& key : {"", "あく", "192.0.2.8", "SQL", "すなっぷしょっと"})
     assert(FindTermPrefixes(key).empty());
+  // Raw token matches are exact and whole; Japanese text/URLs/typos abstain.
+  const std::pair<std::string_view,std::string_view> raw_cases[] = {
+      { "ipsec", "IPsec" },
+      { "outlook", "Outlook" },
+      { "azure", "Azure" },
+      { "intune", "Intune" },
+      { "ssid", "SSID" },
+      { "snmp", "SNMP" },
+      { "laps", "LAPS" },
+      { "oauth", "OAuth" },
+      { "github", "GitHub" },
+      { "sharepoint", "SharePoint" },
+      { "synology", "Synology" },
+      { "javascript", "JavaScript" },
+      { "gpmc", "GPMC" },
+      { "typescript", "TypeScript" },
+      { "wsus", "WSUS" },
+      { "chatgpt", "ChatGPT" },
+      { "dhcp", "DHCP" },
+      { "dpapi", "DPAPI" },
+      { "python", "Python" },
+      { "powershell", "PowerShell" },
+      { "bitlocker", "BitLocker" },
+      { "fortios", "FortiOS" },
+      { "fortigate", "FortiGate" },
+      { "fortinet", "Fortinet" },
+      { "vmware", "VMware" },
+      { "vlan", "VLAN" },
+      { "onedrive", "OneDrive" },
+      { "snapshot", "snapshot" },
+      { "SNAPSHOT", "snapshot" },
+      { "backup", "backup" },
+      { "firewall", "firewall" },
+      { "firmware", "firmware" },
+      { "subnet", "subnet" },
+      { "snapsho", "" },
+      { "snapshotno", "" },
+      { "mysnapshot", "" },
+      { "snapshot2", "" },
+      { "snap-shot", "" },
+      { " snapshot", "" },
+      { "ＳＮＡＰＳＨＯＴ", "" },
+      { "ｓなｐしょｔ", "" },
+      { "NAS", "" },
+      { "github.com", "" },
+      { "FortiGate", "FortiGate" },
+      { "powershell", "PowerShell" },
+      { "intune", "Intune" },
+      { "yroshiku", "" },
+  };
+  for (const auto& [typed, expected] : raw_cases) {
+    assert(FindRawTechnicalSpelling(typed) == expected);
+  }
+  std::cout << "PASS: " << std::size(raw_cases) << " exact raw IT spelling tests\n";
   SelectionHistory history;
   const Selection key{AppScope("explorer.exe"), 1001};
   assert(!history.Learn({0, 0}, 1));

@@ -2,11 +2,14 @@
 #include "rewriter/rekey_lexicon_rewriter.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 
 #include "base/file/temp_dir.h"
 #include "base/file_util.h"
+#include "composer/composer.h"
+#include "composer/table.h"
 #include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
@@ -191,6 +194,71 @@ TEST_F(RekeyLexiconRewriterTest, ExcludesNamesAndAmbiguousReadingsRankLow) {
   Select(names, 6, 99);
   rewriter_.Finish(Request("にいがたし"), names);
   EXPECT_EQ(store_.Count({0, 4009}), 0);
+}
+
+TEST_F(RekeyLexiconRewriterTest, RawTechnicalTokenIsSecondaryWholeSpan) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_enable_english_input_exceptions(true);
+  config_.set_preedit_method(config::Config::ROMAN);
+  config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);
+  const auto table = std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_, config_));
+  for (const auto& [raw, want] : {std::pair{"snapshot", "snapshot"},
+                                  std::pair{"fortigate", "FortiGate"},
+                                  std::pair{"snapsho", ""},
+                                  std::pair{"snapshotno", ""}}) {
+    composer::Composer composer(table, request_, config_);
+    for (char ch : std::string_view(raw)) {
+      commands::KeyEvent key;
+      key.set_key_code(ch);
+      ASSERT_TRUE(composer.InsertCharacterKeyEvent(key));
+    }
+    ASSERT_EQ(composer.GetRawString(), raw);
+    const ConversionRequest req = ConversionRequestBuilder()
+        .SetComposer(composer).SetConfig(config_).SetContext(context_)
+        .SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION)
+        .Build();
+    const std::string key(req.key());
+    ASSERT_GT(key.size(),3);
+    // The real conversion query, split at its first UTF-8 character boundary.
+    size_t split = 1;
+    while (split < key.size() &&
+           (static_cast<unsigned char>(key[split]) & 0xc0) == 0x80) ++split;
+    Segments segments;
+    auto* first = Add(segments,key.substr(0,split));
+    Add(segments,key.substr(split));
+    if (std::string_view(want).empty()) {
+      EXPECT_FALSE(rewriter_.Rewrite(req,&segments));
+      continue;
+    }
+    EXPECT_TRUE(rewriter_.Rewrite(req,&segments));
+    EXPECT_EQ(first->candidate(0).value,"標準候補0");
+    EXPECT_EQ(first->candidate(1).value,want);
+    EXPECT_EQ(first->candidate(1).effective_converted_segment_count(),2);
+    EXPECT_EQ(first->candidate(1).description,"Rekey 英字復元");
+    EXPECT_TRUE(first->candidate(1).attributes & converter::Attribute::NO_LEARNING);
+    EXPECT_TRUE(first->candidate(1).ranking_constraints & converter::RankingConstraint::NO_TOP);
+    EXPECT_FALSE(rewriter_.Rewrite(req,&segments));
+  }
+  composer::Composer composer(table,request_,config_);
+  for (char ch : std::string_view("snapshot")) {
+    commands::KeyEvent key; key.set_key_code(ch);
+    ASSERT_TRUE(composer.InsertCharacterKeyEvent(key));
+  }
+  const auto check_block = [&] {
+    auto req=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_)
+        .SetContext(context_).SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+    Segments rows; Add(rows,std::string(req.key()));
+    EXPECT_FALSE(rewriter_.Rewrite(req,&rows));
+  };
+  config_.set_enable_english_input_exceptions(false);check_block();
+  config_.set_enable_english_input_exceptions(true);
+  context_.set_is_private_input(true);check_block();
+  context_.Clear();
+  auto* entry=config_.add_english_input_exceptions();
+  entry->set_input("snapshot");entry->set_preferred("SNAPSHOT");entry->set_enabled(false);
+  check_block();  // Even disabled custom entries have precedence.
 }
 
 TEST_F(RekeyLexiconRewriterTest, SyncRestoreRejectStaleAndDelete) {

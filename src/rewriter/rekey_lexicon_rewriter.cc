@@ -7,6 +7,8 @@
 #include <string>
 #include <string_view>
 
+#include "composer/composer.h"
+#include "transliteration/transliteration.h"
 #include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
@@ -28,6 +30,39 @@ bool CanUseCounts(const ConversionRequest& request) {
   return request.config().learn_rekey_lexicon() &&
          request.config().history_learning_level() != config::Config::NO_HISTORY &&
          request.options().enable_user_history_for_conversion;
+}
+
+
+// Whole physical Roman-token rescue for IT spellings. This does not alter the
+// reading, composer, default conversion, or user-defined English exceptions.
+std::string_view RawTechnicalSpelling(const ConversionRequest& request) {
+  const auto& config = request.config();
+  const auto& composer = request.composer();
+  if (!config.enable_english_input_exceptions() ||
+      config.preedit_method() != config::Config::ROMAN ||
+      config.presentation_mode() ||
+      request.request().special_romanji_table() != commands::Request::DEFAULT_TABLE ||
+      composer.suppress_language_aware_raw_input() ||
+      composer.GetInputMode() != transliteration::HIRAGANA ||
+      composer.GetLength() == 0 || composer.GetCursor() != composer.GetLength() ||
+      composer.GetQueryForConversion() != request.key() ||
+      config.english_input_exceptions_size() > 4096) return {};
+  const std::string raw = composer.GetRawString();
+  if (raw.size() < 4 || raw.size() > 32 ||
+      raw.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") !=
+          std::string::npos) return {};
+  const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a'-'A') : c; };
+  const auto same = [&](std::string_view word) {
+    return word.size() == raw.size() &&
+           std::equal(raw.begin(), raw.end(), word.begin(),
+                      [&](char a, char b) { return lower(a) == lower(b); });
+  };
+  // A user entry, including disabled or ambiguous ones, supersedes the
+  // built-in spelling list. Do not override its explicit choice.
+  for (const auto& entry : config.english_input_exceptions()) {
+    if (same(entry.input())) return {};
+  }
+  return rekey::FindRawTechnicalSpelling(raw);
 }
 
 struct Match {
@@ -59,7 +94,8 @@ bool RekeyLexiconRewriter::Rewrite(const ConversionRequest& request,
   if (span == 0 || span > 16) return false;
   const std::string_view reading(request.key().data(), request.key().size());
   const auto terms = rekey::FindTerms(reading);
-  if (terms.empty()) return false;  // most conversions: no lookup allocation
+  const auto raw_technical = terms.empty() ? RawTechnicalSpelling(request) : std::string_view();
+  if (terms.empty() && raw_technical.empty()) return false;
 
   // Match the entire typed key, not a prefix, surname or substring. Never
   // merge the original segments. Consume their span only upon selection.
@@ -81,6 +117,40 @@ bool RekeyLexiconRewriter::Rewrite(const ConversionRequest& request,
   if (offset != reading.size()) return false;
 
   Segment* first = segments->mutable_conversion_segment(0);
+
+  if (terms.empty()) {
+    if (raw_technical == native) return false;
+    // Preserve all user/protected choices and every original segment.
+    for (const auto& part : segments->conversion_segments()) {
+      for (size_t i = 0; i < part.candidates_size(); ++i) {
+        if (part.candidate(i).attributes &
+            (Attribute::USER_DICTIONARY | Attribute::NO_MODIFICATION |
+             Attribute::COMMAND_CANDIDATE)) return false;
+      }
+    }
+    for (const auto& candidate : first->candidates()) {
+      if (candidate->value == raw_technical &&
+          candidate->effective_converted_segment_count() == span) return false;
+    }
+    const auto lid = first->candidate(0).lid;
+    const auto rid = first->candidate(0).rid;
+    const auto cost = first->candidate(0).cost;
+    auto* added = first->insert_candidate(1);
+    if (!added) return false;
+    added->key.assign(reading);
+    added->content_key = added->key;
+    added->value.assign(raw_technical);
+    added->content_value = added->value;
+    added->converted_segment_count = static_cast<uint32_t>(span);
+    added->lid = lid;
+    added->rid = rid;
+    added->cost = cost;
+    added->description = "Rekey 英字復元";
+    added->attributes |= kTermAttributes;
+    added->ranking_constraints |= RankingConstraint::NO_TOP;
+    return true;
+  }
+
   std::array<Match, 4> matches;
   size_t size = 0;
   size_t first_free = 1;

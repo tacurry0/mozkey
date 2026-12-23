@@ -1592,11 +1592,13 @@ mozc_cc_library(
         ":rekey_lexicon",
         ":rekey_lexicon_store",
         ":rewriter_interface",
+        "//composer",
         "//converter:attribute",
         "//converter:segments",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//request:conversion_request",
+        "//transliteration",
     ],
 )
 
@@ -1610,6 +1612,8 @@ mozc_cc_test(
         ":rekey_lexicon_store",
         "//base:file_util",
         "//base/file:temp_dir",
+        "//composer",
+        "//composer:table",
         "//converter:attribute",
         "//converter:segments",
         "//protocol:commands_cc_proto",

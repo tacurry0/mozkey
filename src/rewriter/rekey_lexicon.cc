@@ -281,6 +281,38 @@ uint32_t Checksum(std::string_view body) {
 
 std::span<const Term> Lexicon() { return kTerms; }
 
+std::string_view FindRawTechnicalSpelling(std::string_view raw) {
+  if (raw.size() < 4 || raw.size() > 32 ||
+      raw.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") !=
+          std::string_view::npos) return {};
+  const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a'-'A') : c; };
+  const auto same = [&](std::string_view word) {
+    return word.size() == raw.size() &&
+           std::equal(raw.begin(), raw.end(), word.begin(),
+                      [&](char a, char b) { return lower(a) == lower(b); });
+  };
+  std::string_view found;
+  const auto offer = [&](std::string_view word) {
+    if (!same(word)) return true;
+    if (!found.empty() && found != word) return false;
+    found = word;
+    return true;
+  };
+  for (const auto& term : Lexicon()) {
+    if (term.domain == kIT &&
+        term.text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") ==
+            std::string_view::npos &&
+        !offer(term.text)) return {};
+  }
+  // Existing Japanese IT spellings in the catalog also have standard
+  // plain English forms. Keep these exact; do not infer a new spelling.
+  for (std::string_view word : {"snapshot", "backup", "firewall", "firmware", "subnet"}) {
+    if (!offer(word)) return {};
+  }
+  return found;
+}
+
+
 std::span<const Term> FindTerms(std::string_view reading) {
   if (reading.empty() || reading.size() > 96) return {};
   auto terms = Lexicon();

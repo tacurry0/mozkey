@@ -27,6 +27,8 @@ struct Term {
 };
 
 std::span<const Term> Lexicon();
+// Exact raw Roman technical token, never a prefix or fuzzy match.
+std::string_view FindRawTechnicalSpelling(std::string_view raw);
 std::span<const Term> FindTerms(std::string_view reading);
 // Range of strict, longer catalog readings with the typed prefix.
 std::span<const Term> FindTermPrefixes(std::string_view reading);
