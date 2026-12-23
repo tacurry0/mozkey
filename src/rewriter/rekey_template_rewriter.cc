@@ -273,7 +273,8 @@ bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
     c->value = std::string(value);
     c->content_value = c->value;
     c->description = std::string(label);
-    if (label == "Rekey 日付" || label == "Rekey 計算・単位") {
+    if (label == "Rekey 日付" || label == "Rekey 計算・単位" ||
+        label == "Rekey 動的定型文") {
       c->ranking_constraints |= converter::RankingConstraint::NO_TOP;
     }
     c->attributes |= converter::Attribute::NO_LEARNING;
@@ -282,7 +283,17 @@ bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
     changed = true;
   };
   for (const auto& entry : request.config().rekey_phrases()) {
-    if (entry.reading() == key) insert(entry.phrase(), "Rekey 定型文");
+    if (entry.reading() != key) continue;
+    // Dynamic fields are evaluated only at the full explicit reading. Never
+    // expose current clock data through implicit or zero-query prediction.
+    if (entry.phrase().find(rekey_tools::kTemplateMarker) == std::string::npos) {
+      insert(entry.phrase(), "Rekey 定型文");
+      continue;
+    }
+    if (auto expanded = rekey_tools::ExpandLocalTemplate(
+            entry.phrase(), rekey_tools::LocalTemplateClock())) {
+      insert(*expanded, "Rekey 動的定型文");
+    }
   }
   for (const auto& entry : rekey_tools::kTemplates) {
     if (key == entry.key) insert(entry.value, "Rekey 定型文");
@@ -322,7 +333,8 @@ void RekeyTemplateRewriter::Finish(const ConversionRequest& request,
     if (!s.candidates_size()) continue;
     const auto& c = s.candidate(0);
     chars += Util::CharsLen(c.value);
-    from_template |= c.description == "Rekey 定型文";
+    from_template |= c.description == "Rekey 定型文" ||
+                     c.description == "Rekey 動的定型文";
     for (size_t i = 0; i < s.candidates_size(); ++i) {
       const auto& label = s.candidate(i).description;
       if (label == "Rekey 読み補正" || label == "Rekey 表現") {

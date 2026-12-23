@@ -4,6 +4,7 @@
 #include <QRegularExpression>
 #include <QString>
 #include <QStringList>
+#include <QSet>
 
 namespace mozc::gui::assist {
 namespace {
@@ -61,10 +62,80 @@ bool SafePreview(const QString& task, const QString& result) {
   return true;
 }
 
+bool IsLocalRule(const QString& task) {
+  return task == "fix" || task == "request" || task == "compact" ||
+         task == "list" || task == "extract" || task == "numbered" ||
+         task == "checklist" || task == "unique-lines" || task == "tidy-lines";
+}
+
+bool SafeRuleSelection(const QString& task, const QString& text) {
+  // These four operations only rearrange explicit draft lines in memory.
+  // No model invocation, inference, history or automatic clipboard reading.
+  // Keep the existing stricter selection gate for all other tasks.
+  if (task != "numbered" && task != "checklist" &&
+      task != "unique-lines" && task != "tidy-lines") {
+    return SafeSelection(text);
+  }
+  // The result preview is capped at 16 Ki UTF-16 units. Allow longer
+  // business drafts, including numbers, without changing their characters.
+  static const QRegularExpression secret(
+      QStringLiteral(R"(\b(?:password|passwd|token|secret|apikey|bearer)\b|パスワード|暗証番号|認証コード|秘密鍵|合言葉|APIキー|トークン)"),
+      QRegularExpression::CaseInsensitiveOption);
+  return text.size() <= 12000 && text.toUtf8().size() <= 32768 &&
+         Plain(text) &&
+         !text.normalized(QString::NormalizationForm_KC).contains(secret);
+}
+
 QStringList Suggestions(const QString& task, const QString& source) {
-  if (!SafeSelection(source)) return {};
+  if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
-  if (task == "fix") {
+  if (task == "numbered" || task == "checklist" ||
+      task == "unique-lines" || task == "tidy-lines") {
+    const auto lines = source.split('\n');
+    QStringList result;
+    QSet<QString> seen;
+    int number = 0;
+    for (const QString& line : lines) {
+      if (task == "tidy-lines") {
+        // Keep leading spaces and tabs (indentation and table columns).
+        // Remove only trailing ordinary spaces and duplicate blank lines.
+        QString clean = line;
+        while (!clean.isEmpty() &&
+               (clean.back() == QChar(' ') || clean.back() == QChar(0x3000))) {
+          clean.chop(1);
+        }
+        if (clean.trimmed().isEmpty()) {
+          if (!result.isEmpty() && !result.back().isEmpty()) result << QString();
+        } else {
+          result << clean;
+        }
+        continue;
+      }
+      if (task == "unique-lines") {
+        // Exact (not fuzzy) equality avoids merging different host names,
+        // IPs, values, or indentation. Preserve ordering and blank lines.
+        if (line.trimmed().isEmpty()) {
+          result << line;
+        } else if (!seen.contains(line)) {
+          seen.insert(line);
+          result << line;
+        }
+        continue;
+      }
+      if (line.trimmed().isEmpty()) {
+        result << line;
+        continue;
+      }
+      QString prefix = task == "numbered"
+                           ? QString::number(++number) + QStringLiteral(". ")
+                           : QStringLiteral("□ ");
+      result << prefix + line;
+    }
+    if (task == "tidy-lines" && !result.isEmpty() && result.back().isEmpty())
+      result.removeLast();
+    text = result.join('\n');
+    if (!SafePreview(task, text)) return {};
+  } else if (task == "fix") {
     text.replace("ありがとうござます", "ありがとうございます")
         .replace("ありがとございます", "ありがとうございます")
         .replace("お世話になております", "お世話になっております")

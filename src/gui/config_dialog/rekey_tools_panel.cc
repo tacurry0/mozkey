@@ -87,7 +87,11 @@ bool ValidPhrase(const QJsonObject& obj) {
   static const QRegularExpression invalid(
       QStringLiteral("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1F\\x7F-\\x9F"
                      "\\x{061C}\\x{200E}\\x{200F}\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}]"));
-  return !reading.trimmed().isEmpty() && reading == reading.trimmed() &&
+  const auto bytes = phrase.toUtf8();
+  const auto valid_fields = rekey_tools::ExpandLocalTemplate(
+      std::string_view(bytes.constData(), bytes.size()),
+      {std::chrono::year{2026}/1/1, 12, 0}).has_value();
+  return valid_fields && !reading.trimmed().isEmpty() && reading == reading.trimmed() &&
          reading.toUtf8().size() <= 96 && !reading.contains(QChar('\n')) &&
          !reading.contains(QChar('\r')) && !reading.contains(QChar('\t')) &&
          !phrase.trimmed().isEmpty() && phrase.size() <= 4096 &&
@@ -415,6 +419,14 @@ class Tools final : public QDialog {
               : QStringLiteral("コピーできません。クリップボードの状態を確認してください。"));
     return ok;
   }
+  std::optional<QString> ExpandedPhrase(const QString& text) const {
+    const auto bytes = text.toUtf8();
+    auto expanded = rekey_tools::ExpandLocalTemplate(
+        std::string_view(bytes.constData(), bytes.size()),
+        rekey_tools::LocalTemplateClock());
+    if (!expanded) return std::nullopt;
+    return QString::fromUtf8(expanded->data(), expanded->size());
+  }
   void BuildPhrases(QVBoxLayout* v) {
     auto* search = new QLineEdit;
     search->setObjectName("rekeyPhraseSearch");
@@ -458,8 +470,10 @@ class Tools final : public QDialog {
       if (!list->currentItem() && list->count()) list->setCurrentRow(0);
     };
     connect(list, &QListWidget::currentRowChanged, this, [this, index, preview] {
-      preview->setPlainText(index() < 0 ? QString{} :
-          draft_.phrases.at(index()).toObject().value("phrase").toString());
+      if (index() < 0) { preview->clear(); return; }
+      const auto raw = draft_.phrases.at(index()).toObject().value("phrase").toString();
+      preview->setPlainText(ExpandedPhrase(raw).value_or(
+          QStringLiteral("日付・時刻の差し込み欄を確認してください。")));
     });
     connect(search, &QLineEdit::textChanged, this, [reload] { reload(-1); });
     connect(star, &QCheckBox::toggled, this, [reload] { reload(-1); });
@@ -481,9 +495,26 @@ class Tools final : public QDialog {
       form->addRow(QStringLiteral("カテゴリー"), group);
       form->addRow(mark);
       form->addRow(QStringLiteral("本文"), body);
+      auto* fields = new QHBoxLayout;
+      auto* field = new QComboBox;
+      field->setObjectName("rekeyTemplateField");
+      field->setAccessibleName(QStringLiteral("差し込み項目"));
+      for (const auto item : rekey_tools::kTemplateFields)
+        field->addItem(QString::fromUtf8(item.data(), item.size()));
+      fields->addWidget(field, 1);
+      auto* insert = new QPushButton(QStringLiteral("差し込み"));
+      insert->setAutoDefault(false);
+      insert->setObjectName("rekeyTemplateFieldInsert");
+      fields->addWidget(insert);
+      connect(insert, &QPushButton::clicked, &d, [field, body] {
+        body->insertPlainText(QStringLiteral("{{rekey:%1}}").arg(field->currentText()));
+        body->setFocus();
+      });
+      form->addRow(QStringLiteral("日付・時刻"), fields);
       form->addRow(Hint(QStringLiteral(
-          "本文は4,096文字以内。改行・タブを含む定型文はコピー専用です。"
-          "設定ファイルに保存されるため、機密情報は登録しないでください。")));
+          "日付・時刻は変換・コピー時にPCの現在日時で展開します。"
+          "本文は4,096文字以内。改行・タブはコピー専用です。"
+          "設定ファイルに保存されるため機密情報は登録しないでください。")));
       auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
       connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
       connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
@@ -517,8 +548,13 @@ class Tools final : public QDialog {
     };
     connect(list, &QListWidget::itemDoubleClicked, this, modify);
     auto* change = Action(edit, QStringLiteral("編集"), modify);
-    auto* copy = Action(edit, QStringLiteral("コピー"), [this, index] {
-      if (index() >= 0) CopyText(draft_.phrases.at(index()).toObject().value("phrase").toString());
+    auto* copy = Action(edit, QStringLiteral("コピー"), [this, index, preview] {
+      if (index() < 0) return;
+      const auto raw = draft_.phrases.at(index()).toObject().value("phrase").toString();
+      const auto expanded = ExpandedPhrase(raw);
+      if (!expanded) { Notify(QStringLiteral("日付・時刻の差し込み欄を確認してください。")); return; }
+      preview->setPlainText(*expanded);
+      CopyText(*expanded);
     });
     auto* remove = Action(edit, QStringLiteral("削除"), [this, reload, index] {
       const int i = index();

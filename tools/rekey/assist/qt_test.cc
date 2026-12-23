@@ -2,6 +2,7 @@
 // Standalone, real Qt widget smoke test. Does not access the user's IME.
 #include <QApplication>
 #include <QComboBox>
+#include <QClipboard>
 #include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
@@ -58,7 +59,7 @@ int main(int argc, char** argv) {
     auto* undo = dialog->findChild<QPushButton*>("assistUndo");
     CHECK(original && result && action && run && apply && undo);
     CHECK(!dialog->findChild<QPushButton*>("assistRecord"));
-    CHECK(action->count() == 5 && original->toPlainText().isEmpty());
+    CHECK(action->count() == 9 && original->toPlainText().isEmpty());
     const QString message =
         "お疲れさまです。\n確認お願いします。\nよろしくお願いします。";
     original->setPlainText(message);
@@ -96,6 +97,20 @@ int main(int argc, char** argv) {
     original->setPlainText("確認お願いします。https://example.invalid");
     run->click();
     CHECK(!apply->isEnabled() && result->toPlainText().isEmpty());
+    auto* copy = dialog->findChild<QPushButton*>("assistCopy");
+    CHECK(copy);
+    const QString work = QStringLiteral("FW 7.6.9\n192.0.2.1:443");
+    original->setPlainText(work);
+    action->setCurrentIndex(action->findData("numbered"));
+    run->click();
+    CHECK(result->toPlainText() == QStringLiteral("1. FW 7.6.9\n2. 192.0.2.1:443"));
+    CHECK(copy->isEnabled() && original->toPlainText() == work);
+    copy->click();
+    CHECK(QApplication::clipboard()->text() == result->toPlainText());
+    CHECK(original->toPlainText() == work);
+    QApplication::clipboard()->clear();
+    original->moveCursor(QTextCursor::End);
+    CHECK(!copy->isEnabled());
     dialog->reject();
   });
   initial.start(50);

@@ -6,6 +6,8 @@
 
 namespace mozc::gui::assist {
 bool SafeSelection(const QString& text);
+bool IsLocalRule(const QString& task);
+bool SafeRuleSelection(const QString& task, const QString& text);
 bool SafePreview(const QString& task, const QString& result);
 QStringList Suggestions(const QString& task, const QString& source);
 }  // namespace mozc::gui::assist

@@ -2,6 +2,8 @@
 #include "gui/rekey_assist/assistant_dialog.h"
 
 #include <QBoxLayout>
+#include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QElapsedTimer>
@@ -72,6 +74,10 @@ class DraftDialog final : public QDialog {
     add("compact", "重複表現を短くする");
     add("list", "文ごとに箇条書き");
     add("extract", "依頼・決定事項を抜粋");
+    add("numbered", "作業手順にする（行ごとに番号）");
+    add("checklist", "チェックリストにする");
+    add("unique-lines", "重複する行を整理");
+    add("tidy-lines", "余分な空行・末尾の空白を整理");
     const bool writer = writer_.present();
     const bool speech = speech_.present();
     if (writer) {
@@ -141,10 +147,13 @@ class DraftDialog final : public QDialog {
     cancel_ = Button("assistCancel", "中止");
     undo_ = Button("assistUndo", "元に戻す");
     apply_ = Button("assistApply", "下書きに反映");
+    copy_ = Button("assistCopy", "候補をコピー");
+    copy_->setEnabled(false);
     auto* close = Button("assistClose", "閉じる");
     footer->addWidget(cancel_);
     footer->addWidget(undo_);
     footer->addStretch();
+    footer->addWidget(copy_);
     footer->addWidget(apply_);
     footer->addWidget(close);
     root->addLayout(footer);
@@ -175,9 +184,16 @@ class DraftDialog final : public QDialog {
           QStringLiteral("中止しました。下書きに変更はありません。"));
     });
     connect(apply_, &QPushButton::clicked, this, [this] { Apply(); });
+    connect(copy_, &QPushButton::clicked, this, [this] {
+      const QString result = target_->toPlainText();
+      if (!Matches() || !SafePreview(task_, result)) return;
+      QApplication::clipboard()->setText(result, QClipboard::Clipboard);
+      status_->setText(QStringLiteral("候補をコピーしました。下書きは変更していません。"));
+    });
     connect(target_, &QPlainTextEdit::textChanged, this, [this] {
-      apply_->setEnabled(Matches() &&
-                         SafePreview(task_, target_->toPlainText()));
+      const bool good = Matches() && SafePreview(task_, target_->toPlainText());
+      apply_->setEnabled(good);
+      copy_->setEnabled(good);
     });
     connect(variations_, &QComboBox::textActivated, target_,
             &QPlainTextEdit::setPlainText);
@@ -262,6 +278,7 @@ class DraftDialog final : public QDialog {
     variations_->hide();
     variations_->clear();
     apply_->setEnabled(false);
+    copy_->setEnabled(false);
     const auto selected = source_->textCursor().hasSelection();
     if (action_->currentData().toString() == "request") {
       status_->setText(
@@ -306,14 +323,15 @@ class DraftDialog final : public QDialog {
   void Preview() {
     if (job_ || microphone_.recording() || !isActiveWindow()) return;
     Capture(false);
-    if (!SafeSelection(original_)) {
+    if (!SafeRuleSelection(task_, original_)) {
       Invalidate();
       status_->setText(QStringLiteral(
-          "短い文章を選択してください。数値・識別子・機密らしい表記や"
-          "4,096バイトを超える文章は処理しません。"));
+          "入力内容が処理できません。文章編集では数値・識別子や4,096バイト超を"
+          "除外します。行の整形では数値を保持できますが、機密らしい表記や長す"
+          "ぎる入力は対象外です。"));
       return;
     }
-    if (action_->currentIndex() < kRuleCount) {
+    if (IsLocalRule(task_)) {
       ShowSuggestions(Suggestions(task_, original_));
     } else {
       Run(writer_, task_.toLatin1() + '\n' + original_.toUtf8());
@@ -437,7 +455,6 @@ class DraftDialog final : public QDialog {
     Run(speech_, std::move(pcm));
   }
 
-  static constexpr int kRuleCount = 5;
   const Addon writer_ = InstalledAddon(false);
   const Addon speech_ = InstalledAddon(true);
   QPlainTextEdit* source_ = nullptr;
@@ -447,6 +464,7 @@ class DraftDialog final : public QDialog {
   QPushButton* cancel_ = nullptr;
   QPushButton* preview_ = nullptr;
   QPushButton* apply_ = nullptr;
+  QPushButton* copy_ = nullptr;
   QPushButton* undo_ = nullptr;
   QPushButton* mic_ = nullptr;
   QLabel* status_ = nullptr;

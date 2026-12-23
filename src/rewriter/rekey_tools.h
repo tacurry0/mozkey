@@ -449,6 +449,78 @@ inline std::string Calendar(std::string_view expr,
       "月" + std::to_string(static_cast<unsigned>(d.day())) + "日（" +
       kWeek[weekday(date).c_encoding()] + "）";
 }
+
+// Expand only explicitly reserved Rekey fields in a user-registered phrase.
+// Literal braces and legacy manual placeholders (e.g. {{対象}}) stay intact.
+struct TemplateClock {
+  std::chrono::year_month_day date{};
+  int hour = -1;
+  int minute = -1;
+};
+inline TemplateClock LocalTemplateClock() {
+  const std::time_t now = std::time(nullptr);
+  std::tm local{};
+#if defined(_WIN32)
+  if (localtime_s(&local, &now) != 0) return {};
+#else
+  if (localtime_r(&now, &local) == nullptr) return {};
+#endif
+  return {std::chrono::year{local.tm_year + 1900} /
+              (local.tm_mon + 1) / local.tm_mday,
+          local.tm_hour, local.tm_min};
+}
+inline constexpr std::array<std::string_view, 9> kTemplateFields = {
+    "今日", "昨日", "明日", "来週月曜", "月末", "日付", "曜日", "時刻", "日時"};
+inline constexpr std::string_view kTemplateMarker = "{{rekey:";
+inline std::optional<std::string> ExpandLocalTemplate(
+    std::string_view source, TemplateClock clock) {
+  using namespace std::chrono;
+  if (source.size() > 16384) return std::nullopt;
+  if (source.find(kTemplateMarker) == source.npos) return std::string(source);
+  if (!clock.date.ok() || static_cast<int>(clock.date.year()) < 1 ||
+      static_cast<int>(clock.date.year()) > 9999 || clock.hour < 0 ||
+      clock.hour > 23 || clock.minute < 0 || clock.minute > 59) return std::nullopt;
+  const auto two = [](int n) { return (n < 10 ? "0" : "") + std::to_string(n); };
+  const auto day = sys_days(clock.date);
+  const std::string time = two(clock.hour) + ":" + two(clock.minute);
+  constexpr std::array<std::string_view, 7> week = {
+      "日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"};
+  const std::string date = std::to_string(static_cast<int>(clock.date.year())) +
+      "/" + two(static_cast<unsigned>(clock.date.month())) +
+      "/" + two(static_cast<unsigned>(clock.date.day()));
+  std::string out;
+  size_t count = 0;
+  while (!source.empty()) {
+    const size_t start = source.find(kTemplateMarker);
+    if (start == source.npos) { out += source; break; }
+    out += source.substr(0, start);
+    source.remove_prefix(start + kTemplateMarker.size());
+    const size_t end = source.find("}}");
+    if (end == source.npos || end > 64 || ++count > 64) return std::nullopt;
+    const auto name = source.substr(0, end);
+    source.remove_prefix(end + 2);
+    std::string value;
+    if (name == "今日") value = Calendar("今日=", clock.date);
+    else if (name == "昨日") value = Calendar("昨日=", clock.date);
+    else if (name == "明日") value = Calendar("明日=", clock.date);
+    else if (name == "来週月曜") value = Calendar("来週月曜日=", clock.date);
+    else if (name == "月末") {
+      const year_month_day last_day(
+          clock.date.year() / clock.date.month() / last);
+      value = Calendar("今日=", last_day);
+    } else if (name == "日付") value = date;
+    else if (name == "曜日") value = std::string(week[weekday(day).c_encoding()]);
+    else if (name == "時刻") value = time;
+    else if (name == "日時") value = date + " " + time;
+    else return std::nullopt;
+    if (value.empty()) return std::nullopt;
+    out += value;
+    if (out.size() > 16384) return std::nullopt;
+  }
+  if (out.size() > 16384) return std::nullopt;
+  return out;
+}
+
 }  // namespace mozc::rekey_tools
 
 #endif  // MOZC_REWRITER_REKEY_TOOLS_H_

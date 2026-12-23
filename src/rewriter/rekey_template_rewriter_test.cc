@@ -66,6 +66,31 @@ TEST(RekeyTemplateRewriterTest, CustomPhraseHonorsPrivacyAndOrdering) {
   EXPECT_EQ(segments.conversion_segment(0).candidate(1).value, phrase->phrase());
 }
 
+TEST(RekeyTemplateRewriterTest, ExplicitDynamicPhraseHonorsSelectionAndPrivacy) {
+  RekeyTemplateRewriter rewriter;
+  config::Config config;
+  auto* phrase = config.add_rekey_phrases();
+  phrase->set_reading("さぎょうにっし");
+  phrase->set_phrase("作業日：{{rekey:今日}}");
+  const auto request = ConversionRequestBuilder().SetConfig(config).Build();
+  Segments s;
+  AddSegment(&s, "さぎょうにっし");
+  ASSERT_TRUE(rewriter.Rewrite(request, &s));
+  const auto& segment = s.conversion_segment(0);
+  EXPECT_EQ(segment.candidate(0).value, "さぎょうにっし");
+  const auto& result = segment.candidate(1);
+  EXPECT_TRUE(result.value.starts_with("作業日："));
+  EXPECT_TRUE(result.value.find("{{") == std::string::npos);
+  EXPECT_EQ(result.description, "Rekey 動的定型文");
+  EXPECT_TRUE(result.ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(result.attributes & converter::Attribute::NO_LEARNING);
+  config.set_incognito_mode(true);
+  Segments private_s;
+  AddSegment(&private_s, "さぎょうにっし");
+  EXPECT_FALSE(rewriter.Rewrite(
+      ConversionRequestBuilder().SetConfig(config).Build(), &private_s));
+}
+
 TEST(RekeyTemplateRewriterTest, PersonalPhrasesPredictWithoutReplacingTop) {
   RekeyTemplateRewriter rewriter;
   config::Config config;

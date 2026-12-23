@@ -53,6 +53,27 @@ TEST(DraftTest, MultilineExtractAndList) {
   EXPECT_TRUE(Suggestions("extract", "休みです。明日も休みです。").isEmpty());
 }
 
+TEST(DraftTest, ExplicitLineFormattingPreservesTechnicalValues) {
+  const QString draft = QStringLiteral("FW 7.6.9\n192.0.2.1:443\nFW 7.6.9");
+  EXPECT_FALSE(SafeSelection(draft));
+  EXPECT_FALSE(SafeRuleSelection("proof", draft));
+  EXPECT_TRUE(SafeRuleSelection("numbered", draft));
+  EXPECT_TRUE(IsLocalRule("checklist"));
+  EXPECT_FALSE(IsLocalRule("proof"));
+  EXPECT_EQ(Suggestions("numbered", draft),
+            QStringList{QStringLiteral("1. FW 7.6.9\n2. 192.0.2.1:443\n3. FW 7.6.9")});
+  EXPECT_EQ(Suggestions("checklist", draft),
+            QStringList{QStringLiteral("□ FW 7.6.9\n□ 192.0.2.1:443\n□ FW 7.6.9")});
+  EXPECT_EQ(Suggestions("unique-lines", draft),
+            QStringList{QStringLiteral("FW 7.6.9\n192.0.2.1:443")});
+  EXPECT_EQ(Suggestions("tidy-lines", QStringLiteral("\n  接続確認  \n\n\nSW01\tGi1/0/1　\n")),
+            QStringList{QStringLiteral("  接続確認\n\nSW01\tGi1/0/1")});
+  EXPECT_TRUE(Suggestions("unique-lines", "FW 7.6.9\nFW 7.6.8").isEmpty());
+  EXPECT_FALSE(SafeRuleSelection("tidy-lines", "パスワード：1234"));
+  EXPECT_FALSE(SafeRuleSelection("numbered", QString(12001, QChar('a'))));
+  EXPECT_FALSE(SafeRuleSelection("numbered", QStringLiteral("a\u202eb")));
+}
+
 TEST(DraftTest, RejectMalformedAndWrongScripts) {
   EXPECT_FALSE(SafePreview("ja", "Not Japanese."));
   EXPECT_FALSE(SafePreview("en", "会議 is tomorrow."));

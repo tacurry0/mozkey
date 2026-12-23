@@ -66,5 +66,16 @@ int main(){
  assert(Calendar("今日+7=",day)=="2026年12月30日（水）");
  assert(Calendar("来週金曜日",day).empty());
  assert(Calendar("来週金曜日=1",day).empty());
+ const TemplateClock stamp{std::chrono::year{2026}/12/31,9,5};
+ assert(ExpandLocalTemplate("作業日：{{rekey:今日}} / {{rekey:時刻}}",stamp)==
+        "作業日：2026年12月31日（木） / 09:05");
+ assert(ExpandLocalTemplate("明日={{rekey:明日}} / 月末={{rekey:月末}} / {{rekey:日時}}",stamp)==
+        "明日=2027年1月1日（金） / 月末=2026年12月31日（木） / 2026/12/31 09:05");
+ assert(ExpandLocalTemplate("対象={{対象}}",stamp)=="対象={{対象}}");
+ assert(ExpandLocalTemplate("{{rekey:来週月曜}}",stamp)=="2027年1月4日（月）");
+ assert(!ExpandLocalTemplate("{{rekey:存在しない}}",stamp));
+ assert(!ExpandLocalTemplate("{{rekey:時刻",stamp));
+ assert(!ExpandLocalTemplate("{{rekey:日付}}",TemplateClock{}));
+ assert(ExpandLocalTemplate("現状\n{{rekey:曜日}}",stamp)=="現状\n木曜日");
  std::cout<<"20 seeded completions plus arbitrary personal phrase prefix, limits and dedupe passed\n";
 }
