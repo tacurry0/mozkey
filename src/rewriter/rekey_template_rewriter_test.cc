@@ -481,5 +481,35 @@ TEST(RekeyTemplateRewriterTest, LedgerOnlyPersistsBoundedCounters) {
   EXPECT_FALSE(rekey_tools::Ledger::Decode(corrupt, &loaded));
 }
 
+TEST(RekeyTableToolsTest, LocalTableConversionAndEmptyCells) {
+  using rekey_tools::TableMode;
+  using rekey_tools::TransformTable;
+  const auto r = TransformTable("名前,ID,備考\r\n甲,0007,\"改行\r\n複数行\"\r\n乙,,\"a,b\"\r\n", TableMode::kCsvToTsv);
+  EXPECT_TRUE(r.error.empty());
+  EXPECT_EQ(r.rows, 3);
+  EXPECT_EQ(r.cols, 3);
+  EXPECT_EQ(r.text, "名前\tID\t備考\n甲\t0007\t\"改行\r\n複数行\"\n乙\t\ta,b");
+  EXPECT_EQ(TransformTable(r.text, TableMode::kTsvToCsv).text,
+            "名前,ID,備考\n甲,0007,\"改行\r\n複数行\"\n乙,,\"a,b\"");
+  EXPECT_EQ(TransformTable("a,,\n", TableMode::kCsvToTsv).text, "a\t\t");
+  EXPECT_EQ(TransformTable("a\n\n", TableMode::kCsvToTsv).text, "a\n\"\"");
+  EXPECT_EQ(TransformTable("\"a\"\"b\",x", TableMode::kCsvToTsv).text,
+            "\"a\"\"b\"\tx");
+}
+TEST(RekeyTableToolsTest, UniqueTransposeAndRejectInvalidData) {
+  using rekey_tools::TableMode;
+  using rekey_tools::TransformTable;
+  EXPECT_EQ(TransformTable("a,b\na,b\nA,b", TableMode::kUniqueCsv).text, "a,b\nA,b");
+  EXPECT_EQ(TransformTable("a\tb\na\tb\nc\tb", TableMode::kUniqueTsv).removed, 1);
+  EXPECT_EQ(TransformTable("a,b\nc,d", TableMode::kTransposeCsv).text, "a,c\nb,d");
+  EXPECT_EQ(TransformTable("a\tb\nc\td", TableMode::kTransposeTsv).text, "a\tc\nb\td");
+  EXPECT_EQ(TransformTable("a,b\nc", TableMode::kTransposeCsv).error, "rectangle");
+  EXPECT_EQ(TransformTable("a,\"b", TableMode::kCsvToTsv).error, "quote");
+  EXPECT_EQ(TransformTable("\"a\"x,b", TableMode::kCsvToTsv).error, "quote");
+  EXPECT_TRUE(TransformTable("a,=SUM(1)", TableMode::kCsvToTsv).formula_like);
+  EXPECT_FALSE(TransformTable("a,0", TableMode::kCsvToTsv).formula_like);
+  EXPECT_EQ(TransformTable(std::string(262145, 'a'), TableMode::kCsvToTsv).error, "size");
+}
+
 }  // namespace
 }  // namespace mozc

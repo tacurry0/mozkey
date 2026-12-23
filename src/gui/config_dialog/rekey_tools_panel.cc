@@ -376,6 +376,7 @@ class Tools final : public QDialog {
     auto* clips = page(QStringLiteral("クリップボード"));
     auto* stats = page(QStringLiteral("入力統計"));
     BuildCalculations(page(QStringLiteral("計算・変換")));
+    BuildTableTools(page(QStringLiteral("表データ")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -427,6 +428,75 @@ class Tools final : public QDialog {
         rekey_tools::LocalTemplateClock());
     if (!expanded) return std::nullopt;
     return QString::fromUtf8(expanded->data(), expanded->size());
+  }
+  void BuildTableTools(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral(
+        "CSV・タブ区切りの表をPC内で整形します。先頭の0、空欄、引用符付き改行を保持します。"
+        "入力や結果は保存しません。")));
+    auto* mode = new QComboBox;
+    mode->setObjectName("rekeyTableMode");
+    mode->setAccessibleName(QStringLiteral("表の処理方法"));
+    using Mode = rekey_tools::TableMode;
+    auto option = [mode](const char* label, Mode value) {
+      mode->addItem(Str(label), static_cast<int>(value));
+    };
+    option("CSV → TSV（Excel等に貼り付け）", Mode::kCsvToTsv);
+    option("TSV → CSV", Mode::kTsvToCsv);
+    option("CSVの完全一致する重複行を除く", Mode::kUniqueCsv);
+    option("TSVの完全一致する重複行を除く", Mode::kUniqueTsv);
+    option("CSVの行・列を入れ替える", Mode::kTransposeCsv);
+    option("TSVの行・列を入れ替える", Mode::kTransposeTsv);
+    v->addWidget(mode);
+    auto* source = new QPlainTextEdit;
+    source->setObjectName("rekeyTableSource");
+    source->setAccessibleName(QStringLiteral("元の表データ"));
+    source->setInputMethodHints(Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
+    source->setPlaceholderText(QStringLiteral("CSVまたはタブ区切りの表を貼り付け"));
+    source->setLineWrapMode(QPlainTextEdit::NoWrap);
+    source->setMinimumHeight(110);
+    v->addWidget(source, 1);
+    auto* output = new QPlainTextEdit;
+    output->setObjectName("rekeyTableOutput");
+    output->setAccessibleName(QStringLiteral("整形した表データ"));
+    output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);
+    output->setMinimumHeight(110);
+    auto* status = Hint(QString());
+    auto convert = [mode, source, output, status] {
+      output->clear();
+      const auto input = source->toPlainText().toUtf8();
+      const auto r = rekey_tools::TransformTable(
+          std::string_view(input.constData(), input.size()),
+          static_cast<Mode>(mode->currentData().toInt()));
+      if (!r.error.empty()) {
+        const QString msg = r.error == "quote" ? QStringLiteral("引用符が閉じていないか、位置が不正です。") :
+                            r.error == "rectangle" ? QStringLiteral("転置には各行の列数が同じ表が必要です。") :
+                            r.error == "control" ? QStringLiteral("制御文字を含む表は変換できません。") :
+                            QStringLiteral("表が空か、上限（256KiB・4096行・256列）を超えています。") ;
+        status->setText(msg); return;
+      }
+      output->setPlainText(QString::fromUtf8(r.text.data(), r.text.size()));
+      QString summary = QStringLiteral("%1行 / 最大%2列 / 重複除外%3行")
+          .arg(static_cast<qulonglong>(r.rows)).arg(static_cast<qulonglong>(r.cols))
+          .arg(static_cast<qulonglong>(r.removed));
+      if (r.formula_like) summary += QStringLiteral("\n注意：式に見える値があります。Excelでは必要に応じ文字列として貼り付けてください。");
+      status->setText(summary);
+    };
+    Action(v, QStringLiteral("表を整形する"), convert);
+    v->addWidget(output, 1);
+    auto* copy = Action(v, QStringLiteral("結果をコピー"), [this, output] {
+      if (!output->toPlainText().isEmpty()) CopyText(output->toPlainText());
+    });
+    copy->setEnabled(false);
+    connect(output, &QPlainTextEdit::textChanged, copy, [copy, output] {
+      copy->setEnabled(!output->toPlainText().isEmpty());
+    });
+    auto clear = [output, status] { output->clear(); status->clear(); };
+    connect(source, &QPlainTextEdit::textChanged, this, clear);
+    connect(mode, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [clear](int){ clear(); });
+    v->addWidget(status);
+    v->addWidget(Hint(QStringLiteral("列数が異なる行は変換時にはそのまま保持し、転置時のみ停止します。元の文書を自動変更することはありません。")));
+    v->addStretch();
   }
   void BuildCalculations(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(

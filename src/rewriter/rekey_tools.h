@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <ctime>
 #include <optional>
+#include <set>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -751,6 +753,118 @@ inline std::optional<std::string> ExpandLocalTemplate(
   }
   if (out.size() > 16384) return std::nullopt;
   return out;
+}
+
+// Explicit local table conversion. No implicit clipboard read, network or saved history.
+// Keep each field verbatim: leading zeros, trailing spaces and empty columns matter.
+enum class TableMode { kCsvToTsv, kTsvToCsv, kUniqueCsv, kUniqueTsv,
+                       kTransposeCsv, kTransposeTsv };
+struct TableResult {
+  std::string text;
+  size_t rows = 0;
+  size_t cols = 0;
+  size_t removed = 0;
+  bool formula_like = false;
+  std::string error;
+};
+inline TableResult TransformTable(std::string_view input, TableMode mode) {
+  TableResult result;
+  auto fail = [&](std::string why) { result.error = std::move(why); return result; };
+  constexpr size_t kMaxBytes = 262144, kMaxRows = 4096, kMaxCols = 256,
+                   kMaxCells = 65536, kMaxOutput = 524288;
+  if (input.starts_with("\xef\xbb\xbf")) input.remove_prefix(3);
+  if (input.empty() || input.size() > kMaxBytes) return fail("size");
+  const bool csv = mode == TableMode::kCsvToTsv || mode == TableMode::kUniqueCsv ||
+                   mode == TableMode::kTransposeCsv;
+  const char source = csv ? ',' : '\t';
+  const char destination = mode == TableMode::kCsvToTsv ? '\t' :
+                           mode == TableMode::kTsvToCsv ? ',' : source;
+  using Row = std::vector<std::string>;
+  std::vector<Row> table;
+  Row row;
+  std::string value;
+  enum class State { kStart, kPlain, kQuoted, kAfterQuote } state = State::kStart;
+  size_t cells = 0;
+  bool ended_row = false;
+  auto push_field = [&] {
+    if (row.size() == kMaxCols || cells == kMaxCells) return false;
+    row.push_back(std::move(value)); value.clear(); ++cells;
+    state = State::kStart; return true;
+  };
+  auto push_row = [&] {
+    if (table.size() == kMaxRows || !push_field()) return false;
+    table.push_back(std::move(row)); row.clear(); return true;
+  };
+  for (size_t i = 0; i < input.size(); ++i) {
+    const char c = input[i];
+    const unsigned char u = static_cast<unsigned char>(c);
+    if ((u < 32 && c != '\t' && c != '\r' && c != '\n') || u == 127)
+      return fail("control");
+    ended_row = false;
+    if (state == State::kQuoted) {
+      if (c == '"') {
+        if (i + 1 < input.size() && input[i + 1] == '"') { value += '"'; ++i; }
+        else state = State::kAfterQuote;
+      } else value += c;
+      continue;
+    }
+    if (c == source) {
+      if (!push_field()) return fail("limit");
+    } else if (c == '\n' || c == '\r') {
+      if (c == '\r' && i + 1 < input.size() && input[i + 1] == '\n') ++i;
+      if (!push_row()) return fail("limit");
+      ended_row = true;
+    } else if (c == '"') {
+      if (state != State::kStart) return fail("quote");
+      state = State::kQuoted;
+    } else {
+      if (state == State::kAfterQuote) return fail("quote");
+      value += c; state = State::kPlain;
+    }
+  }
+  if (state == State::kQuoted) return fail("quote");
+  // A final line delimiter terminates the last row; it does not create a new row.
+  if (!ended_row && !push_row()) return fail("limit");
+  if (table.empty()) return fail("size");
+  if (mode == TableMode::kUniqueCsv || mode == TableMode::kUniqueTsv) {
+    std::set<Row> seen;
+    std::vector<Row> unique;
+    for (auto& r : table) {
+      if (seen.insert(r).second) unique.push_back(std::move(r));
+      else ++result.removed;
+    }
+    table = std::move(unique);
+  }
+  if (mode == TableMode::kTransposeCsv || mode == TableMode::kTransposeTsv) {
+    const size_t width = table.front().size();
+    if (table.size() > kMaxCols || std::any_of(table.begin(), table.end(),
+        [width](const Row& r) { return r.size() != width; })) return fail("rectangle");
+    std::vector<Row> transposed(width);
+    for (auto& r : table) for (size_t j = 0; j < width; ++j)
+      transposed[j].push_back(std::move(r[j]));
+    table = std::move(transposed);
+  }
+  result.rows = table.size();
+  for (size_t i = 0; i < table.size(); ++i) {
+    if (i) result.text += '\n';
+    const auto& r = table[i];
+    result.cols = std::max(result.cols, r.size());
+    for (size_t j = 0; j < r.size(); ++j) {
+      if (j) result.text += destination;
+      const auto& field = r[j];
+      const auto first = field.find_first_not_of(" \t\r\n");
+      if (first != std::string::npos && std::string_view("=+-@").find(field[first]) != std::string_view::npos)
+        result.formula_like = true;
+      const bool quoted = (r.size() == 1 && field.empty()) ||
+                          field.find(destination) != std::string::npos ||
+                          field.find_first_of("\"\r\n") != std::string::npos;
+      if (quoted) result.text += '"';
+      for (auto c : field) { if (c == '"') result.text += '"'; result.text += c; }
+      if (quoted) result.text += '"';
+      if (result.text.size() > kMaxOutput) { result.text.clear(); return fail("limit"); }
+    }
+  }
+  return result;
 }
 
 }  // namespace mozc::rekey_tools

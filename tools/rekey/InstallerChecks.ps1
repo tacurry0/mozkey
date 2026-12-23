@@ -30,6 +30,7 @@ function Get-InstallerPlan([string]$Scenario) {
         'UpgradeFrom0513' { 'i Previous0513'; 'i Candidate'; 'reject Previous0513'; 'x Candidate' }
         'UpgradeFrom0514' { 'i Previous0514'; 'i Candidate'; 'reject Previous0514'; 'x Candidate' }
         'UpgradeFrom0515' { 'i Previous0515'; 'i Candidate'; 'reject Previous0515'; 'x Candidate' }
+        'UpgradeFrom0516' { 'i Previous0516'; 'i Candidate'; 'reject Previous0516'; 'x Candidate' }
         'RemoveRekey' { 'i Peer'; 'i Candidate'; 'x Candidate'; 'x Peer' }
         'RemoveMozkey' { 'i Candidate'; 'i Peer'; 'x Peer'; 'x Candidate' }
         default { throw "Unexpected scenario: $Scenario" }
@@ -53,6 +54,7 @@ function Get-HistoryKey([string]$Scenario) {
         'UpgradeFrom0513' { 'Previous0513' }
         'UpgradeFrom0514' { 'Previous0514' }
         'UpgradeFrom0515' { 'Previous0515' }
+        'UpgradeFrom0516' { 'Previous0516' }
         'RemoveRekey' { 'Peer' }
         'RemoveMozkey' { 'Peer' }
         default { throw "Unexpected history scenario: $Scenario" }
@@ -62,7 +64,7 @@ function Get-HistoryKey([string]$Scenario) {
 # Same-version rebuilds share the inclusive WiX upgrade boundary and cannot
 # establish that old binaries are rejected. Never use one as an update.
 function Assert-UpgradeLineage($Pins, [string]$Version, [string]$ProductCode, [string]$UpgradeCode) {
-    foreach ($key in 'First', 'Previous051', 'Previous052', 'Previous053', 'Previous054', 'Previous055', 'Previous057', 'Previous058', 'Previous059', 'Previous0510', 'Previous0511', 'Previous0512', 'Previous0513', 'Previous0514', 'Previous0515') {
+    foreach ($key in 'First', 'Previous051', 'Previous052', 'Previous053', 'Previous054', 'Previous055', 'Previous057', 'Previous058', 'Previous059', 'Previous0510', 'Previous0511', 'Previous0512', 'Previous0513', 'Previous0514', 'Previous0515', 'Previous0516') {
         $pin = $Pins.$key
         if (!$pin -or $pin.name -cne 'Rekey' -or $UpgradeCode -ine $pin.upgrade -or
             $ProductCode -ieq $pin.product -or [version]$Version -le [version]$pin.version) {
