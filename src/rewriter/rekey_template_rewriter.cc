@@ -1,5 +1,6 @@
 #include "rewriter/rekey_template_rewriter.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -7,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/strings/string_view.h"
 #include "base/config_file_stream.h"
@@ -19,6 +21,7 @@
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
+#include "rewriter/rekey_lexicon.h"
 #include "rewriter/rekey_tools.h"
 
 namespace mozc {
@@ -70,9 +73,7 @@ ToolResult QuickTool(const ConversionRequest& request, absl::string_view key) {
   if (key == "らいしゅう" || key == "来週" ||
       key.ends_with('=') || key.ends_with("＝")) {
     const std::string expr = rekey_tools::Normalize(key);
-    if (request.config().use_date_conversion() &&
-        (expr.starts_with("きょう") || expr.starts_with("今日") ||
-         expr == "らいしゅう" || expr == "来週" || expr.find('/') != expr.npos)) {
+    if (request.config().use_date_conversion()) {
       std::string result = rekey_tools::Calendar(expr, rekey_tools::Today());
       if (!result.empty()) return {std::move(result), "Rekey 日付"};
     }
@@ -124,11 +125,54 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments) 
       if (!HasValue(*segment, seed.value)) picks.Offer(seed.key, seed.value);
     }
   }
+  // Use an exact-reading native candidate as the clause prefix. Do not use
+  // a predictive candidate that has already consumed untyped reading.
+  // Keep this optional and never read surrounding application text.
+  if (request.request().rekey_app_style() != 2) {
+    constexpr uint32_t unsafe = blocked | converter::Attribute::NO_LEARNING |
+        converter::Attribute::DISABLE_RESCORING;
+    for (size_t i = 0; i < std::min<size_t>(segment->candidates_size(), 8); ++i) {
+      const auto& base = segment->candidate(i);
+      if (base.key != request.key() || (base.attributes & unsafe) ||
+          !base.proper_noun_spans.empty() || base.value.empty() ||
+          !Util::IsValidUtf8(base.value)) continue;
+      bool ordinary = true;
+      for (ConstChar32Iterator it(base.value); !it.Done(); it.Next()) {
+        const auto script = Util::GetScriptType(it.Get());
+        if (script != Util::HIRAGANA && script != Util::KATAKANA &&
+            script != Util::KANJI) { ordinary = false; break; }
+      }
+      if (!ordinary) continue;
+      const size_t before = picks.values().size();
+      rekey_tools::OfferSentenceContinuations(request.key(), base.value, &picks);
+      if (picks.values().size() > before || picks.values().size() == 3) break;
+    }
+  }
+  // Re-use the real IT/business catalog for prefix suggestions, rather than
+  // waiting until the full reading and Space. Never learn from this path.
+  if (request.config().enable_rekey_lexicon() &&
+      request.request().rekey_app_style() != 2 && picks.values().size() < 3) {
+    auto terms = rekey::FindTermPrefixes(request.key());
+    std::vector<const rekey::Term*> ordered;
+    for (const auto& term : terms) {
+      if ((term.domain == rekey::kIT || term.domain == rekey::kBusiness) &&
+          !HasValue(*segment, term.text)) ordered.push_back(&term);
+    }
+    // Prefer the shortest complete term over its longer compound forms.
+    std::stable_sort(ordered.begin(), ordered.end(), [](auto* a, auto* b) {
+      return a->key.size() < b->key.size();
+    });
+    for (const auto* term : ordered) {
+      if (picks.values().size() == 3) break;
+      picks.Offer(term->key, term->text);
+    }
+  }
   const auto lid = native.lid;
   const auto rid = native.rid;
   const auto cost = native.cost;
   size_t position = 1;
   for (const auto& value : picks.values()) {
+    if (HasValue(*segment, value)) continue;
     bool safe = true;
     for (ConstChar32Iterator it(value); !it.Done(); it.Next()) {
       if (!Util::IsAcceptableCharacterAsCandidate(it.Get())) {
@@ -213,6 +257,9 @@ bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
     c->value = std::string(value);
     c->content_value = c->value;
     c->description = std::string(label);
+    if (label == "Rekey 日付" || label == "Rekey 計算・単位") {
+      c->ranking_constraints |= converter::RankingConstraint::NO_TOP;
+    }
     c->attributes |= converter::Attribute::NO_LEARNING;
     c->attributes |= converter::Attribute::NO_VARIANTS_EXPANSION;
     ++position;

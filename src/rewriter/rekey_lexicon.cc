@@ -292,6 +292,17 @@ std::span<const Term> FindTerms(std::string_view reading) {
   return {first, last};
 }
 
+std::span<const Term> FindTermPrefixes(std::string_view reading) {
+  if (reading.size() < 12 || reading.size() > 96 || reading.size() % 3) return {};
+  auto terms = Lexicon();
+  const auto first = std::upper_bound(
+      terms.begin(), terms.end(), reading,
+      [](std::string_view key, const Term& entry) { return key < entry.key; });
+  auto last = first;
+  while (last != terms.end() && last->key.starts_with(reading)) ++last;
+  return {first, last};
+}
+
 const Term* FindTerm(uint16_t id) {
   for (const auto& term : kTerms) {
     if (id == term.id) return &term;

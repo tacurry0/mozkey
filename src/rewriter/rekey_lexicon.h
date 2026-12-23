@@ -28,6 +28,8 @@ struct Term {
 
 std::span<const Term> Lexicon();
 std::span<const Term> FindTerms(std::string_view reading);
+// Range of strict, longer catalog readings with the typed prefix.
+std::span<const Term> FindTermPrefixes(std::string_view reading);
 const Term* FindTerm(uint16_t id);
 std::string_view TermLabel(Domain domain);
 // Returns a desired insertion index; existing protected results take priority.

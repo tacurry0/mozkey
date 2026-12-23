@@ -1667,6 +1667,7 @@ mozc_cc_library(
     srcs = ["rekey_template_rewriter.cc"],
     hdrs = ["rekey_template_rewriter.h"],
     deps = [
+        ":rekey_lexicon",
         ":rekey_tools",
         ":rewriter_interface",
         "//base:config_file_stream",

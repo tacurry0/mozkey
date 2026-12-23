@@ -61,6 +61,20 @@ int main() {
     assert(FindTerms(std::string(reading) + "の").empty());
   }
 
+  for (const auto& [reading, surface] :
+       {std::pair{"あくてぃぶ", "Active Directory"},
+        std::pair{"すなっぷ", "スナップショット"},
+        std::pair{"ふぉーてぃ", "FortiGate"},
+        std::pair{"はいぱーばっく", "Hyper Backup Vault"}}) {
+    bool found = false;
+    for (const auto& term : FindTermPrefixes(reading)) {
+      assert(term.key.starts_with(reading) && term.key != reading);
+      found |= term.text == surface;
+    }
+    assert(found);
+  }
+  for (const auto& key : {"", "あく", "192.0.2.8", "SQL", "すなっぷしょっと"})
+    assert(FindTermPrefixes(key).empty());
   SelectionHistory history;
   const Selection key{AppScope("explorer.exe"), 1001};
   assert(!history.Learn({0, 0}, 1));

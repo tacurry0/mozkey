@@ -4,6 +4,8 @@
 int main(){
  using namespace mozc::rekey_tools;
  assert(InlineReading("おつかれ"));
+ assert(InlineReading("ふぉーてぃ"));
+ assert(!InlineReading("ーふぉてぃ"));
  for(auto s: {"おつ", "おつかれx", "確認お願い", "１２３４", "かくにん\n"}) assert(!InlineReading(s));
  InlinePhraseCollector p("ごかくにん");
  for(auto e : kInlinePhrases) p.Offer(e.key,e.value);
@@ -26,5 +28,43 @@ int main(){
    test.Offer(e.key,e.value);
    assert(test.values().size()==1);
  }
+ const auto continuation=[](std::string_view key,std::string_view native){
+   InlinePhraseCollector out(key);
+   OfferSentenceContinuations(key,native,&out);
+   return out.values();
+ };
+ assert(continuation("せっていをへんこうしていま","設定を変更していま") ==
+        std::vector<std::string>({"設定を変更しています。","設定を変更していました。"}));
+ assert(continuation("さいどかくにんしてくださ","再度確認してくださ") ==
+        std::vector<std::string>({"再度確認してください。"}));
+ assert(continuation("せつぞくじょうたいをごかくにん","接続状態をご確認") ==
+        std::vector<std::string>({"接続状態をご確認ください。","接続状態をご確認いただけますか。"}));
+ assert(continuation("しゅうせいをおねがい","修正をお願い") ==
+        std::vector<std::string>({"修正をお願いします。","修正をお願いいたします。"}));
+ assert(continuation("さぎょうをしていただ","作業をしていただ") ==
+        std::vector<std::string>({"作業をしていただけますか。","作業をしていただきありがとうございます。"}));
+ assert(continuation("せっていをへんこうしていま","設定を変更しています").empty());
+ assert(continuation("していま","していま").empty());
+ assert(continuation("さぎょうしてくださ","作業を確認").empty());
+ assert(continuation("さぎょうしてくださx","作業してくださ").empty());
+ assert(Compute("12+3*4")=="24");
+ assert(Compute("(12+3)*4")=="60");
+ assert(Compute("(-6+2)/2")=="-2");
+ assert(Compute("40/8/2")=="2.5");
+ assert(Compute("1000+8%")=="1080");
+ assert(Compute("1.5TiB")=="1536GiB");
+ assert(Compute("3TB")=="3000GB");
+ for (const auto* invalid : {"12", "9/0", "1/(3-3)", "10+", "(2+3",
+                              "2(3)", "server/1km", "12..5", "1e9kg",
+                              "(((((((((1)))))))))"}) assert(Compute(invalid).empty());
+ const auto day = std::chrono::year{2026}/12/23;
+ assert(Calendar("あした=",day)=="2026年12月24日（木）");
+ assert(Calendar("今週金曜日=",day)=="2026年12月25日（金）");
+ assert(Calendar("らいしゅうげつようび=",day)=="2026年12月28日（月）");
+ assert(Calendar("再来週月曜日=",day)=="2027年1月4日（月）");
+ assert(Calendar("せんしゅうにちようび=",day)=="2026年12月20日（日）");
+ assert(Calendar("今日+7=",day)=="2026年12月30日（水）");
+ assert(Calendar("来週金曜日",day).empty());
+ assert(Calendar("来週金曜日=1",day).empty());
  std::cout<<"20 seeded completions plus arbitrary personal phrase prefix, limits and dedupe passed\n";
 }

@@ -63,13 +63,15 @@ inline constexpr Phrase kInlinePhrases[] = {
 };
 
 inline bool InlineReading(std::string_view key) {
-  // Restrict to ordinary UTF-8 hiragana, not partial romaji, code, URLs,
+  // Restrict to ordinary UTF-8 hiragana and internal prolonged sound marks,
+  // not partial romaji, code, URLs,
   // digits, katakana or arbitrary text. Every valid hiragana is 3 bytes.
   if (key.size() < 12 || key.size() > 192 || key.size() % 3) return false;
   for (size_t i = 0; i < key.size(); i += 3) {
     const auto c0 = static_cast<unsigned char>(key[i]);
     const auto c1 = static_cast<unsigned char>(key[i + 1]);
     const auto c2 = static_cast<unsigned char>(key[i + 2]);
+    if (i != 0 && c0 == 0xe3 && c1 == 0x83 && c2 == 0xbc) continue;
     if (c0 != 0xe3 ||
         !((c1 == 0x81 && c2 >= 0x81 && c2 <= 0xbf) ||
           (c1 == 0x82 && c2 >= 0x80 && c2 <= 0x96))) return false;
@@ -97,6 +99,58 @@ class InlinePhraseCollector {
   std::string typed_;
   std::vector<std::string> values_;
 };
+
+// Productive continuation of unfinished grammatical endings. Unlike fixed
+// catalog phrases, this works with an arbitrary already-converted subject or
+// verb. Match both the authored reading and the native candidate surface,
+// then append only the missing suffix. No rewriting of the typed clause.
+struct SentenceContinuation {
+  std::string_view reading_tail;
+  std::string_view surface_tail;
+  std::string_view append_reading;
+  std::string_view append_surface;
+};
+inline constexpr SentenceContinuation kSentenceContinuations[] = {
+    {"していま", "していま", "す", "す。"},
+    {"していま", "していま", "した", "した。"},
+    {"しておりま", "しておりま", "す", "す。"},
+    {"しておりま", "しておりま", "した", "した。"},
+    {"いたしま", "いたしま", "す", "す。"},
+    {"いたしま", "いたしま", "した", "した。"},
+    {"となりま", "となりま", "す", "す。"},
+    {"でございま", "でございま", "す", "す。"},
+    {"いただけま", "いただけま", "すか", "すか。"},
+    {"してくださ", "してくださ", "い", "い。"},
+    {"していただ", "していただ", "けますか", "けますか。"},
+    {"していただ", "していただ", "きありがとうございます", "きありがとうございます。"},
+    {"をごかくにん", "をご確認", "ください", "ください。"},
+    {"をごかくにん", "をご確認", "いただけますか", "いただけますか。"},
+    {"をおねがい", "をお願い", "します", "します。"},
+    {"をおねがい", "をお願い", "いたします", "いたします。"},
+    {"かもしれま", "かもしれま", "せん", "せん。"},
+    {"とおもいま", "と思いま", "す", "す。"},
+    {"ていま", "ていま", "す", "す。"},
+    {"ていま", "ていま", "した", "した。"},
+    {"ておりま", "ておりま", "す", "す。"},
+};
+inline void OfferSentenceContinuations(std::string_view typed,
+                                       std::string_view native,
+                                       InlinePhraseCollector* collector) {
+  if (!collector || !InlineReading(typed) || native.empty() ||
+      native.size() >= 216) return;
+  for (const auto& c : kSentenceContinuations) {
+    // Require a preceding clause, not only a bare suffix.
+    if (typed.size() <= c.reading_tail.size() + 3 ||
+        !typed.ends_with(c.reading_tail) ||
+        native.size() <= c.surface_tail.size() ||
+        !native.ends_with(c.surface_tail) || c.append_reading.empty()) continue;
+    std::string key(typed);
+    key += c.append_reading;
+    std::string value(native);
+    value += c.append_surface;
+    collector->Offer(key, value);
+  }
+}
 
 // Original compact picker catalog. Does not replace the full Mozc rewriters.
 // Only literal whole readings can trigger an opt-in contextual candidate.
@@ -201,6 +255,69 @@ inline std::string Format(double value) {
   return r.ec == std::errc() ? std::string(out, r.ptr) : std::string();
 }
 
+// Bounded, locale-independent arithmetic for explicit trailing '=' conversion
+// commands. No eval, functions, variables, filesystem or process access.
+class Arithmetic {
+ public:
+  explicit Arithmetic(std::string_view expression) : remaining_(expression) {}
+  std::optional<double> Parse() {
+    if (remaining_.empty() || remaining_.size() > 80) return std::nullopt;
+    auto n = Sum(0);
+    if (!n || !remaining_.empty() || !std::isfinite(*n)) return std::nullopt;
+    return n;
+  }
+ private:
+  bool Take(char c) {
+    if (remaining_.empty() || remaining_.front() != c) return false;
+    remaining_.remove_prefix(1);
+    return true;
+  }
+  std::optional<double> Atom(size_t depth) {
+    if (depth >= 8 || remaining_.empty()) return std::nullopt;
+    if (Take('+')) return Atom(depth + 1);
+    if (Take('-')) {
+      auto n = Atom(depth + 1);
+      return n ? std::optional<double>(-*n) : std::nullopt;
+    }
+    if (Take('(')) {
+      auto n = Sum(depth + 1);
+      return n && Take(')') ? n : std::nullopt;
+    }
+    const size_t length = remaining_.find_first_not_of("0123456789.");
+    const auto input = remaining_.substr(0, length);
+    auto n = Number(input);
+    if (n) remaining_.remove_prefix(input.size());
+    return n;
+  }
+  std::optional<double> Product(size_t depth) {
+    auto n = Atom(depth);
+    while (n && !remaining_.empty()) {
+      const char op = remaining_.front();
+      if (op != '*' && op != '/') break;
+      remaining_.remove_prefix(1);
+      auto right = Atom(depth);
+      if (!right || (op == '/' && *right == 0.0)) return std::nullopt;
+      *n = op == '*' ? *n * *right : *n / *right;
+      if (!std::isfinite(*n)) return std::nullopt;
+    }
+    return n;
+  }
+  std::optional<double> Sum(size_t depth) {
+    auto n = Product(depth);
+    while (n && !remaining_.empty()) {
+      const char op = remaining_.front();
+      if (op != '+' && op != '-') break;
+      remaining_.remove_prefix(1);
+      auto right = Product(depth);
+      if (!right) return std::nullopt;
+      *n = op == '+' ? *n + *right : *n - *right;
+      if (!std::isfinite(*n)) return std::nullopt;
+    }
+    return n;
+  }
+  std::string_view remaining_;
+};
+
 inline std::string Compute(std::string_view expr) {
   if (expr.ends_with('%')) {
     expr.remove_suffix(1);
@@ -225,13 +342,19 @@ inline std::string Compute(std::string_view expr) {
       {"kg", "g", 1000}, {"mg", "g", 0.001}, {"ml", "L", 0.001},
       {"in", "cm", 2.54}, {"ft", "m", 0.3048}, {"mi", "km", 1.609344},
       {"lb", "kg", 0.45359237}, {"g", "kg", 0.001}, {"m", "cm", 100},
-      {"GiB", "MiB", 1024}, {"MiB", "KiB", 1024}, {"GB", "MB", 1000},
+      {"TiB", "GiB", 1024}, {"GiB", "MiB", 1024}, {"MiB", "KiB", 1024},
+      {"KiB", "B", 1024}, {"TB", "GB", 1000}, {"GB", "MB", 1000},
+      {"MB", "kB", 1000}, {"kB", "B", 1000},
       {"℃", "℉", 1.8, 32}, {"℉", "℃", 5.0 / 9, -160.0 / 9},
   };
   for (const auto& unit : units) {
     if (!expr.ends_with(unit.source)) continue;
     const auto n = Number(expr.substr(0, expr.size() - unit.source.size()));
     if (n) return Format(*n * unit.factor + unit.offset) + std::string(unit.target);
+  }
+  // Do not return a redundant candidate for a plain number.
+  if (expr.find_first_of("+-*/()") != expr.npos) {
+    if (auto value = Arithmetic(expr).Parse()) return Format(*value);
   }
   return {};
 }
@@ -242,7 +365,50 @@ inline std::string Calendar(std::string_view expr,
   using namespace std::chrono;
   if (!today.ok()) return {};
   sys_days date(today);
-  if (expr == "らいしゅう" || expr == "来週") {
+  // Calendar commands such as 今週金曜日= / らいしゅうげつようび=
+  // use Japanese business weeks starting Monday, not "next occurrence".
+  bool named = false;
+  if (expr.ends_with('=')) {
+    auto command = expr.substr(0, expr.size() - 1);
+    struct RelativeDay { std::string_view kana; std::string_view word; int delta; };
+    constexpr RelativeDay relative[] = {
+      {"きょう","今日",0}, {"あした","明日",1}, {"あす","明日",1},
+      {"あさって","明後日",2}, {"きのう","昨日",-1}, {"おととい","一昨日",-2},
+    };
+    for (const auto& e : relative) {
+      if (command == e.kana || command == e.word) {
+        date += days(e.delta); named = true; break;
+      }
+    }
+    if (!named) {
+      struct WeekPrefix { std::string_view kana; std::string_view word; int week; };
+      constexpr WeekPrefix prefixes[] = {
+        {"こんしゅう","今週",0}, {"らいしゅう","来週",1},
+        {"さらいしゅう","再来週",2}, {"せんしゅう","先週",-1},
+      };
+      constexpr std::array<std::string_view,7> kanji = {
+        "月曜日","火曜日","水曜日","木曜日","金曜日","土曜日","日曜日"};
+      constexpr std::array<std::string_view,7> kana = {
+        "げつようび","かようび","すいようび","もくようび",
+        "きんようび","どようび","にちようび"};
+      for (const auto& p : prefixes) {
+        auto suffix = command;
+        if (suffix.starts_with(p.kana)) suffix.remove_prefix(p.kana.size());
+        else if (suffix.starts_with(p.word)) suffix.remove_prefix(p.word.size());
+        else continue;
+        for (size_t i = 0; i < kana.size(); ++i) {
+          if (suffix != kana[i] && suffix != kanji[i]) continue;
+          date += days(p.week * 7 + static_cast<int>(i) -
+                       (static_cast<int>(weekday(date).iso_encoding()) - 1));
+          named = true; break;
+        }
+        if (named) break;
+      }
+    }
+  }
+  if (named) {
+    // Already resolved a complete explicit named command.
+  } else if (expr == "らいしゅう" || expr == "来週") {
     date += days(7);
   } else {
     if (!expr.ends_with('=')) return {};

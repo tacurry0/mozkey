@@ -3,6 +3,7 @@
 #include <chrono>
 #include <sstream>
 #include <string>
+#include <utility>
 
 #include "rewriter/rekey_tools.h"
 
@@ -96,6 +97,84 @@ TEST(RekeyTemplateRewriterTest, PersonalPhrasesPredictWithoutReplacingTop) {
   EXPECT_FALSE(rewriter.Rewrite(request, &segments));
 }
 
+TEST(RekeyTemplateRewriterTest, PredictsITCatalogBeforeConversion) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;
+  cfg.set_rekey_correction_level(4);
+  cfg.set_use_dictionary_suggest(true);
+  commands::Request style;
+  commands::Context context;
+  for (const auto& [key, expected] : {
+      std::pair{"あくてぃぶ", "Active Directory"},
+      std::pair{"すなっぷ", "スナップショット"},
+      std::pair{"ふぉーてぃ", "FortiGate"}}) {
+    Segments segments;
+    AddSegment(&segments, key);
+    const auto run = [&] {
+      const auto request = ConversionRequestBuilder().SetConfig(cfg)
+          .SetRequest(style).SetContext(context)
+          .SetRequestType(ConversionRequest::SUGGESTION).SetKey(key).Build();
+      return rewriter.Rewrite(request, &segments);
+    };
+    cfg.set_enable_rekey_lexicon(false);
+    EXPECT_FALSE(run());
+    cfg.set_enable_rekey_lexicon(true);
+    context.set_is_private_input(true);
+    EXPECT_FALSE(run());
+    context.set_is_private_input(false);
+    style.set_rekey_app_style(4);
+    EXPECT_FALSE(run());
+    style.set_rekey_app_style(0);
+    ASSERT_TRUE(run());
+    const auto& result = segments.conversion_segment(0);
+    EXPECT_EQ(result.candidate(0).value, key);
+    bool found = false;
+    for (size_t i = 1; i < result.candidates_size(); ++i) {
+      const auto& c = result.candidate(i);
+      found |= c.value == expected;
+      EXPECT_TRUE(c.attributes & converter::Attribute::NO_LEARNING);
+      EXPECT_TRUE(c.ranking_constraints & converter::RankingConstraint::NO_TOP);
+    }
+    EXPECT_TRUE(found);
+    EXPECT_LE(result.candidates_size(), 4);
+  }
+}
+
+TEST(RekeyTemplateRewriterTest, NativeClauseContinuationKeepsInputAndTop) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;
+  cfg.set_rekey_correction_level(4);
+  cfg.set_use_dictionary_suggest(true);
+  const std::string key = "せっていをへんこうしていま";
+  Segments segments;
+  AddSegment(&segments, key);
+  auto* native = segments.mutable_conversion_segment(0)->mutable_candidate(0);
+  native->value = native->content_value = "設定を変更していま";
+  const auto run = [&](const commands::Context& context) {
+    const auto request = ConversionRequestBuilder().SetConfig(cfg)
+        .SetContext(context).SetRequestType(ConversionRequest::SUGGESTION)
+        .SetKey(key).Build();
+    return rewriter.Rewrite(request, &segments);
+  };
+  commands::Context context;
+  context.set_is_private_input(true);
+  EXPECT_FALSE(run(context));
+  context.set_is_private_input(false);
+  ASSERT_TRUE(run(context));
+  const auto& result = segments.conversion_segment(0);
+  ASSERT_EQ(result.candidates_size(), 3);
+  EXPECT_EQ(result.candidate(0).value, "設定を変更していま");
+  EXPECT_EQ(result.candidate(1).value, "設定を変更しています。");
+  EXPECT_EQ(result.candidate(2).value, "設定を変更していました。");
+  for (size_t i = 1; i < result.candidates_size(); ++i) {
+    EXPECT_EQ(result.candidate(i).key, key);
+    EXPECT_TRUE(result.candidate(i).ranking_constraints &
+                converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(result.candidate(i).attributes & converter::Attribute::NO_LEARNING);
+  }
+  EXPECT_FALSE(run(context));
+}
+
 TEST(RekeyTemplateRewriterTest, NaturalPhrasePredictionRespectsInputScope) {
   RekeyTemplateRewriter rewriter;
   config::Config cfg;
@@ -187,6 +266,28 @@ TEST(RekeyTemplateRewriterTest, QuickToolsHonorPreferences) {
   ASSERT_TRUE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &s));
   EXPECT_EQ(s.conversion_segment(0).candidate(1).value, "96");
   EXPECT_EQ(s.conversion_segment(0).candidate(0).value, "１２００＊８％＝");
+}
+
+TEST(RekeyTemplateRewriterTest, ExplicitArithmeticAndStorageConversions) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;
+  cfg.set_use_calculator(true);
+  auto request = ConversionRequestBuilder().SetConfig(cfg).Build();
+  for (const auto& [key, expected] : {
+      std::pair{"（１２＋３）＊４＝", "60"},
+      std::pair{"３ＴＢ＝", "3000GB"},
+      std::pair{"１．５ＴｉＢ＝", "1536GiB"}}) {
+    Segments s;
+    AddSegment(&s, key);
+    ASSERT_TRUE(rewriter.Rewrite(request, &s));
+    EXPECT_EQ(s.conversion_segment(0).candidate(0).value, key);
+    EXPECT_EQ(s.conversion_segment(0).candidate(1).value, expected);
+    EXPECT_TRUE(s.conversion_segment(0).candidate(1).attributes &
+                converter::Attribute::NO_LEARNING);
+  }
+  Segments invalid;
+  AddSegment(&invalid, "９／０＝");
+  EXPECT_FALSE(rewriter.Rewrite(request, &invalid));
 }
 
 TEST(RekeyTemplateRewriterTest, ContextSymbolsAreOptInAndSuppressedForWork) {
