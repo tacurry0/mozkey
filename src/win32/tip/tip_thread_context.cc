@@ -63,6 +63,7 @@ void TipThreadContext::IncrementFocusRevision() {
 }
 
 void TipThreadContext::InvalidateRekeyLiveTextOwner() {
+  ClearRecentCommit();
   if (rekey_live_text_owner_generation_ != 0 &&
       rekey_live_text_owner_generation_ != std::numeric_limits<uint64_t>::max()) {
     ++rekey_live_text_owner_generation_;

@@ -33,7 +33,10 @@
 #include <msctf.h>
 #include <windows.h>
 
+#include <cstddef>
+
 #include "protocol/commands.pb.h"
+#include "win32/tip/tip_thread_context.h"
 #include "win32/tip/tip_text_service.h"
 
 namespace mozc {
@@ -67,6 +70,15 @@ class TipEditSessionImpl {
   // - Updates candidate strings.
   // - Updates private context including IME On/Off state and input mode.
   // - Invokes UI update. (by calling UpdateUI)
+  // Explicit reconversion when the caret still follows our last verified
+  // commit. S_FALSE is a no-op; no legacy/Backspace deletion fallback.
+  static HRESULT PrepareRecentCorrection(
+      TipTextService* text_service, ITfContext* context, TfEditCookie read_cookie,
+      TipThreadContext::RecentCorrectionProposal* proposal);
+  static HRESULT ApplyRecentCorrection(
+      TipTextService* text_service, ITfContext* context, TfEditCookie write_cookie,
+      const TipThreadContext::RecentCorrectionProposal& proposal, size_t choice);
+
   static HRESULT UpdateContext(TipTextService* text_service,
                                ITfContext* context, TfEditCookie write_cookie,
                                const commands::Output& output);

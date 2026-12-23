@@ -31,9 +31,13 @@
 #define MOZC_WIN32_TIP_TIP_THREAD_CONTEXT_H_
 
 #include <msctf.h>
+#include <wil/com.h>
 
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "win32/tip/tip_input_mode_manager.h"
 
@@ -56,6 +60,45 @@ class TipThreadContext {
   std::optional<uint64_t> GetRekeyLiveTextOwnerGeneration(
       ITfThreadMgr* thread_manager, ITfContext* context) const;
 
+  // Transient attestation of one successful, ordinary-scope IME commit.
+  // Never persists text or records anything outside the owned result.
+  struct RecentCommit {
+    wil::com_ptr_nothrow<ITfRange> range;
+    std::wstring original;
+    uint64_t owner_generation = 0;
+    uint64_t committed_at_ms = 0;
+    uint64_t document_revision = 0;
+    bool first_end_edit = true;
+    std::wstring undo_value;
+  };
+  struct RecentCorrectionProposal {
+    RecentCommit recent;
+    std::vector<std::wstring> replacements;
+    HWND owner = nullptr;
+    POINT menu_position{};
+  };
+
+  const std::optional<RecentCommit>& recent_commit() const {
+    return recent_commit_;
+  }
+  void RememberRecentCommit(RecentCommit commit) {
+    recent_commit_ = std::move(commit);
+  }
+  void ClearRecentCommit() { recent_commit_.reset(); }
+  std::optional<RecentCommit> TakeRecentCommit() {
+    return std::exchange(recent_commit_, std::nullopt);
+  }
+  bool recent_proposal_open() const { return recent_proposal_open_; }
+  void SetRecentProposalOpen(bool open) { recent_proposal_open_ = open; }
+  uint64_t recent_document_revision() const { return recent_document_revision_; }
+  void BumpRecentDocumentRevision() { ++recent_document_revision_; }
+  void MarkRecentCommitEditObserved() {
+    if (recent_commit_) {
+      recent_commit_->first_end_edit = false;
+      recent_commit_->document_revision = recent_document_revision_;
+    }
+  }
+
   void set_use_async_lock_in_key_handler(bool value) {
     use_async_lock_in_key_handler_ = value;
   }
@@ -67,6 +110,9 @@ class TipThreadContext {
   TipInputModeManager input_mode_manager_;
   int32_t focus_revision_ = 0;
   uint64_t rekey_live_text_owner_generation_ = 1;
+  std::optional<RecentCommit> recent_commit_;
+  uint64_t recent_document_revision_ = 1;
+  bool recent_proposal_open_ = false;
 
   // A workaround for MS Word's failure mode.
   // See https://github.com/google/mozc/issues/819 for details.
