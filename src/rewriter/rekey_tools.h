@@ -947,6 +947,96 @@ inline TableResult TransformTable(std::string_view input, TableMode mode) {
   return result;
 }
 
+// Compare two explicit one-column lists without mutating the original strings.
+// Use the first spelling from each list for output, even when comparison is
+// configured to ignore ASCII letter case or surrounding ASCII spaces.
+struct ListCompareOptions {
+  bool ignore_ascii_case = false;
+  bool trim_ascii_spaces = false;
+  bool skip_header_a = false;
+  bool skip_header_b = false;
+};
+struct ListCompareResult {
+  std::array<std::string, 5> outputs;  // A only, B only, both, A/B duplicates.
+  std::array<size_t, 5> counts{};
+  std::array<size_t, 2> unique{}, repeated{}, blank{};
+  bool formula_like = false;
+  std::array<bool, 2> empty_side{};
+  std::array<bool, 2> header_skipped{};
+  std::string error;
+};
+inline ListCompareResult CompareLists(std::string_view a, std::string_view b,
+                                     ListCompareOptions options = {}) {
+  constexpr size_t kMaxBytes = 262144, kMaxRows = 4096, kMaxLine = 4096;
+  struct Entry { std::string key; std::string original; };
+  struct List {
+    std::vector<Entry> unique;
+    std::set<std::string> keys, duplicate_keys;
+    size_t repeated = 0, blank = 0;
+  };
+  ListCompareResult result;
+  auto parse = [&](std::string_view input, List& list, bool skip_header,
+                   size_t side) -> std::string {
+    if (input.starts_with("\xef\xbb\xbf")) input.remove_prefix(3);
+    if (input.size() > kMaxBytes) return "limit";
+    size_t n = 0;
+    while (!input.empty()) {
+      const auto end = input.find_first_of("\r\n");
+      const auto line = input.substr(0, end);
+      if (++n > kMaxRows || line.size() > kMaxLine) return "limit";
+      if (end == input.npos) input = {};
+      else {
+        size_t skip = 1;
+        if (input[end] == '\r' && end + 1 < input.size() &&
+            input[end + 1] == '\n') ++skip;
+        input.remove_prefix(end + skip);
+      }
+      for (unsigned char c : line)
+        if (c < 32 || c == 127) return "control";
+      if (skip_header && n == 1) { result.header_skipped[side] = true; continue; }
+      auto key = line;
+      if (options.trim_ascii_spaces) {
+        const auto start = key.find_first_not_of(' ');
+        if (start == key.npos) key = {};
+        else key = key.substr(start, key.find_last_not_of(' ') - start + 1);
+      }
+      if (key.empty()) { ++list.blank; continue; }
+      std::string folded(key);
+      if (options.ignore_ascii_case) {
+        for (char& c : folded)
+          if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+      }
+      if (!list.keys.insert(folded).second) {
+        ++list.repeated;
+        list.duplicate_keys.insert(folded);
+      } else {
+        list.unique.push_back({std::move(folded), std::string(line)});
+      }
+    }
+    return {};
+  };
+  List left, right;
+  if (const auto err = parse(a, left, options.skip_header_a, 0); !err.empty()) { result.error = "A:" + err; return result; }
+  if (const auto err = parse(b, right, options.skip_header_b, 1); !err.empty()) { result.error = "B:" + err; return result; }
+  result.empty_side = {left.unique.empty(), right.unique.empty()};
+  if (result.empty_side[0] && result.empty_side[1]) { result.error = "empty"; return result; }
+  result.unique = {left.unique.size(), right.unique.size()};
+  result.repeated = {left.repeated, right.repeated};
+  result.blank = {left.blank, right.blank};
+  auto append = [&](size_t i, const std::string& original) {
+    if (result.counts[i]++) result.outputs[i] += '\n';
+    result.outputs[i] += original;
+    const auto first = original.find_first_not_of(' ');
+    if (first != original.npos && std::string_view("=+-@").find(original[first]) != std::string_view::npos)
+      result.formula_like = true;
+  };
+  for (const auto& e : left.unique) append(right.keys.contains(e.key) ? 2 : 0, e.original);
+  for (const auto& e : right.unique) if (!left.keys.contains(e.key)) append(1, e.original);
+  for (const auto& e : left.unique) if (left.duplicate_keys.contains(e.key)) append(3, e.original);
+  for (const auto& e : right.unique) if (right.duplicate_keys.contains(e.key)) append(4, e.original);
+  return result;
+}
+
 }  // namespace mozc::rekey_tools
 
 #endif  // MOZC_REWRITER_REKEY_TOOLS_H_

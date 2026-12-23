@@ -233,12 +233,12 @@ jobs:
         # The historical scenarios remain available in Test-RekeyLifecycle.ps1.
         include:
           - scenario: Clean
-          - scenario: UpgradeFrom0518
-            run: '51423495424'
-            artifact: '17708165562'
           - scenario: UpgradeFrom0519
             run: '51439362212'
             artifact: '17712757085'
+          - scenario: UpgradeFrom0520
+            run: '51453248782'
+            artifact: '17718100495'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -308,6 +308,8 @@ jobs:
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-61beda0e77f1.msi'
           } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0519') {
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-f2ca4597b555.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0520') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e35e44042682.msi'
           } else {
             Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
           }

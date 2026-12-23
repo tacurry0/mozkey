@@ -2,6 +2,7 @@
 // profile, network, key hooks, or Windows installation is needed.
 #include <QApplication>
 #include <QCheckBox>
+#include <QLabel>
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
@@ -151,7 +152,7 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 6);
+    REQUIRE(tabs && tabs->count() == 7);
     auto* rows = w->findChild<QListWidget*>("rekeyPhraseList");
     auto* search = w->findChild<QLineEdit*>("rekeyPhraseSearch");
     REQUIRE(rows && rows->count() == 2 && search);
@@ -249,6 +250,51 @@ int main(int argc, char** argv) {
     table_source->setPlainText("1,2\n3");
     Button(w, "表を整形する")->click();
     REQUIRE(table_output->toPlainText().isEmpty() && !Button(w, "結果をコピー")->isEnabled());
+    tabs->setCurrentIndex(6);
+    auto* a = w->findChild<QPlainTextEdit*>("rekeyCompareA");
+    auto* b = w->findChild<QPlainTextEdit*>("rekeyCompareB");
+    auto* category = w->findChild<QComboBox*>("rekeyCompareCategory");
+    auto* output = w->findChild<QPlainTextEdit*>("rekeyCompareOutput");
+    auto* ignore_case = w->findChild<QCheckBox*>("rekeyCompareCase");
+    auto* trim = w->findChild<QCheckBox*>("rekeyCompareTrim");
+    auto* header_a = w->findChild<QCheckBox*>("rekeyCompareHeaderA");
+    auto* header_b = w->findChild<QCheckBox*>("rekeyCompareHeaderB");
+    auto* status = w->findChild<QLabel*>("rekeyCompareStatus");
+    REQUIRE(a && b && category && output && ignore_case && trim && header_a && header_b && status);
+    REQUIRE(!header_a->isChecked() && !header_b->isChecked());
+    auto* copy = Button(w, "表示中の照合結果をコピー");
+    REQUIRE(copy && !copy->isEnabled() && !ignore_case->isChecked() && !trim->isChecked());
+    a->setPlainText("PC001\nPC002\nPC001\n0007");
+    b->setPlainText("pc001\nPC003\n0007");
+    Button(w, "リストを照合する")->click();
+    REQUIRE(output->toPlainText() == "PC001\nPC002" && copy->isEnabled());
+    category->setCurrentIndex(2);
+    REQUIRE(output->toPlainText() == "0007");
+    ignore_case->click();
+    REQUIRE(output->toPlainText().isEmpty() && !copy->isEnabled());
+    Button(w, "リストを照合する")->click();
+    REQUIRE(output->toPlainText() == "PC001\n0007");
+    category->setCurrentIndex(3);
+    REQUIRE(output->toPlainText() == "PC001");
+    a->setPlainText(QStringLiteral("台帳端末ID\nPC001\nPC002\n0007\nPC002"));
+    b->setPlainText(QStringLiteral("MDM端末ID\npc001\nPC003\n7"));
+    header_a->click(); header_b->click();
+    Button(w, "リストを照合する")->click();
+    category->setCurrentIndex(0);
+    REQUIRE(output->toPlainText() == "PC002\n0007");
+    category->setCurrentIndex(1);
+    REQUIRE(output->toPlainText() == "PC003\n7");
+    category->setCurrentIndex(2);
+    REQUIRE(output->toPlainText() == "PC001");
+    category->setCurrentIndex(3);
+    REQUIRE(output->toPlainText() == "PC002");
+    screenshot(w, "rekey-list-compare");
+    b->setPlainText(QStringLiteral("MDM端末ID"));
+    Button(w, "リストを照合する")->click();
+    REQUIRE(status->text().contains(QStringLiteral("Bにデータがありません")));
+    b->setPlainText("bad\trow");
+    Button(w, "リストを照合する")->click();
+    REQUIRE(output->toPlainText().isEmpty() && !copy->isEnabled());
     Button(w, "設定に戻る")->click();
   });
   OpenRekeyTools(edit);

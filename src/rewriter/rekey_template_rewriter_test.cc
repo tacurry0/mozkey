@@ -539,5 +539,45 @@ TEST(RekeyTableToolsTest, UniqueTransposeAndRejectInvalidData) {
   EXPECT_EQ(TransformTable(std::string(262145, 'a'), TableMode::kCsvToTsv).error, "size");
 }
 
+TEST(RekeyListCompareTest, ExactDiffAndExplicitNormalization) {
+  using rekey_tools::CompareLists;
+  const auto exact = CompareLists("PC001\r\nPC002\nPC001\n0007\n",
+                                 "pc001\nPC003\n0007\nPC003");
+  EXPECT_TRUE(exact.error.empty());
+  EXPECT_EQ(exact.outputs[0], "PC001\nPC002");
+  EXPECT_EQ(exact.outputs[1], "pc001\nPC003");
+  EXPECT_EQ(exact.outputs[2], "0007");
+  EXPECT_EQ(exact.outputs[3], "PC001");
+  EXPECT_EQ(exact.outputs[4], "PC003");
+  EXPECT_EQ(exact.repeated[0], 1);
+  EXPECT_EQ(exact.repeated[1], 1);
+  const auto ignore = CompareLists(" PC001 \npc001\n0007\n", "pc001\n7", {true, true});
+  EXPECT_EQ(ignore.outputs[0], "0007");
+  EXPECT_EQ(ignore.outputs[1], "7");
+  EXPECT_EQ(ignore.outputs[2], " PC001 ");
+  EXPECT_EQ(ignore.outputs[3], " PC001 ");
+  EXPECT_EQ(CompareLists("東京\n台北", "東京").outputs[0], "台北");
+  EXPECT_EQ(CompareLists("", "0001").outputs[1], "0001");
+  EXPECT_EQ(CompareLists(" ", "", {false, true}).error, "empty");
+  EXPECT_EQ(CompareLists("pc\tother", "").error, "A:control");
+  EXPECT_EQ(CompareLists("", std::string(4097, 'x')).error, "B:limit");
+  EXPECT_TRUE(CompareLists("=A1", "").formula_like);
+  const auto inventory = CompareLists("台帳端末ID\nPC001\nPC002\n0007\nPC002",
+                                    "MDM端末ID\npc001\nPC003\n7", {true,false,true,true});
+  EXPECT_EQ(inventory.outputs[0], "PC002\n0007");
+  EXPECT_EQ(inventory.outputs[1], "PC003\n7");
+  EXPECT_EQ(inventory.outputs[2], "PC001");
+  EXPECT_EQ(inventory.outputs[3], "PC002");
+  EXPECT_TRUE(inventory.header_skipped[0] && inventory.header_skipped[1]);
+  EXPECT_FALSE(inventory.empty_side[0] || inventory.empty_side[1]);
+  const auto empty_b = CompareLists("台帳端末ID\nPC001", "MDM端末ID", {false,false,true,true});
+  EXPECT_TRUE(empty_b.empty_side[1]);
+  EXPECT_FALSE(empty_b.empty_side[0]);
+  EXPECT_EQ(empty_b.outputs[0], "PC001");
+  EXPECT_EQ(CompareLists("台帳端末ID", "MDM端末ID", {false,false,true,true}).error, "empty");
+  EXPECT_EQ(CompareLists("台帳端末ID\nPC001", "PC001", {}).outputs[0], "台帳端末ID");
+  EXPECT_EQ(CompareLists("台帳端末ID\nPC001", "PC001", {false,false,true,false}).outputs[2], "PC001");
+}
+
 }  // namespace
 }  // namespace mozc

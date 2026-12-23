@@ -377,6 +377,7 @@ class Tools final : public QDialog {
     auto* stats = page(QStringLiteral("入力統計"));
     BuildCalculations(page(QStringLiteral("計算・変換")));
     BuildTableTools(page(QStringLiteral("表データ")));
+    BuildListCompare(page(QStringLiteral("リスト照合")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -496,6 +497,120 @@ class Tools final : public QDialog {
     connect(mode, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [clear](int){ clear(); });
     v->addWidget(status);
     v->addWidget(Hint(QStringLiteral("列数が異なる行は変換時にはそのまま保持し、転置時のみ停止します。元の文書を自動変更することはありません。")));
+    v->addStretch();
+  }
+  void BuildListCompare(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral(
+        "PC名、IP、IDなど2つの1列リストを比較します。Excelから1列ずつ貼り付け、"
+        "Aだけ・Bだけ・共通・重複を抽出できます。見出しも貼る場合は先頭行除外を選択してください。入力や結果は保存しません。")));
+    auto* inputs = new QHBoxLayout;
+    auto input = [inputs](const char* name, const char* label) {
+      auto* box = new QVBoxLayout;
+      box->addWidget(new QLabel(Str(label)));
+      auto* edit = new QPlainTextEdit;
+      edit->setObjectName(name);
+      edit->setAccessibleName(Str(label));
+      edit->setInputMethodHints(Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
+      edit->setPlaceholderText(QStringLiteral("1行に1項目"));
+      edit->setLineWrapMode(QPlainTextEdit::NoWrap);
+      edit->setMinimumHeight(115);
+      box->addWidget(edit, 1);
+      inputs->addLayout(box, 1);
+      return edit;
+    };
+    auto* a = input("rekeyCompareA", "A（基準）");
+    auto* b = input("rekeyCompareB", "B（比較先）");
+    v->addLayout(inputs, 1);
+    auto* headers = new QHBoxLayout;
+    auto* header_a = new QCheckBox(QStringLiteral("Aの先頭行を除外"));
+    auto* header_b = new QCheckBox(QStringLiteral("Bの先頭行を除外"));
+    header_a->setObjectName("rekeyCompareHeaderA");
+    header_b->setObjectName("rekeyCompareHeaderB");
+    headers->addWidget(header_a);
+    headers->addWidget(header_b);
+    v->addLayout(headers);
+    auto* ignore_case = new QCheckBox(QStringLiteral("英字の大文字・小文字を区別しない"));
+    ignore_case->setObjectName("rekeyCompareCase");
+    auto* trim = new QCheckBox(QStringLiteral("前後の半角スペースを無視"));
+    trim->setObjectName("rekeyCompareTrim");
+    v->addWidget(ignore_case);
+    v->addWidget(trim);
+    auto* category = new QComboBox;
+    category->setObjectName("rekeyCompareCategory");
+    category->setAccessibleName(QStringLiteral("表示する照合結果"));
+    for (const char* label : {"Aだけ", "Bだけ", "共通（Aの表記）", "A内の重複", "B内の重複"})
+      category->addItem(Str(label));
+    auto* status = Hint(QString());
+    status->setObjectName("rekeyCompareStatus");
+    auto* output = new QPlainTextEdit;
+    output->setObjectName("rekeyCompareOutput");
+    output->setAccessibleName(QStringLiteral("照合結果"));
+    output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);
+    output->setMinimumHeight(105);
+    auto result = std::make_shared<rekey_tools::ListCompareResult>();
+    auto show = [result, category, output] {
+      if (!result->error.empty()) { output->clear(); return; }
+      const auto& text = result->outputs[category->currentIndex()];
+      output->setPlainText(QString::fromUtf8(text.data(), text.size()));
+    };
+    auto compare = [a, b, ignore_case, trim, header_a, header_b, result, status, show] {
+      const auto x = a->toPlainText().toUtf8();
+      const auto y = b->toPlainText().toUtf8();
+      *result = rekey_tools::CompareLists(
+          std::string_view(x.constData(), x.size()), std::string_view(y.constData(), y.size()),
+          {ignore_case->isChecked(), trim->isChecked(), header_a->isChecked(), header_b->isChecked()});
+      show();
+      if (!result->error.empty()) {
+        if (result->error == "empty") status->setText(QStringLiteral("照合する項目がありません。"));
+        else {
+          const QString side = result->error.starts_with("A:") ? QStringLiteral("A") : QStringLiteral("B");
+          status->setText(side + (result->error.ends_with(":control")
+              ? QStringLiteral("：タブや制御文字があります。1列だけ入力してください。")
+              : QStringLiteral("：上限（256KiB・4096行・1行4096バイト）を超えています。")));
+        }
+        return;
+      }
+      auto n = [](size_t value) { return static_cast<qulonglong>(value); };
+      QString s = QStringLiteral("A %1件 / B %2件（重複除外後）\nAだけ %3件 / Bだけ %4件 / 共通 %5件\n"
+                                 "重複行 A %6・B %7 / 空行 A %8・B %9")
+          .arg(n(result->unique[0])).arg(n(result->unique[1]))
+          .arg(n(result->counts[0])).arg(n(result->counts[1])).arg(n(result->counts[2]))
+          .arg(n(result->repeated[0])).arg(n(result->repeated[1]))
+          .arg(n(result->blank[0])).arg(n(result->blank[1]));
+      if (result->empty_side[0] || result->empty_side[1]) {
+        s.prepend(result->empty_side[0] ? QStringLiteral("注意：Aにデータがありません。貼り付け・先頭行除外を確認してください。\n")
+                                        : QStringLiteral("注意：Bにデータがありません。貼り付け・先頭行除外を確認してください。\n"));
+      }
+      if (result->header_skipped[0] || result->header_skipped[1])
+        s += QStringLiteral("\n先頭行除外：A %1 / B %2").arg(result->header_skipped[0] ? QStringLiteral("あり") : QStringLiteral("なし")).arg(result->header_skipped[1] ? QStringLiteral("あり") : QStringLiteral("なし"));
+      if (result->formula_like) s += QStringLiteral("\n注意：式に見える値はExcelで文字列として貼り付けてください。");
+      status->setText(s);
+    };
+    Action(v, QStringLiteral("リストを照合する"), compare);
+    v->addWidget(status);
+    v->addWidget(category);
+    v->addWidget(output, 1);
+    auto* copy = Action(v, QStringLiteral("表示中の照合結果をコピー"), [this, output] {
+      if (!output->toPlainText().isEmpty()) CopyText(output->toPlainText());
+    });
+    copy->setEnabled(false);
+    connect(output, &QPlainTextEdit::textChanged, copy, [copy, output] {
+      copy->setEnabled(!output->toPlainText().isEmpty());
+    });
+    connect(category, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [show](int) { show(); });
+    const auto clear = [result, status, output] {
+      *result = {};
+      status->clear();
+      output->clear();
+    };
+    connect(a, &QPlainTextEdit::textChanged, this, clear);
+    connect(b, &QPlainTextEdit::textChanged, this, clear);
+    connect(ignore_case, &QCheckBox::toggled, this, [clear](bool) { clear(); });
+    connect(trim, &QCheckBox::toggled, this, [clear](bool) { clear(); });
+    connect(header_a, &QCheckBox::toggled, this, [clear](bool) { clear(); });
+    connect(header_b, &QCheckBox::toggled, this, [clear](bool) { clear(); });
+    v->addWidget(Hint(QStringLiteral("元の文字・順序を保持します。空行は除外、重複は同じ項目を1回だけ表示します。Excelへ戻す場合、先頭ゼロのあるIDは貼り付け先を文字列に設定してください。")));
     v->addStretch();
   }
   void BuildCalculations(QVBoxLayout* v) {
