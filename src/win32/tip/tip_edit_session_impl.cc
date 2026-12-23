@@ -1118,7 +1118,7 @@ bool OrdinaryRange(ITfRange* range, TfEditCookie cookie) {
 bool RecentCommitMatches(TipTextService* service, ITfContext* context,
                          TfEditCookie cookie,
                          const TipThreadContext::RecentCommit& recent,
-                         wil::com_ptr_nothrow<ITfRange>* caret) {
+                         wil::com_ptr_nothrow<ITfRange>& caret) {
   auto* thread = service->GetThreadContext();
   if (!thread || !RecentCorrectionEnabled() || !recent.range ||
       recent.original.empty() || recent.original.size() > kRecentCommitMaxUnits ||
@@ -1129,10 +1129,10 @@ bool RecentCommitMatches(TipTextService* service, ITfContext* context,
       TipCompositionUtil::GetComposition(context, cookie)) return false;
   BOOL empty = FALSE;
   LONG comparison = 0;
-  if (FAILED(TipRangeUtil::GetDefaultSelection(context, cookie, caret, nullptr)) ||
-      !*caret || FAILED((*caret)->IsEmpty(cookie, &empty)) || !empty ||
-      !OrdinaryRange(caret->get(), cookie) ||
-      FAILED(recent.range->CompareEnd(cookie, caret->get(), TF_ANCHOR_END,
+  if (FAILED(TipRangeUtil::GetDefaultSelection(context, cookie, caret.put(), nullptr)) ||
+      !caret || FAILED(caret->IsEmpty(cookie, &empty)) || !empty ||
+      !OrdinaryRange(caret.get(), cookie) ||
+      FAILED(recent.range->CompareEnd(cookie, caret.get(), TF_ANCHOR_END,
                                       &comparison)) || comparison != 0 ||
       !OrdinaryRange(recent.range.get(), cookie)) return false;
   // Range gravity can change an old anchor's length. Reconstruct a
@@ -1141,7 +1141,7 @@ bool RecentCommitMatches(TipTextService* service, ITfContext* context,
   const LONG width = static_cast<LONG>(recent.original.size());
   LONG shifted = 0;
   const TF_HALTCOND halt = {nullptr, TF_ANCHOR_START, TF_HF_OBJECT};
-  if (FAILED((*caret)->Clone(&bounded)) || !bounded ||
+  if (FAILED(caret->Clone(&bounded)) || !bounded ||
       FAILED(bounded->ShiftStart(cookie, -width, &shifted, &halt)) ||
       shifted != -width ||
       FAILED(recent.range->CompareStart(cookie, bounded.get(), TF_ANCHOR_START,
@@ -1179,7 +1179,7 @@ void RememberRecentResult(TipTextService* service, ITfContext* context,
       .original = original, .owner_generation = *owner,
       .committed_at_ms = ::GetTickCount64(),
       .document_revision = thread->recent_document_revision()};
-  if (RecentCommitMatches(service, context, cookie, recent, &caret)) {
+  if (RecentCommitMatches(service, context, cookie, recent, caret)) {
     thread->RememberRecentCommit(std::move(recent));
   }
 }
@@ -1208,7 +1208,7 @@ void ObserveRecentCommitEdit(TipTextService* service, ITfContext* context,
   }
   const auto& recent = *thread->recent_commit();
   wil::com_ptr_nothrow<ITfRange> caret;
-  if (uncertain || !RecentCommitMatches(service, context, cookie, recent, &caret)) {
+  if (uncertain || !RecentCommitMatches(service, context, cookie, recent, caret)) {
     if (document_changed) thread->BumpRecentDocumentRevision();
     thread->ClearRecentCommit();
     return;
@@ -1416,7 +1416,7 @@ HRESULT TipEditSessionImpl::PrepareRecentCorrection(
   auto recent = thread->TakeRecentCommit();
   wil::com_ptr_nothrow<ITfRange> caret;
   if (!recent || !RecentCommitMatches(text_service, context, cookie,
-                                      *recent, &caret)) return S_FALSE;
+                                      *recent, caret)) return S_FALSE;
   auto* private_context = text_service->GetPrivateContext(context);
   if (!private_context || !TipStatus::IsOpen(text_service->GetThreadManager()))
     return S_FALSE;
@@ -1477,7 +1477,7 @@ HRESULT TipEditSessionImpl::PrepareRecentCorrection(
     }
   }
   if (choices.empty() ||
-      !RecentCommitMatches(text_service, context, cookie, *recent, &caret))
+      !RecentCommitMatches(text_service, context, cookie, *recent, caret))
     return S_FALSE;
   proposal->recent = std::move(*recent);
   proposal->replacements = std::move(choices);
@@ -1492,7 +1492,7 @@ HRESULT TipEditSessionImpl::ApplyRecentCorrection(
     const TipThreadContext::RecentCorrectionProposal& proposal, size_t choice) {
   if (choice >= proposal.replacements.size()) return S_FALSE;
   wil::com_ptr_nothrow<ITfRange> caret;
-  if (!RecentCommitMatches(text_service, context, cookie, proposal.recent, &caret))
+  if (!RecentCommitMatches(text_service, context, cookie, proposal.recent, caret))
     return S_FALSE;
   const auto& replacement = proposal.replacements[choice];
   auto range = proposal.recent.range;
