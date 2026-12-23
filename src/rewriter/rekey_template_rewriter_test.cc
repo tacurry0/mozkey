@@ -97,6 +97,39 @@ TEST(RekeyTemplateRewriterTest, PersonalPhrasesPredictWithoutReplacingTop) {
   EXPECT_FALSE(rewriter.Rewrite(request, &segments));
 }
 
+TEST(RekeyTemplateRewriterTest, SharedBudgetKeepsExistingPredictionOrder) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;
+  cfg.set_rekey_correction_level(4);
+  cfg.set_use_dictionary_suggest(true);
+  cfg.set_enable_rekey_lexicon(true);
+  for (const auto* value : {"接続確認をお願いします。", "接続確認が完了しました。",
+                            "接続確認の手順をご確認ください。"}) {
+    auto* phrase = cfg.add_rekey_phrases();
+    phrase->set_reading("せつぞくかくにん");
+    phrase->set_phrase(value);
+  }
+  const auto request = ConversionRequestBuilder().SetConfig(cfg)
+      .SetRequestType(ConversionRequest::SUGGESTION).SetKey("せつぞく").Build();
+  Segments s;
+  AddSegment(&s, "せつぞく");
+  auto* segment = s.mutable_conversion_segment(0);
+  auto* existing = segment->add_candidate();
+  existing->key = existing->content_key = "せつぞく";
+  existing->value = existing->content_value = "接続確認をお願いします。";
+  existing->description = "Rekey 予測";
+  existing->attributes |= converter::Attribute::NO_LEARNING;
+  existing->ranking_constraints |= converter::RankingConstraint::NO_TOP;
+  ASSERT_TRUE(rewriter.Rewrite(request, &s));
+  ASSERT_EQ(segment->candidates_size(), 4);
+  EXPECT_EQ(segment->candidate(0).value, "せつぞく");
+  EXPECT_EQ(segment->candidate(1).value, "接続確認をお願いします。");
+  EXPECT_EQ(segment->candidate(2).value, "接続確認が完了しました。");
+  EXPECT_EQ(segment->candidate(3).value, "接続確認の手順をご確認ください。");
+  EXPECT_FALSE(rewriter.Rewrite(request, &s));
+  EXPECT_EQ(segment->candidates_size(), 4);
+}
+
 TEST(RekeyTemplateRewriterTest, PredictsITCatalogBeforeConversion) {
   RekeyTemplateRewriter rewriter;
   config::Config cfg;

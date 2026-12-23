@@ -111,6 +111,21 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments) 
       converter::Attribute::PARTIALLY_KEY_CONSUMED | converter::Attribute::NUMBER;
   if ((native.attributes & blocked) || !native.proper_noun_spans.empty()) return false;
 
+  // The three-slot budget spans every source and every rewrite of the
+  // same segment. Existing predictions keep their order and consume slots;
+  // a second pass must not append a lower-priority dictionary completion.
+  constexpr size_t kPredictionLimit = 3;
+  size_t prior_predictions = 0;
+  size_t position = 1;
+  for (size_t i = 1; i < segment->candidates_size(); ++i) {
+    const auto& c = segment->candidate(i);
+    if (c.key == request.key() && c.description == "Rekey 予測") {
+      ++prior_predictions;
+      position = i + 1;
+    }
+  }
+  if (prior_predictions >= kPredictionLimit) return false;
+
   rekey_tools::InlinePhraseCollector picks(request.key());
   for (bool favorite : {true, false}) {
     for (const auto& entry : request.config().rekey_phrases()) {
@@ -170,8 +185,9 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments) 
   const auto lid = native.lid;
   const auto rid = native.rid;
   const auto cost = native.cost;
-  size_t position = 1;
+  const size_t first_position = position;
   for (const auto& value : picks.values()) {
+    if (prior_predictions + position - first_position >= kPredictionLimit) break;
     if (HasValue(*segment, value)) continue;
     bool safe = true;
     for (ConstChar32Iterator it(value); !it.Done(); it.Next()) {
@@ -196,7 +212,7 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments) 
     c->description = "Rekey 予測";
     ++position;
   }
-  return position > 1;
+  return position > first_position;
 }
 
 }  // namespace
