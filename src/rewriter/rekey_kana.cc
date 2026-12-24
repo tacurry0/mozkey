@@ -388,9 +388,7 @@ std::string RepairStem(View key, bool strong, LookupBudget& lookup) {
 // One internal missing/repeated/adjacent swapped kana only; preserve the
 // first and last two kana. Keep negation/tense and the native lexical stem.
 // This is a family of grammatical endings, not word-specific replacements.
-std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
-                                               LookupBudget& lookup) {
-  constexpr Pair endings[] = {
+constexpr Pair kLongAuxiliaryEndings[] = {
       {"していただけますか", "していただけますか"},
       {"していただけませんか", "していただけませんか"},
       {"していただきました", "していただきました"},
@@ -402,15 +400,18 @@ std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
       {"していません", "していません"},
       {"しませんでした", "しませんでした"},
       {"できませんでした", "できませんでした"},
-  };
+};
+
+std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
+                                               LookupBudget& lookup) {
   // Never rewrite already-complete legitimate endings, even if another
   // grammar family is one edit away.
-  for (const auto& e : endings)
+  for (const auto& e : kLongAuxiliaryEndings)
     if (key.ends_with(e.key)) return std::nullopt;
 
   auto try_action = [&](View action, bool after_object) -> std::optional<Suggestion> {
     Choice repair;
-    for (const auto& [tail, surface] : endings) {
+    for (const auto& [tail, surface] : kLongAuxiliaryEndings) {
       for (int delta : {-1, 0, 1}) {
         const size_t size = (tail.size()/kKana + delta)*kKana;
         if (action.size() < size + 3*kKana) continue;
@@ -852,7 +853,33 @@ std::optional<Suggestion> Suggest(const Input& input,
     }
   }
   if (aggressive && !input.after_object_top.empty()) {
-    return RepairObjectTail(key, input.after_object_top, lookup);
+    if (auto result = RepairObjectTail(key, input.after_object_top, lookup)) {
+      return result;
+    }
+    // Do not infer corrections across an object boundary.
+    return std::nullopt;
+  }
+  // A whole-token typo in a common verbal noun can precede any complete
+  // long auxiliary, or be converted on its own. This is an explicit
+  // selectable candidate only: a dictionary match does not prove the
+  // user's intended lexical choice for a reversible live overlay.
+  if (aggressive) {
+    for (const auto& ending : kLongAuxiliaryEndings) {
+      if (!key.ends_with(ending.key)) continue;
+      const auto [action, particle] =
+          SplitEndingHead(key.substr(0, key.size() - ending.key.size()));
+      const auto corrected = RepairStem(action.key, strong, lookup);
+      if (corrected.empty()) return std::nullopt;
+      return Suggestion{Kind::kReading,
+                        std::string(action.prefix).append(corrected)
+                            .append(particle).append(ending.surface)};
+    }
+    if (!exact) {
+      const auto corrected = RepairStem(key, strong, lookup);
+      if (!corrected.empty()) {
+        return Suggestion{Kind::kReading, corrected};
+      }
+    }
   }
   return std::nullopt;
 }

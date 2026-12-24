@@ -404,6 +404,50 @@ TEST_F(RekeyCorrectionTest, ExtendedPoliteAuxiliaryKeepsNegationAndOriginal) {
   }
 }
 
+TEST_F(RekeyCorrectionTest, StandaloneAndLongLexicalRepairIsExplicitOnly) {
+  config_.set_rekey_correction_level(4);
+  constexpr absl::string_view reading = "かくんに";
+  constexpr absl::string_view ending = "していただけませんか";
+  Add(reading, reading);
+  config_.set_rekey_correction_level(3);
+  EXPECT_FALSE(Run(reading));
+  config_.set_rekey_correction_level(4);
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run(reading));
+  context_.set_is_private_input(false);
+  options_.request_type = RequestType::SUGGESTION;
+  EXPECT_FALSE(Run(reading));
+  options_.request_type = RequestType::CONVERSION;
+  ASSERT_TRUE(Run(reading));
+  const auto& single = segments_.conversion_segment(0);
+  ASSERT_EQ(single.candidates_size(), 2);
+  EXPECT_EQ(single.candidate(0).value, reading);
+  EXPECT_EQ(single.candidate(1).value, "確認");
+  EXPECT_TRUE(single.candidate(1).ranking_constraints &
+              converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(single.candidate(1).ranking_constraints &
+               converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(single.candidate(1).attributes & converter::Attribute::NO_LEARNING);
+  segments_.Clear();
+  Add(reading, reading);
+  Add(ending, ending);
+  const std::string full = std::string(reading) + std::string(ending);
+  ASSERT_TRUE(Run(full));
+  const auto& first = segments_.conversion_segment(0);
+  ASSERT_EQ(first.candidates_size(), 2);
+  EXPECT_EQ(first.candidate(0).value, reading);
+  EXPECT_EQ(first.candidate(1).value, "確認していただけませんか");
+  EXPECT_EQ(first.candidate(1).effective_converted_segment_count(), 2);
+  EXPECT_TRUE(first.candidate(1).ranking_constraints &
+              converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(first.candidate(1).ranking_constraints &
+               converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(0).value, ending);
+  segments_.Clear();
+  Add("かくにん", "確認");
+  EXPECT_FALSE(Run("かくにん"));
+}
+
 TEST_F(RekeyCorrectionTest, ShortPoliteEndingIsNotACompletionOrGeneralEdit) {
   config_.set_rekey_correction_level(4);
   for (const auto input : {"かくにんします", "かくにんしまし",
