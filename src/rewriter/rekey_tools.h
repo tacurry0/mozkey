@@ -880,7 +880,7 @@ inline bool SafeManualFieldText(std::string_view text, bool label) {
 inline std::optional<std::vector<ManualTemplateSlot>> ManualTemplateSlots(
     std::string_view source) {
   if (source.size() > 16384) return std::nullopt;
-  std::vector<ManualTemplateSlot> slots;
+  std::vector<ManualTemplateSlot> manual_slots;
   std::set<std::string> names;
   size_t pos = 0;
   for (;;) {
@@ -888,23 +888,23 @@ inline std::optional<std::vector<ManualTemplateSlot>> ManualTemplateSlots(
     if (start == source.npos) break;
     const size_t begin = start + kManualTemplateMarker.size();
     const size_t end = source.find("}}", begin);
-    if (end == source.npos || slots.size() >= 64 ||
+    if (end == source.npos || manual_slots.size() >= 64 ||
         !SafeManualFieldText(source.substr(begin, end-begin), true))
       return std::nullopt;
     std::string name(source.substr(begin,end-begin));
     names.insert(name);
     if (names.size() > 12) return std::nullopt;
     pos = end + 2;
-    slots.push_back({start,pos,std::move(name)});
+    manual_slots.push_back({start,pos,std::move(name)});
   }
-  return slots;
+  return manual_slots;
 }
 inline std::optional<std::vector<std::string>> ManualTemplateFields(
     std::string_view source) {
-  auto slots = ManualTemplateSlots(source);
-  if (!slots) return std::nullopt;
+  auto manual_slots = ManualTemplateSlots(source);
+  if (!manual_slots) return std::nullopt;
   std::vector<std::string> fields;
-  for (const auto& slot : *slots)
+  for (const auto& slot : *manual_slots)
     if (std::find(fields.begin(), fields.end(), slot.name) == fields.end())
       fields.push_back(slot.name);
   return fields;
@@ -914,13 +914,13 @@ inline std::optional<std::string> FillManualTemplate(
     const std::map<std::string,std::string>& values) {
   auto expanded = ExpandLocalTemplate(source,clock);
   if (!expanded) return std::nullopt;
-  auto slots = ManualTemplateSlots(*expanded);
+  auto manual_slots = ManualTemplateSlots(*expanded);
   auto fields = ManualTemplateFields(*expanded);
-  if (!slots || !fields || fields->size() != values.size())
+  if (!manual_slots || !fields || fields->size() != values.size())
     return std::nullopt;
   std::string output;
   size_t previous = 0;
-  for (const auto& slot : *slots) {
+  for (const auto& slot : *manual_slots) {
     auto value = values.find(slot.name);
     if (value == values.end() || !SafeManualFieldText(value->second,false))
       return std::nullopt;

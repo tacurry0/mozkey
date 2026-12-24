@@ -1,4 +1,7 @@
+// Match Qt keyword macro visibility in the Windows config dialog.
+#define slots
 #include "rewriter/rekey_tools.h"
+#undef slots
 #include <cassert>
 #include <iostream>
 int main(){
