@@ -1,0 +1,28 @@
+// Licensed under the same terms as Mozc.
+#include "engine/rekey_mixed_romaji.h"
+#include "gtest/gtest.h"
+namespace mozc::engine::rekey_mixed {
+TEST(RekeyMixedRomajiTest, PhysicalReadingAndGrammar) {
+  for(const auto& [reading,raw,expected]:std::array<std::array<View,3>,5>{{
+    {"yろしく","yroshiku","よろしく"},
+    {"あrがとうございます","argatougozaimasu","ありがとうございます"},
+    {"かくにんしてくdさい","kakuninshitekudsai","確認してください"},
+    {"ほうこkしました","houkoksimasita","報告しました"},
+    {"かくにんしないでくdさい","kakuninshinaidekudsai","確認しないでください"},
+  }}){
+    auto found=Find(reading,raw);
+    ASSERT_TRUE(found);
+    EXPECT_EQ(found->surface,expected);
+  }
+}
+TEST(RekeyMixedRomajiTest, NoGuessOnPartialOrProtectedReading) {
+  EXPECT_FALSE(Find("yろしく","yoroshiku"));
+  EXPECT_FALSE(Find("よろしk","yoroshik"));
+  EXPECT_FALSE(Find("yろしく","yroshiku1"));
+  EXPECT_FALSE(Find("yろしく","yroshikufunction"));
+  EXPECT_FALSE(Find("かくにんしてくdさい","kakuninshitekudasai"));
+  EXPECT_FALSE(Find("yろsく","yrosku"));
+  EXPECT_FALSE(Find("かくにんしてくdさい","kakuninshitekutsai"));
+  EXPECT_FALSE(Find("nろしく","nroshiku"));
+}
+}  // namespace mozc::engine::rekey_mixed

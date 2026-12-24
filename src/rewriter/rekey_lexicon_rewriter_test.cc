@@ -261,6 +261,60 @@ TEST_F(RekeyLexiconRewriterTest, RawTechnicalTokenIsSecondaryWholeSpan) {
   check_block();  // Even disabled custom entries have precedence.
 }
 
+TEST_F(RekeyLexiconRewriterTest, UserOwnedEnglishTypoRequiresExplicitOptIn) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_enable_english_input_exceptions(true);
+  config_.set_preedit_method(config::Config::ROMAN);
+  config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);
+  auto* entry=config_.add_english_input_exceptions();
+  entry->set_input("labrouter");
+  entry->set_preferred("LabRouter");
+  entry->set_behavior(config::Config::EnglishInputException::CANDIDATE_ONLY);
+  const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
+  const auto check=[&](std::string_view raw,std::string_view expected){
+    composer::Composer composer(table,request_,config_);
+    for(char ch:raw){
+      commands::KeyEvent key;
+      key.set_key_code(ch);
+      ASSERT_TRUE(composer.InsertCharacterKeyEvent(key));
+    }
+    ASSERT_EQ(composer.GetRawString(),raw);
+    const auto req=ConversionRequestBuilder().SetComposer(composer)
+      .SetConfig(config_).SetContext(context_).SetRequest(request_)
+      .SetRequestType(ConversionRequest::CONVERSION).Build();
+    Segments segments;
+    auto* first=Add(segments,std::string(req.key()));
+    if(expected.empty()){EXPECT_FALSE(rewriter_.Rewrite(req,&segments));return;}
+    ASSERT_TRUE(rewriter_.Rewrite(req,&segments));
+    EXPECT_EQ(first->candidate(0).value,"標準候補0");
+    EXPECT_EQ(first->candidate(1).value,expected);
+    EXPECT_EQ(first->candidate(1).description,"Rekey 英字補正");
+    EXPECT_TRUE(first->candidate(1).ranking_constraints & converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(first->candidate(1).attributes & converter::Attribute::NO_LEARNING);
+  };
+  config_.set_rekey_correction_level(4);
+  check("labruoter","");
+  config_.set_rekey_custom_english_typo_candidates(true);
+  config_.set_rekey_correction_level(3);
+  check("labruoter","");
+  config_.set_rekey_correction_level(4);
+  check("labruoter","LabRouter");
+  check("labrouer","LabRouter");
+  context_.set_is_private_input(true);
+  check("labruoter","");
+  context_.set_is_private_input(false);
+  entry=config_.mutable_english_input_exceptions(0);
+  entry->set_enabled(false);check("labruoter","");
+  entry->set_enabled(true);entry->set_system_preset_id("labrouter");check("labruoter","");
+  entry->clear_system_preset_id();
+  auto* other=config_.add_english_input_exceptions();
+  other->set_input("labrouver");other->set_preferred("LabRouver");
+  other->set_behavior(config::Config::EnglishInputException::CANDIDATE_ONLY);
+  check("labrouer",""); // competing user-owned targets
+}
+
 TEST_F(RekeyLexiconRewriterTest, TechnicalTypoRequiresStrongestAndSelection) {
   config_.set_enable_rekey_lexicon(true);
   config_.set_enable_english_input_exceptions(true);

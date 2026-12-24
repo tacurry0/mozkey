@@ -10,6 +10,7 @@
 #include <QFont>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QTextEdit>
 #include <QPushButton>
 #include <QTimer>
 #include <cstdio>
@@ -72,6 +73,24 @@ int main(int argc, char** argv) {
           QStringLiteral("ご確認をお願いいたします。"));
     CHECK(original->toPlainText() == message);
     CHECK(apply->isEnabled());
+    auto* diff=dialog->findChild<QPushButton*>("assistDiffToggle");
+    auto* diff_view=dialog->findChild<QTextEdit*>("assistDiffView");
+    auto* diff_summary=dialog->findChild<QLabel*>("assistDiffSummary");
+    auto* context=dialog->findChild<QPushButton*>("assistDiffContext");
+    CHECK(diff&&diff_view&&diff_summary&&context&&diff->isEnabled());
+    diff->click();
+    CHECK(diff_view->isVisible()&&diff_view->isReadOnly()&&!diff_view->toPlainText().isEmpty());
+    CHECK(diff_summary->text().contains("削除")&&diff_summary->text().contains("追加"));
+    CHECK(original->toPlainText()==message);
+    const QString full_diff=diff_view->toPlainText();
+    CHECK(context->isVisible()&&!context->isChecked());
+    context->click();
+    CHECK(context->isChecked()&&diff_view->toPlainText().contains("原 1 / 候 1"));
+    CHECK(original->toPlainText()==message&&apply->isEnabled());
+    context->click();
+    CHECK(diff_view->toPlainText()==full_diff);
+    diff->click();
+    CHECK(!diff_view->isVisible()&&diff_view->toPlainText().isEmpty());
     app.processEvents();
     CHECK(dialog->grab().save(
         app.arguments().contains("--dark") ? "assist-dark.png" : "assist.png"));
@@ -110,7 +129,35 @@ int main(int argc, char** argv) {
     CHECK(original->toPlainText() == work);
     QApplication::clipboard()->clear();
     original->moveCursor(QTextCursor::End);
-    CHECK(!copy->isEnabled());
+    CHECK(!copy->isEnabled()&&!diff->isEnabled());
+    const QString request=QStringLiteral("お疲れ様です。\nFW 7.6.9の確認をお願いします。\n2026/12/23までに結果を共有してください。");
+    original->setPlainText(request);
+    action->setCurrentIndex(action->findData("request"));
+    run->click();
+    auto* variations=dialog->findChild<QComboBox*>("assistAlternatives");
+    CHECK(variations&&variations->count()==3);
+    CHECK(result->toPlainText()==QStringLiteral("お疲れ様です。\nFW 7.6.9のご確認をお願いいたします。\n2026/12/23までに結果を共有してください。"));
+    CHECK(original->toPlainText()==request&&apply->isEnabled());
+    variations->setCurrentIndex(1);
+    CHECK(variations->currentText()==QStringLiteral("やわらかめ"));
+    variations->activated(1);
+    CHECK(result->toPlainText().contains(QStringLiteral("共有していただけますと幸いです。")));
+    CHECK(result->toPlainText().contains(QStringLiteral("FW 7.6.9"))&&result->toPlainText().contains(QStringLiteral("2026/12/23")));
+    apply->click();
+    CHECK(original->toPlainText().contains(QStringLiteral("共有していただけますと幸いです。")));
+    undo->click();
+    CHECK(original->toPlainText()==request);
+    const QString business=QStringLiteral("FW 7.6.9 の確認をまず最初に行います。");
+    original->setPlainText(business);
+    action->setCurrentIndex(action->findData("compact"));
+    run->click();
+    CHECK(result->toPlainText()==QStringLiteral("FW 7.6.9 の確認を最初に行います。"));
+    diff->click();
+    CHECK(diff_view->isVisible()&&original->toPlainText()==business);
+    result->setPlainText(QStringLiteral("FW 7.6.9 の確認を行います。"));
+    CHECK(diff_summary->text().contains("削除"));
+    original->insertPlainText("再入力");
+    CHECK(!diff_view->isVisible()&&diff_view->toPlainText().isEmpty()&&!apply->isEnabled());
     dialog->reject();
   });
   initial.start(50);

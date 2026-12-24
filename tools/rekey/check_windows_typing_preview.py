@@ -23,6 +23,12 @@ POSITIVES = {
     'object_request_missing_dakuten': '機能の設定を確認してください',
     'subject_reconnect': '再接続ができました',
 }
+MIXED_POSITIVES = {
+    'mixed_raw_thanks': 'ありがとうございます',
+    'mixed_raw_request': '確認してください',
+    'mixed_raw_report': '報告しました',
+    'mixed_raw_negative': '確認しないでください',
+}
 TIMER_CASES = {
     'timer_stale_generation', 'timer_changed_focus', 'timer_no_focus',
     'timer_background_same_revision', 'timer_regained_same_revision',
@@ -115,6 +121,25 @@ def verify_trace(stdout, mode, delay, *, live, zenz):
                 )
         elif preedit == expected or result == expected:
             raise ValueError(f'Preview was enabled outside eligible settings: {case}')
+    mixed_accepted = []
+    for case, expected in MIXED_POSITIVES.items():
+        preedit, pending = event(case, 'ready')
+        _, result = event(case, 'enter')
+        if not preedit or pending or not result:
+            raise ValueError(f'Incomplete mixed Roman trace: {case}')
+        if preedit == expected:
+            if not enabled or result != expected:
+                raise ValueError(f'Incorrect mixed Roman scope/commit: {case}')
+            mixed_accepted.append(case)
+        elif result == expected and enabled:
+            raise ValueError(f'Mixed Roman correction committed without matching preview: {case}')
+    if enabled and not mixed_accepted:
+        witnesses = {case: (event(case, 'ready'), event(case, 'enter')) for case in MIXED_POSITIVES}
+        raise ValueError(f'No mixed Roman native improvement witnessed: {witnesses}')
+    if event('mixed_raw_identifier_guard', 'enter')[1] == MIXED_POSITIVES['mixed_raw_request']:
+        raise ValueError('Mixed Roman identifier was truncated')
+    if not event('mixed_raw_exact_guard', 'enter')[1]:
+        raise ValueError('Clean Roman input was lost')
     if enabled:
         if anchors != ANCHORS:
             raise ValueError('Incomplete or incorrect left/right anchor outcomes')

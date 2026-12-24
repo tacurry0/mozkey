@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "composer/composer.h"
 #include "transliteration/transliteration.h"
@@ -71,6 +72,26 @@ RawTechnicalCandidate RawTechnicalSpelling(const ConversionRequest& request) {
     return {exact, false};
   if (!rekey::Policy(config).aggressive_candidates()) return {};
   const auto fixed = rekey::FindRawTechnicalTypo(raw);
+  if (config.rekey_custom_english_typo_candidates()) {
+    std::vector<rekey::PersonalRawTechnicalRule> personal;
+    personal.reserve(config.english_input_exceptions_size());
+    for(const auto& entry:config.english_input_exceptions()) {
+      const bool valid=entry.behavior()==config::Config::EnglishInputException::AUTO_ASCII||
+                       entry.behavior()==config::Config::EnglishInputException::CANDIDATE_ONLY;
+      personal.push_back({entry.input(),entry.preferred(),entry.enabled()&&valid,
+                          !entry.system_preset_id().empty()});
+    }
+    const auto match=rekey::FindPersonalRawTechnicalTypo(raw,personal);
+    if(match.blocked)return {};
+    if(!match.spelling.empty()) {
+      // A different witnessed catalog spelling is still an ambiguity;
+      // honor the user's casing only when the target itself agrees.
+      if(!fixed.empty()&&(fixed.size()!=match.spelling.size()||
+         !std::equal(fixed.begin(),fixed.end(),match.spelling.begin(),
+                     [&](char a,char b){return lower(a)==lower(b);})))return {};
+      return {match.spelling,true};
+    }
+  }
   if (fixed.empty()) return {};
   // A user-owned target also has precedence. Do not invent a preferred
   // spelling even if the registered exception is currently disabled.

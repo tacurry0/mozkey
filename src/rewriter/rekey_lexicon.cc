@@ -313,24 +313,16 @@ std::string_view FindRawTechnicalSpelling(std::string_view raw) {
 }
 
 
-std::string_view FindRawTechnicalTypo(std::string_view raw) {
-  if (raw.size() < 6 || raw.size() > 32 ||
-      raw.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") !=
-          std::string_view::npos ||
-      raw.find_first_of("abcdefghijklmnopqrstuvwxyz") == std::string_view::npos ||
-      !FindRawTechnicalSpelling(raw).empty()) return {};
-  const auto lower = [](char c) {
-    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+namespace {
+bool InteriorRawTechnicalTypo(std::string_view raw,std::string_view target) {
+  if(raw.size()<6||raw.size()>32||
+     raw.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")!=std::string_view::npos)
+    return false;
+  const auto lower=[](char c){return c>='A'&&c<='Z'?c+('a'-'A'):c;};
+  const auto same=[&](std::string_view a,std::string_view b){
+    return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),
+      [&](char x,char y){return lower(x)==lower(y);});
   };
-  const auto same = [&](std::string_view a, std::string_view b) {
-    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
-        [&](char x, char y) { return lower(x) == lower(y); });
-  };
-  // Never change a complete known catalog spelling, even outside IT.
-  for (const auto& term : Lexicon()) {
-    if (same(raw, term.text)) return {};
-  }
-  const auto matches = [&](std::string_view target) {
     if (target.size() < 6 || target.size() > 32 ||
         target.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") !=
             std::string_view::npos ||
@@ -358,7 +350,47 @@ std::string_view FindRawTechnicalTypo(std::string_view raw) {
       }
     }
     return false;
+}
+bool RawCaseEqual(std::string_view a,std::string_view b) {
+  auto lower=[](char c){return c>='A'&&c<='Z'?c+('a'-'A'):c;};
+  return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),
+    [&](char x,char y){return lower(x)==lower(y);});
+}
+bool ExistingCatalogWord(std::string_view raw) {
+  if(!FindRawTechnicalSpelling(raw).empty())return true;
+  for(const auto& term:Lexicon()){
+    if(RawCaseEqual(raw,term.text))return true;
+    if(term.domain!=kIT)continue;
+    std::string_view remaining=term.text;
+    while(!remaining.empty()){
+      const auto space=remaining.find(' ');
+      if(RawCaseEqual(raw,remaining.substr(0,space)))return true;
+      if(space==std::string_view::npos)break;
+      remaining.remove_prefix(space+1);
+    }
+  }
+  return false;
+}
+}  // namespace
+
+std::string_view FindRawTechnicalTypo(std::string_view raw) {
+  if (raw.size() < 6 || raw.size() > 32 ||
+      raw.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") !=
+          std::string_view::npos ||
+      raw.find_first_of("abcdefghijklmnopqrstuvwxyz") == std::string_view::npos ||
+      !FindRawTechnicalSpelling(raw).empty()) return {};
+  const auto lower = [](char c) {
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
   };
+  const auto same = [&](std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
+        [&](char x, char y) { return lower(x) == lower(y); });
+  };
+  // Never change a complete known catalog spelling, even outside IT.
+  for (const auto& term : Lexicon()) {
+    if (same(raw, term.text)) return {};
+  }
+  const auto matches = [&](std::string_view target) { return InteriorRawTechnicalTypo(raw,target); };
   std::string_view found;
   const auto offer = [&](std::string_view target) {
     if (!matches(target)) return true;
@@ -394,6 +426,33 @@ std::string_view FindRawTechnicalTypo(std::string_view raw) {
     if (!offer(word)) return {};
   }
   return found;
+}
+
+PersonalRawTechnicalMatch FindPersonalRawTechnicalTypo(
+    std::string_view raw,std::span<const PersonalRawTechnicalRule> rules) {
+  if(rules.empty()||rules.size()>4096||raw.size()<6||raw.size()>32||
+     raw.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")!=std::string_view::npos||
+     raw.find_first_of("abcdefghijklmnopqrstuvwxyz")==std::string_view::npos||
+     ExistingCatalogWord(raw))return {};
+  const PersonalRawTechnicalRule* selected=nullptr;
+  for(const auto& rule:rules) {
+    if(RawCaseEqual(raw,rule.input))return {{},true};
+    if(rule.managed||!InteriorRawTechnicalTypo(raw,rule.input))continue;
+    // Do not infer a typo of arbitrary aliases, identifiers or code-like
+    // preferred forms. Existing exact exception behavior remains untouched.
+    if(!rule.enabled||rule.input.size()<6||rule.input.size()>32||
+       rule.input.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string_view::npos||
+       !RawCaseEqual(rule.input,rule.preferred)||
+       rule.preferred.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")!=std::string_view::npos||
+       selected)return {{},true};
+    selected=&rule;
+  }
+  if(!selected)return {};
+  size_t owners=0;
+  for(const auto& rule:rules)
+    if(RawCaseEqual(rule.input,selected->input))++owners;
+  if(owners!=1)return {{},true};
+  return {selected->preferred,false};
 }
 
 std::span<const Term> FindTerms(std::string_view reading) {

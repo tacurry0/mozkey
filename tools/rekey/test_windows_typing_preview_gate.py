@@ -26,6 +26,14 @@ def sample(enabled):
         value = expected if enabled else '通常候補'
         event(case, 'ready', before=value)
         event(case, 'enter', result=value)
+    for i, (case, expected) in enumerate(gate.MIXED_POSITIVES.items()):
+        # The mixed route requires at least one genuinely witnessed
+        # eligible correction, not manufactured success for all examples.
+        value = expected if enabled and i == 0 else '通常候補'
+        event(case, 'ready', before=value)
+        event(case, 'enter', result=value)
+    event('mixed_raw_identifier_guard', 'enter', result='確認してくdさいIT')
+    event('mixed_raw_exact_guard', 'enter', result='確認してください')
     for i in range(144):
         event(f'other{i}', 'after-typing', before='仮')
     if enabled:
@@ -96,6 +104,34 @@ class WindowsPreviewGateTest(unittest.TestCase):
                     good.replace('機能の設定を確認してください', wrong),
                     'max', 228, live=True, zenz=False
                 )
+
+    def test_mixed_route_requires_real_preview_and_exact_manual_commit(self):
+        good=sample(True)
+        first=next(iter(gate.MIXED_POSITIVES))
+        expected=gate.MIXED_POSITIVES[first]
+        gate.verify_trace(good, 'max', 228, live=True, zenz=False)
+        for damaged in (
+            good.replace(f'preview\t{first}\tready\t{expected}',
+                         f'preview\t{first}\tready\t通常候補'),
+            good.replace(f'preview\t{first}\tenter\t\t{expected}',
+                         f'preview\t{first}\tenter\t\t通常候補'),
+            '\n'.join(row for row in good.splitlines()
+                       if not row.startswith(f'preview\t{first}\t')),
+            good.replace(f'preview\t{first}\tready\t{expected}\t\t',
+                         f'preview\t{first}\tready\t通常候補\t\t').replace(
+                f'preview\t{first}\tenter\t\t{expected}',
+                f'preview\t{first}\tenter\t\t通常候補'),
+            good.replace('確認してくdさいIT','確認してください'),
+            good.replace('preview\tmixed_raw_exact_guard\tenter\t\t確認してください',
+                         'preview\tmixed_raw_exact_guard\tenter\t\t'),
+        ):
+            with self.subTest(damaged=damaged!=good), self.assertRaises(ValueError):
+                gate.verify_trace(damaged, 'max', 228, live=True, zenz=False)
+        disabled=sample(False).replace(
+            f'preview\t{first}\tready\t通常候補',
+            f'preview\t{first}\tready\t{expected}')
+        with self.assertRaises(ValueError):
+            gate.verify_trace(disabled, 'standard', 228, live=True, zenz=False)
 
     def test_standard_mode_cannot_enable_preview(self):
         good = sample(False)

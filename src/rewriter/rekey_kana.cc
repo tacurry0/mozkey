@@ -380,6 +380,57 @@ std::string RepairStem(View key, bool strong, LookupBudget& lookup) {
   return second - best >= 700 ? value : std::string();
 }
 
+// Missing interior kana in common business action nouns, with exact complete
+// polite endings only. Never repair a known/protected spelling and never
+// offer an automatic preview. The dictionary supplies the actual surface,
+// with its normal verbal-noun/name/cost protections. A single reading is
+// required before consulting it, rather than choosing an arbitrary high
+// frequency word among multiple plausible deletions.
+struct MissingWorkStem { bool plausible=false; std::string surface; };
+MissingWorkStem RepairMissingWorkStem(View key, LookupBudget& lookup) {
+  if (key.size() < 3 * kKana || key.size() > 7 * kKana) return {};
+  constexpr View readings[] = {
+    "かくにん","けんとう","かいとう","へんしん","れんらく","ほうこく",
+    "たいおう","しゅうせい","へんこう","せってい","こうしん","ほぞん",
+    "きょうゆう","はいしん","そうふ","ていしゅつ","ちょうせい","かくてい",
+    "しょうにん","とうろく","さいきどう","せつぞく","せつだん","せっち",
+    "ひょうじ","どうさ","けんしょう","ちょうさ","かいせき","しゅうけい",
+    "しゅうしゅう","かんり","かんし","かんせい","せいり","とうごう",
+    "こうせい","へんしゅう","しゅつりょく","にゅうりょく","しゅとく",
+    "しんせい","しょうかい","しょうごう","かんさ",
+    "てきよう","かいじょ","ふくげん","ふっきゅう","しょうきょ",
+    "いこう","こうちく","せつめい","きょうりょく","しょうだく",
+    "じっし","じっこう","じゅんび","かいし","しゅうりょう","えんちょう",
+    "ついか","さくじょ","へんかん","じゅうふく","てんそう","うけつけ",
+    "しょり","はいふ","こうかい","せっけい","ていせい",
+    "しょうりゃく","しんこう","じゅうでん","てんけん","ちゅうし",
+  };
+  const auto* original = lookup.Get(key);
+  if (!original || original->known) return {};
+  View match;
+  for (View target : readings) {
+    if (target.size() != key.size() + kKana ||
+        target.substr(0,kKana) != key.substr(0,kKana) ||
+        target.substr(target.size()-kKana) != key.substr(key.size()-kKana))
+      continue;
+    bool deletion=false;
+    for (size_t i=kKana; i+kKana<target.size(); i+=kKana) {
+      if (target.substr(0,i)==key.substr(0,i) &&
+          target.substr(i+kKana)==key.substr(i)) {
+        deletion=true;
+        break;
+      }
+    }
+    if (!deletion) continue;
+    if (!match.empty() && match!=target) return {true,{}};
+    match=target;
+  }
+  if (match.empty())return {};
+  const auto* stem=lookup.Get(match);
+  return {true,stem && !stem->surface.empty() && stem->cost<=4200
+             ? stem->surface : std::string()};
+}
+
 // A longer sentence can end in a normal object followed by an action whose
 // inflection was mistyped. Never guess how to translate the object, change
 // the action noun, or try general two-edit matching on arbitrary suffixes.
@@ -560,6 +611,44 @@ std::optional<Suggestion> RepairObjectTail(View key, View native_top,
   if (result.empty()) return std::nullopt;
   return Suggestion{Kind::kReading, std::move(result),
                     /*after_object=*/true, preview};
+}
+
+// Lexical repair after an object is explicit-only and only when the actual
+// first native unit still spells the mistaken stem in kana. The user chooses
+// the candidate; the object and all preceding native units stay unchanged.
+// Refuse a meaningful native kanji candidate, partial stem, second を,
+// incomplete ending or conflicting deletion/ordinary correction.
+std::optional<Suggestion> RepairObjectLexical(View key, View native_top,
+                                              LookupBudget& lookup) {
+  const size_t marker=key.find("を");
+  if (marker==View::npos || marker<2*kKana ||
+      key.find("を",marker+kKana)!=View::npos || native_top.empty() ||
+      !IsKana(native_top))return std::nullopt;
+  const View action=key.substr(marker+kKana);
+  std::optional<Pair> exact;
+  auto consider=[&](const Pair& ending) {
+    if (!(ending.key.starts_with("して") || ending.key.starts_with("いたし") ||
+          ending.key.starts_with("しま") || ending.key.starts_with("しませ") ||
+          ending.key.starts_with("でき")))return;
+    if (!action.ends_with(ending.key) ||
+        action.size()<ending.key.size()+3*kKana)return;
+    if (!exact || ending.key.size()>exact->key.size())exact=ending;
+  };
+  for(const auto& ending:kEndings)consider(ending);
+  for(const auto& ending:kLongAuxiliaryEndings)consider(ending);
+  if(!exact)return std::nullopt;
+  const View typed=action.substr(0,action.size()-exact->key.size());
+  if(!native_top.starts_with(typed) ||
+     !exact->key.starts_with(native_top.substr(typed.size())))
+    return std::nullopt;
+  const auto missing=RepairMissingWorkStem(typed,lookup);
+  auto ordinary=RepairStem(typed,true,lookup);
+  if (missing.plausible && !ordinary.empty() && ordinary!=missing.surface)
+    return std::nullopt;
+  if(ordinary.empty())ordinary=missing.surface;
+  if(ordinary.empty())return std::nullopt;
+  return Suggestion{Kind::kReading,std::move(ordinary)+std::string(exact->surface),
+                    /*after_object=*/true,/*reversible_live_preview=*/false};
 }
 
 std::optional<Suggestion> Complete(View key, bool polite, bool chat,
@@ -1062,7 +1151,10 @@ std::optional<Suggestion> Suggest(const Input& input,
     const auto [action, particle] = SplitEndingHead(
         key.substr(0, key.size() - exact->key.size()));
     if (!particle.empty()) return std::nullopt;
-    const auto repaired = RepairStem(action.key, strong, lookup);
+    const auto missing = aggressive ? RepairMissingWorkStem(action.key,lookup) : MissingWorkStem{};
+    auto repaired = RepairStem(action.key, strong, lookup);
+    if (missing.plausible && !repaired.empty() && repaired!=missing.surface) return std::nullopt;
+    if (repaired.empty()) repaired=missing.surface;
     if (!repaired.empty()) {
       return Suggestion{Kind::kReading,
                         std::string(action.prefix).append(repaired).append(
@@ -1073,6 +1165,8 @@ std::optional<Suggestion> Suggest(const Input& input,
     if (auto result = RepairObjectTail(key, input.after_object_top, lookup)) {
       return result;
     }
+    if (auto result=RepairObjectLexical(key,input.after_object_top,lookup))
+      return result;
     // Do not infer corrections across an object boundary.
     return std::nullopt;
   }
@@ -1085,7 +1179,10 @@ std::optional<Suggestion> Suggest(const Input& input,
       if (!key.ends_with(ending.key)) continue;
       const auto [action, particle] =
           SplitEndingHead(key.substr(0, key.size() - ending.key.size()));
-      const auto corrected = RepairStem(action.key, strong, lookup);
+      const auto missing=RepairMissingWorkStem(action.key,lookup);
+      auto corrected = RepairStem(action.key, strong, lookup);
+      if (missing.plausible && !corrected.empty() && corrected!=missing.surface) return std::nullopt;
+      if (corrected.empty()) corrected=missing.surface;
       if (corrected.empty()) return std::nullopt;
       return Suggestion{Kind::kReading,
                         std::string(action.prefix).append(corrected)

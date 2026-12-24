@@ -14,11 +14,16 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QTextCursor>
+#include <QTextEdit>
+#include <QTextCharFormat>
+#include <QColor>
 #include <QTextDocument>
 #include <QTimer>
+#include <QVariant>
 #include <utility>
 
 #include "gui/rekey_assist/draft.h"
+#include "gui/rekey_assist/draft_diff.h"
 #include "gui/rekey_assist/local_job.h"
 #include "gui/rekey_assist/microphone.h"
 
@@ -70,7 +75,7 @@ class DraftDialog final : public QDialog {
       action_->addItem(QString::fromUtf8(name), QString::fromLatin1(id));
     };
     add("fix", "表記・誤字の確認");
-    add("request", "丁寧な依頼にする");
+    add("request", "依頼文を整える（3つの丁寧さ）");
     add("compact", "重複表現を短くする");
     add("list", "文ごとに箇条書き");
     add("extract", "依頼・決定事項を抜粋");
@@ -143,6 +148,34 @@ class DraftDialog final : public QDialog {
     status_->setObjectName("assistStatus");
     status_->setWordWrap(true);
     root->addWidget(status_);
+    diff_toggle_=Button("assistDiffToggle","変更箇所を確認");
+    diff_toggle_->setCheckable(true);
+    diff_toggle_->setEnabled(false);
+    root->addWidget(diff_toggle_);
+    diff_summary_=new QLabel;
+    diff_summary_->setObjectName("assistDiffSummary");
+    diff_summary_->setWordWrap(true);
+    diff_summary_->hide();
+    root->addWidget(diff_summary_);
+    diff_context_=Button("assistDiffContext","変更箇所だけ");
+    diff_context_->setCheckable(true);
+    diff_context_->hide();
+    root->addWidget(diff_context_);
+    connect(diff_context_,&QPushButton::toggled,this,[this](bool compact){
+      diff_context_->setText(compact?QStringLiteral("全文を表示"):QStringLiteral("変更箇所だけ"));
+      RefreshDifference();
+    });
+    diff_view_=new QTextEdit;
+    diff_view_->setObjectName("assistDiffView");
+    diff_view_->setReadOnly(true);
+    diff_view_->setAcceptRichText(false);
+    diff_view_->setAcceptDrops(false);
+    diff_view_->setAccessibleName(QStringLiteral("変更差分"));
+    diff_view_->setMaximumHeight(240);
+    diff_view_->setInputMethodHints(Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
+    diff_view_->hide();
+    root->addWidget(diff_view_);
+    connect(diff_toggle_,&QPushButton::toggled,this,[this](bool){RefreshDifference();});
     auto* footer = new QHBoxLayout;
     cancel_ = Button("assistCancel", "中止");
     undo_ = Button("assistUndo", "元に戻す");
@@ -194,9 +227,15 @@ class DraftDialog final : public QDialog {
       const bool good = Matches() && SafePreview(task_, target_->toPlainText());
       apply_->setEnabled(good);
       copy_->setEnabled(good);
+      diff_toggle_->setEnabled(good);
+      if (!good) diff_toggle_->setChecked(false);
+      RefreshDifference();
     });
-    connect(variations_, &QComboBox::textActivated, target_,
-            &QPlainTextEdit::setPlainText);
+    connect(variations_, &QComboBox::activated, this, [this](int index) {
+      if (!Matches() || index<0 || index>=variations_->count()) return;
+      const QVariant data=variations_->itemData(index);
+      target_->setPlainText(data.isValid() ? data.toString() : variations_->itemText(index));
+    });
     connect(undo_, &QPushButton::clicked, this, [this] {
       if (undo_revision_ == source_->document()->revision()) source_->undo();
       undo_->setEnabled(false);
@@ -273,6 +312,14 @@ class DraftDialog final : public QDialog {
     microphone_.Stop(false);
     if (job_) job_->requestInterruption();
     original_.clear();
+    diff_toggle_->setChecked(false);
+    diff_toggle_->setEnabled(false);
+    diff_context_->setChecked(false);
+    diff_context_->hide();
+    diff_view_->clear();
+    diff_view_->hide();
+    diff_summary_->clear();
+    diff_summary_->hide();
     target_->setReadOnly(true);
     target_->clear();
     variations_->hide();
@@ -282,8 +329,8 @@ class DraftDialog final : public QDialog {
     const auto selected = source_->textCursor().hasSelection();
     if (action_->currentData().toString() == "request") {
       status_->setText(
-          QStringLiteral("例：「確認お願いします。」のような依頼に対し、言い換"
-                         "えを提案します。"));
+          QStringLiteral("選択部分、または下書き全体の依頼表現を整えます。"
+                         "機器名・日時・数値・段落はそのままです。"));
     } else {
       status_->setText(
           selected ? "選択部分だけが対象です。"
@@ -326,8 +373,8 @@ class DraftDialog final : public QDialog {
     if (!SafeRuleSelection(task_, original_)) {
       Invalidate();
       status_->setText(QStringLiteral(
-          "入力内容が処理できません。文章編集では数値・識別子や4,096バイト超を"
-          "除外します。行の整形では数値を保持できますが、機密らしい表記や長す"
+          "入力内容が処理できません。AI編集では数値・識別子や4,096バイト超を"
+          "除外します。ローカルの文章整理・行整形では数値を保持できますが、機密らしい表記や長す"
           "ぎる入力は対象外です。"));
       return;
     }
@@ -378,6 +425,74 @@ class DraftDialog final : public QDialog {
     job_->start(QThread::LowPriority);
   }
 
+  void RefreshDifference() {
+    const bool visible=diff_toggle_->isChecked() && Matches() &&
+                       SafePreview(task_,target_->toPlainText());
+    diff_view_->setVisible(visible);
+    diff_summary_->setVisible(visible);
+    diff_context_->setVisible(visible);
+    if (!visible) {
+      diff_view_->clear();
+      diff_summary_->clear();
+      return;
+    }
+    const auto before=original_.toUtf8();
+    const auto after=target_->toPlainText().toUtf8();
+    const auto diff=CompareDrafts(
+      std::string_view(before.constData(),before.size()),
+      std::string_view(after.constData(),after.size()));
+    diff_view_->clear();
+    if (!diff) {
+      diff_context_->setEnabled(false);
+      diff_summary_->setText(QStringLiteral("差分表示の上限を超えています。原文と候補を直接確認してください。"));
+      return;
+    }
+    diff_context_->setEnabled(true);
+    if(diff->removed==0&&diff->inserted==0) {
+      diff_summary_->setText(QStringLiteral("変更なし"));
+      return;
+    }
+    diff_summary_->setText(QStringLiteral("赤：削除 %1文字　青：追加 %2文字%3")
+      .arg(static_cast<qulonglong>(diff->removed))
+      .arg(static_cast<qulonglong>(diff->inserted))
+      .arg(diff->coarse?QStringLiteral("（広い変更はまとめて表示）"):QString()));
+    QTextCursor cursor(diff_view_->document());
+    auto write_chunk=[&](const DraftChunk& chunk) {
+      QTextCharFormat format;
+      if(chunk.change==DraftChange::kRemoved) {
+        format.setForeground(QColor("#a32b39"));
+        format.setBackground(QColor("#ffeded"));
+        format.setFontStrikeOut(true);
+      }else if(chunk.change==DraftChange::kInserted) {
+        format.setForeground(QColor("#124d94"));
+        format.setBackground(QColor("#e7f1ff"));
+        format.setFontUnderline(true);
+      }
+      cursor.insertText(QString::fromUtf8(chunk.text.data(),chunk.text.size()),format);
+    };
+    if(diff_context_->isChecked()) {
+      const auto context=ChangedDraftContext(*diff);
+      auto omitted=[&](size_t n){
+        if(n)cursor.insertText(QStringLiteral("… 変更なしの表示行 %1行を省略 …\n").arg(static_cast<qulonglong>(n)),QTextCharFormat());
+      };
+      for(const auto& hunk:context.hunks) {
+        omitted(hunk.omitted_before);
+        for(const auto& row:hunk.rows) {
+          QTextCharFormat label;
+          label.setFontWeight(QFont::DemiBold);
+          cursor.insertText(QStringLiteral("原 %1 / 候 %2： ").arg(static_cast<qulonglong>(row.original_line)).arg(static_cast<qulonglong>(row.revised_line)),label);
+          for(const auto& chunk:row.chunks)write_chunk(chunk);
+          cursor.insertText(QStringLiteral("\n"),QTextCharFormat());
+        }
+      }
+      omitted(context.omitted_after);
+    } else {
+      for(const auto& chunk:diff->chunks)write_chunk(chunk);
+    }
+    cursor.movePosition(QTextCursor::Start);
+    diff_view_->setTextCursor(cursor);
+  }
+
   void ShowSuggestions(const QStringList& candidates) {
     if (!Matches()) return;
     if (candidates.isEmpty() || candidates.front() == original_) {
@@ -387,7 +502,16 @@ class DraftDialog final : public QDialog {
       return;
     }
     if (candidates.size() > 1) {
-      variations_->addItems(candidates);
+      if (task_=="request") {
+        const QStringList tones={QStringLiteral("標準"),QStringLiteral("やわらかめ"),QStringLiteral("より丁寧")};
+        for (qsizetype i=0;i<candidates.size();++i) {
+          const QString label=candidates.size()==3 ? tones.at(i)
+            : QStringLiteral("候補 %1").arg(i+1);
+          variations_->addItem(label,candidates.at(i));
+        }
+      } else {
+        variations_->addItems(candidates);
+      }
       variations_->show();
     }
     target_->setReadOnly(false);
@@ -466,6 +590,10 @@ class DraftDialog final : public QDialog {
   QPushButton* apply_ = nullptr;
   QPushButton* copy_ = nullptr;
   QPushButton* undo_ = nullptr;
+  QPushButton* diff_toggle_ = nullptr;
+  QPushButton* diff_context_ = nullptr;
+  QLabel* diff_summary_ = nullptr;
+  QTextEdit* diff_view_ = nullptr;
   QPushButton* mic_ = nullptr;
   QLabel* status_ = nullptr;
   QLabel* recording_ = nullptr;

@@ -666,6 +666,36 @@ TEST_F(RekeyCorrectionTest, StandaloneAndLongLexicalRepairIsExplicitOnly) {
   EXPECT_FALSE(Run("かくにん"));
 }
 
+TEST_F(RekeyCorrectionTest, MissingInteriorActionKanaIsExplicitOnly) {
+  constexpr absl::string_view stem = "かにん";
+  constexpr absl::string_view ending = "していただけますか";
+  std::string key=std::string(stem)+std::string(ending);
+  config_.set_rekey_correction_level(3);
+  Add(stem,stem);
+  Add(ending,ending);
+  EXPECT_FALSE(Run(key));
+  config_.set_rekey_correction_level(4);
+  options_.request_type=RequestType::SUGGESTION;
+  EXPECT_FALSE(Run(key));
+  options_.request_type=RequestType::CONVERSION;
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run(key));
+  context_.set_is_private_input(false);
+  ASSERT_TRUE(Run(key));
+  const auto& first=segments_.conversion_segment(0);
+  ASSERT_EQ(first.candidates_size(),2);
+  EXPECT_EQ(first.candidate(0).value,stem);
+  EXPECT_EQ(first.candidate(1).value,"確認していただけますか");
+  EXPECT_EQ(first.candidate(1).effective_converted_segment_count(),2);
+  EXPECT_TRUE(first.candidate(1).ranking_constraints &
+              converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(first.candidate(1).ranking_constraints &
+               converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(first.candidate(1).attributes & converter::Attribute::NO_LEARNING);
+  segments_.Clear();
+  Add(stem,stem);
+  EXPECT_FALSE(Run(stem));
+}
 TEST_F(RekeyCorrectionTest, ShortPoliteEndingIsNotACompletionOrGeneralEdit) {
   config_.set_rekey_correction_level(4);
   for (const auto input : {"かくにんします", "かくにんしまし",
@@ -677,6 +707,37 @@ TEST_F(RekeyCorrectionTest, ShortPoliteEndingIsNotACompletionOrGeneralEdit) {
   }
 }
 
+TEST_F(RekeyCorrectionTest, MissingActionKanaAfterObjectKeepsOriginalObject) {
+  config_.set_rekey_correction_level(4);
+  constexpr absl::string_view reading="しりょうをかにんしていただけますか";
+  Add("しりょうを","資料を");
+  Add("かにん","かにん");
+  Add("していただけますか","していただけますか");
+  ASSERT_TRUE(Run(reading));
+  EXPECT_EQ(segments_.conversion_segment(0).candidates_size(),1);
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料を");
+  const auto& action=segments_.conversion_segment(1);
+  ASSERT_EQ(action.candidates_size(),2);
+  EXPECT_EQ(action.candidate(0).value,"かにん");
+  EXPECT_EQ(action.candidate(1).value,"確認していただけますか");
+  EXPECT_EQ(action.candidate(1).key,"かにんしていただけますか");
+  EXPECT_EQ(action.candidate(1).effective_converted_segment_count(),2);
+  EXPECT_TRUE(action.candidate(1).ranking_constraints &
+              converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(action.candidate(1).ranking_constraints &
+               converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(action.candidate(1).attributes & converter::Attribute::NO_LEARNING);
+  segments_.Clear();
+  Add("しりょうを","資料を");
+  Add("かにん","加人");
+  Add("していただけますか","していただけますか");
+  EXPECT_FALSE(Run(reading));
+  segments_.Clear();
+  Add("しりょうを","資料を")->attributes |= converter::Attribute::USER_DICTIONARY;
+  Add("かにん","かにん");
+  Add("していただけますか","していただけますか");
+  EXPECT_FALSE(Run(reading));
+}
 TEST_F(RekeyCorrectionTest, MaximumPreservesObjectsAndOnlyCoversAction) {
   const std::string key = "きのうのせっていをかくにんしてくたさい";
   Add("きのうの", "昨日の");

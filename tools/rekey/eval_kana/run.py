@@ -85,6 +85,12 @@ def main() -> None:
         print("candidate: formal request grammar families", flush=True)
         subprocess.run([binary, SRC / "data/dictionary_oss",
                         HERE / "formal-requests.tsv"], check=True)
+        print("candidate: missing interior kana in complete business action", flush=True)
+        subprocess.run([binary, SRC / "data/dictionary_oss",
+                        HERE / "missing-work-stem.tsv"], check=True)
+        print("candidate: explicit object-tail lexical repair", flush=True)
+        subprocess.run([binary, SRC / "data/dictionary_oss",
+                        HERE / "object-lexical.tsv"], check=True)
         print("candidate: explicit lexical correction", flush=True)
         subprocess.run([binary, SRC / "data/dictionary_oss",
                         HERE / "lexical.tsv"], check=True)

@@ -8796,6 +8796,15 @@ void ConfigDialog::EditEnglishInputExceptions() {
   auto_update->setToolTip(QString::fromUtf8(
       "システム管理行のみを更新します。自分で変更・削除した規則は復元しません。"));
   layout->addWidget(auto_update);
+  auto* fuzzy_custom = new QCheckBox(
+      QString::fromUtf8("登録したカスタム英単語の誤打も補正候補にする"), &dialog);
+  fuzzy_custom->setObjectName("rekeyCustomEnglishTypoCandidates");
+  fuzzy_custom->setChecked(base_config_.rekey_custom_english_typo_candidates());
+  fuzzy_custom->setToolTip(QString::fromUtf8(
+      "最強設定のみ。6〜32文字の英字表記の途中1文字の入替・重複・抜けに対応。"
+      "候補から選ぶまで変更しません。別名・記号・数字付きの表記は対象外です。"
+      "機密情報は登録しないでください。"));
+  layout->addWidget(fuzzy_custom);
   auto* buttons = new QHBoxLayout();
   auto* add = new QPushButton(QString::fromUtf8("追加"), &dialog);
   auto* recommended = new QPushButton(
@@ -8997,13 +9006,14 @@ void ConfigDialog::EditEnglishInputExceptions() {
     reset_presets = true;
   });
   QObject::connect(reset_all, &QPushButton::clicked, &dialog,
-                   [replace_rows, auto_update, &dialog, &fully_reset]() {
+                   [replace_rows, auto_update, fuzzy_custom, &dialog, &fully_reset]() {
     if (QMessageBox::question(&dialog, dialog.windowTitle(),
         QString::fromUtf8("カスタム行もすべて削除し、英字表記辞書を初期状態に戻します。"
                           "必要に応じて先にエクスポートしてください。続行しますか？"),
         QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) return;
     replace_rows(config::ConfigHandler::RecommendedEnglishInputExceptions());
     auto_update->setChecked(true);
+    fuzzy_custom->setChecked(false);
     fully_reset = true;
   });
   const auto remove_selected = [table, refresh_search, &dialog]() {
@@ -9143,7 +9153,7 @@ void ConfigDialog::EditEnglishInputExceptions() {
   QObject::connect(confirm, &QDialogButtonBox::rejected,
                    &dialog, &QDialog::reject);
   QObject::connect(confirm, &QDialogButtonBox::accepted, &dialog,
-                   [this, table, auto_update, &fully_reset, &reset_presets,
+                   [this, table, auto_update, fuzzy_custom, &fully_reset, &reset_presets,
                     &dialog]() {
     std::vector<EnglishEntry> entries;
     QString error;
@@ -9216,6 +9226,7 @@ void ConfigDialog::EditEnglishInputExceptions() {
       base_config_.add_suppressed_english_preset_ids(id);
     }
     base_config_.set_auto_update_english_presets(auto_update->isChecked());
+    base_config_.set_rekey_custom_english_typo_candidates(fuzzy_custom->isChecked());
     if (fully_reset) enableEnglishExceptionsCheckBox->setChecked(true);
     english_input_exceptions_ = std::move(entries);
     dialog.accept();

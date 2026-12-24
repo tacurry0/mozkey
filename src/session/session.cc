@@ -1791,11 +1791,16 @@ bool IsRekeyLiveReadingPreviewEligible(const ImeContext& context) {
          composer.GetPendingRomanInputLength() == 0;
 }
 
-std::string RekeyExactGreetingRaw(absl::string_view reading,
-                                  const composer::Composer& composer) {
-  return reading == "yろしく" || reading == "yろしくおねがいします"
-             ? composer.GetRawString()
-             : std::string();
+std::string RekeyMixedReadingRaw(absl::string_view reading,
+                                const composer::Composer& composer) {
+  // Read physical Roman input only for one settled lowercase leftover letter.
+  // All original native revision/focus/IME/selection/spelling guards remain.
+  size_t literal_count=0;
+  for (unsigned char ch:reading) {
+    if (ch>=128) continue;
+    if (ch<'a'||ch>'z'||++literal_count>1) return {};
+  }
+  return literal_count==1 ? composer.GetRawString() : std::string();
 }
 
 bool IsPlainRekeyLiveSendKey(const commands::Input& input) {
@@ -5095,7 +5100,7 @@ void Session::MaybeShowRekeyLiveReadingPreview(
   }
   const std::string reading = context_->composer().GetQueryForConversion();
   auto value = context_->converter().GetRekeyReversibleLivePreview(
-          reading, RekeyExactGreetingRaw(reading, context_->composer()));
+          reading, RekeyMixedReadingRaw(reading, context_->composer()));
   if (value.empty()) return;
 
   auto* output = command->mutable_output();
@@ -5150,7 +5155,7 @@ bool Session::CommitRekeyLiveReadingPreview(
   }
   const std::string reading = context_->composer().GetQueryForConversion();
   if (context_->converter().GetRekeyReversibleLivePreview(
-          reading, RekeyExactGreetingRaw(reading, context_->composer())) !=
+          reading, RekeyMixedReadingRaw(reading, context_->composer())) !=
       preview.value) {
     return false;
   }

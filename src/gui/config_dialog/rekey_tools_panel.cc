@@ -48,6 +48,7 @@
 
 #include "rewriter/rekey_stats.h"
 #include "rewriter/rekey_tools.h"
+#include "rewriter/rekey_network_match.h"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -533,6 +534,7 @@ class Tools final : public QDialog {
     const int typo_tab = tabs->count();
     BuildPersonalTypos(page(QStringLiteral("補正ルール")));
     BuildAddressExtract(page(QStringLiteral("アドレス抽出")));
+    BuildNetworkMatch(page(QStringLiteral("CIDR照合")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -1073,6 +1075,118 @@ class Tools final : public QDialog {
         "先頭ゼロのあるIDは貼り付け先を文字列に設定してください。引用符・改行を含むセルは、貼り付け先で列のずれがないか確認してください。")));
     v->addStretch();
   }
+  void BuildNetworkMatch(QVBoxLayout* v) {
+    using namespace rekey_tools::network_match;
+    v->addWidget(Hint(QStringLiteral(
+        "CIDR一覧とIP一覧の所属関係を一括で確認します。ネットワークへの接続・通信はせず、入力や結果は保存しません。"
+        "ファイアウォールの許可・拒否やルール順序を評価する機能ではありません。")));
+    auto* inputs=new QHBoxLayout;
+    auto make=[inputs](const char* name,const char* id,const QString& placeholder){
+      auto* group=new QVBoxLayout;
+      group->addWidget(new QLabel(Str(name)));
+      auto* text=new QPlainTextEdit;
+      text->setObjectName(QString::fromLatin1(id));
+      text->setAccessibleName(Str(name));
+      text->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+      text->setPlaceholderText(placeholder);
+      text->setMinimumHeight(130);
+      text->setLineWrapMode(QPlainTextEdit::NoWrap);
+      group->addWidget(text,1);
+      inputs->addLayout(group,1);
+      return text;
+    };
+    auto* network=make("CIDR一覧（任意でタブ＋ラベル）","rekeyNetworkCIDRs",
+                      QStringLiteral("192.0.2.0/24\t拠点A\n192.0.2.128/25\t予備\n2001:db8::/32"));
+    auto* ips=make("IP一覧（1行1件）","rekeyNetworkIPs",
+                  QStringLiteral("192.0.2.140\n192.0.2.10\n2001:db8::123"));
+    v->addLayout(inputs,1);
+    auto* status=Hint(QString());status->setObjectName("rekeyNetworkStatus");
+    auto* category=new QComboBox;
+    category->setObjectName("rekeyNetworkCategory");
+    category->setAccessibleName(QStringLiteral("照合結果の絞り込み"));
+    category->addItems({QStringLiteral("全IP"),QStringLiteral("一致"),QStringLiteral("対象外"),
+                        QStringLiteral("不正入力"),QStringLiteral("CIDR監査・正規化・包含")});
+    auto* output=new QPlainTextEdit;
+    output->setObjectName("rekeyNetworkOutput");output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(180);
+    auto result=std::make_shared<Result>();
+    const auto q=[](const std::string& s){return QString::fromUtf8(s.data(),static_cast<qsizetype>(s.size()));};
+    const auto n=[](size_t value){return static_cast<qulonglong>(value);};
+    const auto show=[result,category,output,q,n]{
+      output->clear();
+      if(!result->error.empty())return;
+      const int mode=category->currentIndex();
+      QStringList rows;
+      if(mode==4){
+        rows<<QStringLiteral("行\t入力CIDR\t正規化CIDR\tラベル\tホスト部補正\t同一CIDR別行数\t最長包含元の行");
+        for(const auto& net:result->networks)
+          rows<<(QStringList{QString::number(n(net.line)),q(net.original),q(net.canonical),q(net.label),
+                net.normalized?QStringLiteral("あり"):QStringLiteral("なし"),QString::number(n(net.duplicates)),
+                net.parent_line?QString::number(n(net.parent_line)):QStringLiteral("―")}.join('\t'));
+      }else{
+        rows<<QStringLiteral("IP行\t入力IP\t正規化IP\t照合結果\t最長一致CIDR\t一致CIDR行数\t最長一致行数\t最長一致の行・ラベル");
+        for(const auto& a:result->addresses){
+          const int type=!a.valid?3:(a.matches?1:2);
+          if(mode!=0&&mode!=type)continue;
+          QString original=q(a.original);
+          original.replace(QChar('\t'),QStringLiteral("⇥"));
+          for(qsizetype i=0;i<original.size();++i)
+            if(original.at(i).unicode()<32||original.at(i).unicode()==127)original[i]=QChar(0xFFFD);
+          QString best;
+          QStringList labels;
+          for(size_t j:a.best){
+            const auto& rule=result->networks[j];
+            if(best.isEmpty())best=q(rule.canonical);
+            labels<<(QString::number(n(rule.line))+QStringLiteral("行")+
+                      (rule.label.empty()?QString():QStringLiteral("：")+q(rule.label)));
+          }
+          if(a.longest_count>a.best.size())labels<<QStringLiteral("ほか%1行").arg(n(a.longest_count-a.best.size()));
+          rows<<(QStringList{QString::number(n(a.line)),original,q(a.canonical),
+                type==1?QStringLiteral("一致"):type==2?QStringLiteral("対象外"):QStringLiteral("不正入力"),
+                best,a.valid?QString::number(n(a.matches)):QStringLiteral("―"),
+                a.valid?QString::number(n(a.longest_count)):QStringLiteral("―"),labels.join(QStringLiteral(" | "))}.join('\t'));
+        }
+      }
+      if(rows.size()>1)output->setPlainText(rows.join('\n'));
+    };
+    auto* run=Action(v,QStringLiteral("IP・CIDRを照合する"),[network,ips,result,status,show,n]{
+      const auto a=network->toPlainText().toUtf8(),b=ips->toPlainText().toUtf8();
+      *result=Match(View(a.constData(),a.size()),View(b.constData(),b.size()));
+      show();
+      if(!result->error.empty()){
+        if(result->error=="net_invalid"){
+          QStringList lines;
+          for(size_t i=0;i<std::min<size_t>(20,result->invalid_networks.size());++i)
+            lines<<QString::number(n(result->invalid_networks[i]));
+          status->setText(QStringLiteral("CIDR一覧の不正な行：%1（%2件）。誤判定防止のため照合を停止しました。")
+                          .arg(lines.join(QStringLiteral("、"))).arg(n(result->invalid_networks.size())));
+        }else if(result->error=="net_empty")status->setText(QStringLiteral("CIDR一覧が空です。"));
+        else status->setText(QStringLiteral("範囲上限（CIDR2048行、IP4096行、各256KiB）を超えています。"));
+        return;
+      }
+      QString msg=QStringLiteral("CIDR %1行 / ホスト部補正 %2行 / 重複CIDR %3行 / 包含されるCIDR %4行\nIP一致 %5 / 対象外 %6 / 不正入力 %7")
+        .arg(n(result->networks.size())).arg(n(result->adjusted)).arg(n(result->duplicate_rows)).arg(n(result->contained))
+        .arg(n(result->matched)).arg(n(result->outside)).arg(n(result->invalid));
+      if(result->addresses.empty())msg+=QStringLiteral("\nIP未入力：CIDR監査のみ利用できます。");
+      if(result->formula_like)msg+=QStringLiteral("\n注意：Excelでは数式扱いを避けるため文字列として貼り付けてください。");
+      status->setText(msg);
+    });
+    run->setObjectName("rekeyNetworkRun");
+    v->addWidget(status);v->addWidget(category);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示中の結果をTSVでコピー"),[this,output]{
+      if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());
+    });
+    copy->setObjectName("rekeyNetworkCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[copy,output]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(category,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[show](int){show();});
+    const auto clear=[result,status,output]{*result={};status->clear();output->clear();};
+    connect(network,&QPlainTextEdit::textChanged,this,clear);
+    connect(ips,&QPlainTextEdit::textChanged,this,clear);
+    v->addWidget(Hint(QStringLiteral("IPv4とIPv6は別々に判定し、ポート付き・インターフェース名付きIPは受け付けません。"
+                                      "CIDRのホスト部がある場合は監査で明示します。最長一致ラベルは先頭8行と件数を表示します。")));
+    v->addStretch();
+  }
+
   void BuildAddressExtract(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
         "ログや ipconfig の結果からIPv4・IPv6・MACアドレスを抽出します。"

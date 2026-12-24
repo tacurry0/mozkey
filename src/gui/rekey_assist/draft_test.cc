@@ -1,5 +1,6 @@
 // Copyright 2026. SPDX-License-Identifier: BSD-3-Clause
 #include "gui/rekey_assist/draft.h"
+#include "gui/rekey_assist/draft_diff.h"
 
 #include "gtest/gtest.h"
 
@@ -15,6 +16,30 @@ TEST(DraftTest, ExplicitRequestVariants) {
             QStringLiteral("ご確認のほど、よろしくお願いいたします。"));
   EXPECT_TRUE(Suggestions("request", "確認お願いします。追記あり").isEmpty());
   EXPECT_TRUE(Suggestions("request", "山田確認お願いします。").isEmpty());
+}
+
+TEST(DraftTest, ContextualRequestKeepsProseAndTechnicalValues) {
+  const QString draft=QStringLiteral(
+      "お疲れ様です。\n\nFW 7.6.9の確認をお願いします。\n"
+      "2026/12/23までに結果を共有してください。\nよろしくお願いします。");
+  EXPECT_FALSE(SafeRuleSelection("proof",draft));
+  EXPECT_TRUE(SafeRuleSelection("request",draft));
+  const auto alternatives=Suggestions("request",draft);
+  ASSERT_EQ(alternatives.size(),3);
+  EXPECT_EQ(alternatives[0],QStringLiteral("お疲れ様です。\n\nFW 7.6.9のご確認をお願いいたします。\n2026/12/23までに結果を共有してください。\nよろしくお願いいたします。"));
+  EXPECT_EQ(alternatives[1],QStringLiteral("お疲れ様です。\n\nFW 7.6.9のご確認をお願いできれば幸いです。\n2026/12/23までに結果を共有していただけますと幸いです。\nどうぞよろしくお願いいたします。"));
+  EXPECT_EQ(alternatives[2],QStringLiteral("お疲れ様です。\n\nFW 7.6.9のご確認のほど、よろしくお願いいたします。\n2026/12/23までに結果を共有してくださいますようお願いいたします。\n何卒よろしくお願い申し上げます。"));
+  EXPECT_TRUE(Suggestions("request",QStringLiteral("パスワード 1234を確認してください。")).isEmpty());
+  EXPECT_TRUE(Suggestions("request",QStringLiteral("https://example.invalidを確認してください。")).isEmpty());
+  EXPECT_TRUE(Suggestions("request",QStringLiteral("「資料の確認をお願いします。」")).isEmpty());
+  EXPECT_TRUE(Suggestions("request",QStringLiteral("確認しないでください。")).isEmpty());
+  const auto neg=Suggestions("request",QStringLiteral("再起動しないでください。\n設定を更新してください。"));
+  ASSERT_FALSE(neg.isEmpty());
+  for(const auto& result:neg) EXPECT_TRUE(result.startsWith(QStringLiteral("再起動しないでください。\n")));
+  const auto object=Suggestions("request",QStringLiteral("FW 7.6.9を再起動してください。"));
+  ASSERT_EQ(object.size(),2);  // unchanged standard variant is not duplicated
+  EXPECT_EQ(object[0],QStringLiteral("FW 7.6.9を再起動していただけますと幸いです。"));
+  EXPECT_EQ(object[1],QStringLiteral("FW 7.6.9を再起動してくださいますようお願いいたします。"));
 }
 
 TEST(DraftTest, ConservativeRefusal) {
@@ -72,6 +97,37 @@ TEST(DraftTest, ExplicitLineFormattingPreservesTechnicalValues) {
   EXPECT_FALSE(SafeRuleSelection("tidy-lines", "パスワード：1234"));
   EXPECT_FALSE(SafeRuleSelection("numbered", QString(12001, QChar('a'))));
   EXPECT_FALSE(SafeRuleSelection("numbered", QStringLiteral("a\u202eb")));
+}
+
+TEST(DraftTest, LocalBusinessProseKeepsExactIdentifiersAndNumbers) {
+  const auto input=QStringLiteral("FW 7.6.9 の確認をまず最初に行います。\n2026/12/23、30TBを確認しました。");
+  EXPECT_FALSE(SafeRuleSelection("proof",input));
+  EXPECT_TRUE(SafeRuleSelection("compact",input));
+  EXPECT_EQ(Suggestions("compact",input),QStringList{QStringLiteral("FW 7.6.9 の確認を最初に行います。\n2026/12/23、30TBを確認しました。")});
+  EXPECT_EQ(Suggestions("list",input),QStringList{QStringLiteral("・FW 7.6.9 の確認をまず最初に行います。\n・2026/12/23、30TBを確認しました。")});
+  EXPECT_EQ(Suggestions("fix",QStringLiteral("192.0.2.1/24 を確認しました。ありがとうござます。")),
+    QStringList{QStringLiteral("192.0.2.1/24 を確認しました。ありがとうございます。")});
+  EXPECT_TRUE(Suggestions("compact",QStringLiteral("パスワード 1234 をまず最初に確認します。")).isEmpty());
+  EXPECT_TRUE(Suggestions("fix",QStringLiteral("https://example.invalid を確認しました。ありがとうござます。")).isEmpty());
+  EXPECT_TRUE(Suggestions("fix",QStringLiteral("C:\\test を確認しました。ありがとうござます。")).isEmpty());
+}
+
+TEST(DraftTest, CompareDraftsIsExactAndBounded) {
+  const auto diff=CompareDrafts("確認してくたさい。","確認してください。");
+  ASSERT_TRUE(diff);
+  EXPECT_EQ(diff->removed,1);
+  EXPECT_EQ(diff->inserted,1);
+  std::string old_text,new_text;
+  for(const auto& c:diff->chunks){
+    if(c.change!=DraftChange::kInserted)old_text+=c.text;
+    if(c.change!=DraftChange::kRemoved)new_text+=c.text;
+  }
+  EXPECT_EQ(old_text,"確認してくたさい。");
+  EXPECT_EQ(new_text,"確認してください。");
+  const auto wide=CompareDrafts(std::string(1500,'a'),std::string(1500,'b'));
+  ASSERT_TRUE(wide);
+  EXPECT_TRUE(wide->coarse);
+  EXPECT_FALSE(CompareDrafts("\xff","valid"));
 }
 
 TEST(DraftTest, RejectMalformedAndWrongScripts) {

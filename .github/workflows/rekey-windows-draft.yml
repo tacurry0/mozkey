@@ -98,7 +98,7 @@ jobs:
 
       - name: Run focused regression tests
         working-directory: src
-        run: bazelisk test --config oss_windows --config release_build --test_output=errors //config:stats_config_util_test //config:config_handler_test //converter:key_corrector_test //request:conversion_request_test //session:zenz_adoption_policy_test //session:zenz_live_corrector_test //rewriter:rekey_template_rewriter_test //rewriter:rekey_lexicon_rewriter_test //rewriter:rekey_correction_rewriter_test //renderer/win32:rekey_candidate_label_test
+        run: bazelisk test --config oss_windows --config release_build --test_output=errors //config:stats_config_util_test //config:config_handler_test //converter:key_corrector_test //engine:rekey_mixed_romaji_test //request:conversion_request_test //session:zenz_adoption_policy_test //session:zenz_live_corrector_test //rewriter:rekey_template_rewriter_test //rewriter:rekey_lexicon_rewriter_test //rewriter:rekey_correction_rewriter_test //renderer/win32:rekey_candidate_label_test
 
       - name: Preserve Kana and explicit English spelling (Windows component tests)
         working-directory: src
@@ -148,7 +148,7 @@ jobs:
             throw 'Built Qt6Core.dll missing'
           }
           $env:PATH = $qtBin + [IO.Path]::PathSeparator + $env:PATH
-          bazelisk test --config oss_windows --config release_build --test_env=PATH --test_output=errors //gui/rekey_assist:draft_test //gui/config_dialog:rekey_typo_backup_test
+          bazelisk test --config oss_windows --config release_build --test_env=PATH --test_output=errors //gui/rekey_assist:draft_test //gui/config_dialog:rekey_typo_backup_test //gui/config_dialog:rekey_network_match_test
 
       - name: Verify session and client privacy boundaries
         working-directory: src
@@ -236,12 +236,12 @@ jobs:
           - scenario: UpgradeFrom0515
             run: '51349195792'
             artifact: '17678022451'
-          - scenario: UpgradeFrom0525
-            run: '51526149706'
-            artifact: '17750096680'
           - scenario: UpgradeFrom0526
             run: '51542921531'
             artifact: '17753342473'
+          - scenario: UpgradeFrom0531
+            run: '51567105803'
+            artifact: '17767105300'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -325,6 +325,8 @@ jobs:
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e8b1f2b977be.msi'
           } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0526') {
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-27e69c9e7df0.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0531') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-396c41e232a5.msi'
           } else {
             Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
           }

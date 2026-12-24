@@ -358,3 +358,10 @@ mozc_cc_test(
         "//testing:gunit_main",
     ],
 )
+
+mozc_cc_test(
+    name = "rekey_network_match_test",
+    size = "small",
+    srcs = ["rekey_network_match_test.cc"],
+    deps = ["//rewriter:rekey_tools", "//testing:gunit_main"],
+)

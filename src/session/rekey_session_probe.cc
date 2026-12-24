@@ -450,6 +450,13 @@ class Probe {
         {"konbanwa_omission", "kobanwa"},
         {"leftover_latin_short", "yroshiku"},
         {"leftover_latin_long", "yroshikuonegaishimasu"},
+        {"mixed_raw_thanks", "argatougozaimasu"},
+        {"mixed_raw_request", "kakuninshitekudsai"},
+        {"mixed_raw_report", "houkoksimasita"},
+        {"mixed_raw_negative", "kakuninshinaidekudsai"},
+        {"mixed_raw_exact_guard", "kakuninshitekudasai"},
+        {"mixed_raw_identifier_guard", "kakuninshitekudsaifunction"},
+
         {"ascii_identifiers", "youroshikufunction"},
         {"heldout_good_morning", "ohayougozamasu"},
         {"heldout_apology", "mousiwakegozamimasenn"},

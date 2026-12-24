@@ -1663,6 +1663,7 @@ mozc_cc_library(
     hdrs = [
         "rekey_stats.h",
         "rekey_tools.h",
+        "rekey_network_match.h",
     ],
     visibility = ["//gui/config_dialog:__pkg__"],
 )

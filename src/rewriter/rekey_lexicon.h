@@ -32,6 +32,22 @@ std::string_view FindRawTechnicalSpelling(std::string_view raw);
 // Strongest-mode, explicit secondary candidate only: one interior adjacent
 // transposition, repeated letter, or missing letter, unique catalog spelling.
 std::string_view FindRawTechnicalTypo(std::string_view raw);
+// Explicit global opt-in for user-owned (not managed preset) alphabetic
+// spellings. Never infer aliases or replace user-selected exact entries.
+// A conflict, disabled matching row or duplicate fails closed.
+struct PersonalRawTechnicalRule {
+  std::string_view input;
+  std::string_view preferred;
+  bool enabled = false;
+  bool managed = false;
+};
+struct PersonalRawTechnicalMatch {
+  std::string_view spelling;
+  bool blocked = false;
+};
+PersonalRawTechnicalMatch FindPersonalRawTechnicalTypo(
+    std::string_view raw, std::span<const PersonalRawTechnicalRule> rules);
+
 std::span<const Term> FindTerms(std::string_view reading);
 // Range of strict, longer catalog readings with the typed prefix.
 std::span<const Term> FindTermPrefixes(std::string_view reading);

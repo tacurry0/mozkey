@@ -932,6 +932,9 @@ message Config {
     optional bool allow_segments = 5 [default = false];
   }
   repeated RekeyTypoRule rekey_typo_rules = 11041;
+  // Explicit opt-in for strongest-mode secondary typo candidates of custom
+  // registered alphabetic English spellings. Not learned from typing.
+  optional bool rekey_custom_english_typo_candidates = 11042 [default = false];
 
   // Obsolete cloud sync fields.
   reserved 300;

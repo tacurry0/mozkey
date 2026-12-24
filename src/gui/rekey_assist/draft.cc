@@ -1,5 +1,6 @@
 // Copyright 2026. SPDX-License-Identifier: BSD-3-Clause
 #include "gui/rekey_assist/draft.h"
+#include "gui/rekey_assist/request_context.h"
 
 #include <QRegularExpression>
 #include <QString>
@@ -17,6 +18,27 @@ bool Plain(const QString& text) {
          !text.contains(QStringLiteral("</think>")) &&
          !text.contains(QChar::ReplacementCharacter) &&
          QString::fromUtf8(text.toUtf8()) == text;
+}
+
+// These deterministic rules can work with ordinary prose containing version
+// numbers, dates and device identifiers. The model path remains under
+// SafeSelection. Refuse secrets, URLs and code/path fragments.
+bool SafeBusinessProse(const QString& text) {
+  static const QRegularExpression kana(QStringLiteral("[ぁ-ゖァ-ヺ]"));
+  static const QRegularExpression blocked(QStringLiteral(
+      R"([@＠\x{005c}<>$\x{0060}{}]|https?://|file:|www\.|(?:^|\s)/[A-Za-z]|\b(?:password|passwd|token|secret|powershell|curl|sudo|cmd|ssh|bash|apikey|bearer)\b|パスワード|暗証番号|認証コード|秘密鍵|合言葉|APIキー|トークン)"),
+      QRegularExpression::CaseInsensitiveOption);
+  return text.size()<=12000 && text.toUtf8().size()<=32768 && Plain(text) &&
+         text.contains(kana) &&
+         !text.normalized(QString::NormalizationForm_KC).contains(blocked);
+}
+QStringList ProtectedBusinessTokens(const QString& text) {
+  static const QRegularExpression spans(QStringLiteral(
+      R"([A-Za-zＡ-Ｚａ-ｚ\p{N}][A-Za-zＡ-Ｚａ-ｚ\p{N}./:+_％%\-]*)"));
+  QStringList result;
+  auto it=spans.globalMatch(text);
+  while(it.hasNext())result<<it.next().captured();
+  return result;
 }
 
 QStringList Sentences(const QString& text) {
@@ -74,6 +96,8 @@ bool SafeRuleSelection(const QString& task, const QString& text) {
   // Keep the existing stricter selection gate for all other tasks.
   if (task != "numbered" && task != "checklist" &&
       task != "unique-lines" && task != "tidy-lines") {
+    if (task=="fix" || task=="compact" || task=="list" || task=="extract" || task=="request")
+      return SafeSelection(text) || SafeBusinessProse(text);
     return SafeSelection(text);
   }
   // The result preview is capped at 16 Ki UTF-16 units. Allow longer
@@ -146,16 +170,16 @@ QStringList Suggestions(const QString& task, const QString& source) {
         .replace("させて頂きます", "させていただきます")
         .replace("承知致しました", "承知いたしました");
   } else if (task == "request") {
-    static const QRegularExpression request(
-        QStringLiteral("^(?:ご)?(確認|検討|対応|返信|連絡|共有|調整|回答)(?:を)"
-                       "?お願いします[。！!]?$"));
-    const auto match = request.match(source.trimmed());
-    if (!match.hasMatch()) return {};
-    return {QStringLiteral("ご%1をお願いいたします。").arg(match.captured(1)),
-            QStringLiteral("お手数ですが、ご%1いただけますと幸いです。")
-                .arg(match.captured(1)),
-            QStringLiteral("ご%1のほど、よろしくお願いいたします。")
-                .arg(match.captured(1))};
+    const auto alternatives = request_context::Rewrite(source.toUtf8().toStdString());
+    if (!alternatives) return {};
+    QStringList results;
+    const auto tokens = ProtectedBusinessTokens(source);
+    for (const auto& variant : *alternatives) {
+      const QString value=QString::fromUtf8(variant.data(),static_cast<qsizetype>(variant.size()));
+      if (!SafePreview(task,value) || ProtectedBusinessTokens(value)!=tokens) return {};
+      if (value!=source && !results.contains(value)) results<<value;
+    }
+    return results;
   } else if (task == "compact") {
     text.replace("ご確認いただくことは可能でしょうか", "ご確認いただけますか")
         .replace("していただくことはできますか", "していただけますか")
@@ -185,7 +209,12 @@ QStringList Suggestions(const QString& task, const QString& source) {
   } else {
     return {};
   }
-  if (source == text) return {};
+  if (source == text || !SafePreview(task,text)) return {};
+  // Extraction intentionally returns a subset of complete original sentences.
+  // All other ordinary prose rules must preserve every numeric/Latin token
+  // exactly, in its original order, even after Japanese replacements.
+  if ((task=="fix" || task=="compact" || task=="list") &&
+      ProtectedBusinessTokens(source)!=ProtectedBusinessTokens(text))return {};
   return {text};
 }
 }  // namespace mozc::gui::assist

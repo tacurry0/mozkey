@@ -39,6 +39,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -63,6 +64,7 @@
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_output.h"
 #include "engine/pinned_candidate_store.h"
+#include "engine/rekey_mixed_romaji.h"
 #include "protocol/candidate_window.pb.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
@@ -2103,15 +2105,19 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
                   [](int index) { return index != 0; })) {
     return {};
   }
-  // One explicitly supported missing-vowel greeting, not mixed-script
-  // conversion. Both the complete physical Roman sequence and settled
-  // reading must match. Keep the native candidate list unchanged.
+  // Preserve the two established native greeting witnesses, and extend
+  // only to complete known business grammar with a single leftover Roman
+  // consonant, a provable missing vowel, and exact physical raw reading.
+  // Keep native candidates and all existing scope/commit protections.
   const bool exact_short = reading == "yろしく" &&
                            (exact_raw == "yroshiku" || exact_raw == "yrosiku");
   const bool exact_long = reading == "yろしくおねがいします" &&
       (exact_raw == "yroshikuonegaishimasu" ||
        exact_raw == "yrosikuonegaisimasu");
-  if (exact_short || exact_long) {
+  const auto mixed = exact_raw.empty() ? std::nullopt :
+      rekey_mixed::Find(std::string_view(reading.data(),reading.size()),
+                        std::string_view(exact_raw.data(),exact_raw.size()));
+  if (exact_short || exact_long || mixed.has_value()) {
     if (PinnedCandidateStore::Instance().Lookup(reading).has_value()) return {};
     constexpr uint32_t protected_top =
         converter::Attribute::USER_DICTIONARY |
@@ -2147,9 +2153,22 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
     }
     if (!rest.empty()) return {};
     // Abstain on a different conversion result (learned/user/provider drift).
-    if (exact_short && native == "y路敷く") return "よろしく";
-    if (exact_long && native == "yロシクお願いします") return "よろしくお願いします";
-    return {};
+    if (exact_short) return native == "y路敷く" ? "よろしく" : "";
+    if (exact_long) return native == "yロシクお願いします" ? "よろしくお願いします" : "";
+    // Different canonical phrases require the same leftover ASCII witness
+    // in the native conversion. No other script/identifier/unknown candidate.
+    if (!mixed || native.empty() || native.size()>192 || !Util::IsValidUtf8(native)) return {};
+    int literals=0;
+    for (ConstChar32Iterator it(native); !it.Done(); it.Next()) {
+      if (it.Get()==static_cast<unsigned char>(mixed->literal)) {
+        if (++literals>1) return {};
+        continue;
+      }
+      const auto script=Util::GetScriptType(it.Get());
+      if (script!=Util::HIRAGANA && script!=Util::KATAKANA &&
+          script!=Util::KANJI) return {};
+    }
+    return literals==1 ? mixed->surface : std::string();
   }
   constexpr uint8_t preview_mask =
       converter::RankingConstraint::NO_TOP |
