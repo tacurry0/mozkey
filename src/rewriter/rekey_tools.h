@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <ctime>
 #include <optional>
+#include <map>
 #include <set>
 #include <utility>
 #include <string>
@@ -847,21 +848,20 @@ struct TableResult {
   bool formula_like = false;
   std::string error;
 };
-inline TableResult TransformTable(std::string_view input, TableMode mode) {
-  TableResult result;
-  auto fail = [&](std::string why) { result.error = std::move(why); return result; };
+using TableRow = std::vector<std::string>;
+struct ParsedTable {
+  std::vector<TableRow> rows;
+  std::string error;
+};
+inline ParsedTable ParseTable(std::string_view input, char source) {
+  ParsedTable result;
+  auto fail = [&](std::string why) { return ParsedTable{{}, std::move(why)}; };
   constexpr size_t kMaxBytes = 262144, kMaxRows = 4096, kMaxCols = 256,
-                   kMaxCells = 65536, kMaxOutput = 524288;
+                   kMaxCells = 65536;
   if (input.starts_with("\xef\xbb\xbf")) input.remove_prefix(3);
   if (input.empty() || input.size() > kMaxBytes) return fail("size");
-  const bool csv = mode == TableMode::kCsvToTsv || mode == TableMode::kUniqueCsv ||
-                   mode == TableMode::kTransposeCsv;
-  const char source = csv ? ',' : '\t';
-  const char destination = mode == TableMode::kCsvToTsv ? '\t' :
-                           mode == TableMode::kTsvToCsv ? ',' : source;
-  using Row = std::vector<std::string>;
-  std::vector<Row> table;
-  Row row;
+  auto& table = result.rows;
+  TableRow row;
   std::string value;
   enum class State { kStart, kPlain, kQuoted, kAfterQuote } state = State::kStart;
   size_t cells = 0;
@@ -906,6 +906,22 @@ inline TableResult TransformTable(std::string_view input, TableMode mode) {
   // A final line delimiter terminates the last row; it does not create a new row.
   if (!ended_row && !push_row()) return fail("limit");
   if (table.empty()) return fail("size");
+  return result;
+}
+
+inline TableResult TransformTable(std::string_view input, TableMode mode) {
+  TableResult result;
+  auto fail = [&](std::string why) { result.error = std::move(why); return result; };
+  constexpr size_t kMaxCols = 256, kMaxOutput = 524288;
+  const bool csv = mode == TableMode::kCsvToTsv || mode == TableMode::kUniqueCsv ||
+                   mode == TableMode::kTransposeCsv;
+  const char source = csv ? ',' : '\t';
+  const char destination = mode == TableMode::kCsvToTsv ? '\t' :
+                           mode == TableMode::kTsvToCsv ? ',' : source;
+  using Row = TableRow;
+  auto parsed = ParseTable(input, source);
+  if (!parsed.error.empty()) return fail(std::move(parsed.error));
+  auto& table = parsed.rows;
   if (mode == TableMode::kUniqueCsv || mode == TableMode::kUniqueTsv) {
     std::set<Row> seen;
     std::vector<Row> unique;
@@ -1034,6 +1050,168 @@ inline ListCompareResult CompareLists(std::string_view a, std::string_view b,
   for (const auto& e : right.unique) if (!left.keys.contains(e.key)) append(1, e.original);
   for (const auto& e : left.unique) if (left.duplicate_keys.contains(e.key)) append(3, e.original);
   for (const auto& e : right.unique) if (right.duplicate_keys.contains(e.key)) append(4, e.original);
+  return result;
+}
+
+
+// Compare two explicitly pasted tables by a selected key, preserving all
+// original text. Never join ambiguous duplicate or empty keys, never infer
+// column mappings without explicit matching headings. No disk or clipboard I/O.
+struct KeyedTableOptions {
+  bool csv_a = false, csv_b = false, headers = true;
+  size_t key_a = 0, key_b = 0;  // Zero-based, chosen separately.
+  bool ignore_ascii_case = false, trim_ascii_spaces = false;
+};
+struct KeyedTableResult {
+  std::array<std::string, 5> outputs;  // Changed cells, A only, B only, duplicates, blank keys.
+  std::array<size_t, 5> counts{};
+  std::array<size_t, 2> rows{}, blank{}, duplicate_rows{}, usable{};
+  std::array<std::string, 2> key_labels;
+  size_t changed_keys = 0, unchanged = 0;
+  size_t matched() const { return changed_keys + unchanged; }
+  bool formula_like = false;
+  std::string error;
+};
+inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view b,
+                                          KeyedTableOptions o = {}) {
+  constexpr size_t kMaxOutput = 1048576, kMaxField = 262144;
+  KeyedTableResult result;
+  auto fail = [](std::string why) { KeyedTableResult r; r.error = std::move(why); return r; };
+  auto parse = [](std::string_view input, bool csv) {
+    if (input.empty() || input == "\xef\xbb\xbf") return ParsedTable{};
+    return ParseTable(input,csv ? ',' : '\t');
+  };
+  auto left = parse(a,o.csv_a), right = parse(b,o.csv_b);
+  if (!left.error.empty()) return fail("A:"+left.error);
+  if (!right.error.empty()) return fail("B:"+right.error);
+  if (left.rows.empty() && right.rows.empty()) return fail("empty");
+
+  const size_t wa = left.rows.empty() ? right.rows.front().size() : left.rows.front().size();
+  const size_t wb = right.rows.empty() ? wa : right.rows.front().size();
+  auto uniform = [](const ParsedTable& t, size_t width) {
+    return std::all_of(t.rows.begin(), t.rows.end(),
+        [width](const TableRow& row){ return row.size()==width; });
+  };
+  if (!uniform(left,wa)) return fail("A:rectangle");
+  if (!uniform(right,wb)) return fail("B:rectangle");
+  if (o.key_a>=wa || o.key_b>=wb) return fail("key_column");
+  if (wa!=wb) return fail("columns");
+
+  const size_t offset = o.headers ? 1 : 0;
+  if (o.headers && (left.rows.empty() || right.rows.empty())) return fail("headers_missing");
+  TableRow ha, hb;
+  auto headings = [](size_t width) {
+    TableRow row;
+    for (size_t j=0;j<width;++j) row.push_back("列"+std::to_string(j+1));
+    return row;
+  };
+  if (o.headers) { ha=left.rows.front(); hb=right.rows.front(); }
+  else { ha=headings(wa); hb=headings(wb); }
+  auto valid_headers=[](const TableRow& h) {
+    std::set<std::string> names;
+    for (const auto& x:h) if (x.empty() || !names.insert(x).second) return false;
+    return true;
+  };
+  if (o.headers && (!valid_headers(ha) || !valid_headers(hb))) return fail("headers_duplicate");
+  result.key_labels = {ha[o.key_a], hb[o.key_b]};
+  std::vector<std::pair<size_t,size_t>> pairs;
+  std::vector<size_t> others;
+  for (size_t j=0;j<wb;++j) if (j!=o.key_b) others.push_back(j);
+  for (size_t i=0;i<wa;++i) {
+    if (i==o.key_a) continue;
+    if (o.headers) {
+      auto it=std::find_if(others.begin(),others.end(),[&](size_t j){return ha[i]==hb[j];});
+      if (it==others.end()) return fail("headers_mismatch");
+      pairs.emplace_back(i,*it);
+    } else {
+      pairs.emplace_back(i,others[pairs.size()]);
+    }
+  }
+  result.rows={left.rows.size()-offset,right.rows.size()-offset};
+  if (!result.rows[0] && !result.rows[1]) return fail("empty");
+  using Index=std::map<std::string,std::vector<size_t>>;
+  Index li,ri;
+  auto key=[&](std::string_view s) {
+    if (o.trim_ascii_spaces) {
+      const auto start=s.find_first_not_of(' ');
+      s=start==s.npos ? std::string_view{} : s.substr(start,s.find_last_not_of(' ')-start+1);
+    }
+    std::string k(s);
+    if (o.ignore_ascii_case) for(char& c:k) if(c>='A'&&c<='Z') c+='a'-'A';
+    return k;
+  };
+  // Own output encoding: quote fields exactly, warn about formula-like values
+  // and bound the aggregate output before returning anything for copy.
+  size_t total=0;
+  auto emit=[&](size_t index,const TableRow& row) {
+    auto& out=result.outputs[index];
+    size_t before=out.size();
+    if (!out.empty()) out+='\n';
+    for(size_t i=0;i<row.size();++i) {
+      const auto& value=row[i];
+      if(value.size()>kMaxField)return false;
+      const auto first=value.find_first_not_of(" \t\r\n");
+      if (first!=value.npos && std::string_view("=+-@").find(value[first])!=value.npos)
+        result.formula_like=true;
+      if(i)out+='\t';
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos || (row.size()==1&&value.empty());
+      if(quote)out+='"';
+      for(char c:value){if(c=='"')out+='"';out+=c;if(out.size()-before>kMaxOutput-total)return false;}
+      if(quote)out+='"';
+      if(out.size()-before>kMaxOutput-total)return false;
+    }
+    total+=out.size()-before;
+    return true;
+  };
+  const std::array<TableRow,5> output_headers = {{{"Aキー","Bキー","列名","A（基準）","B（比較先）"},ha,hb,{"キー","A件数","B件数"},{"側","元の行番号"}}};
+  auto append=[&](size_t category,const TableRow& row){
+    if(!result.counts[category] && !emit(category,output_headers[category]))return false;
+    if(!emit(category,row))return false;
+    ++result.counts[category];return true;
+  };
+  auto index=[&](const ParsedTable& t, size_t ki, Index& indexes,size_t side) {
+    for(size_t row=offset;row<t.rows.size();++row) {
+      const auto k=key(t.rows[row][ki]);
+      if(k.empty()) {
+        ++result.blank[side];
+        if(!append(4,{side?"B":"A",std::to_string(row+1)}))return false;
+      } else indexes[k].push_back(row);
+    }
+    for(const auto& [k,r]:indexes) {
+      if(r.size()>1) result.duplicate_rows[side]+=r.size();
+      else ++result.usable[side];
+    }
+    return true;
+  };
+  if(!index(left,o.key_a,li,0)||!index(right,o.key_b,ri,1))return fail("output_limit");
+  auto count=[](const Index& idx,const std::string& k){auto it=idx.find(k);return it==idx.end()?size_t{0}:it->second.size();};
+  std::set<std::string> seen;
+  // Process keys in A order, then B-only keys in B order.
+  auto compare=[&](const ParsedTable& t,size_t ki,bool is_a){
+    for(size_t i=offset;i<t.rows.size();++i) {
+      const auto k=key(t.rows[i][ki]);
+      if(k.empty()||!seen.insert(k).second)continue;
+      size_t n_a=count(li,k),n_b=count(ri,k);
+      if(n_a>1||n_b>1) {
+        if(!append(3,{t.rows[i][ki],std::to_string(n_a),std::to_string(n_b)}))return false;
+      } else if(n_a && !n_b) {
+        if(!append(1,left.rows[li.at(k).front()]))return false;
+      } else if(n_b && !n_a) {
+        if(!append(2,right.rows[ri.at(k).front()]))return false;
+      } else if(is_a) {
+        const auto& l=left.rows[li.at(k).front()];
+        const auto& r=right.rows[ri.at(k).front()];
+        bool changed=false;
+        for(const auto& [x,y]:pairs) if(l[x]!=r[y]) {
+          changed=true;
+          if(!append(0,{l[o.key_a],r[o.key_b],ha[x],l[x],r[y]}))return false;
+        }
+        if(changed)++result.changed_keys;else ++result.unchanged;
+      }
+    }
+    return true;
+  };
+  if(!compare(left,o.key_a,true)||!compare(right,o.key_b,false))return fail("output_limit");
   return result;
 }
 

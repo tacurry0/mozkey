@@ -378,6 +378,7 @@ class Tools final : public QDialog {
     BuildCalculations(page(QStringLiteral("計算・変換")));
     BuildTableTools(page(QStringLiteral("表データ")));
     BuildListCompare(page(QStringLiteral("リスト照合")));
+    BuildKeyedTableDiff(page(QStringLiteral("台帳差分")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -611,6 +612,129 @@ class Tools final : public QDialog {
     connect(header_a, &QCheckBox::toggled, this, [clear](bool) { clear(); });
     connect(header_b, &QCheckBox::toggled, this, [clear](bool) { clear(); });
     v->addWidget(Hint(QStringLiteral("元の文字・順序を保持します。空行は除外、重複は同じ項目を1回だけ表示します。Excelへ戻す場合、先頭ゼロのあるIDは貼り付け先を文字列に設定してください。")));
+    v->addStretch();
+  }
+  void BuildKeyedTableDiff(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral(
+        "端末台帳・資産リストなどをIDで突き合わせ、変更された項目とAだけ・Bだけの行を抽出します。"
+        "入力と結果は保存しません。列名ありの場合は列の順番が違っても照合できます。")));
+    auto* inputs = new QHBoxLayout;
+    struct Input { QPlainTextEdit* text; QComboBox* format; QSpinBox* key; };
+    auto input = [inputs](const char* title,const char* prefix) {
+      auto* group = new QVBoxLayout;
+      group->addWidget(new QLabel(Str(title)));
+      auto* format = new QComboBox;
+      format->setObjectName(QString::fromLatin1(prefix)+"Format");
+      format->setAccessibleName(Str(title)+QStringLiteral("　形式"));
+      format->addItem(QStringLiteral("TSV（Excel貼り付け）"));
+      format->addItem(QStringLiteral("CSV"));
+      group->addWidget(format);
+      auto* key = new QSpinBox;
+      key->setRange(1,256); key->setValue(1);
+      key->setObjectName(QString::fromLatin1(prefix)+"Key");
+      key->setAccessibleName(Str(title)+QStringLiteral("　キー列番号"));
+      auto* keyline=new QHBoxLayout;
+      keyline->addWidget(new QLabel(QStringLiteral("IDの列番号")));
+      keyline->addWidget(key);
+      group->addLayout(keyline);
+      auto* text = new QPlainTextEdit;
+      text->setObjectName(QString::fromLatin1(prefix)+"Text");
+      text->setAccessibleName(Str(title));
+      text->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+      text->setPlaceholderText(QStringLiteral("表をそのまま貼り付け"));
+      text->setLineWrapMode(QPlainTextEdit::NoWrap);
+      text->setMinimumHeight(110);
+      group->addWidget(text,1);
+      inputs->addLayout(group,1);
+      return Input{text,format,key};
+    };
+    const auto a=input("A（基準）","rekeyKeyedA");
+    const auto b=input("B（比較先）","rekeyKeyedB");
+    v->addLayout(inputs,1);
+    auto* headers=new QCheckBox(QStringLiteral("両方の1行目は列名（列名で対応付ける）"));
+    headers->setObjectName("rekeyKeyedHeaders");
+    auto* ignore_case=new QCheckBox(QStringLiteral("IDの英字の大文字・小文字を区別しない"));
+    ignore_case->setObjectName("rekeyKeyedCase");
+    auto* trim=new QCheckBox(QStringLiteral("IDの前後にある半角スペースを無視"));
+    trim->setObjectName("rekeyKeyedTrim");
+    v->addWidget(headers);v->addWidget(ignore_case);v->addWidget(trim);
+    v->addWidget(Hint(QStringLiteral("列名なしの場合、ID以外の列は順番を揃えてください。ID以外の値は完全一致で比較します。")));
+    auto* status=Hint(QString());status->setObjectName("rekeyKeyedStatus");
+    status->setTextFormat(Qt::PlainText);
+    auto* category=new QComboBox;category->setObjectName("rekeyKeyedCategory");
+    category->setAccessibleName(QStringLiteral("表示する台帳差分"));
+    for(const char* label: {"変更項目（旧値 / 新値）","Aだけの行","Bだけの行","重複キー（要確認）","空白キー（要確認）"})
+      category->addItem(Str(label));
+    auto* output=new QPlainTextEdit;
+    output->setObjectName("rekeyKeyedOutput");
+    output->setAccessibleName(QStringLiteral("台帳差分の結果"));
+    output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(110);
+    auto result=std::make_shared<rekey_tools::KeyedTableResult>();
+    auto show=[result,category,output]{
+      if(!result->error.empty()){output->clear();return;}
+      const auto& value=result->outputs[category->currentIndex()];
+      output->setPlainText(QString::fromUtf8(value.data(),value.size()));
+    };
+    auto compare=[a,b,headers,ignore_case,trim,status,result,show] {
+      const auto x=a.text->toPlainText().toUtf8(), y=b.text->toPlainText().toUtf8();
+      *result=rekey_tools::CompareKeyedTables(
+          std::string_view(x.constData(),x.size()),std::string_view(y.constData(),y.size()),
+          {a.format->currentIndex()==1,b.format->currentIndex()==1,headers->isChecked(),
+           static_cast<size_t>(a.key->value()-1),static_cast<size_t>(b.key->value()-1),
+           ignore_case->isChecked(),trim->isChecked()});
+      show();
+      if(!result->error.empty()){
+        const auto& e=result->error;
+        QString msg=QStringLiteral("表の形式・大きさを確認してください。");
+        if(e=="empty")msg=QStringLiteral("比較するデータ行がありません。");
+        else if(e=="headers_missing")msg=QStringLiteral("列名ありの場合、A・B両方の列名が必要です。");
+        else if(e=="headers_duplicate")msg=QStringLiteral("列名に空欄または重複があります。");
+        else if(e=="headers_mismatch")msg=QStringLiteral("ID以外の列名が一致しません。列の対応を推定せず停止しました。");
+        else if(e=="key_column")msg=QStringLiteral("IDの列番号が表の列数を超えています。");
+        else if(e=="columns")msg=QStringLiteral("A・Bの列数が異なります。");
+        else if(e.ends_with(":rectangle"))msg=(e.starts_with("A:")?QStringLiteral("A"):QStringLiteral("B"))+QStringLiteral("：行によって列数が異なります。");
+        else if(e.ends_with(":quote"))msg=(e.starts_with("A:")?QStringLiteral("A"):QStringLiteral("B"))+QStringLiteral("：引用符の形式が不正です。");
+        else if(e.ends_with(":control"))msg=(e.starts_with("A:")?QStringLiteral("A"):QStringLiteral("B"))+QStringLiteral("：制御文字が含まれます。");
+        else if(e=="output_limit")msg=QStringLiteral("結果が大きいため停止しました。範囲を絞ってください。");
+        status->setText(msg);return;
+      }
+      auto n=[](size_t v){return static_cast<qulonglong>(v);};
+      // Plain labels from the parsed headings, never interpreted as markup.
+      auto heading=[](const std::string& s) {
+        return QString::fromUtf8(s.data(),s.size()).simplified().left(48);
+      };
+      QString msg=QStringLiteral("キー列 A: %1 / B: %2\nA %3行 / B %4行（有効な一意キー A %5 / B %6）\n照合済み %7件 / 変更 %8件（%9セル） / 変更なし %10件\nAのみ %11 / Bのみ %12 / 重複キー %13 / 空白キー %14（照合対象外）")
+          .arg(heading(result->key_labels[0])).arg(heading(result->key_labels[1]))
+          .arg(n(result->rows[0])).arg(n(result->rows[1])).arg(n(result->usable[0])).arg(n(result->usable[1]))
+          .arg(n(result->matched())).arg(n(result->changed_keys)).arg(n(result->counts[0])).arg(n(result->unchanged))
+          .arg(n(result->counts[1])).arg(n(result->counts[2])).arg(n(result->counts[3])).arg(n(result->counts[4]));
+      if(!result->rows[0] || !result->rows[1])
+        msg.prepend(QStringLiteral("注意：片側にデータ行がありません。貼り付け・列名設定を確認してください。\n"));
+      else if(!result->usable[0] || !result->usable[1])
+        msg.prepend(QStringLiteral("注意：片側に有効な一意キーがありません。キー列と空白・重複を確認してください。\n"));
+      else if(!result->matched())
+        msg.prepend(QStringLiteral("注意：一致したIDが0件です。キー列と抽出対象の範囲を確認してください。別々の対象を比較した場合はこの結果を使用できます。\n"));
+      if(result->formula_like)msg+=QStringLiteral("\n注意：式に見える値はExcelで文字列として貼り付けてください。");
+      status->setText(msg);
+    };
+    auto* run=Action(v,QStringLiteral("台帳の差分を抽出する"),compare);
+    run->setObjectName("rekeyKeyedRun");
+    v->addWidget(status);v->addWidget(category);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示中の差分をコピー"),[this,output]{
+      if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());
+    });
+    copy->setObjectName("rekeyKeyedCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[copy,output]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(category,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[show](int){show();});
+    auto clear=[result,status,output]{*result={};status->clear();output->clear();};
+    for(auto side:{a,b}){
+      connect(side.text,&QPlainTextEdit::textChanged,this,clear);
+      connect(side.format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[clear](int){clear();});
+      connect(side.key,QOverload<int>::of(&QSpinBox::valueChanged),this,[clear](int){clear();});
+    }
+    for(auto* option:{headers,ignore_case,trim})connect(option,&QCheckBox::toggled,this,[clear](bool){clear();});
+    v->addWidget(Hint(QStringLiteral("結果はTSVでコピーします。重複ID・空白IDは誤結合を防ぐため別一覧にします。"
+        "先頭ゼロのあるIDは貼り付け先を文字列に設定してください。引用符・改行を含むセルは、貼り付け先で列のずれがないか確認してください。")));
     v->addStretch();
   }
   void BuildCalculations(QVBoxLayout* v) {

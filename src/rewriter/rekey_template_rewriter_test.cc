@@ -579,5 +579,70 @@ TEST(RekeyListCompareTest, ExactDiffAndExplicitNormalization) {
   EXPECT_EQ(CompareLists("台帳端末ID\nPC001", "PC001", {false,false,true,false}).outputs[2], "PC001");
 }
 
+TEST(RekeyKeyedTableDiffTest, KeyWitnessAndZeroOverlapAreNotErrors) {
+  using rekey_tools::CompareKeyedTables;
+  using rekey_tools::KeyedTableOptions;
+  const auto a = "端末ID\tOSビルド\nPC001\t10001\n0007\t10002";
+  const auto b = "OSビルド\t端末ID\n10003\tPC001\n10004\t0007";
+  KeyedTableOptions options;
+  options.key_b = 1;
+  auto r = CompareKeyedTables(a, b, options);
+  EXPECT_TRUE(r.error.empty());
+  EXPECT_EQ(r.key_labels[0], "端末ID");
+  EXPECT_EQ(r.key_labels[1], "端末ID");
+  EXPECT_EQ(r.matched(), 2);
+  EXPECT_EQ(r.changed_keys, 2);
+  EXPECT_EQ(r.counts[0], 2);
+  EXPECT_EQ(r.counts[1], 0);
+  options.key_a = 1;
+  options.key_b = 0;
+  r = CompareKeyedTables(a, b, options);
+  EXPECT_TRUE(r.error.empty());
+  EXPECT_EQ(r.key_labels[0], "OSビルド");
+  EXPECT_EQ(r.key_labels[1], "OSビルド");
+  EXPECT_EQ(r.matched(), 0);
+  EXPECT_EQ(r.usable[0], 2);
+  EXPECT_EQ(r.usable[1], 2);
+  EXPECT_EQ(r.counts[1], 2);
+  EXPECT_EQ(r.counts[2], 2);
+  r = CompareKeyedTables("ID\t状態\n\tOK", "ID\t状態\nA\tOK");
+  EXPECT_TRUE(r.error.empty());
+  EXPECT_EQ(r.rows[0], 1);
+  EXPECT_EQ(r.usable[0], 0);
+  EXPECT_EQ(r.matched(), 0);
+  EXPECT_EQ(r.blank[0], 1);
+}
+
+TEST(RekeyKeyedTableDiffTest, ReorderedHeadersPreserveIdsAndRejectDuplicateJoins) {
+  using rekey_tools::CompareKeyedTables;
+  using rekey_tools::KeyedTableOptions;
+  KeyedTableOptions options;
+  options.key_b = 1;
+  options.ignore_ascii_case = true;
+  const auto r = CompareKeyedTables(
+      "端末ID\t状態\tIP\nPC001\t未適用\t192.168.1.1\nPC002\t適用\t192.168.1.2\nPC002\t未適用\t192.168.1.3\n0007\t適用\t192.168.1.4",
+      "IP\tPC名\t状態\n192.168.1.1\tpc001\t適用\n192.168.1.999\tPC002\t適用\n192.168.1.4\t7\t適用", options);
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.changed_keys, 1);
+  EXPECT_EQ(r.counts[0], 1);
+  EXPECT_EQ(r.counts[1], 1);
+  EXPECT_EQ(r.counts[2], 1);
+  EXPECT_EQ(r.counts[3], 1);
+  EXPECT_EQ(r.outputs[0], "Aキー\tBキー\t列名\tA（基準）\tB（比較先）\nPC001\tpc001\t状態\t未適用\t適用");
+  EXPECT_EQ(r.outputs[3], "キー\tA件数\tB件数\nPC002\t2\t1");
+  EXPECT_NE(r.outputs[1].find("0007"), std::string::npos);
+  EXPECT_EQ(CompareKeyedTables("ID\t状態\n1\tA", "ID\tOS\n1\tB").error,
+            "headers_mismatch");
+  options = {};
+  options.csv_a = true;
+  const auto quoted = CompareKeyedTables("ID,備考\n001,\"a\nb\"",
+      "ID\t備考\n001\t\"c\td\"", options);
+  ASSERT_TRUE(quoted.error.empty());
+  EXPECT_EQ(quoted.counts[0], 1);
+  EXPECT_NE(quoted.outputs[0].find("\"a\nb\"\t\"c\td\""), std::string::npos);
+  EXPECT_EQ(CompareKeyedTables("ID\tV\nA", "ID\tV\nA\t1").error, "A:rectangle");
+  EXPECT_TRUE(CompareKeyedTables("ID\tV\nA\t=SUM(1)", "ID\tV\nA\t1").formula_like);
+}
+
 }  // namespace
 }  // namespace mozc

@@ -14,6 +14,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSpinBox>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -152,7 +153,7 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 7);
+    REQUIRE(tabs && tabs->count() == 8);
     auto* rows = w->findChild<QListWidget*>("rekeyPhraseList");
     auto* search = w->findChild<QLineEdit*>("rekeyPhraseSearch");
     REQUIRE(rows && rows->count() == 2 && search);
@@ -295,6 +296,49 @@ int main(int argc, char** argv) {
     b->setPlainText("bad\trow");
     Button(w, "リストを照合する")->click();
     REQUIRE(output->toPlainText().isEmpty() && !copy->isEnabled());
+    tabs->setCurrentIndex(7);
+    auto* ka=w->findChild<QPlainTextEdit*>("rekeyKeyedAText");
+    auto* kb=w->findChild<QPlainTextEdit*>("rekeyKeyedBText");
+    auto* kj=w->findChild<QSpinBox*>("rekeyKeyedBKey");
+    auto* kh=w->findChild<QCheckBox*>("rekeyKeyedHeaders");
+    auto* kc=w->findChild<QCheckBox*>("rekeyKeyedCase");
+    auto* kcat=w->findChild<QComboBox*>("rekeyKeyedCategory");
+    auto* kout=w->findChild<QPlainTextEdit*>("rekeyKeyedOutput");
+    auto* kstatus=w->findChild<QLabel*>("rekeyKeyedStatus");
+    auto* kcopy=w->findChild<QPushButton*>("rekeyKeyedCopy");
+    auto* krun=w->findChild<QPushButton*>("rekeyKeyedRun");
+    REQUIRE(ka&&kb&&kj&&kh&&kc&&kcat&&kout&&kstatus&&kcopy&&krun);
+    REQUIRE(!kh->isChecked()&&!kc->isChecked()&&!kcopy->isEnabled());
+    ka->setPlainText(QStringLiteral("端末ID\t状態\tIP\nPC001\t未適用\t192.168.1.1\nPC002\t適用\t192.168.1.2\nPC002\t未適用\t192.168.1.3\n0007\t適用\t192.168.1.4"));
+    kb->setPlainText(QStringLiteral("IP\tPC名\t状態\n192.168.1.1\tpc001\t適用\n192.168.1.999\tPC002\t適用\n192.168.1.4\t7\t適用"));
+    kh->click();kc->click();kj->setValue(2);
+    krun->click();
+    REQUIRE(kout->toPlainText()==QStringLiteral("Aキー\tBキー\t列名\tA（基準）\tB（比較先）\nPC001\tpc001\t状態\t未適用\t適用"));
+    REQUIRE(kstatus->text().contains(QStringLiteral("変更 1件（1セル）"))&&kcopy->isEnabled());
+    kcat->setCurrentIndex(1);
+    REQUIRE(kout->toPlainText().contains("0007"));
+    kcat->setCurrentIndex(3);
+    REQUIRE(kout->toPlainText()==QStringLiteral("キー\tA件数\tB件数\nPC002\t2\t1"));
+    screenshot(w,"rekey-keyed-diff");
+    kj->setValue(1);
+    REQUIRE(kout->toPlainText().isEmpty()&&!kcopy->isEnabled());
+    krun->click();
+    REQUIRE(kout->toPlainText().isEmpty()&&!kcopy->isEnabled()&&kstatus->text().contains(QStringLiteral("列名が一致しません")));
+    auto* ki=w->findChild<QSpinBox*>("rekeyKeyedAKey");
+    REQUIRE(ki);
+    ka->setPlainText(QStringLiteral("端末ID\tOSビルド\nPC001\t10001\n0007\t10002"));
+    kb->setPlainText(QStringLiteral("OSビルド\t端末ID\n10003\tPC001\n10004\t0007"));
+    ki->setValue(1);kj->setValue(2);kcat->setCurrentIndex(0);krun->click();
+    REQUIRE(kstatus->text().contains("キー列 A: 端末ID / B: 端末ID"));
+    REQUIRE(kstatus->text().contains("照合済み 2件")&&kstatus->text().contains("変更 2件（2セル）"));
+    REQUIRE(kout->toPlainText().contains("0007")&&kcopy->isEnabled());
+    ki->setValue(2);kj->setValue(1);krun->click();
+    REQUIRE(kstatus->text().contains("キー列 A: OSビルド / B: OSビルド")&&kstatus->text().contains("一致したIDが0件"));
+    kcat->setCurrentIndex(1);
+    REQUIRE(kout->toPlainText().contains("0007")&&kcopy->isEnabled());
+    ka->setPlainText(QStringLiteral("端末ID\tOSビルド\n\t10001"));
+    ki->setValue(1);kj->setValue(2);krun->click();
+    REQUIRE(kstatus->text().contains("有効な一意キーがありません"));
     Button(w, "設定に戻る")->click();
   });
   OpenRekeyTools(edit);
