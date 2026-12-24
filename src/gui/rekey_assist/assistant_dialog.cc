@@ -85,6 +85,7 @@ class DraftDialog final : public QDialog {
     add("tidy-lines", "余分な空行・末尾の空白を整理");
     add("work-report", "ラベル付きメモ→作業報告");
     add("meeting-notes", "ラベル付きメモ→議事録");
+    add("draft-audit", "文章チェック（原文を変更しない）");
     const bool writer = writer_.present();
     const bool speech = speech_.present();
     if (writer) {
@@ -223,14 +224,15 @@ class DraftDialog final : public QDialog {
       const QString result = target_->toPlainText();
       if (!Matches() || !SafePreview(task_, result)) return;
       QApplication::clipboard()->setText(result, QClipboard::Clipboard);
-      status_->setText(QStringLiteral("候補をコピーしました。下書きは変更していません。"));
+      status_->setText(task_=="draft-audit"?QStringLiteral("確認結果をコピーしました。下書きは変更していません。"):QStringLiteral("候補をコピーしました。下書きは変更していません。"));
     });
     connect(target_, &QPlainTextEdit::textChanged, this, [this] {
       const bool good = Matches() && SafePreview(task_, target_->toPlainText());
-      apply_->setEnabled(good);
+      const bool writable=good&&task_!="draft-audit";
+      apply_->setEnabled(writable);
       copy_->setEnabled(good);
-      diff_toggle_->setEnabled(good);
-      if (!good) diff_toggle_->setChecked(false);
+      diff_toggle_->setEnabled(writable);
+      if (!writable) diff_toggle_->setChecked(false);
       RefreshDifference();
     });
     connect(variations_, &QComboBox::activated, this, [this](int index) {
@@ -279,6 +281,7 @@ class DraftDialog final : public QDialog {
                                const char* name, const char* hint) {
     auto* column = new QVBoxLayout;
     auto* label = new QLabel(QString::fromUtf8(name));
+    label->setObjectName(QString::fromLatin1(id)+"Label");
     column->addWidget(label);
     auto* editor = new QPlainTextEdit;
     editor->setObjectName(id);
@@ -329,10 +332,19 @@ class DraftDialog final : public QDialog {
     apply_->setEnabled(false);
     copy_->setEnabled(false);
     const auto selected = source_->textCursor().hasSelection();
+    const bool audit=action_->currentData().toString()=="draft-audit";
+    if(auto* label=findChild<QLabel*>("assistTargetLabel"))
+      label->setText(audit?QStringLiteral("確認結果 / 読み取り専用"):QStringLiteral("候補  /  編集できます"));
+    target_->setAccessibleName(audit?QStringLiteral("確認結果"):QStringLiteral("候補"));
+    copy_->setText(audit?QStringLiteral("確認結果をコピー"):QStringLiteral("候補をコピー"));
+    preview_->setText(audit?QStringLiteral("文章を確認"):QStringLiteral("候補を作る"));
+
     if (action_->currentData().toString() == "request") {
       status_->setText(
           QStringLiteral("選択部分、または下書き全体の依頼表現を整えます。"
                          "機器名・日時・数値・段落はそのままです。"));
+    } else if(audit) {
+      status_->setText(QStringLiteral("対象範囲の括弧・連続する同一行・句読点・英数字の全角半角を確認します。原文は変更せず、内容の正しさを保証しません。"));
     } else if(action_->currentData().toString()=="work-report") {
       status_->setText(QStringLiteral("例：対象：FW 7.6.9\n作業内容：設定確認\n結果：異常なし\n次回対応：再確認。分類ラベルを付け、続きは・または字下げ。事実の追記はしません。"));
     } else if(action_->currentData().toString()=="meeting-notes") {
@@ -432,7 +444,7 @@ class DraftDialog final : public QDialog {
   }
 
   void RefreshDifference() {
-    const bool visible=diff_toggle_->isChecked() && Matches() &&
+    const bool visible=task_!="draft-audit" && diff_toggle_->isChecked() && Matches() &&
                        SafePreview(task_,target_->toPlainText());
     diff_view_->setVisible(visible);
     diff_summary_->setVisible(visible);
@@ -507,6 +519,14 @@ class DraftDialog final : public QDialog {
           QStringLiteral("この処理で提案できる変更はありません。"));
       return;
     }
+    if(task_=="draft-audit"){
+      target_->setReadOnly(true);
+      target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);
+      diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("確認候補です。原文は変更されません。指摘箇所は確認対象範囲からの位置です。"));
+      return;
+    }
     if (candidates.size() > 1) {
       if (task_=="request") {
         const QStringList tones={QStringLiteral("標準"),QStringLiteral("やわらかめ"),QStringLiteral("より丁寧")};
@@ -532,7 +552,7 @@ class DraftDialog final : public QDialog {
 
   void Apply() {
     const auto replacement = target_->toPlainText();
-    if (job_ || microphone_.recording() || !Matches() ||
+    if (task_=="draft-audit" || job_ || microphone_.recording() || !Matches() ||
         !SafePreview(task_, replacement))
       return;
     auto cursor = source_->textCursor();

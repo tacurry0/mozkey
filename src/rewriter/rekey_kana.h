@@ -134,6 +134,15 @@ bool NativePoliteVerbBoundary(const NativeTeUnit& unit);
 std::optional<std::string> RepairNativePoliteAuxiliary(
     std::string_view typed, std::string_view native_tail,
     bool* reversible_preview=nullptr);
+// Native negative/conditional ending; preserve the preceding verb witness.
+bool NativeNegativeVerbBoundary(const NativeTeUnit& unit);
+std::optional<std::string> RepairNativeNegativeAuxiliary(
+    std::string_view typed, std::string_view native_tail,
+    bool* reversible_preview=nullptr);
+// Complete desire/intent endings after a witnessed independent verb renyo.
+std::optional<std::string> RepairNativeDesireAuxiliary(
+    std::string_view typed, std::string_view native_tail,
+    bool* reversible_preview=nullptr);
 // Actual native お-prefix plus independent conjugated verb witness.
 bool NativeHonorificVerbBoundary(const NativeTeUnit& current,
                                  bool merged_prefix, bool split_prefix);

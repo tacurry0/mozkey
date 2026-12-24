@@ -787,6 +787,22 @@ TEST(RekeyKeyedTableDiffTest, ReorderedHeadersPreserveIdsAndRejectDuplicateJoins
 }
 
 
+TEST(RekeyTemplateRewriterTest, ExactManyToOneTableLookup) {
+  using namespace rekey_tools;
+  TableLookupOptions o;
+  o.csv_a=true; o.keys_a="1,3";o.keys_b="2,1";o.columns_b="3,4";
+  auto r=LookupTable("ID,状態,場所\n001,未適用,X\n001,済,X\n002,済,X\n003,済,X\n004,済,",
+    "場所\tPC\t部署\t備考\nX\t001\t情シス\t\"a\nb\"\nX\t002\t経理\t-1\nX\t002\t人事\t0",o);
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.rows,5); EXPECT_EQ(r.matched,2); EXPECT_EQ(r.ambiguous,1);
+  EXPECT_EQ(r.not_found,1); EXPECT_EQ(r.blank,1);EXPECT_EQ(r.master_duplicate_rows,2);
+  EXPECT_EQ(r.text,"ID\t状態\t場所\tB:部署\tB:備考\t照合結果\n001\t未適用\tX\t情シス\t\"a\nb\"\t一致\n001\t済\tX\t情シス\t\"a\nb\"\t一致\n002\t済\tX\t\t\tB重複\n003\t済\tX\t\t\t未一致\n004\t済\t\t\t\t空白キー");
+  o={};EXPECT_EQ(LookupTable("ID\nA","ID\tN\nA\t=1",o).matched,1);
+  EXPECT_TRUE(LookupTable("ID\nA","ID\tN\nA\t=1",o).formula_like);
+  EXPECT_EQ(LookupTable("ID\nA","ID\tN\nA",o).error,"B:rectangle");
+  o.keys_b="1,2";EXPECT_EQ(LookupTable("ID\nA","ID\tN\nA\tN",o).error,"keys");
+}
+
 TEST(RekeyTemplateRewriterTest, ExtractLocalAddressLiterals) {
   using rekey_tools::ExtractAddresses;
   const auto r=ExtractAddresses(

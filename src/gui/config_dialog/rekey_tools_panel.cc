@@ -540,6 +540,8 @@ class Tools final : public QDialog {
     BuildCIDRDiff(page(QStringLiteral("CIDR差分")));
     BuildTableQuery(page(QStringLiteral("表の抽出")));
     BuildTableGroup(page(QStringLiteral("表の集計")));
+    BuildTableLookup(page(QStringLiteral("台帳の照合")));
+    BuildSubnetSplit(page(QStringLiteral("CIDR分割")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -794,6 +796,65 @@ class Tools final : public QDialog {
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
     connect(measure,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
     v->addWidget(status);v->addWidget(Hint(QStringLiteral("分類は元の文字列で完全一致（空欄、先頭ゼロも保持）。数値は空欄以外を厳密に合計し、元の表は変更・保存・通信しません。")));v->addStretch();
+  }
+  void BuildTableLookup(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("Aの端末一覧へBの資産台帳などから部署・管理情報を追加します。Aの全行と順序を保持し、Bの重複や不一致は空欄と照合結果で明示します。")));
+    struct Input {QPlainTextEdit* text;QComboBox* format;QLineEdit* keys;};
+    auto* inputs=new QHBoxLayout;
+    auto make=[inputs](const char* name,const char* prefix){
+      auto* box=new QVBoxLayout;box->addWidget(new QLabel(Str(name)));
+      auto* format=new QComboBox;format->setObjectName(QString::fromLatin1(prefix)+"Format");
+      format->addItems({QStringLiteral("TSV（タブ区切り）"),QStringLiteral("CSV")});box->addWidget(format);
+      auto* keys=new QLineEdit("1");keys->setObjectName(QString::fromLatin1(prefix)+"Keys");
+      keys->setAccessibleName(Str(name)+QStringLiteral(" キー列番号"));box->addWidget(new QLabel(QStringLiteral("キー列（例 1,3）")));box->addWidget(keys);
+      auto* text=new QPlainTextEdit;text->setObjectName(QString::fromLatin1(prefix)+"Text");
+      text->setAccessibleName(Str(name));text->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+      text->setPlaceholderText(QStringLiteral("表を貼り付け"));text->setLineWrapMode(QPlainTextEdit::NoWrap);text->setMinimumHeight(110);box->addWidget(text,1);
+      inputs->addLayout(box,1);return Input{text,format,keys};
+    };
+    const auto a=make("A（元の一覧）","rekeyLookupA"),b=make("B（参照台帳）","rekeyLookupB");
+    v->addLayout(inputs,1);
+    auto* header=new QCheckBox(QStringLiteral("両方の先頭行は列名"));header->setObjectName("rekeyLookupHeader");header->setChecked(true);v->addWidget(header);
+    auto* columns=new QLineEdit("2");columns->setObjectName("rekeyLookupColumns");columns->setAccessibleName(QStringLiteral("Bから追加する列番号"));
+    v->addWidget(new QLabel(QStringLiteral("Bから追加する列（例 2,4,5）")));v->addWidget(columns);
+    auto* status=Hint(QString());status->setObjectName("rekeyLookupStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyLookupOutput");output->setAccessibleName(QStringLiteral("照合結果の表"));
+    output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
+    auto* run=Action(v,QStringLiteral("照合して列を追加"),[=]{
+      output->clear();rekey_tools::TableLookupOptions o;
+      o.csv_a=a.format->currentIndex()==1;o.csv_b=b.format->currentIndex()==1;o.header=header->isChecked();
+      o.keys_a=a.keys->text().toUtf8().toStdString();o.keys_b=b.keys->text().toUtf8().toStdString();
+      o.columns_b=columns->text().toUtf8().toStdString();
+      const auto x=a.text->toPlainText().toUtf8(),y=b.text->toPlainText().toUtf8();
+      const auto r=rekey_tools::LookupTable(std::string_view(x.constData(),x.size()),std::string_view(y.constData(),y.size()),o);
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!r.error.empty()){
+        QString msg=QStringLiteral("入力表の形式または大きさを確認してください。");
+        if(r.error=="keys")msg=QStringLiteral("A・Bのキー列を1～8個、同じ個数・対応順で重複なく指定してください。");
+        else if(r.error=="columns")msg=QStringLiteral("Bの追加列番号を1～64個、重複なく指定してください。");
+        else if(r.error=="width"||r.error=="limit")msg=QStringLiteral("出力が大きすぎます。範囲を絞ってください。");
+        else if(r.error=="A:empty")msg=QStringLiteral("Aにデータ行がありません。");
+        else if(r.error.ends_with(":rectangle"))msg=QStringLiteral("%1の%2行目の列数が異なります。").arg(r.error.starts_with("A:")?QStringLiteral("A"):QStringLiteral("B")).arg(n(r.error_row));
+        status->setText(msg);return;
+      }
+      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+      QString msg=QStringLiteral("A %1行保持：一致 %2 / 未一致 %3 / B重複 %4 / 空白キー %5\nB側の重複キー行 %6 / 空白キー行 %7")
+        .arg(n(r.rows)).arg(n(r.matched)).arg(n(r.not_found)).arg(n(r.ambiguous)).arg(n(r.blank)).arg(n(r.master_duplicate_rows)).arg(n(r.master_blank));
+      if(r.formula_like)msg+=QStringLiteral("\n式に見える値があります。Excelでは文字列として貼り付けてください。");
+      status->setText(msg);
+    });run->setObjectName("rekeyLookupRun");v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("照合結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeyLookupCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[=]{output->clear();status->clear();};
+    for(auto side:{a,b}){
+      connect(side.text,&QPlainTextEdit::textChanged,this,clear);
+      connect(side.keys,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+      connect(side.format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    }
+    connect(columns,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    v->addWidget(status);v->addWidget(Hint(QStringLiteral("キーは大小文字・先頭ゼロ・前後の空白を含め完全一致。空白キーは照合しません。Bの重複は選ばず、Aの行を消しません。元の表は変更・保存・通信しません。")));v->addStretch();
   }
   void BuildTableQuery(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral("CSV・TSVから必要な列を選び、条件で絞り込み、正確な順序で並べ替えできます。元の列番号で指定します。")));
@@ -1452,6 +1513,47 @@ class Tools final : public QDialog {
     v->addStretch();
   }
 
+  void BuildSubnetSplit(QVBoxLayout* v) {
+    using namespace rekey_tools::network_match;
+    v->addWidget(Hint(QStringLiteral("親CIDRを指定のプレフィックスで等分割します。IPv4・IPv6対応、最大4096区画。ホスト部のあるCIDRは範囲を勝手に広げず停止します。")));
+    auto* form=new QFormLayout;v->addLayout(form);
+    auto* source=new QLineEdit;source->setObjectName("rekeySplitSource");source->setAccessibleName(QStringLiteral("親CIDR"));
+    source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    source->setPlaceholderText(QStringLiteral("192.0.2.0/24 または 2001:db8::/48"));form->addRow(QStringLiteral("親CIDR"),source);
+    auto* prefix=new QSpinBox;prefix->setObjectName("rekeySplitPrefix");prefix->setRange(0,128);prefix->setValue(27);
+    prefix->setPrefix("/");form->addRow(QStringLiteral("分割後のプレフィックス"),prefix);
+    auto* details=new QCheckBox(QStringLiteral("範囲・総数・IPv4使用可能範囲も表示（TSV）"));
+    details->setObjectName("rekeySplitDetails");details->setChecked(true);v->addWidget(details);
+    auto* status=Hint(QString());status->setObjectName("rekeySplitStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeySplitOutput");output->setAccessibleName(QStringLiteral("分割結果"));
+    output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(160);
+    auto result=std::make_shared<SubnetSplit>();
+    auto show=[=]{const auto text=SubnetSplitText(*result,details->isChecked());output->setPlainText(QString::fromUtf8(text.data(),text.size()));};
+    auto* run=Action(v,QStringLiteral("CIDRを等分割する"),[=]{
+      const auto bytes=source->text().toUtf8();
+      *result=SplitNetwork(std::string_view(bytes.constData(),bytes.size()),static_cast<unsigned>(prefix->value()));
+      show();
+      if(!result->error.empty()){
+        QString msg=QStringLiteral("親CIDRの形式を確認してください。");
+        if(result->error=="host_bits")msg=QStringLiteral("親CIDRにホスト部があります。意図しない範囲拡大を防ぐため停止しました。");
+        else if(result->error=="prefix")msg=QStringLiteral("分割先は親以上、IPv4は32以下、IPv6は128以下を指定してください。");
+        else if(result->error=="limit")msg=QStringLiteral("4096区画を超えています。分割幅を小さくしてください。");
+        status->setText(msg);return;
+      }
+      const auto total=result->rows.front().total;
+      status->setText(QStringLiteral("%1：%2区画 / 1区画あたり %3 アドレス")
+          .arg(QString::fromUtf8(result->parent.data(),result->parent.size())).arg(static_cast<qulonglong>(result->rows.size())).arg(QString::fromUtf8(total.data(),total.size())));
+    });run->setObjectName("rekeySplitRun");
+    v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("分割結果をコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeySplitCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    connect(source,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    connect(prefix,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    connect(details,&QCheckBox::toggled,this,[=](bool){show();});
+    v->addWidget(Hint(QStringLiteral("IPv4 /31はポイントツーポイント、/32は単一ホストの扱い。IPv6は総数のみで使用可能ホスト数・ブロードキャストを算出しません。接続確認や設定変更は行いません。")));v->addStretch();
+  }
   void BuildCIDRDiff(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
       "変更前と変更後のIP範囲を比較します。CIDRの書き方・順序・重複が違っていても、同じアドレス集合なら差分なしです。"

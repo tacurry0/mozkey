@@ -156,4 +156,10 @@ KagyoTaConnectionVerb ^動詞,(非自立|自立),*,*,五段・カ行(促音便|�
 # Do not match ウ音便, because "吸うた" is acceptable.
 WagyoRenyoConnectionVerb ^動詞,(非自立|自立),*,*,五段・ワ行促音便,連用形
 
+# Rekey: actual independent verb irrealis (negative stem), not a past/imperative.
+RekeyNegativeVerbStem ^動詞,自立,*,*,*,未然形,
+
+# Rekey: independent verb continuative stem for desire/intent expressions.
+RekeyDesireVerbStem ^動詞,自立,*,*,*,連用形,
+
 # LINT.ThenChange(//version.bzl)

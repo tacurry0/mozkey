@@ -22,7 +22,7 @@ mozc_cc_qt_library(
 mozc_cc_qt_library(
     name = "draft",
     srcs = ["draft.cc"],
-    hdrs = ["draft.h", "draft_diff.h", "request_context.h", "structured_notes.h"],
+    hdrs = ["draft.h", "draft_diff.h", "request_context.h", "structured_notes.h", "draft_audit.h"],
 )
 
 mozc_cc_test(

@@ -1219,6 +1219,83 @@ std::optional<std::string> RepairNativePoliteAuxiliary(
   return std::move(repair.surface);
 }
 
+// Native independent verb in a potential negative stem (mizenkei or
+// ichidan stem). Require the actual unchanged native verb/content witness;
+// spelling alone is not a grammatical boundary.
+bool NativeNegativeVerbBoundary(const NativeTeUnit& unit) {
+  if(!IsKana(unit.key)||unit.value.empty()||!unit.verb_left||
+     !unit.verb_right||unit.te_right||unit.connective_right||
+     unit.key!=unit.content_key||unit.value!=unit.content_value)return false;
+  const View last=unit.key.substr(unit.key.size()-kKana);
+  constexpr View endings[]={
+    "か","が","さ","ざ","た","だ","な","は","ば","ま","ら","わ","こ",
+    "い","き","ぎ","し","じ","ち","に","ひ","び","ぴ","み","り",
+    "え","け","げ","せ","ぜ","て","で","ね","へ","べ","ぺ","め","れ"
+  };
+  return std::find(std::begin(endings),std::end(endings),last)!=std::end(endings);
+}
+
+namespace {
+std::optional<std::string> RepairNativeAnchoredAuxiliary(
+    View typed, View native_tail, std::span<const View> endings,
+    bool* reversible_preview) {
+  if(reversible_preview)*reversible_preview=false;
+  if(!IsKana(typed)||typed!=native_tail||typed.size()<3*kKana)return std::nullopt;
+  for(View ending:endings)
+    if(typed==ending||ending.starts_with(typed))return std::nullopt;
+  Choice repair;
+  for(View ending:endings){
+    bool repeat=false,internal=false;
+    if(typed.size()==ending.size()+kKana){
+      for(size_t i=0;i+kKana<ending.size();i+=kKana){
+        if(typed==std::string(ending.substr(0,i+kKana)).append(
+            ending.substr(i,kKana)).append(ending.substr(i+kKana))){
+          repeat=true;
+          internal|=i>0;
+        }
+      }
+    }
+    const bool inside=ending.size()>=5*kKana&&
+      typed.starts_with(ending.substr(0,2*kKana))&&
+      typed.ends_with(ending.substr(ending.size()-2*kKana))&&
+      EditCost(typed,ending,false)<=2&&IsReversibleLiveReadingEdit(typed,ending);
+    if(repeat||inside){
+      // Short or first-kana repetitions are explicit-only. Do not silently
+      // rewrite a minimal or incomplete ending during live input.
+      const bool preview=(internal&&ending.size()>=4*kKana)||inside;
+      repair.Offer(2,std::string(ending),preview);
+    }
+  }
+  if(repair.ambiguous||repair.surface.empty())return std::nullopt;
+  if(reversible_preview)*reversible_preview=repair.ConfidentPreview();
+  return std::move(repair.surface);
+}
+}  // namespace
+
+std::optional<std::string> RepairNativeNegativeAuxiliary(
+    View typed, View native_tail, bool* reversible_preview) {
+  constexpr View endings[]={
+    "ない","ないで","なくて","なくても","なかった","なかったら",
+    "なければ","ないと","ないように","ないでください","ないでくださいませ",
+    "ないです","なかったです","ないでしょうか","なかったでしょうか",
+    "なければなりません","なくてはいけません","なくてもいいです",
+  };
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+std::optional<std::string> RepairNativeDesireAuxiliary(
+    View typed, View native_tail, bool* reversible_preview) {
+  constexpr View endings[]={
+    "たい","たかった","たくない","たくなかった","たくて","たければ",
+    "たいです","たかったです","たくないです","たくなかったです",
+    "たくありません","たくありませんでした","たいのですが",
+    "たいとおもいます","たいとおもっています","たいとおもっております",
+    "たくないとおもいます","たかったとおもいます","たくても",
+    "たいですか","たかったですか","たくないですか",
+  };
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
 // An honorific opening must be witnessed by the native prefix POS and
 // independent verb stem, not by the spelling お alone. For split units the
 // caller also checks that the earlier native unit is exactly お.

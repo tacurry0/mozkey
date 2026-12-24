@@ -320,6 +320,10 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       const bool te_boundary=rekey::NativeTeFormBoundary(current,before?&*before:nullptr);
       const bool polite_boundary=rekey::NativePoliteVerbBoundary(current);
       const auto& head=segments->conversion_segment(i-1).candidate(0);
+      const bool negative_boundary=pos_.IsRekeyNegativeVerbStem(head.lid)&&
+          pos_.IsRekeyNegativeVerbStem(head.rid)&&rekey::NativeNegativeVerbBoundary(current);
+      const bool desire_boundary=pos_.IsRekeyDesireVerbStem(head.lid)&&
+          pos_.IsRekeyDesireVerbStem(head.rid)&&polite_boundary;
       const bool merged_prefix=pos_.IsWeakCompoundVerbPrefix(head.lid);
       bool split_prefix=false;
       if(i>1&&before&&before->key=="お"&&before->value=="お"){
@@ -328,16 +332,20 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
                      pos_.IsWeakCompoundVerbPrefix(marker.rid);
       }
       const bool honorific=rekey::NativeHonorificVerbBoundary(current,merged_prefix,split_prefix);
-      if(!te_boundary&&!polite_boundary&&!honorific)continue;
+      if(!te_boundary&&!polite_boundary&&!honorific&&!negative_boundary&&!desire_boundary)continue;
       std::string tail;
       for (size_t j=i;j<=last;++j)tail+=segments->conversion_segment(j).candidate(0).value;
       const size_t offset=native_offsets[i];
       bool reversible_preview=false;
       const auto typed=std::string_view(reading).substr(offset);
-      auto repaired=te_boundary?
-          rekey::RepairTeFormAuxiliary(typed,tail,&reversible_preview):
-          honorific?rekey::RepairNativeHonorificAuxiliary(typed,tail,&reversible_preview):
-          rekey::RepairNativePoliteAuxiliary(typed,tail,&reversible_preview);
+      std::optional<std::string> repaired;
+      if(te_boundary)repaired=rekey::RepairTeFormAuxiliary(typed,tail,&reversible_preview);
+      else if(honorific)repaired=rekey::RepairNativeHonorificAuxiliary(typed,tail,&reversible_preview);
+      else {
+        if(polite_boundary)repaired=rekey::RepairNativePoliteAuxiliary(typed,tail,&reversible_preview);
+        if(!repaired&&negative_boundary)repaired=rekey::RepairNativeNegativeAuxiliary(typed,tail,&reversible_preview);
+        if(!repaired&&desire_boundary)repaired=rekey::RepairNativeDesireAuxiliary(typed,tail,&reversible_preview);
+      }
       if (!repaired)continue;
       if (native_te)return false;
       native_te=true;te_start=i;te_offset=offset;

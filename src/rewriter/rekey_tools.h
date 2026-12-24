@@ -1519,6 +1519,110 @@ inline TableResult TransformTable(std::string_view input, TableMode mode) {
   return result;
 }
 
+// Exact many-to-one lookup: retain every A row, append selected B fields only
+// for a unique nonblank B key. Never silently choose between duplicate B rows.
+struct TableLookupOptions {
+  bool csv_a=false,csv_b=false,header=true;
+  std::string keys_a="1",keys_b="1",columns_b="2";
+};
+struct TableLookupResult {
+  std::string text,error;
+  size_t rows=0,matched=0,not_found=0,ambiguous=0,blank=0,
+      master_blank=0,master_duplicate_rows=0,error_row=0;
+  bool formula_like=false;
+};
+inline std::optional<std::vector<size_t>> LookupColumns(
+    std::string_view s,size_t width,size_t max_count) {
+  if(s.empty()||s.size()>2048)return std::nullopt;
+  std::vector<size_t> result;
+  while(true){
+    const auto comma=s.find(',');auto v=s.substr(0,comma);
+    while(v.starts_with(" "))v.remove_prefix(1);
+    while(v.ends_with(" "))v.remove_suffix(1);
+    if(v.empty())return std::nullopt;
+    unsigned n=0;const auto c=std::from_chars(v.data(),v.data()+v.size(),n);
+    if(c.ec!=std::errc{}||c.ptr!=v.data()+v.size()||!n||n>width||
+       std::find(result.begin(),result.end(),n-1)!=result.end()||
+       result.size()>=max_count)return std::nullopt;
+    result.push_back(n-1);
+    if(comma==std::string_view::npos)break;
+    s.remove_prefix(comma+1);
+  }
+  return result;
+}
+inline TableLookupResult LookupTable(std::string_view a,std::string_view b,
+                                     const TableLookupOptions& o) {
+  TableLookupResult r;
+  auto fail=[](std::string why,size_t row=0){
+    TableLookupResult f;f.error=std::move(why);f.error_row=row;return f;};
+  const auto x=ParseTable(a,o.csv_a?',':'\t'),y=ParseTable(b,o.csv_b?',':'\t');
+  if(!x.error.empty())return fail("A:"+x.error);
+  if(!y.error.empty())return fail("B:"+y.error);
+  const size_t wa=x.rows.front().size(),wb=y.rows.front().size(),start=o.header?1:0;
+  for(size_t i=0;i<x.rows.size();++i)if(x.rows[i].size()!=wa)return fail("A:rectangle",i+1);
+  for(size_t i=0;i<y.rows.size();++i)if(y.rows[i].size()!=wb)return fail("B:rectangle",i+1);
+  const auto ka=LookupColumns(o.keys_a,wa,8),kb=LookupColumns(o.keys_b,wb,8),
+      cb=LookupColumns(o.columns_b,wb,64);
+  if(!ka||!kb||ka->size()!=kb->size())return fail("keys");
+  if(!cb)return fail("columns");
+  if(wa+cb->size()+1>256)return fail("width");
+  if(x.rows.size()==start)return fail("A:empty");
+  // Vector keys prevent accidental collisions from concatenating delimiters.
+  auto key=[](const TableRow& row,const std::vector<size_t>& cols)
+      ->std::optional<TableRow>{
+    TableRow k;
+    for(size_t j:cols){
+      const auto& v=row[j];
+      if(v.find_first_not_of(" \t\r\n")==v.npos)return std::nullopt;
+      k.push_back(v);
+    }
+    return k;
+  };
+  std::map<TableRow,std::vector<size_t>> index;
+  for(size_t i=start;i<y.rows.size();++i){
+    auto k=key(y.rows[i],*kb);
+    if(!k){++r.master_blank;continue;}
+    index[*k].push_back(i);
+  }
+  for(const auto& [k,ids]:index)if(ids.size()>1)r.master_duplicate_rows+=ids.size();
+  constexpr size_t kMaxOutput=1048576;
+  auto append=[&](const TableRow& row){
+    if(!r.text.empty())r.text+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)r.text+='\t';
+      const auto& v=row[j];const auto pos=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=pos!=v.npos&&std::string_view("=+-@").find(v[pos])!=v.npos;
+      const bool quote=v.find_first_of("\t\r\n\"")!=v.npos;
+      if(quote)r.text+='"';
+      for(char c:v){if(c=='"')r.text+='"';r.text+=c;if(r.text.size()>kMaxOutput)return false;}
+      if(quote)r.text+='"';
+      if(r.text.size()>kMaxOutput)return false;
+    }
+    return true;
+  };
+  if(o.header){
+    TableRow h=x.rows.front();
+    for(auto c:*cb)h.push_back("B:"+y.rows.front()[c]);
+    h.push_back("照合結果");
+    if(!append(h))return fail("limit");
+  }
+  for(size_t i=start;i<x.rows.size();++i){
+    TableRow row=x.rows[i];auto k=key(row,*ka);std::string status;
+    const auto it=k?index.find(*k):index.end();
+    if(!k){status="空白キー";++r.blank;}
+    else if(it==index.end()){status="未一致";++r.not_found;}
+    else if(it->second.size()!=1){status="B重複";++r.ambiguous;}
+    else{status="一致";++r.matched;}
+    if(status=="一致"){
+      for(size_t c:*cb)row.push_back(y.rows[it->second.front()][c]);
+    }else row.resize(row.size()+cb->size());
+    row.push_back(std::move(status));
+    if(!append(row))return fail("limit");
+    ++r.rows;
+  }
+  return r;
+}
+
 // Explicit column projection, literal filtering and exact stable sorting.
 enum class QueryFilter { kNone, kEqual, kContains, kNotEqual, kEmpty, kNotEmpty };
 enum class QuerySort { kNone, kTextAsc, kTextDesc, kDecimalAsc, kDecimalDesc };

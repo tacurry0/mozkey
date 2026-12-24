@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
     auto* undo = dialog->findChild<QPushButton*>("assistUndo");
     CHECK(original && result && action && run && apply && undo);
     CHECK(!dialog->findChild<QPushButton*>("assistRecord"));
-    CHECK(action->count() == 9 && original->toPlainText().isEmpty());
+    CHECK(action->count() == 12 && original->toPlainText().isEmpty());
     const QString message =
         "お疲れさまです。\n確認お願いします。\nよろしくお願いします。";
     original->setPlainText(message);
@@ -158,6 +158,17 @@ int main(int argc, char** argv) {
     CHECK(diff_summary->text().contains("削除"));
     original->insertPlainText("再入力");
     CHECK(!diff_view->isVisible()&&diff_view->toPlainText().isEmpty()&&!apply->isEnabled());
+    const QString audit=QStringLiteral("（確認しました。\nＰC001を確認。。");
+    original->setPlainText(audit);
+    action->setCurrentIndex(action->findData("draft-audit"));
+    run->click();
+    CHECK(result->isReadOnly()&&result->toPlainText().contains(QStringLiteral("3件")));
+    CHECK(original->toPlainText()==audit&&!apply->isEnabled()&&!diff->isEnabled()&&copy->isEnabled());
+    copy->click();
+    CHECK(QApplication::clipboard()->text()==result->toPlainText()&&original->toPlainText()==audit);
+    QApplication::clipboard()->clear();
+    original->insertPlainText(QStringLiteral("追記"));
+    CHECK(!copy->isEnabled()&&result->toPlainText().isEmpty());
     dialog->reject();
   });
   initial.start(50);

@@ -370,6 +370,80 @@ inline RangeComparison CompareRanges(View before,View after){
   }
   return r;
 }
+// Split one canonical parent network into equal aligned children. Never
+// normalize host bits or enumerate individual hosts. For IPv6, report the
+// exact total address count, not a guessed usable-host count.
+struct SubnetChild {
+  std::string cidr,first,last,total,usable_first,usable_last,usable_count,broadcast;
+};
+struct SubnetSplit {
+  std::string parent,error;
+  unsigned parent_prefix=0,child_prefix=0,bits=0;
+  std::vector<SubnetChild> rows;
+};
+inline std::string PowerOfTwoDecimal(unsigned n) {
+  std::string result="1";
+  for(unsigned k=0;k<n;++k){
+    unsigned carry=0;
+    for(size_t i=result.size();i>0;--i){
+      const unsigned x=2u*static_cast<unsigned>(result[i-1]-'0')+carry;
+      result[i-1]=static_cast<char>('0'+x%10);carry=x/10;
+    }
+    if(carry)result.insert(result.begin(),static_cast<char>('0'+carry));
+  }
+  return result;
+}
+inline SubnetSplit SplitNetwork(View input,unsigned prefix) {
+  SubnetSplit r;
+  // One unlabelled, canonical network; spaces around the single entry OK.
+  if(input.size()>256||Control(input)||input.find('\t')!=input.npos){
+    r.error="input";return r;
+  }
+  auto net=ParseNetwork(Trim(input),1);
+  if(!net){r.error="input";return r;}
+  if(net->normalized){r.error="host_bits";return r;}
+  if(prefix<net->prefix||prefix>net->ip.bits){r.error="prefix";return r;}
+  if(prefix-net->prefix>12){r.error="limit";return r;}
+  r.parent=net->canonical;r.parent_prefix=net->prefix;r.child_prefix=prefix;r.bits=net->ip.bits;
+  size_t count=size_t{1}<<(prefix-net->prefix);
+  auto low=net->ip;
+  const auto total=PowerOfTwoDecimal(r.bits-prefix);
+  for(size_t i=0;i<count;++i){
+    const auto high=LastAddress(low,prefix);
+    SubnetChild row{Text(low)+"/"+std::to_string(prefix),Text(low),Text(high),total,{},{},{},{}};
+    if(r.bits==32){
+      if(prefix>=31){
+        // RFC 3021 point-to-point /31 and host /32 convention.
+        row.usable_first=row.first;row.usable_last=row.last;row.usable_count=total;
+      }else{
+        row.usable_first=Text(*NextAddress(low));row.usable_last=Text(*PreviousAddress(high));
+        row.usable_count=std::to_string((uint64_t{1}<<(32-prefix))-2);
+        row.broadcast=row.last;
+      }
+    }
+    r.rows.push_back(std::move(row));
+    if(i+1<count){
+      auto next=NextAddress(high);
+      if(!next){r.rows.clear();r.error="overflow";return r;}
+      low=*next;
+    }else if(high!=LastAddress(net->ip,net->prefix)){
+      r.rows.clear();r.error="coverage";return r;
+    }
+  }
+  return r;
+}
+inline std::string SubnetSplitText(const SubnetSplit& result,bool details) {
+  if(!result.error.empty()||result.rows.empty())return {};
+  std::string output;
+  if(details)output="CIDR\t先頭IP\t末尾IP\tアドレス総数\tIPv4使用可能先頭\tIPv4使用可能末尾\tIPv4使用可能数\tIPv4ブロードキャスト";
+  for(const auto& row:result.rows){
+    if(!output.empty())output+='\n';
+    output+=row.cidr;
+    if(details)output+='\t'+row.first+'\t'+row.last+'\t'+row.total+'\t'+row.usable_first+'\t'+row.usable_last+'\t'+row.usable_count+'\t'+row.broadcast;
+  }
+  return output;
+}
+
 inline std::string UnionText(const UnionResult& result){
   if(!result.error.empty())return {};
   std::string output;

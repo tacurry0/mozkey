@@ -78,6 +78,29 @@ TEST(RekeyNetworkMatchTest, ComparingRangesByCoverageNotText) {
   EXPECT_EQ(r.removed.cidrs.size(),316);
   EXPECT_EQ(r.common.cidrs.size(),4);
 }
+TEST(RekeyNetworkMatchTest, EqualSubnetSplitPreservesParentExactly) {
+  auto r=SplitNetwork("192.0.2.0/24",26);
+  ASSERT_TRUE(r.error.empty());
+  ASSERT_EQ(r.rows.size(),4);
+  EXPECT_EQ(r.rows[0].cidr,"192.0.2.0/26");
+  EXPECT_EQ(r.rows[0].usable_first,"192.0.2.1");
+  EXPECT_EQ(r.rows[0].usable_last,"192.0.2.62");
+  EXPECT_EQ(r.rows[0].usable_count,"62");
+  EXPECT_EQ(r.rows.back().last,"192.0.2.255");
+  r=SplitNetwork("::/0",0);
+  ASSERT_EQ(r.rows.size(),1);
+  EXPECT_EQ(r.rows[0].total,"340282366920938463463374607431768211456");
+  EXPECT_TRUE(r.rows[0].usable_count.empty());
+  r=SplitNetwork("255.255.255.254/31",32);
+  ASSERT_EQ(r.rows.size(),2);
+  EXPECT_EQ(r.rows.back().usable_count,"1");
+  EXPECT_TRUE(r.rows.back().broadcast.empty());
+  EXPECT_EQ(SplitNetwork("192.0.2.1/24",26).error,"host_bits");
+  EXPECT_EQ(SplitNetwork("192.0.2.0/24",23).error,"prefix");
+  EXPECT_EQ(SplitNetwork("::/0",13).error,"limit");
+  EXPECT_EQ(SplitNetwork("::/0\tlabel",0).error,"input");
+}
+
 TEST(RekeyNetworkMatchTest, ComparingInvalidInputNeverYieldsEmptyDiff) {
   for(View invalid:{"", "192.0.2.1/24","192.0.2.3 - 192.0.2.2","::/0\tlabel"}){
     auto r=CompareRanges("192.0.2.0/24",invalid);

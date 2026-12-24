@@ -124,6 +124,22 @@ TEST(DraftTest, StructuredBusinessNotesKeepOriginalContent) {
   EXPECT_TRUE(Suggestions("meeting-notes",QStringLiteral("確認しました。決定しました。")).isEmpty());
 }
 
+TEST(DraftTest, ReadOnlyAuditReportsPositionsWithoutChangingInput) {
+  const QString source=QStringLiteral("（設定を確認。\n作業済みです。\n作業済みです。\nＰC001を確認。。");
+  ASSERT_TRUE(IsLocalRule("draft-audit"));
+  ASSERT_TRUE(SafeRuleSelection("draft-audit",source));
+  const auto reports=Suggestions("draft-audit",source);
+  ASSERT_EQ(reports.size(),1);
+  EXPECT_TRUE(reports.front().contains(QStringLiteral("4件")));
+  EXPECT_TRUE(reports.front().contains(QStringLiteral("1行 1文字目：閉じ括弧")));
+  EXPECT_TRUE(reports.front().contains(QStringLiteral("3行 1文字目：連続する同一行")));
+  EXPECT_TRUE(reports.front().contains(QStringLiteral("4行 1文字目：英数字の全角・半角混在")));
+  EXPECT_TRUE(reports.front().contains(QStringLiteral("4行 10文字目：句読点の重複")));
+  EXPECT_FALSE(reports.front().contains(QStringLiteral("ＰC001")));
+  EXPECT_TRUE(Suggestions("draft-audit",QStringLiteral("FW 7.6.9（確認済み）")).front().contains(QStringLiteral("0件")));
+  EXPECT_TRUE(Suggestions("draft-audit",QStringLiteral("認証コード：1234")).isEmpty());
+}
+
 TEST(DraftTest, CompareDraftsIsExactAndBounded) {
   const auto diff=CompareDrafts("確認してくたさい。","確認してください。");
   ASSERT_TRUE(diff);

@@ -2,6 +2,7 @@
 #include "gui/rekey_assist/draft.h"
 #include "gui/rekey_assist/request_context.h"
 #include "gui/rekey_assist/structured_notes.h"
+#include "gui/rekey_assist/draft_audit.h"
 
 #include <QRegularExpression>
 #include <QString>
@@ -89,7 +90,7 @@ bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
          task == "checklist" || task == "unique-lines" || task == "tidy-lines" ||
-         task == "work-report" || task == "meeting-notes";
+         task == "work-report" || task == "meeting-notes" || task == "draft-audit";
 }
 
 bool SafeRuleSelection(const QString& task, const QString& text) {
@@ -98,7 +99,7 @@ bool SafeRuleSelection(const QString& task, const QString& text) {
   // Keep the existing stricter selection gate for all other tasks.
   if (task != "numbered" && task != "checklist" &&
       task != "unique-lines" && task != "tidy-lines" &&
-      task != "work-report" && task != "meeting-notes") {
+      task != "work-report" && task != "meeting-notes" && task != "draft-audit") {
     if (task=="fix" || task=="compact" || task=="list" || task=="extract" || task=="request")
       return SafeSelection(text) || SafeBusinessProse(text);
     return SafeSelection(text);
@@ -116,6 +117,13 @@ bool SafeRuleSelection(const QString& task, const QString& text) {
 QStringList Suggestions(const QString& task, const QString& source) {
   if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
+  if(task=="draft-audit"){
+    const auto bytes=source.toUtf8();
+    const auto output=draft_audit::Report(std::string_view(bytes.constData(),bytes.size()));
+    if(!output)return {};
+    const auto report=QString::fromUtf8(output->data(),static_cast<qsizetype>(output->size()));
+    return SafePreview(task,report)?QStringList{report}:QStringList{};
+  }
   if(task=="work-report"||task=="meeting-notes"){
     const auto bytes=source.toUtf8();
     const auto output=structured_notes::Format(
