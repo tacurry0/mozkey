@@ -133,6 +133,62 @@ TEST_F(RekeyCorrectionTest, PersonalRuleExplicitKanjiSurface) {
   EXPECT_EQ(dictionary_.lookups, 0);
 }
 
+TEST_F(RekeyCorrectionTest, OptInPersonalSuffixPreservesNativePrefix) {
+  auto* rule = config_.add_rekey_typo_rules();
+  rule->set_typed("かくんにして");
+  rule->set_corrected("かくにんして");
+  rule->set_surface("確認して");
+  config_.set_rekey_correction_level(4);
+  Add("おしらせを", "お知らせを");
+  Add("かくんに", "かくんに");
+  Add("して", "して");
+  EXPECT_FALSE(Run("おしらせをかくんにして"));
+  rule->set_allow_suffix(true);
+  ASSERT_TRUE(Run("おしらせをかくんにして"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidates_size(), 1);
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value, "お知らせを");
+  const auto& tail = segments_.conversion_segment(1);
+  ASSERT_EQ(tail.candidates_size(), 2);
+  EXPECT_EQ(tail.candidate(0).value, "かくんに");
+  EXPECT_EQ(tail.candidate(1).key, "かくんにして");
+  EXPECT_EQ(tail.candidate(1).value, "確認して");
+  EXPECT_EQ(tail.candidate(1).effective_converted_segment_count(), 2);
+  EXPECT_TRUE(tail.candidate(1).ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_FALSE(Run("おしらせをかくんにして"));
+}
+
+TEST_F(RekeyCorrectionTest, OptInSuffixRequiresExactNativeBoundaryAndScope) {
+  auto* rule = config_.add_rekey_typo_rules();
+  rule->set_typed("ぬぬめれ");
+  rule->set_corrected("ぬぬめり");
+  rule->set_allow_suffix(true);
+  config_.set_rekey_correction_level(4);
+  Add("あぬぬめれ","あぬぬめれ");
+  EXPECT_FALSE(Run("あぬぬめれ"));
+  segments_.Clear();
+  Add("おしらせを","お知らせを");
+  Add("ぬぬめれか","ぬぬめれか");
+  EXPECT_FALSE(Run("おしらせをぬぬめれか"));
+  segments_.Clear();
+  Add("おしらせを","お知らせを");
+  auto* tail = Add("ぬぬめれ","ぬぬめれ");
+  tail->key = "ぬぬめ";
+  EXPECT_FALSE(Run("おしらせをぬぬめれ"));
+  tail->key = "ぬぬめれ";
+  tail->attributes = converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run("おしらせをぬぬめれ"));
+  tail->attributes = 0;
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("おしらせをぬぬめれ"));
+  context_.set_is_private_input(false);
+  options_.request_type = RequestType::PREDICTION;
+  EXPECT_FALSE(Run("おしらせをぬぬめれ"));
+  options_.request_type = RequestType::CONVERSION;
+  ASSERT_TRUE(Run("おしらせをぬぬめれ"));
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value, "ぬぬめり");
+}
+
 TEST_F(RekeyCorrectionTest, PersonalRulePreservesProtectedAndPrivateInput) {
   auto* rule = config_.add_rekey_typo_rules();
   rule->set_typed("ぬぬめれ");

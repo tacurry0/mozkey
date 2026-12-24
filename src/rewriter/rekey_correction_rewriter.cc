@@ -1,9 +1,12 @@
 // Licensed under the same terms as Mozc.
 #include "rewriter/rekey_correction_rewriter.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -180,6 +183,8 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   size_t action_offset = 0;
   size_t subject_start = 0;
   size_t subject_offset = 0;
+  std::array<size_t, 8> native_offsets{};
+  bool exact_native_keys = true;
   for (size_t i = 0; i <= last; ++i) {
     const Segment& segment = segments->conversion_segment(i);
     if (segment.segment_type() != Segment::FREE ||
@@ -187,6 +192,8 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
         segment.key().size() > 144 || !SafeTop(segment.candidate(0), pos_)) {
       return false;
     }
+    native_offsets[i] = reading.size();
+    exact_native_keys = exact_native_keys && segment.candidate(0).key == segment.key();
     reading.append(segment.key());
     if (i != last) {
       const auto& top = segment.candidate(0);
@@ -219,18 +226,31 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       action_top = action.candidate(0).value;
     }
   }
-  // A user rule is explicit, whole-reading and local. Never apply it to a
-  // partial prediction, protected candidate, surrounding/committed text.
+  // A user rule is explicit and local. By default it is whole-reading only.
+  // Opt-in suffix rules are limited to native segment boundaries; never use
+  // partial predictions, protected candidates or surrounding/committed text.
   std::optional<rekey::Suggestion> suggestion;
   bool personal = false;
+  size_t personal_start = 0;
+  size_t personal_offset = 0;
   if (!predict && request.config().rekey_typo_rules_size() > 0 &&
       request.config().rekey_typo_rules_size() <= 300) {
     std::vector<rekey::PersonalReadingRule> rules;
     rules.reserve(request.config().rekey_typo_rules_size());
     for (const auto& rule : request.config().rekey_typo_rules()) {
-      rules.push_back({rule.typed(), rule.corrected(), rule.surface()});
+      rules.push_back({rule.typed(), rule.corrected(), rule.surface(), rule.allow_suffix()});
     }
     suggestion = rekey::PersonalReading(reading, rules);
+    if (!suggestion && exact_native_keys) {
+      const std::span<const size_t> offsets(native_offsets.data(), last + 1);
+      if (auto matched = rekey::PersonalReadingSuffix(reading, offsets, rules)) {
+        personal_offset = matched->offset;
+        personal_start = static_cast<size_t>(
+            std::find(offsets.begin(), offsets.end(), personal_offset) -
+            offsets.begin());
+        suggestion = std::move(matched->suggestion);
+      }
+    }
     personal = suggestion.has_value();
   }
   if (!personal) {
@@ -281,10 +301,13 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   size_t target_segment = last;
   size_t span = 1;
   if (personal) {
-    target_segment = 0;
-    span = last + 1;
-    if (prefix + segments->conversion_segment(last).candidate(0).value ==
-        suggestion->value) return false;
+    target_segment = personal_start;
+    span = last - target_segment + 1;
+    std::string native_suffix;
+    for (size_t i = target_segment; i <= last; ++i) {
+      native_suffix += segments->conversion_segment(i).candidate(0).value;
+    }
+    if (native_suffix == suggestion->value) return false;
   } else if (suggestion->after_object || after_subject) {
     // The prefix remains a native selection. Only the tail can be consumed
     // on explicit selection; it is never ranked above the native first.
@@ -345,7 +368,8 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   candidate->cost = cost;
   candidate->key = std::string(segment->key());
   if (span > 1) {
-    const size_t offset = after_subject ? subject_offset
+    const size_t offset = personal ? personal_offset
+                          : after_subject ? subject_offset
                           : suggestion->after_object ? action_offset : 0;
     candidate->key = reading.substr(offset);
   }

@@ -6353,7 +6353,8 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
     tools.typo_rules.append(QJsonObject{
         {"typed", QString::fromStdString(entry.typed())},
         {"corrected", QString::fromStdString(entry.corrected())},
-        {"surface", QString::fromStdString(entry.surface())}});
+        {"surface", QString::fromStdString(entry.surface())},
+        {"allow_suffix", entry.allow_suffix()}});
   }
   tools.picker = QJsonDocument::fromJson(
       QByteArray::fromStdString(config.rekey_picker_preferences())).object();
@@ -6816,6 +6817,7 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
     rule->set_corrected(obj.value("corrected").toString().toStdString());
     const auto surface = obj.value("surface").toString();
     if (!surface.isEmpty()) rule->set_surface(surface.toStdString());
+    if (obj.value("allow_suffix").toBool()) rule->set_allow_suffix(true);
   }
   if (config->rekey_context_symbols() != tools.context_symbols)
     config->set_rekey_context_symbols(tools.context_symbols);

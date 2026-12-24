@@ -236,12 +236,12 @@ jobs:
           - scenario: UpgradeFrom0515
             run: '51349195792'
             artifact: '17678022451'
-          - scenario: UpgradeFrom0523
-            run: '51501641114'
-            artifact: '17737422967'
           - scenario: UpgradeFrom0524
             run: '51513498243'
             artifact: '17743325385'
+          - scenario: UpgradeFrom0525
+            run: '51526149706'
+            artifact: '17750096680'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -321,6 +321,8 @@ jobs:
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-1e22dabf3ad1.msi'
           } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0524') {
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-5f74b7d021fd.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0525') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e8b1f2b977be.msi'
           } else {
             Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
           }

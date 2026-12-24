@@ -144,8 +144,9 @@ bool ParseTypoRules(const QString& text, QJsonArray* rules, QString* error) {
     if (line.endsWith(QChar('\r'))) line.chop(1);
     if (line.isEmpty()) continue;
     const auto cells = line.split(QChar('\t'));
-    const QString surface = cells.size() == 3 ? cells.at(2) : QString();
-    if ((cells.size() != 2 && cells.size() != 3) ||
+    const QString surface = cells.size() >= 3 ? cells.at(2) : QString();
+    const bool suffix = cells.size() == 4 && cells.at(3) == QStringLiteral("末尾");
+    if ((cells.size() != 2 && cells.size() != 3 && !suffix) ||
         !kana.match(cells.at(0)).hasMatch() ||
         !kana.match(cells.at(1)).hasMatch() ||
         (!surface.isEmpty() && !display.match(surface).hasMatch()) ||
@@ -158,6 +159,7 @@ bool ParseTypoRules(const QString& text, QJsonArray* rules, QString* error) {
     seen.insert(cells.at(0));
     QJsonObject entry{{"typed", cells.at(0)}, {"corrected", cells.at(1)}};
     if (!surface.isEmpty()) entry.insert("surface", surface);
+    if (suffix) entry.insert("allow_suffix", true);
     parsed.append(entry);
   }
   *rules = parsed;
@@ -557,7 +559,7 @@ class Tools final : public QDialog {
   }
   void BuildPersonalTypos(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
-        "自分がよく間違える読みを登録します。入力中の読み全体が一致したときだけ候補を追加します。"
+        "自分がよく間違える読みを登録します。通常は読み全体が一致した場合のみ。末尾の許可を付けたルールは、変換の区切りから最後まで一致した場合にも使えます。"
         "最強＋ライブ変換では、1文字の誤りに限り未確定表示も補正します。確定や文章の書き換えは自動で行いません。")));
     auto* form = new QFormLayout;
     v->addLayout(form);
@@ -573,27 +575,35 @@ class Tools final : public QDialog {
     form->addRow(QStringLiteral("間違えて入力する読み"), typed);
     form->addRow(QStringLiteral("正しい読み"), corrected);
     form->addRow(QStringLiteral("表示する文字（任意）"), surface);
+    auto* suffix = new QCheckBox(QStringLiteral("変換文の末尾でも使う"));
+    suffix->setObjectName("PersonalTypoSuffix");
+    suffix->setToolTip(QStringLiteral("区切りから末尾の読みが完全一致する場合だけ。前の文字は変更しません。"));
+    form->addRow(QStringLiteral("適用範囲"), suffix);
     auto* actions = new QHBoxLayout;
     v->addLayout(actions);
     typo_editor_ = new QPlainTextEdit;
     typo_editor_->setObjectName("PersonalTypoEditor");
     typo_editor_->setAccessibleName(QStringLiteral("登録済み補正ルール"));
-    typo_editor_->setPlaceholderText(QStringLiteral("間違った読み[TAB]正しい読み[TAB]表示する文字（任意）"));
+    typo_editor_->setPlaceholderText(QStringLiteral("間違った読み[TAB]正しい読み[TAB]表示する文字（任意）[TAB]末尾（任意）"));
     QStringList rows;
     for (const auto& value : draft_.typo_rules) {
       const auto rule = value.toObject();
       auto row = rule.value("typed").toString() + QChar('\t') +
                  rule.value("corrected").toString();
-      if (!rule.value("surface").toString().isEmpty())
+      const bool use_suffix = rule.value("allow_suffix").toBool();
+      if (use_suffix || !rule.value("surface").toString().isEmpty())
         row += QChar('\t') + rule.value("surface").toString();
+      if (use_suffix) row += QChar('\t') + QStringLiteral("末尾");
       rows.append(row);
     }
     typo_editor_->setPlainText(rows.join(QChar('\n')));
-    Action(actions, QStringLiteral("補正ルールを追加"), [this, typed, corrected, surface] {
+    Action(actions, QStringLiteral("補正ルールを追加"), [this, typed, corrected, surface, suffix] {
       auto text = typo_editor_->toPlainText();
       if (!text.isEmpty() && !text.endsWith(QChar('\n'))) text += QChar('\n');
       text += typed->text() + QChar('\t') + corrected->text();
-      if (!surface->text().isEmpty()) text += QChar('\t') + surface->text();
+      if (suffix->isChecked() || !surface->text().isEmpty())
+        text += QChar('\t') + surface->text();
+      if (suffix->isChecked()) text += QChar('\t') + QStringLiteral("末尾");
       QJsonArray rules;
       QString error;
       if (!ParseTypoRules(text, &rules, &error)) {
@@ -604,10 +614,11 @@ class Tools final : public QDialog {
       typed->clear();
       corrected->clear();
       surface->clear();
+      suffix->setChecked(false);
       Notify(QStringLiteral("%1件の補正ルール。設定を適用すると反映されます。").arg(rules.size()));
     });
     v->addWidget(Hint(QStringLiteral(
-        "登録済みルール（1行に1件、タブ区切り、2列または3列）。行を編集・削除できます。コピーした一覧も貼り付け可能です。"
+        "登録済みルール（1行に1件、タブ区切り、2〜4列。4列目は「末尾」のみ）。行を編集・削除できます。コピーした一覧も貼り付け可能です。"
         "既存のユーザー辞書・個人設定、シークレット入力は優先して保護します。")));
     typo_editor_->setMinimumHeight(180);
     v->addWidget(typo_editor_, 1);

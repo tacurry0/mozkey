@@ -640,6 +640,34 @@ std::optional<Suggestion> PersonalReading(
                     one_edit && target.size() >= 4 * kKana};
 }
 
+std::optional<PersonalSuffixMatch> PersonalReadingSuffix(
+    View reading, std::span<const size_t> offsets,
+    std::span<const PersonalReadingRule> rules) {
+  if (!IsKana(reading) || offsets.size() < 2 || offsets.size() > 8 ||
+      offsets.front() != 0 || rules.empty() || rules.size() > 300) {
+    return std::nullopt;
+  }
+  size_t previous = 0;
+  for (size_t offset : offsets.subspan(1)) {
+    if (offset <= previous || offset >= reading.size() || offset % kKana) {
+      return std::nullopt;
+    }
+    previous = offset;
+  }
+  for (size_t offset : offsets.subspan(1)) {
+    const View suffix = reading.substr(offset);
+    const auto match = std::find_if(rules.begin(), rules.end(),
+        [&](const PersonalReadingRule& r) {
+          return r.allow_suffix && r.typed == suffix;
+        });
+    if (match == rules.end()) continue;
+    auto suggestion = PersonalReading(suffix, rules);
+    if (!suggestion) return std::nullopt;
+    return PersonalSuffixMatch{offset, std::move(*suggestion)};
+  }
+  return std::nullopt;
+}
+
 bool IsReversibleLiveReadingEdit(View typed, View target,
                                  bool known_expression) {
   if (!IsKana(typed) || !IsKana(target) || target.size() < 4 * kKana ||

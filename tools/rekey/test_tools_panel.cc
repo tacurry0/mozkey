@@ -71,6 +71,13 @@ int main(int argc, char** argv) {
   QString typo_error;
   REQUIRE(ParseTypoRules(QStringLiteral("くたさい\tください\nこにちは\tこんにちは"), &typo, &typo_error));
   REQUIRE(typo.size() == 2);
+  QJsonArray scoped;
+  REQUIRE(ParseTypoRules(QStringLiteral("かくんに\tかくにん\t確認\t末尾"), &scoped, &typo_error));
+  REQUIRE(scoped.first().toObject().value("allow_suffix").toBool());
+  REQUIRE(ParseTypoRules(QStringLiteral("かくんに\tかくにん\t\t末尾"), &scoped, &typo_error));
+  REQUIRE(scoped.first().toObject().value("allow_suffix").toBool());
+  REQUIRE(!ParseTypoRules(QStringLiteral("かくんに\tかくにん\t確認\tどこでも"), &scoped, &typo_error));
+  REQUIRE(scoped.first().toObject().value("allow_suffix").toBool());
   QJsonArray with_surface;
   REQUIRE(ParseTypoRules(QStringLiteral("かくんに\tかくにん\t確認"), &with_surface, &typo_error));
   REQUIRE(with_surface.first().toObject().value("surface").toString() == "確認");
@@ -401,6 +408,9 @@ int main(int argc, char** argv) {
     auto* corrected = w->findChild<QLineEdit*>("PersonalTypoCorrected");
     auto* rules = w->findChild<QPlainTextEdit*>("PersonalTypoEditor");
     auto* surface = w->findChild<QLineEdit*>("PersonalTypoSurface");
+    auto* scope = w->findChild<QCheckBox*>("PersonalTypoSuffix");
+    REQUIRE(scope && !scope->isChecked());
+    scope->setChecked(true);
     REQUIRE(typed && corrected && surface && rules && rules->toPlainText().contains("くたさい"));
     typed->setText(QStringLiteral("かくんに"));
     corrected->setText(QStringLiteral("かくにん"));
@@ -421,6 +431,7 @@ int main(int argc, char** argv) {
   REQUIRE(changed.typo_rules.size() == 3);
   REQUIRE(changed.typo_rules.last().toObject().value("corrected").toString() == "かくにん");
   REQUIRE(changed.typo_rules.last().toObject().value("surface").toString() == "確認");
+  REQUIRE(changed.typo_rules.last().toObject().value("allow_suffix").toBool());
   REQUIRE(changed.phrases.size() == 3);
   REQUIRE(changed.phrases.first().toObject().value("favorite").toBool());
   REQUIRE(changed.phrases.last().toObject().value("phrase").toString() == "合成例文\n試験用");
