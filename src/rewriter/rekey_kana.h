@@ -129,6 +129,17 @@ bool NativeTeFormBoundary(const NativeTeUnit& current,
 std::optional<std::string> RepairTeFormAuxiliary(
     std::string_view typed, std::string_view native_tail,
     bool* reversible_preview=nullptr);
+// Native independent-verb stem followed by a complete polite auxiliary.
+bool NativePoliteVerbBoundary(const NativeTeUnit& unit);
+std::optional<std::string> RepairNativePoliteAuxiliary(
+    std::string_view typed, std::string_view native_tail,
+    bool* reversible_preview=nullptr);
+// Actual native お-prefix plus independent conjugated verb witness.
+bool NativeHonorificVerbBoundary(const NativeTeUnit& current,
+                                 bool merged_prefix, bool split_prefix);
+std::optional<std::string> RepairNativeHonorificAuxiliary(
+    std::string_view typed, std::string_view native_tail,
+    bool* reversible_preview=nullptr);
 std::optional<Suggestion> Suggest(const Input& input,
                                   const StemDictionary& dictionary);
 

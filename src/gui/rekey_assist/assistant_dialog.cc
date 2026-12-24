@@ -83,6 +83,8 @@ class DraftDialog final : public QDialog {
     add("checklist", "チェックリストにする");
     add("unique-lines", "重複する行を整理");
     add("tidy-lines", "余分な空行・末尾の空白を整理");
+    add("work-report", "ラベル付きメモ→作業報告");
+    add("meeting-notes", "ラベル付きメモ→議事録");
     const bool writer = writer_.present();
     const bool speech = speech_.present();
     if (writer) {
@@ -331,6 +333,10 @@ class DraftDialog final : public QDialog {
       status_->setText(
           QStringLiteral("選択部分、または下書き全体の依頼表現を整えます。"
                          "機器名・日時・数値・段落はそのままです。"));
+    } else if(action_->currentData().toString()=="work-report") {
+      status_->setText(QStringLiteral("例：対象：FW 7.6.9\n作業内容：設定確認\n結果：異常なし\n次回対応：再確認。分類ラベルを付け、続きは・または字下げ。事実の追記はしません。"));
+    } else if(action_->currentData().toString()=="meeting-notes") {
+      status_->setText(QStringLiteral("例：議題：設定確認\n決定事項：A案\n対応事項：12/29に確認。分類ラベルを付け、続きは・または字下げ。事実の追記はしません。"));
     } else {
       status_->setText(
           selected ? "選択部分だけが対象です。"

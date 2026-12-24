@@ -112,6 +112,18 @@ TEST(DraftTest, LocalBusinessProseKeepsExactIdentifiersAndNumbers) {
   EXPECT_TRUE(Suggestions("fix",QStringLiteral("C:\\test を確認しました。ありがとうござます。")).isEmpty());
 }
 
+TEST(DraftTest, StructuredBusinessNotesKeepOriginalContent) {
+  const QString lines=QStringLiteral("結果：30TBを確認\n対象: FW 7.6.9\n作業内容：設定確認\n・192.0.2.1:443\n次回対応：12/29に再確認\n結果：差分なし");
+  EXPECT_TRUE(IsLocalRule("work-report"));
+  EXPECT_TRUE(SafeRuleSelection("work-report",lines));
+  EXPECT_EQ(Suggestions("work-report",lines),QStringList{QStringLiteral("■ 対象\nFW 7.6.9\n\n■ 実施内容\n設定確認\n・192.0.2.1:443\n\n■ 結果\n30TBを確認\n差分なし\n\n■ 次の対応\n12/29に再確認")});
+  const QString minutes=QStringLiteral("【決定事項】A案で進める\n出席者: 山田\n議題：検証\nTODO：12/29に再確認");
+  EXPECT_EQ(Suggestions("meeting-notes",minutes),QStringList{QStringLiteral("■ 参加者\n山田\n\n■ 議題\n検証\n\n■ 決定事項\nA案で進める\n\n■ 対応事項\n12/29に再確認")});
+  EXPECT_TRUE(Suggestions("work-report",QStringLiteral("作業内容：確認\n未分類の内容")).isEmpty());
+  EXPECT_TRUE(Suggestions("work-report",QStringLiteral("作業内容：確認\n結果：パスワード 1234")).isEmpty());
+  EXPECT_TRUE(Suggestions("meeting-notes",QStringLiteral("確認しました。決定しました。")).isEmpty());
+}
+
 TEST(DraftTest, CompareDraftsIsExactAndBounded) {
   const auto diff=CompareDrafts("確認してくたさい。","確認してください。");
   ASSERT_TRUE(diff);

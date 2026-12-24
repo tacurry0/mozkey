@@ -1,6 +1,7 @@
 // Copyright 2026. SPDX-License-Identifier: BSD-3-Clause
 #include "gui/rekey_assist/draft.h"
 #include "gui/rekey_assist/request_context.h"
+#include "gui/rekey_assist/structured_notes.h"
 
 #include <QRegularExpression>
 #include <QString>
@@ -87,7 +88,8 @@ bool SafePreview(const QString& task, const QString& result) {
 bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
-         task == "checklist" || task == "unique-lines" || task == "tidy-lines";
+         task == "checklist" || task == "unique-lines" || task == "tidy-lines" ||
+         task == "work-report" || task == "meeting-notes";
 }
 
 bool SafeRuleSelection(const QString& task, const QString& text) {
@@ -95,7 +97,8 @@ bool SafeRuleSelection(const QString& task, const QString& text) {
   // No model invocation, inference, history or automatic clipboard reading.
   // Keep the existing stricter selection gate for all other tasks.
   if (task != "numbered" && task != "checklist" &&
-      task != "unique-lines" && task != "tidy-lines") {
+      task != "unique-lines" && task != "tidy-lines" &&
+      task != "work-report" && task != "meeting-notes") {
     if (task=="fix" || task=="compact" || task=="list" || task=="extract" || task=="request")
       return SafeSelection(text) || SafeBusinessProse(text);
     return SafeSelection(text);
@@ -113,6 +116,15 @@ bool SafeRuleSelection(const QString& task, const QString& text) {
 QStringList Suggestions(const QString& task, const QString& source) {
   if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
+  if(task=="work-report"||task=="meeting-notes"){
+    const auto bytes=source.toUtf8();
+    const auto output=structured_notes::Format(
+        std::string_view(bytes.constData(),bytes.size()),task=="meeting-notes");
+    if(!output)return {};
+    text=QString::fromUtf8(output->data(),static_cast<qsizetype>(output->size()));
+    if(text==source||!SafePreview(task,text))return {};
+    return {text};
+  }
   if (task == "numbered" || task == "checklist" ||
       task == "unique-lines" || task == "tidy-lines") {
     const auto lines = source.split('\n');

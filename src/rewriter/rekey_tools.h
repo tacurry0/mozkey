@@ -1647,6 +1647,131 @@ inline TableQueryResult QueryTable(std::string_view input,const TableQueryOption
   return r;
 }
 
+// Group rows by exact original fields; calculate counts and exact signed
+// decimal totals without a floating-point conversion. No implicit file I/O.
+struct TableGroupOptions {
+  bool csv=false,header=true;
+  std::string keys="1";  // One-based comma-separated original columns.
+  size_t measure_col=0;  // 0 means count only.
+};
+struct TableGroupResult {
+  std::string text,error;
+  size_t input_rows=0,groups=0,error_row=0;
+  bool formula_like=false;
+};
+struct GroupDecimal {
+  bool negative=false;
+  std::string digits="0";  // Canonical unsigned integer at scale 6.
+};
+inline std::optional<GroupDecimal> GroupDecimalParse(std::string_view text) {
+  auto k=DecimalSortKey(text);
+  if(!k||k->blank||k->fraction.size()>6)return std::nullopt;
+  std::string d(k->whole);d+=k->fraction;d.append(6-k->fraction.size(),'0');
+  const auto pos=d.find_first_not_of('0');
+  return GroupDecimal{k->negative,pos==std::string::npos?"0":d.substr(pos)};
+}
+inline int GroupMagnitude(std::string_view a,std::string_view b) {
+  return a.size()!=b.size()?(a.size()<b.size()?-1:1):a==b?0:a<b?-1:1;
+}
+inline int GroupCompare(const GroupDecimal& a,const GroupDecimal& b) {
+  if(a.negative!=b.negative)return a.negative?-1:1;
+  const int m=GroupMagnitude(a.digits,b.digits);return a.negative?-m:m;
+}
+inline GroupDecimal GroupAdd(GroupDecimal a,const GroupDecimal& b) {
+  std::string_view x=a.digits,y=b.digits;
+  const bool same=a.negative==b.negative;
+  bool neg=a.negative;
+  if(!same&&GroupMagnitude(x,y)<0){std::swap(x,y);neg=b.negative;}
+  std::string out;int carry=0;
+  const size_t n=std::max(x.size(),y.size());
+  for(size_t i=0;i<n;++i){
+    int u=i<x.size()?x[x.size()-1-i]-'0':0;
+    const int v=i<y.size()?y[y.size()-1-i]-'0':0;
+    if(same){u+=v+carry;carry=u/10;out+=static_cast<char>('0'+u%10);}
+    else{u-=v+carry;carry=u<0;if(carry)u+=10;out+=static_cast<char>('0'+u);}
+  }
+  if(same&&carry)out+=static_cast<char>('0'+carry);
+  while(out.size()>1&&out.back()=='0')out.pop_back();
+  std::reverse(out.begin(),out.end());
+  if(out=="0")neg=false;
+  return {neg,std::move(out)};
+}
+inline std::string GroupFormat(const GroupDecimal& d) {
+  std::string s=d.digits;
+  if(s.size()<=6)s.insert(0,7-s.size(),'0');
+  s.insert(s.size()-6,1,'.');
+  while(s.back()=='0')s.pop_back();
+  if(s.back()=='.')s.pop_back();
+  if(d.negative&&s!="0")s.insert(0,1,'-');
+  return s;
+}
+inline TableGroupResult GroupTable(std::string_view input,const TableGroupOptions& o) {
+  TableGroupResult r;
+  auto fail=[&](std::string err,size_t row=0){r.text.clear();r.groups=0;r.error=std::move(err);r.error_row=row;return r;};
+  auto p=ParseTable(input,o.csv?',':'\t');if(!p.error.empty())return fail(p.error);
+  const auto& rows=p.rows;const size_t width=rows.front().size(),first=o.header?1:0;
+  r.input_rows=rows.size()-first;
+  for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
+  if(o.measure_col>width)return fail("measure");
+  std::vector<size_t> keys;
+  std::string_view rest=o.keys;
+  for(;;){
+    const auto comma=rest.find(',');auto part=rest.substr(0,comma);
+    while(!part.empty()&&part.front()==' ')part.remove_prefix(1);
+    while(!part.empty()&&part.back()==' ')part.remove_suffix(1);
+    if(part.empty()||keys.size()>=8)return fail("keys");
+    unsigned col=0;auto conv=std::from_chars(part.data(),part.data()+part.size(),col);
+    if(conv.ec!=std::errc{}||conv.ptr!=part.data()+part.size()||col<1||col>width||
+        std::find(keys.begin(),keys.end(),col-1)!=keys.end())return fail("keys");
+    keys.push_back(col-1);if(comma==std::string_view::npos)break;rest.remove_prefix(comma+1);
+  }
+  struct Group {TableRow key;size_t count=0,values=0;GroupDecimal sum,min,max;};
+  std::map<TableRow,size_t> indices;std::vector<Group> groups;
+  for(size_t i=first;i<rows.size();++i){
+    TableRow key;for(size_t c:keys)key.push_back(rows[i][c]);
+    auto [it,fresh]=indices.emplace(key,groups.size());
+    if(fresh)groups.push_back(Group{std::move(key),0,0,{},{},{}});
+    auto& g=groups[it->second];++g.count;
+    if(o.measure_col==0)continue;
+    const auto& v=rows[i][o.measure_col-1];
+    if(v.empty())continue;
+    auto val=GroupDecimalParse(v);if(!val)return fail("number",i+1);
+    if(!g.values){g.min=*val;g.max=*val;}
+    else {if(GroupCompare(*val,g.min)<0)g.min=*val;if(GroupCompare(*val,g.max)>0)g.max=*val;}
+    g.sum=GroupAdd(std::move(g.sum),*val);++g.values;
+  }
+  r.groups=groups.size();
+  std::vector<TableRow> output;TableRow heading;
+  for(size_t c:keys)heading.push_back(o.header?rows.front()[c]:"列"+std::to_string(c+1));
+  heading.push_back("件数");
+  if(o.measure_col){heading.insert(heading.end(),{"数値件数","空欄件数","合計","最小","最大"});}
+  output.push_back(std::move(heading));
+  for(const auto& g:groups){
+    TableRow row=g.key;row.push_back(std::to_string(g.count));
+    if(o.measure_col){
+      row.push_back(std::to_string(g.values));row.push_back(std::to_string(g.count-g.values));
+      row.push_back(g.values?GroupFormat(g.sum):"");
+      row.push_back(g.values?GroupFormat(g.min):"");
+      row.push_back(g.values?GroupFormat(g.max):"");
+    }
+    output.push_back(std::move(row));
+  }
+  for(size_t i=0;i<output.size();++i){
+    if(i)r.text+='\n';
+    for(size_t j=0;j<output[i].size();++j){
+      if(j)r.text+='\t';const auto& field=output[i][j];
+      const size_t pos=field.find_first_not_of(" \t\r\n");
+      r.formula_like|=pos!=std::string::npos&&std::string_view("=+-@").find(field[pos])!=std::string_view::npos;
+      const bool quoted=field.find_first_of("\t\r\n\"")!=std::string::npos;
+      if(quoted)r.text+='"';
+      for(char c:field){if(c=='"')r.text+='"';r.text+=c;}
+      if(quoted)r.text+='"';
+      if(r.text.size()>524288)return fail("limit");
+    }
+  }
+  return r;
+}
+
 // Compare two explicit one-column lists without mutating the original strings.
 // Use the first spelling from each list for output, even when comparison is
 // configured to ignore ASCII letter case or surrounding ASCII spaces.

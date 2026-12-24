@@ -539,6 +539,7 @@ class Tools final : public QDialog {
     BuildCIDRUnion(page(QStringLiteral("CIDR集約")));
     BuildCIDRDiff(page(QStringLiteral("CIDR差分")));
     BuildTableQuery(page(QStringLiteral("表の抽出")));
+    BuildTableGroup(page(QStringLiteral("表の集計")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -750,6 +751,49 @@ class Tools final : public QDialog {
     v->addWidget(status);
     v->addWidget(Hint(QStringLiteral("列数が異なる行は変換時にはそのまま保持し、転置時のみ停止します。元の文書を自動変更することはありません。")));
     v->addStretch();
+  }
+  void BuildTableGroup(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("部署・端末状態・分類などの組み合わせ別に件数と容量・数量の合計、最小、最大を集計します。空欄の数値は別集計します。")));
+    auto* format=new QComboBox;format->setObjectName("rekeyGroupFormat");
+    format->addItems({QStringLiteral("TSV（タブ区切り）"),QStringLiteral("CSV")});v->addWidget(format);
+    auto* header=new QCheckBox(QStringLiteral("先頭行は列名"));header->setObjectName("rekeyGroupHeader");header->setChecked(true);v->addWidget(header);
+    auto* input=new QPlainTextEdit;input->setObjectName("rekeyGroupSource");input->setAccessibleName(QStringLiteral("集計元の表"));
+    input->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    input->setPlaceholderText(QStringLiteral("部署\t状態\t容量\n情シス\t未適用\t123.45"));
+    input->setLineWrapMode(QPlainTextEdit::NoWrap);input->setMinimumHeight(100);v->addWidget(input,1);
+    auto* keys=new QLineEdit("1");keys->setObjectName("rekeyGroupKeys");keys->setAccessibleName(QStringLiteral("分類列番号"));
+    keys->setPlaceholderText(QStringLiteral("分類列：例 1,2（1～8列）"));v->addWidget(keys);
+    auto* measure=new QSpinBox;measure->setObjectName("rekeyGroupMeasure");measure->setRange(0,256);measure->setSpecialValueText(QStringLiteral("件数だけ集計"));
+    measure->setPrefix(QStringLiteral("数値列 "));v->addWidget(measure);
+    auto* status=Hint(QString());status->setObjectName("rekeyGroupStatus");
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyGroupOutput");output->setAccessibleName(QStringLiteral("集計結果"));output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
+    auto* run=Action(v,QStringLiteral("分類ごとに集計する"),[=]{
+      output->clear();rekey_tools::TableGroupOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();
+      o.keys=keys->text().toUtf8().toStdString();o.measure_col=static_cast<size_t>(measure->value());
+      auto bytes=input->toPlainText().toUtf8();auto r=rekey_tools::GroupTable(std::string_view(bytes.constData(),bytes.size()),o);
+      if(!r.error.empty()){
+        QString msg=QStringLiteral("集計できません。引用符・入力上限を確認してください。");
+        if(r.error=="rectangle")msg=QStringLiteral("%1行目の列数が一致しません。").arg(static_cast<qulonglong>(r.error_row));
+        if(r.error=="number")msg=QStringLiteral("%1行目の数値が不正です。符号付き10進数（小数6桁まで）を指定してください。").arg(static_cast<qulonglong>(r.error_row));
+        if(r.error=="keys")msg=QStringLiteral("分類列は1～8個、実在する列番号を重複なく指定してください。");
+        if(r.error=="measure")msg=QStringLiteral("数値列が表にありません。");status->setText(msg);return;
+      }
+      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+      QString msg=QStringLiteral("%1件 → %2グループ").arg(static_cast<qulonglong>(r.input_rows)).arg(static_cast<qulonglong>(r.groups));
+      if(r.formula_like)msg+=QStringLiteral("\n式に見える値があります。Excelでは文字列として貼り付けてください。");
+      status->setText(msg);
+    });run->setObjectName("rekeyGroupRun");v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("集計結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeyGroupCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[=]{output->clear();status->clear();};
+    connect(input,&QPlainTextEdit::textChanged,this,clear);
+    connect(keys,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    connect(measure,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    v->addWidget(status);v->addWidget(Hint(QStringLiteral("分類は元の文字列で完全一致（空欄、先頭ゼロも保持）。数値は空欄以外を厳密に合計し、元の表は変更・保存・通信しません。")));v->addStretch();
   }
   void BuildTableQuery(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral("CSV・TSVから必要な列を選び、条件で絞り込み、正確な順序で並べ替えできます。元の列番号で指定します。")));

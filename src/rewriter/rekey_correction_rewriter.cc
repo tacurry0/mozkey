@@ -317,13 +317,27 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
     for (size_t i=1;i<=last;++i) {
       const auto current=native_unit(i-1);
       const auto before=i>1?std::optional<rekey::NativeTeUnit>(native_unit(i-2)):std::nullopt;
-      if (!rekey::NativeTeFormBoundary(current,before?&*before:nullptr))continue;
+      const bool te_boundary=rekey::NativeTeFormBoundary(current,before?&*before:nullptr);
+      const bool polite_boundary=rekey::NativePoliteVerbBoundary(current);
+      const auto& head=segments->conversion_segment(i-1).candidate(0);
+      const bool merged_prefix=pos_.IsWeakCompoundVerbPrefix(head.lid);
+      bool split_prefix=false;
+      if(i>1&&before&&before->key=="お"&&before->value=="お"){
+        const auto& marker=segments->conversion_segment(i-2).candidate(0);
+        split_prefix=pos_.IsWeakCompoundVerbPrefix(marker.lid)&&
+                     pos_.IsWeakCompoundVerbPrefix(marker.rid);
+      }
+      const bool honorific=rekey::NativeHonorificVerbBoundary(current,merged_prefix,split_prefix);
+      if(!te_boundary&&!polite_boundary&&!honorific)continue;
       std::string tail;
       for (size_t j=i;j<=last;++j)tail+=segments->conversion_segment(j).candidate(0).value;
       const size_t offset=native_offsets[i];
       bool reversible_preview=false;
-      auto repaired=rekey::RepairTeFormAuxiliary(
-          std::string_view(reading).substr(offset),tail,&reversible_preview);
+      const auto typed=std::string_view(reading).substr(offset);
+      auto repaired=te_boundary?
+          rekey::RepairTeFormAuxiliary(typed,tail,&reversible_preview):
+          honorific?rekey::RepairNativeHonorificAuxiliary(typed,tail,&reversible_preview):
+          rekey::RepairNativePoliteAuxiliary(typed,tail,&reversible_preview);
       if (!repaired)continue;
       if (native_te)return false;
       native_te=true;te_start=i;te_offset=offset;

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1109,6 +1110,7 @@ std::optional<std::string> RepairTeFormAuxiliary(
       {"いただきました","いただきました"},
       {"いただきありがとうございます","いただきありがとうございます"},
       {"くださりありがとうございます","くださりありがとうございます"},
+      {"くださいますようおねがいいたします","くださいますようお願いいたします"},
       {"もらえますか","もらえますか"},
       {"もらえませんか","もらえませんか"},
       {"もらえるとたすかります","もらえると助かります"},
@@ -1137,7 +1139,8 @@ std::optional<std::string> RepairTeFormAuxiliary(
     int cost=kNoMatch;
     bool known_request_preview=false;
     if (tail=="ください" || tail=="くださいませ" ||
-        tail=="おいてください" || tail=="みてください") {
+        tail=="おいてください" || tail=="みてください" ||
+        tail=="くださいますようおねがいいたします") {
       const auto at=tail.find("ください");
       const View before=tail.substr(0,at);
       const View after=tail.substr(at+View("ください").size());
@@ -1171,6 +1174,90 @@ std::optional<std::string> RepairTeFormAuxiliary(
   if (repair.ambiguous||repair.surface.empty())return std::nullopt;
   if (reversible_preview)*reversible_preview=repair.ConfidentPreview();
   return std::move(repair.surface);
+}
+
+// A complete native independent-verb stem, not a noun or a connective.
+// The kana ending must be compatible with the renyo form. The existing
+// native POS and unchanged content witness remain mandatory.
+bool NativePoliteVerbBoundary(const NativeTeUnit& unit) {
+  if(!IsKana(unit.key)||unit.value.empty()||!unit.verb_left||
+     !unit.verb_right||unit.te_right||unit.connective_right||
+     unit.key!=unit.content_key||unit.value!=unit.content_value)return false;
+  const View last=unit.key.substr(unit.key.size()-kKana);
+  constexpr View stems[]={"い","き","ぎ","し","じ","ち","に","ひ","び","ぴ","み","り",
+                           "え","け","げ","せ","ぜ","て","で","ね","へ","べ","ぺ","め","れ"};
+  return std::find(std::begin(stems),std::end(stems),last)!=std::end(stems);
+}
+
+std::optional<std::string> RepairNativePoliteAuxiliary(
+    View typed, View native_tail, bool* reversible_preview) {
+  if(reversible_preview)*reversible_preview=false;
+  if(!IsKana(typed)||typed!=native_tail||typed.size()<3*kKana)return std::nullopt;
+  constexpr View endings[]={"ます","ました","ません","ませんでした","ましょう",
+                           "ましょうか","ますか","ましたか","ませんか",
+                           "ますでしょうか","ませんでしょうか"};
+  for(View ending:endings)
+    if(typed==ending||ending.starts_with(typed))return std::nullopt;
+  Choice repair;
+  for(View ending:endings) {
+    // Single physical repetition of an existing kana, never append a
+    // different ending, drop negation, or remove a final repeated marker.
+    bool repeated=false;
+    if(typed.size()==ending.size()+kKana) {
+      for(size_t i=0;i+kKana<ending.size();i+=kKana) {
+        if(typed==std::string(ending.substr(0,i+kKana)).append(
+            ending.substr(i,kKana)).append(ending.substr(i+kKana)))repeated=true;
+      }
+    }
+    const bool inside=typed.starts_with(ending.substr(0,2*kKana))&&
+        typed.ends_with(ending.substr(ending.size()-2*kKana))&&
+        EditCost(typed,ending,false)<=2&&IsReversibleLiveReadingEdit(typed,ending);
+    if(repeated||inside)repair.Offer(2,std::string(ending),true);
+  }
+  if(repair.ambiguous||repair.surface.empty())return std::nullopt;
+  if(reversible_preview)*reversible_preview=repair.ConfidentPreview();
+  return std::move(repair.surface);
+}
+
+// An honorific opening must be witnessed by the native prefix POS and
+// independent verb stem, not by the spelling お alone. For split units the
+// caller also checks that the earlier native unit is exactly お.
+bool NativeHonorificVerbBoundary(const NativeTeUnit& current,
+                                 bool merged_prefix, bool split_prefix) {
+  if (merged_prefix) {
+    constexpr View pref="お";
+    if (!current.key.starts_with(pref)||!current.value.starts_with(pref)||
+        current.key.size()<=pref.size()||current.value.size()<=pref.size())return false;
+    NativeTeUnit stem=current;
+    stem.key.remove_prefix(pref.size());stem.value.remove_prefix(pref.size());
+    if(stem.content_key==current.key&&stem.content_value==current.value) {
+      stem.content_key=stem.key;stem.content_value=stem.value;
+    }
+    stem.verb_left=true;  // actual verified native prefix left POS.
+    return NativePoliteVerbBoundary(stem);
+  }
+  return split_prefix&&NativePoliteVerbBoundary(current);
+}
+
+std::optional<std::string> RepairNativeHonorificAuxiliary(
+    View typed, View native_tail, bool* reversible_preview) {
+  if(reversible_preview)*reversible_preview=false;
+  bool preview=false;
+  auto repair=RepairTeFormAuxiliary(typed,native_tail,&preview);
+  if(!repair)return std::nullopt;
+  // A respectful request/receipt after お+renyo is a different grammar
+  // from an arbitrary verb's te/de auxiliary; reject unrelated aspects.
+  constexpr View allowed[]={
+    "ください","くださいませ","いただけますか","いただけませんか",
+    "いただけますでしょうか","いただけないでしょうか",
+    "いただければ幸いです","いただけると助かります",
+    "いただきました","いただきありがとうございます",
+    "くださりありがとうございます","くださいますようお願いいたします",
+  };
+  if(std::find(std::begin(allowed),std::end(allowed),*repair)==std::end(allowed))
+    return std::nullopt;
+  if(reversible_preview)*reversible_preview=preview;
+  return repair;
 }
 
 std::optional<Suggestion> Suggest(const Input& input,

@@ -669,6 +669,18 @@ TEST(RekeyTableToolsTest, RecoveredQueryFilterProjectionExactSort) {
   o.columns="1,1";EXPECT_EQ(QueryTable("ID,N\nA,1",o).error,"columns");
 }
 
+TEST(RekeyTableToolsTest, GroupExactTotalsAndBlanks) {
+  using namespace rekey_tools;
+  TableGroupOptions o;o.csv=true;o.keys="1,2";o.measure_col=3;
+  auto r=GroupTable("部署,状態,量\n001,未適用,99999999999999999999.1\n002,済,\n001,未適用,-99999999999999999999\n001,済,2.01",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.input_rows,4);EXPECT_EQ(r.groups,3);
+  EXPECT_EQ(r.text,"部署\t状態\t件数\t数値件数\t空欄件数\t合計\t最小\t最大\n001\t未適用\t2\t2\t0\t0.1\t-99999999999999999999\t99999999999999999999.1\n002\t済\t1\t0\t1\t\t\t\n001\t済\t1\t1\t0\t2.01\t2.01\t2.01");
+  EXPECT_EQ(GroupTable("A,B,C\nx,y,1e3",o).error,"number");
+  EXPECT_EQ(GroupTable("A,B,C\nx,y,0.0000001",o).error,"number");
+  o.measure_col=0;EXPECT_EQ(GroupTable("A,B\n01,x\n1,x\n01,x",o).text,"A\tB\t件数\n01\tx\t2\n1\tx\t1");
+  o.keys="1,1";EXPECT_EQ(GroupTable("A,B\nx,y",o).error,"keys");
+}
+
 TEST(RekeyListCompareTest, ExactDiffAndExplicitNormalization) {
   using rekey_tools::CompareLists;
   const auto exact = CompareLists("PC001\r\nPC002\nPC001\n0007\n",
