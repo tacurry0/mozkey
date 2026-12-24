@@ -1143,7 +1143,7 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   // Own output encoding: quote fields exactly, warn about formula-like values
   // and bound the aggregate output before returning anything for copy.
   size_t total=0;
-  auto emit=[&](size_t index,const TableRow& row) {
+  auto append_encoded_row=[&](size_t index,const TableRow& row) {
     auto& out=result.outputs[index];
     size_t before=out.size();
     if (!out.empty()) out+='\n';
@@ -1165,8 +1165,8 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   };
   const std::array<TableRow,5> output_headers = {{{"Aキー","Bキー","列名","A（基準）","B（比較先）"},ha,hb,{"キー","A件数","B件数"},{"側","元の行番号"}}};
   auto append=[&](size_t category,const TableRow& row){
-    if(!result.counts[category] && !emit(category,output_headers[category]))return false;
-    if(!emit(category,row))return false;
+    if(!result.counts[category] && !append_encoded_row(category,output_headers[category]))return false;
+    if(!append_encoded_row(category,row))return false;
     ++result.counts[category];return true;
   };
   auto index=[&](const ParsedTable& t, size_t ki, Index& indexes,size_t side) {
