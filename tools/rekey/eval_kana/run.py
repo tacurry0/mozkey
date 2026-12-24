@@ -94,6 +94,12 @@ def main() -> None:
         print("candidate: direct and object-scoped honorific requests", flush=True)
         subprocess.run([binary, SRC / "data/dictionary_oss",
                         HERE / "honorific-requests.tsv"], check=True)
+        print("candidate: single lost consonant in business action stem", flush=True)
+        subprocess.run([binary, SRC / "data/dictionary_oss",
+                        HERE / "vowel-work-stem.tsv"], check=True)
+        print("candidate: native Japanese honorific request grammar", flush=True)
+        subprocess.run([binary, SRC / "data/dictionary_oss",
+                        HERE / "native-honorific-requests.tsv"], check=True)
         print("candidate: explicit lexical correction", flush=True)
         subprocess.run([binary, SRC / "data/dictionary_oss",
                         HERE / "lexical.tsv"], check=True)

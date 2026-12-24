@@ -83,6 +83,7 @@ $scenarios = @{
     UpgradeFrom0526 = 'i Previous0526,i Candidate,reject Previous0526,x Candidate'
     UpgradeFrom0531 = 'i Previous0531,i Candidate,reject Previous0531,x Candidate'
     UpgradeFrom0539 = 'i Previous0539,i Candidate,reject Previous0539,x Candidate'
+    UpgradeFrom0544 = 'i Previous0544,i Candidate,reject Previous0544,x Candidate'
     RemoveRekey = 'i Peer,i Candidate,x Candidate,x Peer'
     RemoveMozkey = 'i Candidate,i Peer,x Peer,x Candidate'
 }
@@ -106,7 +107,7 @@ Assert-MsiHash $path $hash.ToLowerInvariant()
 Assert-Rejected { Assert-MsiHash $path ('0' * 64) } 'digest mismatch'
 Assert-Rejected { Assert-MsiHash $path '' } 'digest mismatch'
 $pins = Get-Content -Raw $path | ConvertFrom-Json
-$expectedKeys = @{Upgrade='First'; UpgradeFrom051='Previous051'; UpgradeFrom052='Previous052'; UpgradeFrom053='Previous053'; UpgradeFrom054='Previous054'; UpgradeFrom055='Previous055'; UpgradeFrom057='Previous057'; UpgradeFrom058='Previous058'; UpgradeFrom059='Previous059'; UpgradeFrom0510='Previous0510'; UpgradeFrom0511='Previous0511'; UpgradeFrom0512='Previous0512'; UpgradeFrom0513='Previous0513'; UpgradeFrom0514='Previous0514'; UpgradeFrom0515='Previous0515'; UpgradeFrom0516='Previous0516'; UpgradeFrom0517='Previous0517'; UpgradeFrom0518='Previous0518'; UpgradeFrom0519='Previous0519'; UpgradeFrom0520='Previous0520'; UpgradeFrom0521='Previous0521'; UpgradeFrom0522='Previous0522'; UpgradeFrom0523='Previous0523'; UpgradeFrom0524='Previous0524'; UpgradeFrom0525='Previous0525'; UpgradeFrom0526='Previous0526'; UpgradeFrom0531='Previous0531'; UpgradeFrom0539='Previous0539'; RemoveRekey='Peer'; RemoveMozkey='Peer'}
+$expectedKeys = @{Upgrade='First'; UpgradeFrom051='Previous051'; UpgradeFrom052='Previous052'; UpgradeFrom053='Previous053'; UpgradeFrom054='Previous054'; UpgradeFrom055='Previous055'; UpgradeFrom057='Previous057'; UpgradeFrom058='Previous058'; UpgradeFrom059='Previous059'; UpgradeFrom0510='Previous0510'; UpgradeFrom0511='Previous0511'; UpgradeFrom0512='Previous0512'; UpgradeFrom0513='Previous0513'; UpgradeFrom0514='Previous0514'; UpgradeFrom0515='Previous0515'; UpgradeFrom0516='Previous0516'; UpgradeFrom0517='Previous0517'; UpgradeFrom0518='Previous0518'; UpgradeFrom0519='Previous0519'; UpgradeFrom0520='Previous0520'; UpgradeFrom0521='Previous0521'; UpgradeFrom0522='Previous0522'; UpgradeFrom0523='Previous0523'; UpgradeFrom0524='Previous0524'; UpgradeFrom0525='Previous0525'; UpgradeFrom0526='Previous0526'; UpgradeFrom0531='Previous0531'; UpgradeFrom0539='Previous0539'; UpgradeFrom0544='Previous0544'; RemoveRekey='Peer'; RemoveMozkey='Peer'}
 foreach ($key in $expectedKeys.Keys) {
     if ((Get-HistoryKey $key) -cne $expectedKeys[$key]) { throw "Incorrect fixture: $key" }
 }
@@ -114,15 +115,15 @@ Assert-Rejected { Get-HistoryKey 'Clean' } 'Unexpected history'
 Assert-Rejected { Get-HistoryKey 'unknown' } 'Unexpected history'
 $testProduct = '{11111111-1111-1111-1111-111111111111}'
 $family = $pins.First.upgrade
-Assert-UpgradeLineage $pins '102.5.44' $testProduct $family
-foreach ($blocked in '101.1.0', '102.5.0', '102.5.1', '102.5.2', '102.5.3', '102.5.4', '102.5.5', '102.5.6', '102.5.7', '102.5.8', '102.5.9', '102.5.10', '102.5.11', '102.5.12', '102.5.13', '102.5.14', '102.5.15', '102.5.16', '102.5.17', '102.5.18', '102.5.19', '102.5.20', '102.5.21', '102.5.22', '102.5.23', '102.5.24', '102.5.25', '102.5.26', '102.5.31', '102.5.39') {
+Assert-UpgradeLineage $pins '102.5.50' $testProduct $family
+foreach ($blocked in '101.1.0', '102.5.0', '102.5.1', '102.5.2', '102.5.3', '102.5.4', '102.5.5', '102.5.6', '102.5.7', '102.5.8', '102.5.9', '102.5.10', '102.5.11', '102.5.12', '102.5.13', '102.5.14', '102.5.15', '102.5.16', '102.5.17', '102.5.18', '102.5.19', '102.5.20', '102.5.21', '102.5.22', '102.5.23', '102.5.24', '102.5.25', '102.5.26', '102.5.31', '102.5.39', '102.5.44') {
     Assert-Rejected { Assert-UpgradeLineage $pins $blocked $testProduct $family } 'Not a newer'
 }
-foreach ($used in $pins.First.product, $pins.Previous051.product, $pins.Previous052.product, $pins.Previous053.product, $pins.Previous054.product, $pins.Previous055.product, $pins.Previous057.product, $pins.Previous058.product, $pins.Previous059.product, $pins.Previous0510.product, $pins.Previous0511.product, $pins.Previous0512.product, $pins.Previous0513.product, $pins.Previous0514.product, $pins.Previous0515.product, $pins.Previous0516.product, $pins.Previous0517.product, $pins.Previous0518.product, $pins.Previous0519.product, $pins.Previous0520.product, $pins.Previous0521.product, $pins.Previous0522.product, $pins.Previous0523.product, $pins.Previous0524.product, $pins.Previous0525.product, $pins.Previous0526.product, $pins.Previous0531.product, $pins.Previous0539.product, $pins.Peer.product) {
-    Assert-Rejected { Assert-UpgradeLineage $pins '102.5.44' $used $family } 'Not a newer|collision'
+foreach ($used in $pins.First.product, $pins.Previous051.product, $pins.Previous052.product, $pins.Previous053.product, $pins.Previous054.product, $pins.Previous055.product, $pins.Previous057.product, $pins.Previous058.product, $pins.Previous059.product, $pins.Previous0510.product, $pins.Previous0511.product, $pins.Previous0512.product, $pins.Previous0513.product, $pins.Previous0514.product, $pins.Previous0515.product, $pins.Previous0516.product, $pins.Previous0517.product, $pins.Previous0518.product, $pins.Previous0519.product, $pins.Previous0520.product, $pins.Previous0521.product, $pins.Previous0522.product, $pins.Previous0523.product, $pins.Previous0524.product, $pins.Previous0525.product, $pins.Previous0526.product, $pins.Previous0531.product, $pins.Previous0539.product, $pins.Previous0544.product, $pins.Peer.product) {
+    Assert-Rejected { Assert-UpgradeLineage $pins '102.5.50' $used $family } 'Not a newer|collision'
 }
-Assert-Rejected { Assert-UpgradeLineage $pins '102.5.44' $testProduct $pins.Peer.upgrade } 'Not a newer'
-foreach ($name in 'First','Previous051','Previous052','Previous053','Previous054','Previous055','Previous057','Previous058','Previous059','Previous0510','Previous0511','Previous0512','Previous0513','Previous0514','Previous0515','Previous0516','Previous0517','Previous0518','Previous0519','Previous0520','Previous0521','Previous0522','Previous0523','Previous0524','Previous0525','Previous0526','Previous0531','Previous0539','Peer') {
+Assert-Rejected { Assert-UpgradeLineage $pins '102.5.50' $testProduct $pins.Peer.upgrade } 'Not a newer'
+foreach ($name in 'First','Previous051','Previous052','Previous053','Previous054','Previous055','Previous057','Previous058','Previous059','Previous0510','Previous0511','Previous0512','Previous0513','Previous0514','Previous0515','Previous0516','Previous0517','Previous0518','Previous0519','Previous0520','Previous0521','Previous0522','Previous0523','Previous0524','Previous0525','Previous0526','Previous0531','Previous0539','Previous0544','Peer') {
     $pin = $pins.$name
     $fields = @{ ProductName=$pin.name; ProductVersion=$pin.version; ProductCode=$pin.product; UpgradeCode=$pin.upgrade }
     Assert-HistoricalIdentity $fields $pin

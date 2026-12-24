@@ -536,6 +536,8 @@ class Tools final : public QDialog {
     BuildAddressExtract(page(QStringLiteral("アドレス抽出")));
     BuildNetworkMatch(page(QStringLiteral("CIDR照合")));
     BuildTimestampBatch(page(QStringLiteral("ログ時刻")));
+    BuildCIDRUnion(page(QStringLiteral("CIDR集約")));
+    BuildCIDRDiff(page(QStringLiteral("CIDR差分")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -1337,6 +1339,179 @@ class Tools final : public QDialog {
     v->addStretch();
   }
 
+  void BuildCIDRDiff(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral(
+      "変更前と変更後のIP範囲を比較します。CIDRの書き方・順序・重複が違っていても、同じアドレス集合なら差分なしです。"
+      "許可/拒否やルール順序は評価しません。用途・条件が同じ範囲同士で比較してください。")));
+    auto* lists=new QHBoxLayout;
+    v->addLayout(lists);
+    auto input=[&](const char* name,const QString& title,const QString& example){
+      auto* col=new QVBoxLayout;
+      lists->addLayout(col,1);
+      col->addWidget(new QLabel(title));
+      auto* edit=new QPlainTextEdit;
+      edit->setObjectName(name);
+      edit->setAccessibleName(title);
+      edit->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+      edit->setLineWrapMode(QPlainTextEdit::NoWrap);
+      edit->setPlaceholderText(example);
+      edit->setMinimumHeight(125);
+      col->addWidget(edit);
+      return edit;
+    };
+    auto* before=input("rekeyCIDRDiffBefore",QStringLiteral("変更前"),
+                       QStringLiteral("192.0.2.0/24\n2001:db8::/32"));
+    auto* after=input("rekeyCIDRDiffAfter",QStringLiteral("変更後"),
+                      QStringLiteral("192.0.2.128/25\n203.0.113.1\n2001:db8::/32"));
+    auto* status=Hint(QString());
+    status->setObjectName("rekeyCIDRDiffStatus");
+    auto result=std::make_shared<rekey_tools::network_match::RangeComparison>();
+    auto* kind=new QComboBox;
+    kind->setObjectName("rekeyCIDRDiffKind");
+    kind->addItems({QStringLiteral("追加されたIP範囲"),QStringLiteral("削除されたIP範囲"),QStringLiteral("共通のIP範囲")});
+    auto* output=new QPlainTextEdit;
+    output->setObjectName("rekeyCIDRDiffOutput");
+    output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);
+    output->setMinimumHeight(150);
+    auto show=[kind,output,result]{
+      output->clear();
+      if(!result->error.empty())return;
+      const auto& group=kind->currentIndex()==0?result->added:
+          kind->currentIndex()==1?result->removed:result->common;
+      const auto value=rekey_tools::network_match::UnionText(group);
+      output->setPlainText(QString::fromUtf8(value.data(),value.size()));
+    };
+    auto* run=Action(v,QStringLiteral("IP範囲の差分を照合"),[before,after,result,status,show]{
+      const auto a=before->toPlainText().toUtf8();
+      const auto b=after->toPlainText().toUtf8();
+      *result=rekey_tools::network_match::CompareRanges(
+          std::string_view(a.constData(),a.size()),std::string_view(b.constData(),b.size()));
+      if(!result->error.empty()){
+        QString msg=QStringLiteral("比較を停止しました。");
+        auto report=[&](const QString& title,const rekey_tools::network_match::UnionResult& value){
+          if(value.error.empty())return;
+          msg+=QStringLiteral("\n")+title+QStringLiteral(": ");
+          if(value.error=="empty"){msg+=QStringLiteral("入力してください。");return;}
+          if(value.error=="limit"){msg+=QStringLiteral("2048行・256KiBを超えています。");return;}
+          auto lines=[&](const QString& label,const std::vector<size_t>& list){
+            if(list.empty())return;
+            msg+=label;
+            for(size_t i=0;i<std::min<size_t>(20,list.size());++i)
+              msg+=QStringLiteral(" %1").arg(qulonglong(list[i]));
+            if(list.size()>20)msg+=QStringLiteral(" …（全%1件）").arg(qulonglong(list.size()));
+          };
+          lines(QStringLiteral("不正行:"),value.invalid_lines);
+          lines(QStringLiteral(" ホスト部のあるCIDR行:"),value.host_bit_lines);
+        };
+        report(QStringLiteral("変更前"),result->before);
+        report(QStringLiteral("変更後"),result->after);
+        if(result->error=="output_limit")msg+=QStringLiteral("\n結果の合計が8192CIDRを超えています。範囲を分けてください。");
+        status->setText(msg);
+      }else{
+        QString msg=QStringLiteral("追加 %1 CIDR / 削除 %2 CIDR / 共通 %3 CIDR")
+            .arg(qulonglong(result->added.cidrs.size()))
+            .arg(qulonglong(result->removed.cidrs.size()))
+            .arg(qulonglong(result->common.cidrs.size()));
+        if(result->added.cidrs.empty()&&result->removed.cidrs.empty())
+          msg+=QStringLiteral("\nアドレス集合に差分はありません。");
+        status->setText(msg);
+      }
+      show();
+    });
+    run->setObjectName("rekeyCIDRDiffRun");
+    v->addWidget(status);
+    v->addWidget(kind);
+    v->addWidget(output);
+    auto* copy=Action(v,QStringLiteral("表示中のCIDR一覧をコピー"),[this,output]{
+      if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());
+    });
+    copy->setObjectName("rekeyCIDRDiffCopy");
+    copy->setEnabled(false);
+    connect(kind,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[show](int){show();});
+    connect(output,&QPlainTextEdit::textChanged,copy,[copy,output]{
+      copy->setEnabled(!output->toPlainText().isEmpty());
+    });
+    auto clear=[result,status,output]{
+      *result={};status->clear();output->clear();
+    };
+    connect(before,&QPlainTextEdit::textChanged,this,clear);
+    connect(after,&QPlainTextEdit::textChanged,this,clear);
+    v->addWidget(Hint(QStringLiteral("CIDR、単一IP、開始IP - 終了IPを1行ずつ入力。両欄必須。ホスト部・ラベル・不正行は拒否します。"
+                                    "IPv4とIPv6を混ぜずに比較し、ネットワーク通信・設定変更・保存は行いません。")));
+    v->addStretch();
+  }
+
+  void BuildCIDRUnion(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral(
+      "1行にCIDR・単一IP・開始IP - 終了IP（両端を含む）のいずれかを入力。"
+      "重複や連続する範囲を、対象外のIPを加えず最小個数のCIDRへまとめます。"
+      "IPv4とIPv6は別々に処理し、端末内で計算するだけです。")));
+    v->addWidget(Hint(QStringLiteral(
+      "同じ用途・同じ許可条件の範囲だけをまとめてください。"
+      "通信の許可／拒否・優先順位は判断しません。ラベル・コメントやホスト部が残ったCIDRは受け付けません。")));
+    auto* source=new QPlainTextEdit;
+    source->setObjectName("rekeyCIDRUnionSource");
+    source->setAccessibleName(QStringLiteral("集約したいIP範囲"));
+    source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    source->setLineWrapMode(QPlainTextEdit::NoWrap);
+    source->setPlaceholderText(QStringLiteral("192.0.2.0/25\n192.0.2.128 - 192.0.2.255\n2001:db8::1"));
+    source->setMinimumHeight(150);
+    v->addWidget(source);
+    auto* output=new QPlainTextEdit;
+    output->setObjectName("rekeyCIDRUnionOutput");
+    output->setAccessibleName(QStringLiteral("正確に集約されたCIDR一覧"));
+    output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);
+    output->setMinimumHeight(160);
+    auto* status=Hint(QString());
+    status->setObjectName("rekeyCIDRUnionStatus");
+    auto* run=Action(v,QStringLiteral("CIDRへ集約"),[source,output,status]{
+      const auto bytes=source->toPlainText().toUtf8();
+      const auto result=rekey_tools::network_match::ExactUnion(
+          std::string_view(bytes.constData(),bytes.size()));
+      output->clear();
+      if(!result.error.empty()){
+        QString message;
+        if(result.error=="invalid"){
+          message=QStringLiteral("集約を停止しました。");
+          auto report=[&message](const QString& title,const std::vector<size_t>& lines){
+            if(lines.empty())return;
+            message+=QStringLiteral("\n")+title;
+            for(size_t i=0;i<std::min<size_t>(20,lines.size());++i)
+              message+=QStringLiteral(" %1").arg(qulonglong(lines[i]));
+            if(lines.size()>20)message+=QStringLiteral(" …（全%1件）").arg(qulonglong(lines.size()));
+          };
+          report(QStringLiteral("不正行:"),result.invalid_lines);
+          report(QStringLiteral("ホスト部のあるCIDR行:"),result.host_bit_lines);
+        }else if(result.error=="empty")message=QStringLiteral("IP範囲を入力してください。");
+        else if(result.error=="output_limit")message=QStringLiteral("結果が8192件を超えるため停止しました。範囲を分けてください。");
+        else message=QStringLiteral("上限（2048行、256KiB）または計算エラー。");
+        status->setText(message);return;
+      }
+      const auto text=rekey_tools::network_match::UnionText(result);
+      output->setPlainText(QString::fromUtf8(text.data(),text.size()));
+      status->setText(QStringLiteral("入力 %1行 → CIDR %2件（IPv4 %3 / IPv6 %4）・連続範囲 %5件")
+        .arg(qulonglong(result.input_rows)).arg(qulonglong(result.cidrs.size()))
+        .arg(qulonglong(result.ipv4_count)).arg(qulonglong(result.ipv6_count))
+        .arg(qulonglong(result.merged_ranges)));
+    });
+    run->setObjectName("rekeyCIDRUnionRun");
+    v->addWidget(status);
+    v->addWidget(output);
+    auto* copy=Action(v,QStringLiteral("CIDR一覧をコピー"),[this,output]{
+      if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());
+    });
+    copy->setObjectName("rekeyCIDRUnionCopy");
+    copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[copy,output]{
+      copy->setEnabled(!output->toPlainText().isEmpty());
+    });
+    connect(source,&QPlainTextEdit::textChanged,this,[output,status]{output->clear();status->clear();});
+    v->addWidget(Hint(QStringLiteral("入力・結果は設定や履歴に保存しません。コピーは一覧だけです。実際のルール変更は行いません。")));
+    v->addStretch();
+  }
+
   void BuildTimestampBatch(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
       "1行にタイムゾーン付き時刻、任意でタブ＋ラベルを入力。UNIX値は unix: または unixms: と単位を明示してください。"
@@ -1413,6 +1588,10 @@ class Tools final : public QDialog {
     add("平日数（土日除外、祝日考慮なし）", "weekdays:2026/12/17~2026/12/23");
     add("指定日から5平日後（祝日考慮なし）", "2026/12/23+5平日");
     add("転送時間の理論値", "30TB/1Gbps");
+    add("実測の平均転送速度（容量, 経過時間）", "rate:1.6TB,2:00:00");
+    add("実測の処理件数速度（件数, 経過時間）", "files:580000,2:00:00");
+    add("保存容量の削減率（元容量, 保存容量）", "compression:30TB,11.01TB");
+    add("容量差・増減率（以前, 現在）", "sizechange:787.69GB,12.18TB");
     add("UTC・JST・UNIX時刻", "ts:2026-12-24T12:00:00.123456700Z");
     add("UNIX秒を時刻に変換", "unix:0");
     add("UNIXミリ秒を時刻に変換", "unixms:1");
@@ -1475,7 +1654,7 @@ class Tools final : public QDialog {
     v->addWidget(status);
     v->addWidget(Hint(QStringLiteral(
         "IPv4の /31 はポイントツーポイントの2端点、/32 は1アドレスとして扱います。"
-        "転送時間は速度が一定という理論値であり、実際のバックアップ・通信時間とは異なります。"
+        "転送時間は一定速度の理論値です。実測の平均転送速度・件数は入力した容量や経過時間だけから計算します。容量比・差分は入力値の比較であり、圧縮方式や実際の通信状態は判定しません。"
         "通信先へのアクセスは行いません。平日の計算は土日のみ除外し、祝日・会社休日は含めます。")));
     v->addStretch();
   }

@@ -180,5 +180,204 @@ inline Result Match(View networks,View addresses){
   }
   return r;
 }
+// Exact union of address ranges, never a covering supernet that includes gaps.
+// This is address arithmetic, not firewall policy analysis. Labels are rejected
+// to avoid silently combining addresses with different rules or priorities.
+struct IPRange {
+  IP low, high;
+};
+inline IP LastAddress(IP ip,unsigned prefix){
+  ip=Mask(ip,prefix);
+  for(unsigned bit=prefix;bit<ip.bits;++bit)
+    ip.bytes[bit/8]|=static_cast<uint8_t>(0x80u>>(bit%8));
+  return ip;
+}
+inline std::optional<IP> NextAddress(IP ip){
+  for(unsigned i=ip.bits/8;i>0;--i){
+    auto& byte=ip.bytes[i-1];
+    if(byte!=255){++byte;return ip;}
+    byte=0;
+  }
+  return std::nullopt;
+}
+inline bool AddressLess(const IP& a,const IP& b){
+  return a.bits!=b.bits?a.bits<b.bits:a.bytes<b.bytes;
+}
+struct UnionResult {
+  std::string error;
+  std::vector<size_t> invalid_lines, host_bit_lines;
+  size_t input_rows=0, merged_ranges=0, ipv4_count=0, ipv6_count=0;
+  std::vector<std::string> cidrs;
+};
+inline std::vector<IPRange> ParseMergedRanges(View source,UnionResult& result){
+  std::vector<std::pair<size_t,View>> lines;
+  if(!Lines(source,2048,&lines)){result.error="limit";return {};}
+  if(lines.empty()){result.error="empty";return {};}
+  std::vector<IPRange> ranges;
+  result.input_rows=lines.size();
+  for(const auto& [line,raw]:lines){
+    auto value=Trim(raw);
+    if(value.size()>256||Control(value)){result.invalid_lines.push_back(line);continue;}
+    const auto dash=value.find('-');
+    if(dash!=value.npos){
+      auto low=ParseIP(Trim(value.substr(0,dash)));
+      auto high=ParseIP(Trim(value.substr(dash+1)));
+      if(!low||!high||low->bits!=high->bits||AddressLess(*high,*low)){
+        result.invalid_lines.push_back(line);continue;
+      }
+      ranges.push_back({*low,*high});
+    }else if(value.find('/')!=value.npos){
+      const auto net=ParseNetwork(value,line);
+      if(!net){result.invalid_lines.push_back(line);continue;}
+      // Require explicit network prefixes. A host/prefix typo should not
+      // silently broaden the user's intended set.
+      if(net->normalized){result.host_bit_lines.push_back(line);continue;}
+      ranges.push_back({net->ip,LastAddress(net->ip,net->prefix)});
+    }else{
+      const auto ip=ParseIP(value);
+      if(!ip){result.invalid_lines.push_back(line);continue;}
+      ranges.push_back({*ip,*ip});
+    }
+  }
+  if(!result.invalid_lines.empty()||!result.host_bit_lines.empty()){
+    result.error="invalid";return {};
+  }
+  std::sort(ranges.begin(),ranges.end(),[](const IPRange& a,const IPRange& b){
+    if(a.low!=b.low)return AddressLess(a.low,b.low);
+    return AddressLess(a.high,b.high);
+  });
+  std::vector<IPRange> merged;
+  for(const auto& range:ranges){
+    if(merged.empty()||range.low.bits!=merged.back().low.bits){
+      merged.push_back(range);continue;
+    }
+    auto& last=merged.back();
+    const auto next=NextAddress(last.high);
+    if(!AddressLess(last.high,range.low)||(next&&*next==range.low)){
+      if(AddressLess(last.high,range.high))last.high=range.high;
+    }else merged.push_back(range);
+  }
+  result.merged_ranges=merged.size();
+  return merged;
+}
+inline UnionResult CoverRanges(const std::vector<IPRange>& merged,UnionResult result={}){
+  result.merged_ranges=merged.size();
+  for(const auto& range:merged){
+    IP current=range.low;
+    for(;;){
+      // Greedy largest aligned block entirely inside the merged interval.
+      // For any contiguous interval this produces its minimal exact cover.
+      unsigned prefix=current.bits;
+      IP high=current;
+      while(prefix>0&&Mask(current,prefix-1)==current){
+        const IP proposed=LastAddress(current,prefix-1);
+        if(AddressLess(range.high,proposed))break;
+        high=proposed;--prefix;
+      }
+      if(result.cidrs.size()>=8192){
+        result.cidrs.clear();result.ipv4_count=result.ipv6_count=0;
+        result.error="output_limit";return result;
+      }
+      result.cidrs.push_back(Text(current)+"/"+std::to_string(prefix));
+      if(current.bits==32)++result.ipv4_count;else ++result.ipv6_count;
+      if(high==range.high)break;
+      const auto following=NextAddress(high);
+      // Mathematically unreachable given high < range.high, but fail
+      // closed rather than wrap if a future representation changes.
+      if(!following){
+        result.cidrs.clear();result.ipv4_count=result.ipv6_count=0;
+        result.error="overflow";return result;
+      }
+      current=*following;
+    }
+  }
+  return result;
+}
+inline UnionResult ExactUnion(View source){
+  UnionResult result;
+  auto merged=ParseMergedRanges(source,result);
+  if(!result.error.empty())return result;
+  return CoverRanges(merged,std::move(result));
+}
+inline std::optional<IP> PreviousAddress(IP ip){
+  for(unsigned i=ip.bits/8;i>0;--i){
+    auto& byte=ip.bytes[i-1];
+    if(byte!=0){--byte;return ip;}
+    byte=255;
+  }
+  return std::nullopt;
+}
+// Each input is sorted, disjoint and has merged adjacent intervals.
+// Sweep in address order without enumerating hosts, including /0 and IPv6.
+inline std::vector<IPRange> DifferenceRanges(const std::vector<IPRange>& a,
+                                              const std::vector<IPRange>& b){
+  std::vector<IPRange> result;
+  size_t j=0;
+  for(const auto& range:a){
+    IP cursor=range.low;
+    while(j<b.size()&&AddressLess(b[j].high,cursor))++j;
+    size_t k=j;
+    bool remaining=true;
+    for(;k<b.size()&&!AddressLess(range.high,b[k].low);++k){
+      const auto& cut=b[k];
+      if(cut.low.bits!=range.low.bits)break;
+      if(AddressLess(cursor,cut.low)){
+        const auto before=PreviousAddress(cut.low);
+        if(before)result.push_back({cursor,*before});
+      }
+      if(!AddressLess(cut.high,range.high)){remaining=false;break;}
+      const auto next=NextAddress(cut.high);
+      if(!next){remaining=false;break;}
+      cursor=*next;
+    }
+    j=k;
+    if(remaining)result.push_back({cursor,range.high});
+  }
+  return result;
+}
+inline std::vector<IPRange> IntersectionRanges(const std::vector<IPRange>& a,
+                                                const std::vector<IPRange>& b){
+  std::vector<IPRange> result;
+  size_t i=0,j=0;
+  while(i<a.size()&&j<b.size()){
+    if(AddressLess(a[i].high,b[j].low)){++i;continue;}
+    if(AddressLess(b[j].high,a[i].low)){++j;continue;}
+    const auto low=AddressLess(a[i].low,b[j].low)?b[j].low:a[i].low;
+    const auto high=AddressLess(a[i].high,b[j].high)?a[i].high:b[j].high;
+    result.push_back({low,high});
+    if(a[i].high==b[j].high){++i;++j;}
+    else if(AddressLess(a[i].high,b[j].high))++i;
+    else ++j;
+  }
+  return result;
+}
+struct RangeComparison {
+  std::string error;
+  UnionResult before,after,removed,added,common;
+};
+inline RangeComparison CompareRanges(View before,View after){
+  RangeComparison r;
+  const auto a=ParseMergedRanges(before,r.before);
+  const auto b=ParseMergedRanges(after,r.after);
+  if(!r.before.error.empty()||!r.after.error.empty()){r.error="invalid_input";return r;}
+  r.removed=CoverRanges(DifferenceRanges(a,b));
+  r.added=CoverRanges(DifferenceRanges(b,a));
+  r.common=CoverRanges(IntersectionRanges(a,b));
+  if(!r.removed.error.empty()||!r.added.error.empty()||!r.common.error.empty()||
+      r.removed.cidrs.size()+r.added.cidrs.size()+r.common.cidrs.size()>8192){
+    r.error="output_limit";
+    r.removed={};r.added={};r.common={};
+  }
+  return r;
+}
+inline std::string UnionText(const UnionResult& result){
+  if(!result.error.empty())return {};
+  std::string output;
+  for(const auto& cidr:result.cidrs){
+    if(!output.empty())output+='\n';
+    output+=cidr;
+  }
+  return output;
+}
 }  // namespace mozc::rekey_tools::network_match
 #endif

@@ -137,18 +137,74 @@ inline constexpr SentenceContinuation kSentenceContinuations[] = {
     {"ていま", "ていま", "す", "す。"},
     {"ていま", "ていま", "した", "した。"},
     {"ておりま", "ておりま", "す", "す。"},
+    // Productive polite, negative and request endings. Each preserves the
+    // exact typed and converted prefix, rather than inventing its subject,
+    // verb, past/negative meaning or a result of an operation.
+    {"していただけま", "していただけま", "すか", "すか。"},
+    {"していただけま", "していただけま", "せんか", "せんか。"},
+    {"ていただけま", "ていただけま", "すか", "すか。"},
+    {"ていただけま", "ていただけま", "せんか", "せんか。"},
+    {"いただけま", "いただけま", "せんか", "せんか。"},
+    {"いただけませ", "いただけませ", "んか", "んか。"},
+    {"いただけないでしょ", "いただけないでしょ", "うか", "うか。"},
+    {"いただけますでしょ", "いただけますでしょ", "うか", "うか。"},
+    {"いただければ", "いただければ", "さいわいです", "幸いです。"},
+    {"いただけると", "いただけると", "たすかります", "助かります。"},
+    {"いただきありがと", "いただきありがと", "うございます", "うございます。"},
+    {"いただきありがとうございま", "いただきありがとうございま", "す", "す。"},
+    {"くださりありがと", "くださりありがと", "うございます", "うございます。"},
+    {"くださいますよう", "くださいますよう", "おねがいいたします", "お願いいたします。"},
+    {"ておいてくださ", "ておいてくださ", "い", "い。"},
+    {"をおしらせくださ", "をお知らせくださ", "い", "い。"},
+    {"をおおくりくださ", "をお送りくださ", "い", "い。"},
+    {"をおつたえくださ", "をお伝えくださ", "い", "い。"},
+    {"できませ", "できませ", "ん", "ん。"},
+    {"できませ", "できませ", "んでした", "んでした。"},
+    {"できませんで", "できませんで", "した", "した。"},
+    {"していませ", "していませ", "ん", "ん。"},
+    {"していませ", "していませ", "んでした", "んでした。"},
+    {"していませんで", "していませんで", "した", "した。"},
+    {"しておりませ", "しておりませ", "ん", "ん。"},
+    {"ていませ", "ていませ", "ん", "ん。"},
+    {"ていませ", "ていませ", "んでした", "んでした。"},
+    {"ていませんで", "ていませんで", "した", "した。"},
+    {"ておりませ", "ておりませ", "ん", "ん。"},
+    {"させていただきま", "させていただきま", "す", "す。"},
+    {"させていただきま", "させていただきま", "した", "した。"},
+    {"とぞんじま", "と存じま", "す", "す。"},
+    {"とおもっておりま", "と思っておりま", "す", "す。"},
+    {"となっておりま", "となっておりま", "す", "す。"},
+    {"がかんりょうしま", "が完了しま", "した", "した。"},
+    {"がかんりょうしま", "が完了しま", "す", "す。"},
+    {"をさくせいしま", "を作成しま", "した", "した。"},
+    {"をさくせいしま", "を作成しま", "す", "す。"},
+    {"をしゅうせいしま", "を修正しま", "した", "した。"},
+    {"をしゅうせいしま", "を修正しま", "す", "す。"},
+    {"をこうしんしま", "を更新しま", "した", "した。"},
+    {"をこうしんしま", "を更新しま", "す", "す。"},
+    {"をへんこうしま", "を変更しま", "した", "した。"},
+    {"をへんこうしま", "を変更しま", "す", "す。"},
 };
 inline void OfferSentenceContinuations(std::string_view typed,
                                        std::string_view native,
                                        InlinePhraseCollector* collector) {
   if (!collector || !InlineReading(typed) || native.empty() ||
       native.size() >= 216) return;
+  const auto matches = [&](const SentenceContinuation& c) {
+    return typed.size() > c.reading_tail.size() + 3 &&
+           typed.ends_with(c.reading_tail) &&
+           native.size() > c.surface_tail.size() &&
+           native.ends_with(c.surface_tail) && !c.append_reading.empty();
+  };
+  // Overlapping generic and specific endings must not compete for the
+  // three visible slots. Use the longest exact reading + native-surface
+  // witness; retain table order among alternative completions of that tail.
+  size_t longest = 0;
   for (const auto& c : kSentenceContinuations) {
-    // Require a preceding clause, not only a bare suffix.
-    if (typed.size() <= c.reading_tail.size() + 3 ||
-        !typed.ends_with(c.reading_tail) ||
-        native.size() <= c.surface_tail.size() ||
-        !native.ends_with(c.surface_tail) || c.append_reading.empty()) continue;
+    if (matches(c)) longest = std::max(longest,c.reading_tail.size());
+  }
+  for (const auto& c : kSentenceContinuations) {
+    if (c.reading_tail.size()!=longest || !matches(c)) continue;
     std::string key(typed);
     key += c.append_reading;
     std::string value(native);
@@ -505,6 +561,97 @@ inline std::string TransferTime(std::string_view expr) {
       std::to_string(rounded % 60) + "秒";
 }
 
+// Explicit measurements for backup/transfer reports. Byte units stay
+// distinct from link bit rates. These are calculations from supplied
+// measurements, not network probes, disk inspection or compression tests.
+inline std::optional<double> BackupBytes(std::string_view text) {
+  struct Unit { std::string_view suffix; double factor; };
+  constexpr Unit units[]={{"TiB",1099511627776.0},{"GiB",1073741824.0},
+      {"MiB",1048576.0},{"KiB",1024.0},{"TB",1e12},{"GB",1e9},{"MB",1e6},
+      {"kB",1e3},{"B",1.0}};
+  for(const auto& u:units) {
+    if(!text.ends_with(u.suffix))continue;
+    const auto digits=text.substr(0,text.size()-u.suffix.size());
+    const auto value=Number(digits);
+    if(!value||digits.starts_with('-')||*value<0)return std::nullopt;
+    const double bytes=*value*u.factor;
+    if(bytes>1e18||(bytes>0&&bytes<1))return std::nullopt;
+    return bytes;
+  }
+  return std::nullopt;
+}
+inline std::optional<uint64_t> BackupDuration(std::string_view text) {
+  const auto colon=text.find(':');
+  if(colon==text.npos||colon<1||colon>4)return std::nullopt;
+  const auto hour=UnsignedDecimal(text.substr(0,colon),9999);
+  const auto tail=text.substr(colon+1);
+  if(!hour||(tail.size()!=2&&tail.size()!=5))return std::nullopt;
+  const auto minute=UnsignedDecimal(tail.substr(0,2),59);
+  if(!minute)return std::nullopt;
+  unsigned seconds=0;
+  if(tail.size()==5) {
+    if(tail[2]!=':')return std::nullopt;
+    const auto part=UnsignedDecimal(tail.substr(3),59);
+    if(!part)return std::nullopt;
+    seconds=*part;
+  }
+  const uint64_t total=uint64_t(*hour)*3600+uint64_t(*minute)*60+seconds;
+  return total?std::optional<uint64_t>(total):std::nullopt;
+}
+inline std::string BackupFormat(double value) {
+  // Six significant digits are enough for reported measurements; retain
+  // scientific notation for a genuinely tiny nonzero throughput.
+  char buf[48];
+  const auto r=std::to_chars(buf,buf+sizeof(buf),value,std::chars_format::general,6);
+  return r.ec==std::errc()?std::string(buf,r.ptr):std::string();
+}
+inline std::string BackupSizeText(double bytes,bool binary) {
+  constexpr std::array<std::string_view,5> decimal={"B","kB","MB","GB","TB"};
+  constexpr std::array<std::string_view,5> iec={"B","KiB","MiB","GiB","TiB"};
+  const double base=binary?1024.0:1000.0;
+  bytes=std::abs(bytes);
+  size_t i=0;
+  while(i<4&&bytes>=base){bytes/=base;++i;}
+  return BackupFormat(bytes)+std::string((binary?iec:decimal)[i]);
+}
+inline std::string BackupMetrics(std::string_view expr) {
+  const auto colon=expr.find(':');
+  if(colon==expr.npos)return {};
+  const auto kind=expr.substr(0,colon);
+  expr.remove_prefix(colon+1);
+  const auto comma=expr.find(',');
+  if(comma==expr.npos||expr.find(',',comma+1)!=expr.npos)return {};
+  const auto a=expr.substr(0,comma),b=expr.substr(comma+1);
+  if(kind=="rate") {
+    const auto bytes=BackupBytes(a);
+    const auto duration=BackupDuration(b);
+    if(!bytes||!duration)return {};
+    const double rate=*bytes/double(*duration);
+    return "平均：約"+BackupFormat(rate/1e6)+"MB/s / "+
+           BackupFormat(rate/1048576.0)+"MiB/s / "+BackupFormat(rate*8.0/1e6)+"Mbps";
+  }
+  if(kind=="files") {
+    if(a.empty()||a.size()>13||a.find_first_not_of("0123456789")!=a.npos)return {};
+    uint64_t count=0;
+    const auto read=std::from_chars(a.data(),a.data()+a.size(),count);
+    const auto duration=BackupDuration(b);
+    if(read.ec!=std::errc()||read.ptr!=a.data()+a.size()||count>1000000000000ULL||!duration)return {};
+    const double rate=double(count)/double(*duration);
+    return "平均：約"+BackupFormat(rate)+"件/秒 / "+BackupFormat(rate*60)+"件/分 / "+BackupFormat(rate*3600)+"件/時間";
+  }
+  if(kind!="sizechange"&&kind!="compression")return {};
+  const auto before=BackupBytes(a),after=BackupBytes(b);
+  if(!before||!after||(kind=="compression"&&*before==0))return {};
+  const double delta=*after-*before;
+  const std::string sign=delta>0?"+":(delta<0?"-":"");
+  const std::string size=sign+BackupSizeText(delta,false)+" ("+sign+BackupSizeText(delta,true)+")";
+  const std::string percent=*before>0?BackupFormat(std::abs(delta)/ *before*100.0)+"%":"—";
+  const std::string relation=delta>0?"増加":(delta<0?"削減":"増減");
+  if(kind=="compression")
+    return "保存容量比：約"+BackupFormat(*after/ *before*100.0)+"% / "+relation+"率："+percent+" / 容量差："+size;
+  return "容量差："+size+" / "+relation+"率："+percent;
+}
+
 // Explicit, unsigned 64-bit IT conversions. Never executes a command.
 inline std::optional<uint64_t> ParseTechInteger(std::string_view text) {
   int base = 10;
@@ -796,6 +943,9 @@ inline std::string TimestampBatchTSV(const TimestampBatchResult& result) {
 }
 
 inline std::string Compute(std::string_view expr) {
+  if(expr.starts_with("rate:")||expr.starts_with("files:")||
+      expr.starts_with("sizechange:")||expr.starts_with("compression:"))
+    return BackupMetrics(expr);
   if (expr.starts_with("ts:") || expr.starts_with("unix:") || expr.starts_with("unixms:"))
     return TimestampTime(expr);
   if (const auto tech = TechNumber(expr); !tech.empty()) return tech;

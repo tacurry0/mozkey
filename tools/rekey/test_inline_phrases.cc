@@ -50,6 +50,68 @@ int main(){
  assert(continuation("していま","していま").empty());
  assert(continuation("さぎょうしてくださ","作業を確認").empty());
  assert(continuation("さぎょうしてくださx","作業してくださ").empty());
+ // Arbitrary safe converted prefixes, longest exact grammar witness.
+ const std::pair<std::string_view,std::string_view> prefixes[]={
+   {"さーばーをさいきどう","サーバーを再起動"},{"しりょうをていしゅつ","資料を提出"},
+   {"さぎょうをじっし","作業を実施"},{"ふぁいるをほぞん","ファイルを保存"},
+   {"れぽーとをさくせい","レポートを作成"},{"じょうきょうをかくにん","状況を確認"},
+   {"すけじゅーるをちょうせい","スケジュールを調整"},{"せっていをへんこう","設定を変更"},
+   {"あっぷでーとをじっこう","アップデートを実行"},{"おんらいんでせつぞく","オンラインで接続"},
+   {"ふくすうかいさいしこう","複数回再試行"},{"こうほのないようをかくにん","候補の内容を確認"},
+ };
+ struct Finish { std::string_view typed; std::string_view first; std::string_view second; };
+ const Finish grammar[]={
+   {"していただけま","すか。","せんか。"},
+   {"していただけませ","んか。",""},
+   {"していただけないでしょ","うか。",""},
+   {"していただけますでしょ","うか。",""},
+   {"していただければ","幸いです。",""},
+   {"していただけると","助かります。",""},
+   {"していただきありがと","うございます。",""},
+   {"していただきありがとうございま","す。",""},
+   {"してくださりありがと","うございます。",""},
+   {"してくださいますよう","お願いいたします。",""},
+   {"しておいてくださ","い。",""},
+   {"できませ","ん。","んでした。"},
+   {"できませんで","した。",""},
+   {"していませ","ん。","んでした。"},
+   {"していませんで","した。",""},
+   {"しておりませ","ん。",""},
+   {"させていただきま","す。","した。"},
+ };
+ size_t productive=0;
+ for(auto [key,surface]:prefixes){
+   for(auto action:grammar){
+     const std::string k=std::string(key)+std::string(action.typed);
+     const std::string n=std::string(surface)+std::string(action.typed);
+     const auto values=continuation(k,n);
+     std::vector<std::string> expected{n+std::string(action.first)};
+     if(!action.second.empty())expected.push_back(n+std::string(action.second));
+     assert(values==expected);
+     assert(continuation(k,n+"済み").empty());
+     assert(continuation(k+"x",n).empty());
+     ++productive;
+   }
+ }
+ assert(continuation("せつぞくできませ","接続できませ")==
+        std::vector<std::string>({"接続できません。","接続できませんでした。"}));
+ assert(continuation("さぎょうしていませんで","作業していませんで")==
+        std::vector<std::string>({"作業していませんでした。"}));
+ assert(continuation("さぎょうさせていただきま","作業させていただきま")==
+        std::vector<std::string>({"作業させていただきます。","作業させていただきました。"}));
+ assert(continuation("こうしんがかんりょうしま","更新が完了しま")==
+        std::vector<std::string>({"更新が完了しました。","更新が完了します。"}));
+ assert(continuation("ごかくにんいただければ","ご確認いただければ")==
+        std::vector<std::string>({"ご確認いただければ幸いです。"}));
+ assert(continuation("ごたいおういただけないでしょ","ご対応いただけないでしょ")==
+        std::vector<std::string>({"ご対応いただけないでしょうか。"}));
+ assert(continuation("しりょうをおおくりくださ","資料をお送りくださ")==
+        std::vector<std::string>({"資料をお送りください。"}));
+ assert(continuation("かくにんとぞんじま","確認と存じま")==
+        std::vector<std::string>({"確認と存じます。"}));
+ assert(continuation("いただけませ","いただけませ").empty());
+ std::cout<<productive<<" generated productive grammar pairs and exact guards passed\n";
+
  assert(Compute("12+3*4")=="24");
  assert(Compute("(12+3)*4")=="60");
  assert(Compute("(-6+2)/2")=="-2");
@@ -82,6 +144,14 @@ int main(){
  assert(Compute("30TB/1Gbps")=="理論値：約2日18時間40分0秒");
  assert(Compute("1GiB/128MiB/s")=="理論値：約0時間0分8秒");
  assert(Compute("1GB/100MB/s")=="理論値：約0時間0分10秒");
+ assert(Compute("rate:1GB,0:00:08")=="平均：約125MB/s / 119.209MiB/s / 1000Mbps");
+ assert(Compute("rate:1GiB,0:00:01")=="平均：約1073.74MB/s / 1024MiB/s / 8589.93Mbps");
+ assert(Compute("files:3600,1:00")=="平均：約1件/秒 / 60件/分 / 3600件/時間");
+ assert(Compute("compression:30TB,11.01TB").find("63.3%")!=std::string::npos);
+ assert(Compute("compression:1GB,2GB").find("増加率：100%")!=std::string::npos);
+ assert(Compute("sizechange:0GB,1GB").find("増加率：—")!=std::string::npos);
+ assert(Compute("sizechange:1GB,1GB").find("増減率：0%")!=std::string::npos);
+ for(auto invalid:{"rate:1GB,0:00:00","rate:1gb,1:00:00","rate:-0GB,1:00:00","rate:1GB,1:60:00","rate:1GB,1:00:60","rate:1GB,1:0","rate:1GB,10000:00","files:-1,1:00","files:1.5,1:00","files:1000000000001,1:00","compression:0GB,1GB","sizechange:1Gbps,1GB","sizechange:1GB,2GB,3GB"})assert(Compute(invalid).empty());
  assert(Compute("1GB/0Gbps").empty());
  assert(Compute("-1GB/1Gbps").empty());
  for (const auto* invalid : {"work:9:00~10:00-2:00","work:09:00~10:00","sum:1:00-2:00","sum:1:00+","sum:10000:00+0:01","in:192.168.1.256,192.168.1.17/26","in:192.168.1.2,192.168.1.17","00:00~000:00","1.2.3.256/24", "1.2.3.4/33", "1.2.3.4/", "1.2.3.4/24extra", "1.2.3/24", "1.2.3.4.5/24", "mask:1.2.3.4/-1", "24:00~01:00", "9:60~10:00", "9:0~10:00", "9:00~10:00~11:00"}) assert(Compute(invalid).empty());

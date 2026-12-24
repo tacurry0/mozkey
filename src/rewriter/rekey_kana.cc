@@ -380,8 +380,8 @@ std::string RepairStem(View key, bool strong, LookupBudget& lookup) {
   return second - best >= 700 ? value : std::string();
 }
 
-// Missing interior kana in common business action nouns, with exact complete
-// polite endings only. Never repair a known/protected spelling and never
+// Missing interior kana or one dropped Roman consonant (bare vowel) in
+// common business action nouns, with exact complete polite endings only. Never repair a known/protected spelling and never
 // offer an automatic preview. The dictionary supplies the actual surface,
 // with its normal verbal-noun/name/cost protections. A single reading is
 // required before consulting it, rather than choosing an arbitrary high
@@ -408,20 +408,37 @@ MissingWorkStem RepairMissingWorkStem(View key, LookupBudget& lookup) {
   const auto* original = lookup.Get(key);
   if (!original || original->known) return {};
   View match;
+  // Only single consonant+vowel table readings (ka -> a, ki -> i,
+  // etc.). These are the actual ordinary Roman entries, not a generic
+  // kana substitution or keyboard-neighbor guess. Leave the first/last
+  // kana, negation, object and complete inflection untouched.
+  constexpr View vowel_groups[] = {
+      "あかさたなはまやらわがざだばぱ",
+      "いきしちにひみりぎじぢびぴ",
+      "うくすつぬふむゆるぐずづぶぷ",
+      "えけせてねへめれげぜでべぺ",
+      "おこそとのほもよろごぞどぼぽ"};
   for (View target : readings) {
-    if (target.size() != key.size() + kKana ||
-        target.substr(0,kKana) != key.substr(0,kKana) ||
-        target.substr(target.size()-kKana) != key.substr(key.size()-kKana))
+    if ((target.size()!=key.size()+kKana && target.size()!=key.size()) ||
+        target.substr(0,kKana)!=key.substr(0,kKana) ||
+        target.substr(target.size()-kKana)!=key.substr(key.size()-kKana))
       continue;
-    bool deletion=false;
+    bool matched=false;
     for (size_t i=kKana; i+kKana<target.size(); i+=kKana) {
-      if (target.substr(0,i)==key.substr(0,i) &&
-          target.substr(i+kKana)==key.substr(i)) {
-        deletion=true;
-        break;
+      if (target.substr(0,i)!=key.substr(0,i))continue;
+      if (target.size()==key.size()+kKana) {
+        if (target.substr(i+kKana)==key.substr(i))matched=true;
+      } else if (target.substr(i+kKana)==key.substr(i+kKana)) {
+        const View bare=key.substr(i,kKana),full=target.substr(i,kKana);
+        if(bare!=full) {
+          for(View group:vowel_groups)
+            if(bare==group.substr(0,kKana) && group.find(full)!=View::npos)
+              matched=true;
+        }
       }
+      if(matched)break;
     }
-    if (!deletion) continue;
+    if (!matched) continue;
     if (!match.empty() && match!=target) return {true,{}};
     match=target;
   }
@@ -498,6 +515,85 @@ int FormalClosingEdit(View typed, View target) {
     return 2;
   }
   return kNoMatch;
+}
+
+// Native Japanese honorific verbs use お + an exact inflected stem, rather
+// than ご + a Sino-Japanese verbal noun. Keep the stem untouched. This
+// independent grammatical family covers complete requests only, not a
+// general lexical rewrite or a prediction. A live overlay additionally
+// requires the actual native head and opening tail kana as its witness.
+std::optional<Suggestion> RepairNativeHonorific(View key, View native_top) {
+  constexpr Pair heads[] = {
+      {"おしらせ","お知らせ"},{"おまち","お待ち"},
+      {"おおくり","お送り"},{"おうけとり","お受け取り"},
+      {"おもち","お持ち"},{"おわたし","お渡し"},
+      {"おもうしこみ","お申し込み"},{"おしはらい","お支払い"},
+      {"おつかい","お使い"},{"おためし","お試し"},
+      {"おえらび","お選び"},{"おしらべ","お調べ"},
+      {"おこし","お越し"},{"おもどり","お戻り"},
+      {"おたずね","お尋ね"},{"おつたえ","お伝え"},
+      {"おかえし","お返し"},{"おあずけ","お預け"},
+      {"および","お呼び"},{"おたちより","お立ち寄り"},
+      {"おとりかえ","お取り替え"},{"おひきとり","お引き取り"},
+      {"おはらいこみ","お払い込み"},{"おとどけ","お届け"},
+  };
+  constexpr Pair endings[] = {
+      {"ください","ください"},{"くださいませ","くださいませ"},
+      {"いただけますか","いただけますか"},
+      {"いただけませんか","いただけませんか"},
+      {"いただけますでしょうか","いただけますでしょうか"},
+      {"いただけないでしょうか","いただけないでしょうか"},
+      {"いただければさいわいです","いただければ幸いです"},
+      {"いただけるとたすかります","いただけると助かります"},
+      {"いただきありがとうございます","いただきありがとうございます"},
+      {"くださりありがとうございます","くださりありがとうございます"},
+      {"くださいますようおねがいいたします","くださいますようお願いいたします"},
+  };
+  const bool after_object=!native_top.empty();
+  View action=key;
+  if(after_object) {
+    const size_t marker=key.find("を");
+    if(marker==View::npos||marker<2*kKana||
+       key.find("を",marker+kKana)!=View::npos)return std::nullopt;
+    action=key.substr(marker+kKana);
+  } else if(key.find("を")!=View::npos)return std::nullopt;
+  const Pair* head=nullptr;
+  for(const auto& entry:heads)
+    if(action.starts_with(entry.key)&&(!head||entry.key.size()>head->key.size()))head=&entry;
+  if(!head)return std::nullopt;
+  const View typed=action.substr(head->key.size());
+  if(typed.size()<3*kKana)return std::nullopt;
+  for(const auto& ending:endings)
+    if(typed==ending.key||ending.key.starts_with(typed))return std::nullopt;
+  if(after_object&&(!native_top.starts_with(head->surface)||
+        !typed.starts_with(native_top.substr(head->surface.size()))))return std::nullopt;
+  Choice repair;
+  for(const auto& [tail,surface]:endings) {
+    int cost=kNoMatch;
+    if(tail=="ください"||tail=="くださいませ") {
+      const View extra=tail.substr(View("ください").size());
+      for(View bad:{"くたさい","くだい","くさだい","くだささい","くください","くだださい"}) {
+        if(typed==std::string(bad).append(extra))cost=2;
+      }
+    }
+    if(typed.starts_with(tail.substr(0,2*kKana))) {
+      const int closing=FormalClosingEdit(typed,tail);
+      if(closing<cost)cost=closing;
+      const int one=EditCost(typed,tail,false);
+      if(one<=2&&typed.ends_with(tail.substr(tail.size()-2*kKana))&&
+          IsReversibleLiveReadingEdit(typed,tail))cost=std::min(cost,one);
+    }
+    if(cost>=kNoMatch)continue;
+    const auto value=std::string(head->surface).append(surface);
+    // Do not accept a different lexical segmentation or kanji compound.
+    // If even the first tail kana did not survive normal native conversion,
+    // offer the explicit candidate but never auto-preview it.
+    const auto witness=std::string(head->surface).append(typed.substr(0,kKana));
+    repair.Offer(cost,value,true,witness);
+  }
+  if(repair.ambiguous||repair.surface.empty())return std::nullopt;
+  return Suggestion{Kind::kReading,std::move(repair.surface),after_object,
+                    repair.ConfidentPreview(),std::move(repair.preview_prefix)};
 }
 
 std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
@@ -1087,6 +1183,7 @@ std::optional<Suggestion> Suggest(const Input& input,
   }
 
   if (aggressive) {
+    if (auto native = RepairNativeHonorific(key, input.after_object_top)) return native;
     if (auto aux = RepairLongAuxiliary(key, input.after_object_top, lookup)) return aux;
   }
 

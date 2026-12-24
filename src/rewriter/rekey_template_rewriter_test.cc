@@ -257,6 +257,55 @@ TEST(RekeyTemplateRewriterTest, NativeClauseContinuationKeepsInputAndTop) {
   EXPECT_FALSE(run(context));
 }
 
+TEST(RekeyTemplateRewriterTest, ProductiveNegativeAndPoliteContinuations) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;
+  cfg.set_rekey_correction_level(4);
+  cfg.set_use_dictionary_suggest(true);
+  struct Example { const char* key; const char* native; const char* first; const char* second; };
+  for (const auto& item : {
+      Example{"さーばーにせつぞくできませ","サーバーに接続できませ",
+              "サーバーに接続できません。","サーバーに接続できませんでした。"},
+      Example{"せっていをへんこうしていただけま","設定を変更していただけま",
+              "設定を変更していただけますか。","設定を変更していただけませんか。"},
+      Example{"こうしんがかんりょうしま","更新が完了しま",
+              "更新が完了しました。","更新が完了します。"},
+      Example{"さぎょうをしていませんで","作業をしていませんで",
+              "作業をしていませんでした。",nullptr}}) {
+    Segments segments;
+    AddSegment(&segments,item.key);
+    auto* native=segments.mutable_conversion_segment(0)->mutable_candidate(0);
+    native->value=native->content_value=item.native;
+    commands::Context context;
+    commands::Request style;
+    const auto run=[&]{
+      return rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg)
+          .SetContext(context).SetRequest(style)
+          .SetRequestType(ConversionRequest::SUGGESTION).SetKey(item.key).Build(),&segments);
+    };
+    context.set_is_private_input(true);
+    EXPECT_FALSE(run());
+    context.set_is_private_input(false);
+    style.set_rekey_app_style(2);
+    EXPECT_FALSE(run());
+    style.set_rekey_app_style(4);
+    EXPECT_FALSE(run());
+    style.set_rekey_app_style(0);
+    ASSERT_TRUE(run());
+    const auto& result=segments.conversion_segment(0);
+    ASSERT_EQ(result.candidates_size(),item.second?3:2);
+    EXPECT_EQ(result.candidate(0).value,item.native);
+    EXPECT_EQ(result.candidate(1).value,item.first);
+    if(item.second)EXPECT_EQ(result.candidate(2).value,item.second);
+    for(size_t i=1;i<result.candidates_size();++i) {
+      EXPECT_EQ(result.candidate(i).key,item.key);
+      EXPECT_TRUE(result.candidate(i).attributes & converter::Attribute::NO_LEARNING);
+      EXPECT_TRUE(result.candidate(i).ranking_constraints & converter::RankingConstraint::NO_TOP);
+    }
+    EXPECT_FALSE(run());
+  }
+}
+
 TEST(RekeyTemplateRewriterTest, NaturalPhrasePredictionRespectsInputScope) {
   RekeyTemplateRewriter rewriter;
   config::Config cfg;
@@ -341,7 +390,7 @@ TEST(RekeyTemplateRewriterTest, TechToolsRequireExplicitNonPrivateConversion) {
   RekeyTemplateRewriter rewriter;
   config::Config cfg;
   cfg.set_use_calculator(true);
-  for (const auto* key : {"hex:255", "hex:18446744073709551616=", "shl:1,64=", "perm:4755=", "mode:rwsr-xr-x=", "ts:2026-12-24T12:00:00Z", "ts:2026-12-24T12:00:00=", "unix:9223372036854775807="}) {
+  for (const auto* key : {"hex:255", "hex:18446744073709551616=", "shl:1,64=", "perm:4755=", "mode:rwsr-xr-x=", "ts:2026-12-24T12:00:00Z", "ts:2026-12-24T12:00:00=", "unix:9223372036854775807=", "rate:1GB,0:00:00=", "compression:0GB,1GB=", "files:3600,1:00"}) {
     Segments s;
     AddSegment(&s,key);
     EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &s));
@@ -397,6 +446,9 @@ TEST(RekeyTemplateRewriterTest, ExplicitArithmeticAndStorageConversions) {
       std::pair{"sum:1:30+2:45-0:15=", "4時間0分"},
       std::pair{"in:192.168.1.20,192.168.1.17/26=", "範囲内：192.168.1.0/26"},
       std::pair{"３０ＴＢ／１Ｇｂｐｓ＝", "理論値：約2日18時間40分0秒"},
+      std::pair{"ｒａｔｅ：１ＧＢ，０：００：０８＝", "平均：約125MB/s / 119.209MiB/s / 1000Mbps"},
+      std::pair{"files:3600,1:00=", "平均：約1件/秒 / 60件/分 / 3600件/時間"},
+      std::pair{"sizechange:1GB,1GB=", "容量差：0B (0B) / 増減率：0%"},
       std::pair{"ts:1969-12-31T23:59:59.999999999Z=", "UTC 1969-12-31 23:59:59.999999999Z / JST 1970-01-01 08:59:59.999999999+09:00 / UNIX(ms) -1"},
       std::pair{"unixms:-1=", "UTC 1969-12-31 23:59:59.999Z / JST 1970-01-01 08:59:59.999+09:00 / UNIX(ms) -1"},
       std::pair{"ｈｅｘ：２５５＝", "0xFF"},
