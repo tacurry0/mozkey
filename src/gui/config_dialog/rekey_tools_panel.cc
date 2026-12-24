@@ -30,6 +30,10 @@
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTimer>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QTextEdit>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -421,6 +425,7 @@ class Tools final : public QDialog {
     BuildKeyedTableDiff(page(QStringLiteral("台帳差分")));
     const int typo_tab = tabs->count();
     BuildPersonalTypos(page(QStringLiteral("補正ルール")));
+    BuildAddressExtract(page(QStringLiteral("アドレス抽出")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -844,6 +849,155 @@ class Tools final : public QDialog {
         "先頭ゼロのあるIDは貼り付け先を文字列に設定してください。引用符・改行を含むセルは、貼り付け先で列のずれがないか確認してください。")));
     v->addStretch();
   }
+  void BuildAddressExtract(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral(
+        "ログや ipconfig の結果からIPv4・IPv6・MACアドレスを抽出します。"
+        "入力・結果はPC内でのみ処理し、保存・通信しません。")));
+    auto* source=new QPlainTextEdit;
+    source->setObjectName("rekeyAddressSource");
+    source->setAccessibleName(QStringLiteral("抽出元のログ"));
+    source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    source->setPlaceholderText(QStringLiteral("ログや表を貼り付け（最大256KiB）"));
+    source->setLineWrapMode(QPlainTextEdit::NoWrap);
+    source->setMinimumHeight(110);
+    v->addWidget(source,1);
+    auto* kind=new QComboBox;
+    kind->setObjectName("rekeyAddressKind");
+    kind->setAccessibleName(QStringLiteral("抽出結果の種類"));
+    for(const char* label:{"すべて","IPv4 / CIDR","IPv6 / CIDR","MAC"})kind->addItem(Str(label));
+    auto* detail=new QCheckBox(QStringLiteral("種類・出現回数・最初／最後の行番号の表（TSV）"));
+    detail->setObjectName("rekeyAddressDetail");
+    auto* status=Hint(QString());
+    status->setObjectName("rekeyAddressStatus");
+    status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;
+    output->setObjectName("rekeyAddressOutput");
+    output->setAccessibleName(QStringLiteral("抽出したアドレス"));
+    output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);
+    output->setMinimumHeight(110);
+    auto result=std::make_shared<rekey_tools::AddressExtractResult>();
+    auto displayed=std::make_shared<std::vector<size_t>>();
+    auto occurrence=std::make_shared<size_t>(0);
+    auto selected=std::make_shared<std::optional<size_t>>();
+    auto* jump_status=Hint(QStringLiteral("結果の行を選んで、元のログを確認できます。"));
+    jump_status->setObjectName("rekeyAddressJumpStatus");
+    jump_status->setTextFormat(Qt::PlainText);
+    auto* navigation=new QHBoxLayout;
+    auto* first=new QPushButton(QStringLiteral("最初"));
+    auto* previous=new QPushButton(QStringLiteral("前へ"));
+    auto* next=new QPushButton(QStringLiteral("次へ"));
+    auto* last=new QPushButton(QStringLiteral("最後"));
+    first->setObjectName("rekeyAddressFirst");
+    previous->setObjectName("rekeyAddressPrevious");
+    next->setObjectName("rekeyAddressNext");
+    last->setObjectName("rekeyAddressLast");
+    for(auto* b:{first,previous,next,last}) {
+      b->setEnabled(false);
+      navigation->addWidget(b);
+    }
+    auto sync=[=] {
+      const int block=output->textCursor().blockNumber()-(detail->isChecked()?1:0);
+      std::optional<size_t> index;
+      if(block>=0&&static_cast<size_t>(block)<displayed->size())
+        index=(*displayed)[block];
+      if(index!=*selected) {
+        *selected=index;*occurrence=0;
+        source->setExtraSelections({});
+      }
+      if(!index||*index>=result->values.size()||result->values[*index].lines.empty()){
+        for(auto* b:{first,previous,next,last})b->setEnabled(false);
+        jump_status->setText(QStringLiteral("結果の行を選んで、元のログを確認できます。"));
+        return;
+      }
+      const auto& lines=result->values[*index].lines;
+      *occurrence=std::min(*occurrence,lines.size()-1);
+      first->setEnabled(true);last->setEnabled(true);
+      previous->setEnabled(*occurrence>0);next->setEnabled(*occurrence+1<lines.size());
+      jump_status->setText(QStringLiteral("出現行 %1 / %2  •  元の%3行目")
+          .arg(static_cast<qulonglong>(*occurrence+1)).arg(static_cast<qulonglong>(lines.size()))
+          .arg(static_cast<qulonglong>(lines[*occurrence])));
+    };
+    auto jump=[=](int step){
+      if(!*selected||**selected>=result->values.size())return;
+      const auto& lines=result->values[**selected].lines;
+      if(lines.empty())return;
+      if(step==-2)*occurrence=0;
+      else if(step==2)*occurrence=lines.size()-1;
+      else if(step==-1&&*occurrence>0)--*occurrence;
+      else if(step==1&&*occurrence+1<lines.size())++*occurrence;
+      const auto block=source->document()->findBlockByNumber(static_cast<int>(lines[*occurrence]-1));
+      if(!block.isValid())return;
+      QTextCursor cursor(block);
+      cursor.select(QTextCursor::LineUnderCursor);
+      source->setTextCursor(cursor);source->centerCursor();
+      QTextEdit::ExtraSelection highlight;
+      highlight.cursor=cursor;
+      highlight.format.setBackground(source->palette().highlight());
+      highlight.format.setForeground(source->palette().highlightedText());
+      source->setExtraSelections({highlight});
+      sync();
+    };
+    connect(first,&QPushButton::clicked,this,[jump]{jump(-2);});
+    connect(previous,&QPushButton::clicked,this,[jump]{jump(-1);});
+    connect(next,&QPushButton::clicked,this,[jump]{jump(1);});
+    connect(last,&QPushButton::clicked,this,[jump]{jump(2);});
+    connect(output,&QPlainTextEdit::cursorPositionChanged,this,sync);
+    auto render=[=] {
+      QStringList rows;displayed->clear();
+      const char* names[]={"IPv4","IPv6","MAC"};
+      for(size_t i=0;i<result->values.size();++i) {
+        const auto& a=result->values[i];
+        const auto index=static_cast<int>(a.kind);
+        if(kind->currentIndex()!=0&&kind->currentIndex()!=index+1)continue;
+        displayed->push_back(i);
+        const auto value=QString::fromUtf8(a.address.data(),a.address.size());
+        if(detail->isChecked())
+          rows.append(QStringLiteral("%1\t%2\t%3\t%4\t%5").arg(Str(names[index])).arg(value)
+                  .arg(static_cast<qulonglong>(a.count)).arg(static_cast<qulonglong>(a.first_line))
+                  .arg(static_cast<qulonglong>(a.lines.back())));
+        else rows.append(value);
+      }
+      if(detail->isChecked()&&!rows.isEmpty())rows.prepend(QStringLiteral("種類\tアドレス\t出現回数\t最初の行\t最後の行"));
+      *selected=std::nullopt;*occurrence=0;source->setExtraSelections({});
+      output->setPlainText(rows.join('\n'));
+      if(detail->isChecked()&&!displayed->empty()){
+        QTextCursor cursor(output->document()->findBlockByNumber(1));
+        output->setTextCursor(cursor);
+      }
+      sync();
+    };
+    auto* run=Action(v,QStringLiteral("アドレスを抽出する"),[source,status,result,render]{
+      const auto input=source->toPlainText().toUtf8();
+      *result=rekey_tools::ExtractAddresses(std::string_view(input.constData(),input.size()));
+      render();
+      if(!result->error.empty()) {
+        status->setText(result->error=="size" ? QStringLiteral("入力が256KiBを超えています。範囲を絞ってください。")
+                : QStringLiteral("一意アドレスが4096件を超えています。範囲を絞ってください。"));
+        return;
+      }
+      if(result->values.empty()){status->setText(QStringLiteral("有効な形式のアドレスがありません。"));return;}
+      auto n=[](size_t v){return static_cast<qulonglong>(v);};
+      status->setText(QStringLiteral("一意 %1件 / 出現 IPv4 %2回・IPv6 %3回・MAC %4回")
+          .arg(n(result->values.size())).arg(n(result->occurrences[0])).arg(n(result->occurrences[1])).arg(n(result->occurrences[2])));
+    });
+    run->setObjectName("rekeyAddressRun");
+    v->addWidget(status);v->addWidget(kind);v->addWidget(detail);v->addWidget(output,1);
+    v->addWidget(jump_status);v->addLayout(navigation);
+    auto* copy=Action(v,QStringLiteral("抽出結果をコピー"),[this,output]{
+      if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());
+    });
+    copy->setObjectName("rekeyAddressCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[copy,output]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(source,&QPlainTextEdit::textChanged,this,[result,status,render]{*result={};status->clear();render();});
+    connect(kind,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[render](int){render();});
+    connect(detail,&QCheckBox::toggled,this,[render](bool){render();});
+    v->addWidget(Hint(QStringLiteral(
+        "出現順で重複をまとめ、IPv6とMACの表記を統一します。CIDRはホスト部分を変えず、ポート番号は除外します。"
+        "IPv4と同じ形式のバージョン番号なども抽出されます。元の入力の候補であり、現在の接続先・ホスト名・疎通は確認しません。")));
+    v->addStretch();
+  }
+
   void BuildCalculations(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
         "入力した式だけをPC内で計算します。式や結果は保存しません。"

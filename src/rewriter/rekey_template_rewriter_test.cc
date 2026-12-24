@@ -644,5 +644,40 @@ TEST(RekeyKeyedTableDiffTest, ReorderedHeadersPreserveIdsAndRejectDuplicateJoins
   EXPECT_TRUE(CompareKeyedTables("ID\tV\nA\t=SUM(1)", "ID\tV\nA\t1").formula_like);
 }
 
+
+TEST(RekeyTemplateRewriterTest, ExtractLocalAddressLiterals) {
+  using rekey_tools::ExtractAddresses;
+  const auto r=ExtractAddresses(
+      "src=192.0.2.1 dst=192.0.2.1:443\r\n192.0.2.1/24\n"
+      "[2001:DB8::1]:443 2001:db8:0:0:0:0:0:1 fe80::1%12\n"
+      "aabb.ccdd.eeff AA-BB-CC-DD-EE-FF aa:bb:cc:dd:ee:ff\n"
+      "IP:198.51.100.2 invalid=256.0.0.1 2001::db8::1");
+  ASSERT_TRUE(r.error.empty());
+  ASSERT_EQ(r.values.size(),6);
+  EXPECT_EQ(r.values[0].address,"192.0.2.1");
+  EXPECT_EQ(r.values[0].count,2);
+  EXPECT_EQ(r.values[0].lines,(std::vector<size_t>{1}));
+  EXPECT_EQ(r.values[1].address,"192.0.2.1/24");
+  EXPECT_EQ(r.values[1].first_line,2);
+  EXPECT_EQ(r.values[2].address,"2001:db8::1");
+  EXPECT_EQ(r.values[2].count,2);
+  EXPECT_EQ(r.values[3].address,"fe80::1%12");
+  EXPECT_EQ(r.values[4].address,"AA:BB:CC:DD:EE:FF");
+  EXPECT_EQ(r.values[4].count,3);
+  EXPECT_EQ(r.values[5].address,"198.51.100.2");
+  EXPECT_EQ(r.occurrences,(std::array<size_t,3>{4,3,3}));
+  EXPECT_TRUE(ExtractAddresses("001.2.3.4 1.2.3.4.5 1.2.3.4/33 "
+                              "abc1.2.3.4 1.2.3.4:99999 2001::db8::1").values.empty());
+  EXPECT_EQ(ExtractAddresses(std::string(262145,'a')).error,"size");
+  const auto evidence=ExtractAddresses(
+      "Default Gateway: 192.0.2.10\r\nVersion: 1.2.3.4\r\n\r\n"
+      "2026-12-17 10:00Z target=files-a.example address=192.0.2.10 192.0.2.10\n"
+      "2026-12-17 10:05Z target=files-b.example address=192.0.2.11");
+  ASSERT_EQ(evidence.values.size(),3);
+  EXPECT_EQ(evidence.values[0].count,3);
+  EXPECT_EQ(evidence.values[0].lines,(std::vector<size_t>{1,4}));
+  EXPECT_EQ(evidence.values[2].lines,(std::vector<size_t>{5}));
+}
+
 }  // namespace
 }  // namespace mozc

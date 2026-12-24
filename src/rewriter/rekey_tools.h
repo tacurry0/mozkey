@@ -12,6 +12,7 @@
 #include <ctime>
 #include <optional>
 #include <map>
+#include <iterator>
 #include <set>
 #include <utility>
 #include <string>
@@ -1212,6 +1213,226 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
     return true;
   };
   if(!compare(left,o.key_a,true)||!compare(right,o.key_b,false))return fail("output_limit");
+  return result;
+}
+
+// Explicit local log extraction, not network discovery or actual reachability.
+// Only syntactically valid address literals; version strings may also match.
+enum class AddressKind { kIPv4, kIPv6, kMac };
+struct ExtractedAddress {
+  AddressKind kind;
+  std::string address;
+  size_t count;
+  size_t first_line;
+  // Lines are unique and in input order, even when a line contains the same
+  // literal twice. The occurrence count above still counts each occurrence.
+  // Total references are bounded by the 256 KiB input limit.
+  std::vector<size_t> lines;
+};
+struct AddressExtractResult {
+  std::vector<ExtractedAddress> values;
+  std::array<size_t,3> occurrences{};
+  std::string error;
+};
+namespace address_extract {
+inline int Hex(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+inline bool Digit(char c) { return c >= '0' && c <= '9'; }
+inline bool Token(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+         Digit(c) || c == '.' || c == ':' || c == '-' || c == '_' ||
+         c == '%';
+}
+inline std::optional<unsigned> Decimal(std::string_view s, unsigned max,
+                                       bool no_leading_zero = false) {
+  if (s.empty() || s.size() > 5 ||
+      (no_leading_zero && s.size() > 1 && s[0] == '0')) return std::nullopt;
+  unsigned value = 0;
+  for (char c : s) {
+    if (!Digit(c)) return std::nullopt;
+    value = 10 * value + static_cast<unsigned>(c - '0');
+    if (value > max) return std::nullopt;
+  }
+  return value;
+}
+inline std::optional<std::array<unsigned,4>> IPv4(std::string_view s) {
+  std::array<unsigned,4> bytes{};
+  for (size_t i=0; i<4; ++i) {
+    auto dot = s.find('.');
+    if ((i==3) != (dot==s.npos)) return std::nullopt;
+    auto n = Decimal(s.substr(0,dot),255,true);
+    if (!n) return std::nullopt;
+    bytes[i] = *n;
+    if (i<3) s.remove_prefix(dot+1);
+  }
+  return bytes;
+}
+inline std::string IPv4Text(const std::array<unsigned,4>& v) {
+  return std::to_string(v[0])+"."+std::to_string(v[1])+"."+
+         std::to_string(v[2])+"."+std::to_string(v[3]);
+}
+inline std::optional<std::string> Mac(std::string_view s) {
+  const char sep = s.size()==17 ? s[2] : s.size()==14 ? '.' : '\0';
+  if ((sep!=':' && sep!='-' && sep!='.') ||
+      (sep=='.' && s.size()!=14)) return std::nullopt;
+  const int group = sep=='.' ? 4 : 2;
+  const int groups = sep=='.' ? 3 : 6;
+  std::string out;
+  for(int i=0;i<groups;++i) {
+    for(int j=0;j<group;++j) {
+      const int digit = Hex(s[i*(group+1)+j]);
+      if(digit<0)return std::nullopt;
+      if(!out.empty() && out.size()%3==2)out+=':';
+      out+="0123456789ABCDEF"[digit];
+    }
+    if(i+1<groups && s[i*(group+1)+group]!=sep)return std::nullopt;
+  }
+  return out;
+}
+inline bool Groups(std::string_view s, std::vector<unsigned>* out,
+                   bool allow_v4) {
+  if(s.empty())return true;
+  while(true) {
+    const size_t colon=s.find(':');
+    const auto g=s.substr(0,colon);
+    if(g.empty())return false;
+    if(g.find('.')!=g.npos) {
+      if(!allow_v4 || colon!=s.npos)return false;
+      const auto ip=IPv4(g);
+      if(!ip)return false;
+      out->push_back((*ip)[0]*256+(*ip)[1]);
+      out->push_back((*ip)[2]*256+(*ip)[3]);
+    } else {
+      if(g.size()>4)return false;
+      unsigned n=0;
+      for(char c:g){const int x=Hex(c);if(x<0)return false;n=n*16+x;}
+      out->push_back(n);
+    }
+    if(out->size()>8)return false;
+    if(colon==s.npos)return true;
+    s.remove_prefix(colon+1);
+    if(s.empty())return false;
+  }
+}
+inline std::string HexGroup(unsigned n) {
+  char buf[4];
+  auto r=std::to_chars(buf,buf+4,n,16);
+  return std::string(buf,r.ptr);
+}
+inline std::optional<std::string> IPv6(std::string_view s) {
+  if(s.find(':')==s.npos || s.size()>120)return std::nullopt;
+  std::string zone;
+  const size_t percent=s.find('%');
+  if(percent!=s.npos) {
+    const auto a=s.substr(percent+1);
+    if(a.empty()||a.size()>64)return std::nullopt;
+    for(char c:a)if(!Token(c)||c==':'||c=='%')return std::nullopt;
+    zone="%"+std::string(a);
+    s=s.substr(0,percent);
+  }
+  auto compression=s.find("::");
+  std::vector<unsigned> a,b;
+  if(compression==s.npos) {
+    if(!Groups(s,&a,true)||a.size()!=8)return std::nullopt;
+  }else{
+    if(s.find("::",compression+2)!=s.npos ||
+       !Groups(s.substr(0,compression),&a,false)||
+       !Groups(s.substr(compression+2),&b,true)||
+       a.size()+b.size()>=8)return std::nullopt;
+    a.resize(8-b.size(),0);
+    a.insert(a.end(),b.begin(),b.end());
+  }
+  // Canonical lowercase, longest run of at least 2 zeros, first tie wins.
+  size_t best=8,n_best=1;
+  for(size_t i=0;i<8;) {
+    if(a[i]){++i;continue;}
+    size_t j=i;while(j<8&&!a[j])++j;
+    if(j-i>n_best){best=i;n_best=j-i;}
+    i=j;
+  }
+  std::string result;
+  for(size_t i=0;i<8;) {
+    if(i==best){result+="::";i+=n_best;continue;}
+    if(!result.empty()&&result.back()!=':')result+=':';
+    result+=HexGroup(a[i++]);
+  }
+  return result+zone;
+}
+struct Parsed {
+  AddressKind kind;
+  std::string text;
+  bool port = false;
+};
+inline std::optional<Parsed> Parse(std::string_view token) {
+  if(token.size()>128 || token.empty())return std::nullopt;
+  if(auto mac=Mac(token)) return Parsed{AddressKind::kMac,*mac};
+  if(auto ip=IPv4(token))return Parsed{AddressKind::kIPv4,IPv4Text(*ip)};
+  const auto colon=token.find(':');
+  if(colon!=token.npos && token.find(':',colon+1)==token.npos) {
+    const auto ip=IPv4(token.substr(0,colon));
+    const auto port=Decimal(token.substr(colon+1),65535);
+    if(ip&&port)return Parsed{AddressKind::kIPv4,IPv4Text(*ip),true};
+  }
+  if(auto ip=IPv6(token))return Parsed{AddressKind::kIPv6,*ip};
+  return std::nullopt;
+}
+}  // namespace address_extract
+inline AddressExtractResult ExtractAddresses(std::string_view text) {
+  using namespace address_extract;
+  constexpr size_t kInputLimit=256*1024,kUniqueLimit=4096;
+  AddressExtractResult result;
+  if(text.size()>kInputLimit){result.error="size";return result;}
+  std::map<std::pair<AddressKind,std::string>,size_t> seen;
+  auto fail=[&](const char* why){result={};result.error=why;return result;};
+  size_t line=1;
+  for(size_t i=0;i<text.size();) {
+    if(text[i]=='\r'){++line;++i;if(i<text.size()&&text[i]=='\n')++i;continue;}
+    if(text[i]=='\n'){++line;++i;continue;}
+    if(!Token(text[i])){++i;continue;}
+    const size_t start=i;
+    while(i<text.size()&&Token(text[i]))++i;
+    auto token=text.substr(start,i-start);
+    // Common log keys attached with a colon; not arbitrary partial tokens.
+    const size_t colon=token.find(':');
+    if(colon!=token.npos && colon<=7) {
+      std::string label(token.substr(0,colon));
+      for(char& c:label)if(c>='A'&&c<='Z')c+='a'-'A';
+      constexpr std::string_view labels[]={"src","dst","ip","ipv4","ipv6","mac","gateway","peer","local","remote"};
+      if(std::find(std::begin(labels),std::end(labels),label)!=std::end(labels))
+        token.remove_prefix(colon+1);
+    }
+    auto item=Parse(token);
+    // A sentence-ending ASCII period is a delimiter; do not accept a
+    // malformed longer dotted token or cut an identifier into substrings.
+    if(!item && token.size()>1 && token.back()=='.' &&
+       token[token.size()-2]!='.') item=Parse(token.substr(0,token.size()-1));
+    if(!item)continue;
+    if(i<text.size() && text[i]=='/' && item->kind!=AddressKind::kMac &&
+       !item->port && i+1<text.size() && Digit(text[i+1])) {
+      const size_t begin=++i;
+      while(i<text.size()&&Token(text[i]))++i;
+      auto prefix_token=text.substr(begin,i-begin);
+      if(!prefix_token.empty()&&prefix_token.back()=='.')prefix_token.remove_suffix(1);
+      const auto prefix=Decimal(prefix_token,item->kind==AddressKind::kIPv4?32:128,true);
+      if(!prefix)continue;
+      item->text+="/"+std::to_string(*prefix);
+    }
+    auto key=std::make_pair(item->kind,item->text);
+    auto [it,inserted]=seen.try_emplace(key,result.values.size());
+    if(inserted) {
+      if(result.values.size()==kUniqueLimit)return fail("count");
+      result.values.push_back({item->kind,std::move(item->text),0,line,{}});
+    }
+    auto& entry=result.values[it->second];
+    ++entry.count;
+    if(entry.lines.empty()||entry.lines.back()!=line)
+      entry.lines.push_back(line);
+    ++result.occurrences[static_cast<size_t>(item->kind)];
+  }
   return result;
 }
 

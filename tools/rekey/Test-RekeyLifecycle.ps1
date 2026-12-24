@@ -1,7 +1,7 @@
 # Destructive by design: restricted to clean, ephemeral hosted Windows CI jobs.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Clean','Upgrade','UpgradeFrom051','UpgradeFrom052','UpgradeFrom053','UpgradeFrom054','UpgradeFrom055','UpgradeFrom057','UpgradeFrom058','UpgradeFrom059','UpgradeFrom0510','UpgradeFrom0511','UpgradeFrom0512','UpgradeFrom0513','UpgradeFrom0514','UpgradeFrom0515','UpgradeFrom0516','UpgradeFrom0517','UpgradeFrom0518','UpgradeFrom0519','UpgradeFrom0520','UpgradeFrom0521','UpgradeFrom0522','UpgradeFrom0523','RemoveRekey','RemoveMozkey')][string]$Scenario,
+    [Parameter(Mandatory)][ValidateSet('Clean','Upgrade','UpgradeFrom051','UpgradeFrom052','UpgradeFrom053','UpgradeFrom054','UpgradeFrom055','UpgradeFrom057','UpgradeFrom058','UpgradeFrom059','UpgradeFrom0510','UpgradeFrom0511','UpgradeFrom0512','UpgradeFrom0513','UpgradeFrom0514','UpgradeFrom0515','UpgradeFrom0516','UpgradeFrom0517','UpgradeFrom0518','UpgradeFrom0519','UpgradeFrom0520','UpgradeFrom0521','UpgradeFrom0522','UpgradeFrom0523','UpgradeFrom0524','RemoveRekey','RemoveMozkey')][string]$Scenario,
     [Parameter(Mandatory)][string]$CandidateMsi,
     [Parameter(Mandatory)][string]$CandidateSha256,
     [string]$HistoricalMsi
@@ -30,6 +30,14 @@ if ($Scenario -ne 'Clean') {
     Assert-MsiHash $msi[$kind] $digests[$kind]
     $metadata[$kind] = Get-MsiFields $msi[$kind]
     Assert-HistoricalIdentity $metadata[$kind] $pins.$kind
+    if ($Scenario -ceq 'UpgradeFrom0515') {
+        # The same optional read-only extractor can be supplied to the user
+        # if the installed model is not available. Verify it on Windows.
+        $modelOut=Join-Path $env:RUNNER_TEMP 'rekey-0515-extracted-model.gguf'
+        & "$PSScriptRoot/ExtractModel-0515.ps1" -OldMsi $msi[$kind] -OutputModel $modelOut
+        Assert-MsiHash $modelOut '29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673'
+        Write-Host 'Exact historical model extraction passed.'
+    }
 }
 
 # No generic process termination, profile cleanup, default-IME override or
@@ -64,7 +72,7 @@ $low = ''
 [RekeyTestHost]::SHGetKnownFolderPath([guid]'A520A1A4-1780-4FF6-BD18-167343C5AF16', 0, [IntPtr]::Zero, [ref]$low)
 if (!$low -or !$programs) { throw 'Unknown profile or application directory' }
 $fixtureArgs = @()
-if ($Scenario -cin @('UpgradeFrom052','UpgradeFrom053','UpgradeFrom054','UpgradeFrom055','UpgradeFrom057','UpgradeFrom058','UpgradeFrom059','UpgradeFrom0510','UpgradeFrom0511','UpgradeFrom0512','UpgradeFrom0513','UpgradeFrom0514','UpgradeFrom0515','UpgradeFrom0516','UpgradeFrom0517','UpgradeFrom0518','UpgradeFrom0519','UpgradeFrom0520','UpgradeFrom0521','UpgradeFrom0522','UpgradeFrom0523')) { $fixtureArgs += '--rekey-spelling-off' }
+if ($Scenario -cin @('UpgradeFrom052','UpgradeFrom053','UpgradeFrom054','UpgradeFrom055','UpgradeFrom057','UpgradeFrom058','UpgradeFrom059','UpgradeFrom0510','UpgradeFrom0511','UpgradeFrom0512','UpgradeFrom0513','UpgradeFrom0514','UpgradeFrom0515','UpgradeFrom0516','UpgradeFrom0517','UpgradeFrom0518','UpgradeFrom0519','UpgradeFrom0520','UpgradeFrom0521','UpgradeFrom0522','UpgradeFrom0523','UpgradeFrom0524')) { $fixtureArgs += '--rekey-spelling-off' }
 $fixtures = python -B "$PSScriptRoot/installer_fixtures.py" @fixtureArgs | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic profile generation failed' }
 $seeded = @{}
@@ -260,6 +268,9 @@ foreach ($action in (Get-InstallerPlan $Scenario)) {
         Assert-IconIsolation
     }
     Assert-ExpectedState
+    if ($Scenario -ceq 'UpgradeFrom0515' -and $verb -ceq 'i' -and $kind -ceq 'Candidate') {
+        & "$PSScriptRoot/Test-RekeyOfflineModel.ps1" -InstallDir (Join-Path $programs 'Rekey')
+    }
     Write-Host "$Scenario $action registration, service, COM/TSF, firewall, profile bytes and version checks passed"
 }
 if ($active.Count) { throw 'An installation remains' }

@@ -17,6 +17,7 @@
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTemporaryDir>
+#include <QTextCursor>
 #include <QTimer>
 
 #include <chrono>
@@ -169,7 +170,7 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 9);
+    REQUIRE(tabs && tabs->count() == 10);
     auto* rows = w->findChild<QListWidget*>("rekeyPhraseList");
     auto* search = w->findChild<QLineEdit*>("rekeyPhraseSearch");
     REQUIRE(rows && rows->count() == 2 && search);
@@ -355,6 +356,46 @@ int main(int argc, char** argv) {
     ka->setPlainText(QStringLiteral("端末ID\tOSビルド\n\t10001"));
     ki->setValue(1);kj->setValue(2);krun->click();
     REQUIRE(kstatus->text().contains("有効な一意キーがありません"));
+    tabs->setCurrentIndex(9);
+    auto* address_source=w->findChild<QPlainTextEdit*>("rekeyAddressSource");
+    auto* address_output=w->findChild<QPlainTextEdit*>("rekeyAddressOutput");
+    auto* address_kind=w->findChild<QComboBox*>("rekeyAddressKind");
+    auto* address_detail=w->findChild<QCheckBox*>("rekeyAddressDetail");
+    auto* address_status=w->findChild<QLabel*>("rekeyAddressStatus");
+    auto* address_run=w->findChild<QPushButton*>("rekeyAddressRun");
+    auto* address_copy=w->findChild<QPushButton*>("rekeyAddressCopy");
+    REQUIRE(address_source&&address_output&&address_kind&&address_detail&&address_status&&address_run&&address_copy);
+    address_source->setPlainText(QStringLiteral("src=192.0.2.5 dst=192.0.2.5:443\n[2001:DB8::1]:443 2001:db8:0:0:0:0:0:1\naa-bb-cc-dd-ee-ff invalid=256.1.2.3"));
+    address_run->click();
+    REQUIRE(address_output->toPlainText()==QStringLiteral("192.0.2.5\n2001:db8::1\nAA:BB:CC:DD:EE:FF"));
+    REQUIRE(address_status->text().contains(QStringLiteral("一意 3件"))&&address_copy->isEnabled());
+    address_kind->setCurrentIndex(2);address_detail->setChecked(true);
+    REQUIRE(address_output->toPlainText().contains(QStringLiteral("IPv6\t2001:db8::1\t2\t2")));
+    REQUIRE(!address_output->toPlainText().contains("192.0.2.5"));
+    auto* afirst=w->findChild<QPushButton*>("rekeyAddressFirst");
+    auto* anext=w->findChild<QPushButton*>("rekeyAddressNext");
+    auto* aprev=w->findChild<QPushButton*>("rekeyAddressPrevious");
+    auto* alast=w->findChild<QPushButton*>("rekeyAddressLast");
+    REQUIRE(afirst&&anext&&aprev&&alast);
+    address_kind->setCurrentIndex(0);address_detail->setChecked(false);
+    address_source->setPlainText(QStringLiteral("Default Gateway: 192.0.2.10\nVersion: 1.2.3.4\n\n2026-12-17 target=files-a.example address=192.0.2.10 192.0.2.10\nnext=192.0.2.11"));
+    address_run->click();
+    REQUIRE(afirst->isEnabled()&&anext->isEnabled()&&!aprev->isEnabled());
+    afirst->click();
+    REQUIRE(address_source->textCursor().blockNumber()==0);
+    anext->click();
+    REQUIRE(address_source->textCursor().blockNumber()==3&&aprev->isEnabled()&&!anext->isEnabled());
+    REQUIRE(address_source->textCursor().selectedText().contains("target=files-a.example"));
+    aprev->click();REQUIRE(address_source->textCursor().blockNumber()==0);
+    alast->click();REQUIRE(address_source->textCursor().blockNumber()==3);
+    address_detail->setChecked(true);
+    REQUIRE(address_output->toPlainText().contains(QStringLiteral("IPv4\t192.0.2.10\t3\t1\t4")));
+    screenshot(w,"rekey-address-extract");
+
+    address_source->setPlainText(QStringLiteral("なし"));
+    REQUIRE(address_output->toPlainText().isEmpty()&&!address_copy->isEnabled()&&!afirst->isEnabled()&&!anext->isEnabled());
+    address_run->click();
+    REQUIRE(address_status->text().contains(QStringLiteral("有効な形式")));
     tabs->setCurrentIndex(8);
     auto* typed = w->findChild<QLineEdit*>("PersonalTypoTyped");
     auto* corrected = w->findChild<QLineEdit*>("PersonalTypoCorrected");
