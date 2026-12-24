@@ -332,6 +332,7 @@ TEST_F(RekeyLexiconRewriterTest, TechnicalTypoRequiresStrongestAndSelection) {
       ASSERT_TRUE(composer.InsertCharacterKeyEvent(key));
     }
     ASSERT_EQ(composer.GetRawString(), raw);
+    const std::string preedit_before = composer.GetStringForPreedit();
     const ConversionRequest req = ConversionRequestBuilder()
         .SetComposer(composer).SetConfig(config_).SetContext(context_)
         .SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION)
@@ -347,6 +348,7 @@ TEST_F(RekeyLexiconRewriterTest, TechnicalTypoRequiresStrongestAndSelection) {
       first->mutable_candidate(0)->attributes |= converter::Attribute::USER_DICTIONARY;
     if (want.empty()) {
       EXPECT_FALSE(rewriter_.Rewrite(req, &segments));
+      EXPECT_EQ(composer.GetStringForPreedit(), preedit_before);
       return;
     }
     ASSERT_TRUE(rewriter_.Rewrite(req, &segments));
@@ -357,6 +359,8 @@ TEST_F(RekeyLexiconRewriterTest, TechnicalTypoRequiresStrongestAndSelection) {
     EXPECT_TRUE(first->candidate(1).attributes & converter::Attribute::NO_LEARNING);
     EXPECT_TRUE(first->candidate(1).ranking_constraints & converter::RankingConstraint::NO_TOP);
     EXPECT_FALSE(rewriter_.Rewrite(req, &segments));
+    EXPECT_EQ(composer.GetStringForPreedit(), preedit_before);
+    EXPECT_EQ(composer.GetRawString(), raw);
   };
   for (int level : {0, 1, 2, 3}) {
     config_.set_rekey_correction_level(level);
@@ -378,6 +382,19 @@ TEST_F(RekeyLexiconRewriterTest, TechnicalTypoRequiresStrongestAndSelection) {
   auto* exception = config_.add_english_input_exceptions();
   exception->set_input("snapshot");
   exception->set_preferred("SNAPSHOT");
+  exception->set_enabled(false);
+  check("snaphsot", "");
+  // A disposable profile matching the earlier candidate-only spelling pack.
+  // Owning an exact spelling suppresses the built-in fuzzy fallback even
+  // when enabled; the new personal typo option is separate and default off.
+  exception->set_preferred("snapshot");
+  exception->set_behavior(config::Config::EnglishInputException::CANDIDATE_ONLY);
+  exception->set_enabled(true);
+  EXPECT_FALSE(config_.rekey_custom_english_typo_candidates());
+  check("snaphsot", "");
+  config_.set_rekey_custom_english_typo_candidates(true);
+  check("snaphsot", "snapshot");
+  check("snappshot", "snapshot");
   exception->set_enabled(false);
   check("snaphsot", "");
   exception->set_input("snaphsot");

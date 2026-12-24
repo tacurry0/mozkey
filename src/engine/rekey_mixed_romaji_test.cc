@@ -15,6 +15,22 @@ TEST(RekeyMixedRomajiTest, PhysicalReadingAndGrammar) {
     EXPECT_EQ(found->surface,expected);
   }
 }
+TEST(RekeyMixedRomajiTest, TwoConsonantPhysicalOnsets) {
+  for(const auto& [reading,raw,surface,onset]:std::array<std::array<View,4>,3>{{
+    {"かくにんshてください","kakuninnshtekudasai","確認してください","sh"},
+    {"かくにんshないでください","kakuninnshnaidekudasai","確認しないでください","sh"},
+    {"syつりょくします","sytsuryokushimasu","出力します","sy"},
+  }}) {
+    const auto repair=Find(reading,raw);
+    ASSERT_TRUE(repair);
+    EXPECT_EQ(repair->surface,surface);
+    EXPECT_EQ(repair->literal,onset);
+  }
+  EXPECT_FALSE(Find("かくにんsてkください","kakuninste kkudasai"));
+  EXPECT_FALSE(Find("かくにんshてください","kakuninnshitekudasai"));
+  EXPECT_FALSE(Find("かくにんshて","kakuninnshte"));
+  EXPECT_FALSE(Find("かくにんshてくださいx","kakuninnshtekudasaix"));
+}
 TEST(RekeyMixedRomajiTest, NoGuessOnPartialOrProtectedReading) {
   EXPECT_FALSE(Find("yろしく","yoroshiku"));
   EXPECT_FALSE(Find("よろしk","yoroshik"));

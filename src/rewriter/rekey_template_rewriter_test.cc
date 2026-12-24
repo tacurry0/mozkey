@@ -341,11 +341,21 @@ TEST(RekeyTemplateRewriterTest, TechToolsRequireExplicitNonPrivateConversion) {
   RekeyTemplateRewriter rewriter;
   config::Config cfg;
   cfg.set_use_calculator(true);
-  for (const auto* key : {"hex:255", "hex:18446744073709551616=", "shl:1,64=", "perm:4755=", "mode:rwsr-xr-x="}) {
+  for (const auto* key : {"hex:255", "hex:18446744073709551616=", "shl:1,64=", "perm:4755=", "mode:rwsr-xr-x=", "ts:2026-12-24T12:00:00Z", "ts:2026-12-24T12:00:00=", "unix:9223372036854775807="}) {
     Segments s;
     AddSegment(&s,key);
     EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &s));
   }
+  Segments timestamp_disabled;
+  AddSegment(&timestamp_disabled,"unixms:-1=");
+  cfg.set_use_calculator(false);
+  EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &timestamp_disabled));
+  cfg.set_use_calculator(true);
+  commands::Context timestamp_private;
+  timestamp_private.set_is_private_input(true);
+  Segments timestamp_priv;
+  AddSegment(&timestamp_priv,"unixms:-1=");
+  EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).SetContext(timestamp_private).Build(), &timestamp_priv));
   Segments disabled;
   AddSegment(&disabled,"hex:255=");
   cfg.set_use_calculator(false);
@@ -387,6 +397,8 @@ TEST(RekeyTemplateRewriterTest, ExplicitArithmeticAndStorageConversions) {
       std::pair{"sum:1:30+2:45-0:15=", "4時間0分"},
       std::pair{"in:192.168.1.20,192.168.1.17/26=", "範囲内：192.168.1.0/26"},
       std::pair{"３０ＴＢ／１Ｇｂｐｓ＝", "理論値：約2日18時間40分0秒"},
+      std::pair{"ts:1969-12-31T23:59:59.999999999Z=", "UTC 1969-12-31 23:59:59.999999999Z / JST 1970-01-01 08:59:59.999999999+09:00 / UNIX(ms) -1"},
+      std::pair{"unixms:-1=", "UTC 1969-12-31 23:59:59.999Z / JST 1970-01-01 08:59:59.999+09:00 / UNIX(ms) -1"},
       std::pair{"ｈｅｘ：２５５＝", "0xFF"},
       std::pair{"bin:0xA5=", "0b10100101"},
       std::pair{"dec:0o755=", "493"},
@@ -464,6 +476,22 @@ TEST(RekeyTemplateRewriterTest, CalendarAndUnitsRejectIncompleteOrUnsafeInput) {
   EXPECT_EQ(Compute("1e9kg"), "");
   EXPECT_EQ(Compute("server/1km"), "");
   EXPECT_EQ(Compute("12..5in"), "");
+  EXPECT_EQ(Compute("ts:2026-12-24T23:30:15.123Z"),
+            "UTC 2026-12-24 23:30:15.123Z / JST 2026-12-25 08:30:15.123+09:00 / UNIX(ms) 1798155015123");
+  EXPECT_EQ(Compute("unixms:-1"),
+            "UTC 1969-12-31 23:59:59.999Z / JST 1970-01-01 08:59:59.999+09:00 / UNIX(ms) -1");
+  EXPECT_EQ(Compute("ts:2024-02-29T00:00:00+09:00"),
+            "UTC 2024-02-28 15:00:00Z / JST 2024-02-29 00:00:00+09:00 / UNIX(ms) 1709132400000");
+  EXPECT_EQ(Compute("ts:2026-12-25T00:00:00.123456100+09:00"),
+            "UTC 2026-12-24 15:00:00.123456100Z / JST 2026-12-25 00:00:00.123456100+09:00 / UNIX(ms) 1798124400123");
+  EXPECT_EQ(Compute("ts:1969-12-31T23:59:59.999999999Z"),
+            "UTC 1969-12-31 23:59:59.999999999Z / JST 1970-01-01 08:59:59.999999999+09:00 / UNIX(ms) -1");
+  EXPECT_TRUE(Compute("ts:2026-12-24T12:00:00.1234567890Z").empty());
+  EXPECT_TRUE(Compute("ts:2026-02-29T10:00:00Z").empty());
+  EXPECT_TRUE(Compute("ts:2026-12-24T10:00:00").empty());
+  EXPECT_TRUE(Compute("ts:2026-12-24T10:00:00-00:00").empty());
+  EXPECT_TRUE(Compute("unix:9223372036854775807").empty());
+
 }
 
 TEST(RekeyTemplateRewriterTest, StatsRejectPrivateAndPausedConversions) {

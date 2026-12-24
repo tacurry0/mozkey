@@ -66,17 +66,17 @@ inline bool Hiragana(View s) {
   return true;
 }
 // Verify physical Roman input against the settled composer reading. The
-// remaining literal consumes exactly one unchanged physical key; table
+// remaining literal consumes one or two unchanged adjacent physical keys; table
 // matching is not a replacement composer. Actual settled reading required.
-inline bool RawMatches(View raw,View reading,char literal) {
+inline bool RawMatches(View raw,View reading,View literal) {
   if(raw.size()>96||reading.size()>145)return false;
   std::array<std::array<bool,146>,97> dp{};
   dp[0][0]=true;
   for(size_t i=0;i<=raw.size();++i)for(size_t j=0;j<=reading.size();++j){
     if(!dp[i][j]||i==raw.size()||j==reading.size())continue;
     const auto r=raw.substr(i),k=reading.substr(j);
-    if(k.front()==literal){
-      if(r.front()==literal)dp[i+1][j+1]=true;
+    if(k.starts_with(literal)){
+      if(r.starts_with(literal))dp[i+literal.size()][j+literal.size()]=true;
       continue;
     }
     for(const auto& unit:kRomanUnits)
@@ -90,34 +90,44 @@ inline bool RawMatches(View raw,View reading,char literal) {
   }
   return dp[raw.size()][reading.size()];
 }
-struct Repair {std::string surface;char literal;};
+struct Repair {std::string surface;std::string literal;};
+inline bool AllowedOnset(View literal) {
+  if(literal.size()==1)return View("bcdfghjkmprstwyz").find(literal.front())!=View::npos;
+  constexpr View pairs[]={"sh","ch","ts","ky","gy","hy","my","ry","ny","by","py","sy","ty","zy","dy"};
+  for(View p:pairs)if(literal==p)return true;
+  return false;
+}
 inline std::optional<Repair> Find(View reading,View raw) {
   if(raw.size()<6||raw.size()>96||reading.size()>145||
      raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=View::npos)return std::nullopt;
-  size_t pos=View::npos;
+  size_t pos=View::npos,end=View::npos;
   for(size_t i=0;i<reading.size();++i)
     if(static_cast<unsigned char>(reading[i])<128){
-      if(pos!=View::npos)return std::nullopt;
-      pos=i;
+      if(pos==View::npos){pos=i;end=i+1;}
+      else if(i==end&&end-pos<2)++end;
+      else return std::nullopt;
     }
-  if(pos==View::npos||reading.size()<10||reading.size()-pos-1<3)return std::nullopt;
-  const char literal=reading[pos];
-  if(View("bcdfghjkmprstwyz").find(literal)==View::npos||
-     !Hiragana(reading.substr(0,pos))||!Hiragana(reading.substr(pos+1)))return std::nullopt;
+  if(pos==View::npos||reading.size()<10||reading.size()-end<3)return std::nullopt;
+  const View literal=reading.substr(pos,end-pos);
+  if(!AllowedOnset(literal)||
+     !Hiragana(reading.substr(0,pos))||!Hiragana(reading.substr(end)))return std::nullopt;
   std::optional<Repair> result;
-  // Fill a missing vowel only when the existing table's exact two-key
-  // consonant+vowel resolves to one ordinary kana and a complete known phrase.
+  // Fill the single omitted vowel after an actual one- or two-consonant
+  // Roman onset, only complete known expressions and unique surfaces.
   for(const auto& unit:kRomanUnits){
-    if(unit.roman.size()!=2||unit.roman.front()!=literal||
-       View("aiueo").find(unit.roman.back())==View::npos||unit.kana.size()!=3)continue;
-    std::string key(reading.substr(0,pos));key+=unit.kana;key+=reading.substr(pos+1);
+    if(unit.roman.size()!=literal.size()+1||!unit.roman.starts_with(literal)||
+       View("aiueo").find(unit.roman.back())==View::npos||
+       (literal.size()==1&&unit.kana.size()!=3)||
+       (literal.size()==2&&unit.kana.size()!=3&&unit.kana.size()!=6))continue;
+    std::string key(reading.substr(0,pos));key+=unit.kana;key+=reading.substr(end);
     auto surface=Surface(key);
     if(surface.empty())continue;
     if(result&&result->surface!=surface)return std::nullopt;
-    result=Repair{std::move(surface),literal};
+    result=Repair{std::move(surface),std::string(literal)};
   }
   if(!result||!RawMatches(raw,reading,literal))return std::nullopt;
   return result;
 }
+
 }  // namespace mozc::engine::rekey_mixed
 #endif

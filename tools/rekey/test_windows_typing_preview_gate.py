@@ -32,6 +32,10 @@ def sample(enabled):
         value = expected if enabled and i == 0 else '通常候補'
         event(case, 'ready', before=value)
         event(case, 'enter', result=value)
+    for case in gate.DIGRAPH_POSITIVES:
+        event(case, 'ready', before='通常候補')
+        event(case, 'enter', result='通常候補')
+    event('mixed_digraph_identifier_guard', 'enter', result='確認shてくださいIT')
     event('mixed_raw_identifier_guard', 'enter', result='確認してくdさいIT')
     event('mixed_raw_exact_guard', 'enter', result='確認してください')
     for i in range(144):
@@ -132,6 +136,22 @@ class WindowsPreviewGateTest(unittest.TestCase):
             f'preview\t{first}\tready\t{expected}')
         with self.assertRaises(ValueError):
             gate.verify_trace(disabled, 'standard', 228, live=True, zenz=False)
+
+    def test_digraph_scope_and_real_commit(self):
+        case = 'mixed_digraph_request'
+        expected = gate.DIGRAPH_POSITIVES[case]
+        good = sample(True).replace(f'preview\t{case}\tready\t通常候補',
+                                    f'preview\t{case}\tready\t{expected}').replace(
+            f'preview\t{case}\tenter\t\t通常候補',
+            f'preview\t{case}\tenter\t\t{expected}')
+        gate.verify_trace(good, 'max', 228, live=True, zenz=False)
+        for damaged in (
+            good.replace(f'preview\t{case}\tenter\t\t{expected}',f'preview\t{case}\tenter\t\t通常候補'),
+            good.replace('確認shてくださいIT',expected),
+            '\n'.join(row for row in good.splitlines() if not row.startswith(f'preview\t{case}\t')),
+        ):
+            with self.assertRaises(ValueError):
+                gate.verify_trace(damaged, 'max', 228, live=True, zenz=False)
 
     def test_standard_mode_cannot_enable_preview(self):
         good = sample(False)

@@ -91,6 +91,9 @@ def main() -> None:
         print("candidate: explicit object-tail lexical repair", flush=True)
         subprocess.run([binary, SRC / "data/dictionary_oss",
                         HERE / "object-lexical.tsv"], check=True)
+        print("candidate: direct and object-scoped honorific requests", flush=True)
+        subprocess.run([binary, SRC / "data/dictionary_oss",
+                        HERE / "honorific-requests.tsv"], check=True)
         print("candidate: explicit lexical correction", flush=True)
         subprocess.run([binary, SRC / "data/dictionary_oss",
                         HERE / "lexical.tsv"], check=True)

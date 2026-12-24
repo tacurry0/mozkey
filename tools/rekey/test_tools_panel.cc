@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 11);
+    REQUIRE(tabs && tabs->count() == 12);
     auto* rows = w->findChild<QListWidget*>("rekeyPhraseList");
     auto* search = w->findChild<QLineEdit*>("rekeyPhraseSearch");
     REQUIRE(rows && rows->count() == 2 && search);
@@ -282,6 +282,12 @@ int main(int argc, char** argv) {
     expr->setText("weekdays:2026/12/17~2026/12/23");
     Button(w, "計算する")->click();
     REQUIRE(result->text() == "4平日（祝日考慮なし）");
+    expr->setText("ts:2026-12-24T23:30:15.123Z");
+    Button(w, "計算する")->click();
+    REQUIRE(result->text() == "UTC 2026-12-24 23:30:15.123Z / JST 2026-12-25 08:30:15.123+09:00 / UNIX(ms) 1798155015123");
+    expr->setText("ts:2026-12-24T23:30:15");
+    Button(w, "計算する")->click();
+    REQUIRE(result->text().isEmpty() && !Button(w, "結果をコピー")->isEnabled());
     expr->setText("hex:255");
     Button(w, "計算する")->click();
     REQUIRE(result->text() == "0xFF");
@@ -463,6 +469,39 @@ int main(int argc, char** argv) {
     REQUIRE(netoutput->toPlainText().isEmpty()&&!netcopy->isEnabled());
     netrun->click();
     REQUIRE(netstatus->text().contains(QStringLiteral("照合を停止"))&&netoutput->toPlainText().isEmpty());
+    tabs->setCurrentIndex(11);
+    auto* timesource=w->findChild<QPlainTextEdit*>("rekeyTimestampBatchSource");
+    auto* timeout=w->findChild<QPlainTextEdit*>("rekeyTimestampBatchOutput");
+    auto* timestatus=w->findChild<QLabel*>("rekeyTimestampBatchStatus");
+    auto* timesort=w->findChild<QCheckBox*>("rekeyTimestampBatchSort");
+    auto* timerun=w->findChild<QPushButton*>("rekeyTimestampBatchRun");
+    auto* timecopy=w->findChild<QPushButton*>("rekeyTimestampBatchCopy");
+    REQUIRE(timesource&&timeout&&timestatus&&timesort&&timerun&&timecopy);
+    timesource->setPlainText(QStringLiteral("unixms:1000\t開始\n無効\nunixms:2500\t完了\nunixms:2000\t=1+1"));
+    timerun->click();
+    REQUIRE(timestatus->text().contains(QStringLiteral("有効 3 / 不正 1 / 最古〜最新 1500ms")));
+    REQUIRE(timeout->toPlainText().contains(QStringLiteral("2500\t\t完了")));
+    REQUIRE(timeout->toPlainText().contains(QStringLiteral("2000\t-500\t'=1+1")));
+    REQUIRE(timecopy->isEnabled());
+    timesort->setChecked(true);
+    REQUIRE(timeout->toPlainText().isEmpty()&&!timecopy->isEnabled());
+    timerun->click();
+    REQUIRE(timeout->toPlainText().contains(QStringLiteral("2000\t1000\t'=1+1")));
+    REQUIRE(timeout->toPlainText().contains(QStringLiteral("2500\t500\t完了")));
+    timesort->setChecked(false);
+    timesource->setPlainText(QStringLiteral(
+        "2026-12-24T15:00:00.123456700Z\tlater\n"
+        "2026-12-25T00:00:00.123456100+09:00\tearlier\n"
+        "2026-12-24T15:00:00.123456100Z\tequal"));
+    timerun->click();
+    REQUIRE(timestatus->text().contains(QStringLiteral("最古〜最新 0.0006ms")));
+    REQUIRE(timeout->toPlainText().contains(QStringLiteral("1798124400123\t-0.0006\tearlier")));
+    REQUIRE(timeout->toPlainText().contains(QStringLiteral("1798124400123\t0\tequal")));
+    timesort->setChecked(true);
+    timerun->click();
+    REQUIRE(timeout->toPlainText().indexOf(QStringLiteral("earlier"))<timeout->toPlainText().indexOf(QStringLiteral("equal")));
+    REQUIRE(timeout->toPlainText().indexOf(QStringLiteral("equal"))<timeout->toPlainText().indexOf(QStringLiteral("later")));
+    REQUIRE(timeout->toPlainText().contains(QStringLiteral("1798124400123\t0.0006\tlater")));
     tabs->setCurrentIndex(8);
     auto* typed = w->findChild<QLineEdit*>("PersonalTypoTyped");
     auto* corrected = w->findChild<QLineEdit*>("PersonalTypoCorrected");

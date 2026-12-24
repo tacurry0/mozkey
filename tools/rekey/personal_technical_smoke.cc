@@ -26,6 +26,14 @@ int main(){
  }
  auto run=[](std::string_view raw,std::initializer_list<PersonalRawTechnicalRule> r){
    return FindPersonalRawTechnicalTypo(raw,std::span(r.begin(),r.size()));};
+ // Earlier candidate-only pack's same-word entry is treated like any eligible
+ // owner once explicitly enabled at the rewriter boundary.
+ assert(FindRawTechnicalTypo("snaphsot")=="snapshot");
+ assert(run("snaphsot",{{"snapshot","snapshot",true,false}}).spelling=="snapshot");
+ assert(run("snappshot",{{"snapshot","snapshot",true,false}}).spelling=="snapshot");
+ assert(run("snaphsot",{{"snapshot","snapshot",false,false}}).blocked);
+ assert(run("snaphsot",{{"snapshot","snapshot",true,true}}).spelling.empty());
+ assert(run("snapshot",{{"snapshot","snapshot",true,false}}).spelling.empty());
  assert(run("labruoter",{{"labrouter","LabRouter",true,false}}).spelling=="LabRouter");
  assert(run("labruoter",{{"labrouter","LabRouter",false,false}}).blocked);
  assert(run("labruoter",{{"labrouter","LabRouter",true,true}}).spelling.empty());

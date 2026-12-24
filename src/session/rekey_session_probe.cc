@@ -456,6 +456,11 @@ class Probe {
         {"mixed_raw_negative", "kakuninshinaidekudsai"},
         {"mixed_raw_exact_guard", "kakuninshitekudasai"},
         {"mixed_raw_identifier_guard", "kakuninshitekudsaifunction"},
+        {"mixed_digraph_request", "kakuninnshtekudasai"},
+        {"mixed_digraph_negative", "kakuninnshnaidekudasai"},
+        {"mixed_digraph_output", "sytsuryokushimasu"},
+        {"mixed_digraph_identifier_guard", "kakuninnshtekudasaifunction"},
+
 
         {"ascii_identifiers", "youroshikufunction"},
         {"heldout_good_morning", "ohayougozamasu"},

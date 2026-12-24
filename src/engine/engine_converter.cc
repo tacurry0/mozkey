@@ -2106,8 +2106,8 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
     return {};
   }
   // Preserve the two established native greeting witnesses, and extend
-  // only to complete known business grammar with a single leftover Roman
-  // consonant, a provable missing vowel, and exact physical raw reading.
+  // only to complete known business grammar with an exact contiguous leftover Roman
+  // onset, a provable missing vowel, and exact physical raw reading.
   // Keep native candidates and all existing scope/commit protections.
   const bool exact_short = reading == "yろしく" &&
                            (exact_raw == "yroshiku" || exact_raw == "yrosiku");
@@ -2158,17 +2158,22 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
     // Different canonical phrases require the same leftover ASCII witness
     // in the native conversion. No other script/identifier/unknown candidate.
     if (!mixed || native.empty() || native.size()>192 || !Util::IsValidUtf8(native)) return {};
-    int literals=0;
+    size_t literals=0;
     for (ConstChar32Iterator it(native); !it.Done(); it.Next()) {
-      if (it.Get()==static_cast<unsigned char>(mixed->literal)) {
-        if (++literals>1) return {};
+      if (it.Get()<128) {
+        if(literals>=mixed->literal.size() ||
+           it.Get()!=static_cast<unsigned char>(mixed->literal[literals])) return {};
+        ++literals;
         continue;
       }
+      // The entire witnessed onset must remain contiguous; do not repair
+      // unrelated separate Latin fragments or meaningful native English.
+      if(literals>0&&literals<mixed->literal.size()) return {};
       const auto script=Util::GetScriptType(it.Get());
       if (script!=Util::HIRAGANA && script!=Util::KATAKANA &&
           script!=Util::KANJI) return {};
     }
-    return literals==1 ? mixed->surface : std::string();
+    return literals==mixed->literal.size() ? mixed->surface : std::string();
   }
   constexpr uint8_t preview_mask =
       converter::RankingConstraint::NO_TOP |

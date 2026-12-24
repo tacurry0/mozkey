@@ -29,6 +29,11 @@ MIXED_POSITIVES = {
     'mixed_raw_report': '報告しました',
     'mixed_raw_negative': '確認しないでください',
 }
+DIGRAPH_POSITIVES = {
+    'mixed_digraph_request': '確認してください',
+    'mixed_digraph_negative': '確認しないでください',
+    'mixed_digraph_output': '出力します',
+}
 TIMER_CASES = {
     'timer_stale_generation', 'timer_changed_focus', 'timer_no_focus',
     'timer_background_same_revision', 'timer_regained_same_revision',
@@ -136,6 +141,18 @@ def verify_trace(stdout, mode, delay, *, live, zenz):
     if enabled and not mixed_accepted:
         witnesses = {case: (event(case, 'ready'), event(case, 'enter')) for case in MIXED_POSITIVES}
         raise ValueError(f'No mixed Roman native improvement witnessed: {witnesses}')
+    for case, expected in DIGRAPH_POSITIVES.items():
+        preedit, pending = event(case, 'ready')
+        _, result = event(case, 'enter')
+        if not preedit or pending or not result:
+            raise ValueError(f'Incomplete digraph Roman trace: {case}')
+        if preedit == expected:
+            if not enabled or result != expected:
+                raise ValueError(f'Incorrect digraph Roman scope/commit: {case}')
+        elif result == expected and enabled:
+            raise ValueError(f'Digraph Roman correction committed without matching preview: {case}')
+    if event('mixed_digraph_identifier_guard', 'enter')[1] == DIGRAPH_POSITIVES['mixed_digraph_request']:
+        raise ValueError('Digraph Roman identifier was truncated')
     if event('mixed_raw_identifier_guard', 'enter')[1] == MIXED_POSITIVES['mixed_raw_request']:
         raise ValueError('Mixed Roman identifier was truncated')
     if not event('mixed_raw_exact_guard', 'enter')[1]:

@@ -49,9 +49,15 @@ def generate(src,header,out):
         if parse(raw)!=reading:continue
         clean+=1
         for i,(r,k) in enumerate(tokens[:-1]):
-            if len(r)!=2 or r[0] not in "bcdfghjkmprstwyz" or r[1] not in "aiueo" or len(k)!=1:continue
-            typos=raw[:sum(len(t[0]) for t in tokens[:i])+1]+raw[sum(len(t[0]) for t in tokens[:i])+2:]
-            mixed="".join(t[1] for t in tokens[:i])+r[0]+"".join(t[1] for t in tokens[i+1:])
+            if len(r)==2:
+                if r[0] not in "bcdfghjkmprstwyz" or r[1] not in "aiueo" or len(k)!=1:continue
+            elif len(r)==3:
+                if r[:2] not in {"sh","ch","ts","ky","gy","hy","my","ry","ny","by","py","sy","ty","zy","dy"} or r[2] not in "aiueo" or len(k) not in (1,2):continue
+            else:continue
+            onset=r[:-1]
+            offset=sum(len(t[0]) for t in tokens[:i])
+            typos=raw[:offset+len(onset)]+raw[offset+len(r):]
+            mixed="".join(t[1] for t in tokens[:i])+onset+"".join(t[1] for t in tokens[i+1:])
             if parse(typos)!=mixed:continue
             rows.setdefault((mixed,typos),set()).add(surface)
     with out.open("w",encoding="utf8") as f:
@@ -74,6 +80,7 @@ class MixedRomajiTableTest(unittest.TestCase):
             self.assertEqual(total,len(rows))
             self.assertEqual(len(rows),len(set(rows)))
             self.assertTrue(any(row=="yろしく\tyroshiku\tよろしく" for row in rows))
+            self.assertTrue(any("sh" in row.split("\t")[0] for row in rows))
 
 if __name__=="__main__":
     if len(sys.argv)==4:

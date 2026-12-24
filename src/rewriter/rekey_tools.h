@@ -584,7 +584,220 @@ inline std::string TechNumber(std::string_view expr) {
   return FormatTechInteger(v,16);
 }
 
+// Explicit log time conversion. Only fixed offsets are accepted; neither
+// the computer's timezone nor daylight saving is inferred. Use integer nanoseconds
+// internally, including negative UNIX times; both endpoints and their
+// full span fit int64_t within the 1900–2100 civil-time range.
+inline std::optional<int64_t> TimestampNanos(std::string_view expr) {
+  using namespace std::chrono;
+  using Nanos=nanoseconds;
+  sys_time<Nanos> utc;
+  if(expr.starts_with("unixms:") || expr.starts_with("unix:")) {
+    const bool ms=expr.starts_with("unixms:");
+    expr.remove_prefix(ms?7:5);
+    if(expr.empty() || expr.size()>15 || expr.front()=='+')return {};
+    int64_t n=0;
+    const auto parsed=std::from_chars(expr.data(),expr.data()+expr.size(),n);
+    if(parsed.ec!=std::errc() || parsed.ptr!=expr.data()+expr.size())return {};
+    // Bound before multiplying; actual civil-time range below is narrower.
+    const int64_t limit=ms?5000000000000LL:5000000000LL;
+    if(n < -limit || n > limit)return {};
+    utc=sys_time<Nanos>(duration_cast<Nanos>(milliseconds(ms?n:n*1000)));
+  } else if(expr.starts_with("ts:")) {
+    expr.remove_prefix(3);
+    // YYYY-MM-DD[T or space]HH:MM:SS[.1-9 digits](Z|+hh:mm|-hh:mm)
+    if(expr.size()<20 || expr.size()>35 || expr[4]!='-' || expr[7]!='-' ||
+       (expr[10]!='T' && expr[10]!=' ') || expr[13]!=':' || expr[16]!=':')return {};
+    const auto y=UnsignedDecimal(expr.substr(0,4),2100);
+    const auto m=UnsignedDecimal(expr.substr(5,2),12);
+    const auto d=UnsignedDecimal(expr.substr(8,2),31);
+    const auto h=UnsignedDecimal(expr.substr(11,2),23);
+    const auto min=UnsignedDecimal(expr.substr(14,2),59);
+    const auto sec=UnsignedDecimal(expr.substr(17,2),59);
+    if(!y||!m||!d||!h||!min||!sec||*y<1900)return {};
+    const year_month_day date=year(static_cast<int>(*y)) / *m / *d;
+    if(!date.ok())return {};
+    auto tail=expr.substr(19);
+    int64_t frac=0;
+    if(tail.starts_with('.')) {
+      tail.remove_prefix(1);
+      const size_t end=tail.find_first_not_of("0123456789");
+      if(end==tail.npos||end==0||end>9)return {};
+      const auto v=UnsignedDecimal(tail.substr(0,end),999999999u);
+      if(!v)return {};
+      frac=static_cast<int64_t>(*v);
+      for(size_t i=end;i<9;++i)frac*=10;
+      tail.remove_prefix(end);
+    }
+    int offset=0;
+    if(tail!="Z") {
+      if(tail.size()!=6 || (tail[0]!='+' && tail[0]!='-') || tail[3]!=':')return {};
+      const auto th=UnsignedDecimal(tail.substr(1,2),14);
+      const auto tm=UnsignedDecimal(tail.substr(4,2),59);
+      if(!th||!tm||(*th==14&&*tm)||tail=="-00:00")return {};
+      offset=static_cast<int>(*th*60+*tm)*(tail[0]=='-'?-1:1);
+    }
+    utc=sys_days(date)+hours(*h)+minutes(*min)+seconds(*sec)+Nanos(frac)-minutes(offset);
+  } else return {};
+  const auto jst=utc+hours(9);
+  const auto lower=sys_days(year{1900}/1/1);
+  const auto upper=sys_days(year{2101}/1/1);
+  if(utc<lower||utc>=upper||jst<lower||jst>=upper)return {};
+  return utc.time_since_epoch().count();
+}
+
+struct TimestampFields {
+  std::string utc;
+  std::string jst;
+  int64_t epoch=0;  // Display-only Unix milliseconds, floored.
+};
+inline TimestampFields FormatTimestamp(int64_t epoch) {
+  using namespace std::chrono;
+  using Nanos=nanoseconds;
+  const sys_time<Nanos> utc{Nanos(epoch)};
+  const auto jst=utc+hours(9);
+  auto pad=[](int n,int count) {
+    std::string str=std::to_string(n);
+    if(str.size()<static_cast<size_t>(count))str.insert(0,count-str.size(),'0');
+    return str;
+  };
+  auto format=[&](sys_time<Nanos> t) {
+    const auto day=floor<days>(t);
+    const year_month_day date(day);
+    const hh_mm_ss<Nanos> tod(t-day);
+    auto value=pad(int(date.year()),4)+"-"+pad(unsigned(date.month()),2)+"-"+
+      pad(unsigned(date.day()),2)+" "+pad(tod.hours().count(),2)+":"+
+      pad(tod.minutes().count(),2)+":"+pad(tod.seconds().count(),2);
+    const auto ns=tod.subseconds().count();
+    // Preserve the full numerical precision; millisecond-aligned values
+    // retain the established 3-digit display and zero remains omitted.
+    if(ns%1000000!=0)value+="."+pad(static_cast<int>(ns),9);
+    else if(ns!=0)value+="."+pad(static_cast<int>(ns/1000000),3);
+    return value;
+  };
+  return {format(utc)+"Z",format(jst)+"+09:00",floor<milliseconds>(utc).time_since_epoch().count()};
+}
+
+inline std::string TimestampTime(std::string_view expr) {
+  const auto epoch=TimestampNanos(expr);
+  if(!epoch)return {};
+  const auto fields=FormatTimestamp(*epoch);
+  return "UTC "+fields.utc+" / JST "+fields.jst+" / UNIX(ms) "+std::to_string(fields.epoch);
+}
+
+// Batch log timestamps with optional tab-separated descriptions. Invalid rows
+// stay visible by original line number. Never assume a timezone, infer the
+// unit of a bare number, or bridge an invalid row in input-order mode.
+struct TimestampBatchRow {
+  size_t line=0;
+  std::string label;
+  std::optional<int64_t> epoch;  // Exact nanoseconds since Unix epoch.
+  std::optional<int64_t> gap;    // Exact signed nanoseconds.
+  bool label_escaped=false;
+};
+struct TimestampBatchResult {
+  bool too_large=false;
+  size_t valid=0,invalid=0,escaped=0;
+  std::optional<int64_t> span;  // Exact nanoseconds between extrema.
+  std::vector<TimestampBatchRow> rows;
+};
+inline TimestampBatchResult TimestampBatch(std::string_view text,bool sorted) {
+  constexpr size_t kMaxBytes=256*1024,kMaxRows=1000;
+  TimestampBatchResult result;
+  if(text.size()>kMaxBytes){result.too_large=true;return result;}
+  size_t line=0;
+  auto trim=[](std::string_view v){
+    while(!v.empty()&&(v.front()==' '||v.front()=='\r'))v.remove_prefix(1);
+    while(!v.empty()&&(v.back()==' '||v.back()=='\r'))v.remove_suffix(1);
+    return v;
+  };
+  while(!text.empty()) {
+    const auto end=text.find('\n');
+    auto row=text.substr(0,end);
+    ++line;
+    if(line>kMaxRows){result={};result.too_large=true;return result;}
+    if(end==text.npos)text={};else text.remove_prefix(end+1);
+    if(trim(row).empty())continue;
+    const auto tab=row.find('\t');
+    auto value=trim(row.substr(0,tab));
+    auto label=tab!=row.npos?trim(row.substr(tab+1)):std::string_view();
+    TimestampBatchRow item;
+    item.line=line;
+    bool label_ok=label.size()<=256;
+    for(unsigned char c:label) if(c<32||c==127)label_ok=false;
+    if(label_ok) {
+      item.label=std::string(label);
+      // TSV copied into a spreadsheet must not treat a log label as a
+      // formula. Prefix a literal apostrophe and report the escape count.
+      if(!item.label.empty()&&std::string_view("=+-@").find(item.label.front())!=std::string_view::npos) {
+        item.label.insert(item.label.begin(),'\'');
+        item.label_escaped=true;
+        ++result.escaped;
+      }
+    }
+    if(label_ok&&!value.empty()&&value.size()<=95) {
+      std::string expr=Normalize(value);
+      if(!expr.starts_with("ts:")&&!expr.starts_with("unix:")&&!expr.starts_with("unixms:"))
+        expr="ts:"+expr;
+      item.epoch=TimestampNanos(expr);
+    }
+    if(item.epoch)++result.valid;else ++result.invalid;
+    result.rows.push_back(std::move(item));
+  }
+  if(sorted) {
+    std::stable_sort(result.rows.begin(),result.rows.end(),[](const auto& a,const auto& b){
+      if(!a.epoch)return false;
+      if(!b.epoch)return true;
+      return *a.epoch<*b.epoch;
+    });
+  }
+  std::optional<int64_t> last,earliest,latest;
+  for(auto& row:result.rows) {
+    if(!row.epoch){last.reset();continue;}
+    if(last)row.gap=*row.epoch-*last;
+    last=row.epoch;
+    if(!earliest||*row.epoch<*earliest)earliest=row.epoch;
+    if(!latest||*row.epoch>*latest)latest=row.epoch;
+  }
+  if(earliest&&latest)result.span=*latest-*earliest;
+  return result;
+}
+// Exact signed millisecond rendering, with up to six fractional digits.
+// Do not round through floating point or use truncated UNIX milliseconds
+// for ordering, differences, or elapsed span.
+inline std::string TimestampDeltaMillis(int64_t nanos) {
+  const bool negative=nanos<0;
+  const uint64_t magnitude=negative?uint64_t{0}-static_cast<uint64_t>(nanos)
+                                    :static_cast<uint64_t>(nanos);
+  std::string text=(negative?"-":"")+std::to_string(magnitude/1000000u);
+  const auto remainder=magnitude%1000000u;
+  if(remainder!=0) {
+    auto fraction=std::to_string(remainder);
+    fraction.insert(0,6-fraction.size(),'0');
+    while(fraction.back()=='0')fraction.pop_back();
+    text+="."+fraction;
+  }
+  return text;
+}
+
+inline std::string TimestampBatchTSV(const TimestampBatchResult& result) {
+  if(result.too_large||result.rows.empty())return {};
+  std::string output="入力行\t状態\tUTC\tJST（+09:00）\tUNIX(ms・切り下げ)\t直前有効行との差(ms)\tラベル";
+  for(const auto& row:result.rows) {
+    output+="\n"+std::to_string(row.line)+"\t";
+    if(row.epoch) {
+      const auto t=FormatTimestamp(*row.epoch);
+      output+="有効\t"+t.utc+"\t"+t.jst+"\t"+std::to_string(t.epoch)+"\t";
+      if(row.gap)output+=TimestampDeltaMillis(*row.gap);
+      output+="\t"+row.label;
+    }else output+="不正\t\t\t\t\t"+row.label;
+  }
+  return output;
+}
+
 inline std::string Compute(std::string_view expr) {
+  if (expr.starts_with("ts:") || expr.starts_with("unix:") || expr.starts_with("unixms:"))
+    return TimestampTime(expr);
   if (const auto tech = TechNumber(expr); !tech.empty()) return tech;
   if (const auto subnet = Subnet(expr); !subnet.empty()) return subnet;
   if (const auto elapsed = ElapsedTime(expr); !elapsed.empty()) return elapsed;

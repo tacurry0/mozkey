@@ -535,6 +535,7 @@ class Tools final : public QDialog {
     BuildPersonalTypos(page(QStringLiteral("補正ルール")));
     BuildAddressExtract(page(QStringLiteral("アドレス抽出")));
     BuildNetworkMatch(page(QStringLiteral("CIDR照合")));
+    BuildTimestampBatch(page(QStringLiteral("ログ時刻")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -1336,6 +1337,56 @@ class Tools final : public QDialog {
     v->addStretch();
   }
 
+  void BuildTimestampBatch(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral(
+      "1行にタイムゾーン付き時刻、任意でタブ＋ラベルを入力。UNIX値は unix: または unixms: と単位を明示してください。"
+      "小数秒は最大9桁（WindowsイベントログのSystemTimeにも対応）。時系列・差は元の精度を維持します。PC内の計算だけで入力や結果を保存しません。")));
+    auto* source=new QPlainTextEdit;
+    source->setObjectName("rekeyTimestampBatchSource");
+    source->setAccessibleName(QStringLiteral("時刻の一覧"));
+    source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    source->setPlaceholderText(QStringLiteral("2026-12-24T12:00:00Z\t処理開始\n2026-12-24T21:00:01.250+09:00\t完了"));
+    source->setMinimumHeight(140);
+    v->addWidget(source);
+    auto* sort=new QCheckBox(QStringLiteral("時刻順に並べ替える（不正行は末尾）"));
+    sort->setObjectName("rekeyTimestampBatchSort");
+    v->addWidget(sort);
+    auto* result=new QPlainTextEdit;
+    result->setReadOnly(true);
+    result->setObjectName("rekeyTimestampBatchOutput");
+    result->setMinimumHeight(180);
+    auto* status=Hint(QString());
+    status->setObjectName("rekeyTimestampBatchStatus");
+    auto* calculate=Action(v,QStringLiteral("時刻を一括変換"),[source,sort,result,status]{
+      const auto bytes=source->toPlainText().toUtf8();
+      const auto rows=rekey_tools::TimestampBatch(std::string_view(bytes.constData(),bytes.size()),sort->isChecked());
+      const auto output=rekey_tools::TimestampBatchTSV(rows);
+      result->setPlainText(QString::fromUtf8(output.data(),output.size()));
+      if(rows.too_large){status->setText(QStringLiteral("上限（1000行、256KiB）を超えています。"));return;}
+      QString message=QStringLiteral("有効 %1 / 不正 %2").arg(qulonglong(rows.valid)).arg(qulonglong(rows.invalid));
+      if(rows.span){
+        const auto span=rekey_tools::TimestampDeltaMillis(*rows.span);
+        message+=QStringLiteral(" / 最古〜最新 %1ms").arg(QString::fromUtf8(span.data(),span.size()));
+      }
+      if(rows.escaped)message+=QStringLiteral(" / 表計算向け数式防止を行ったラベル %1件").arg(qulonglong(rows.escaped));
+      status->setText(message);
+    });
+    calculate->setObjectName("rekeyTimestampBatchRun");
+    v->addWidget(status);
+    v->addWidget(result);
+    auto* copy=Action(v,QStringLiteral("TSVをコピー"),[this,result]{
+      if(!result->toPlainText().isEmpty())CopyText(result->toPlainText());
+    });
+    copy->setObjectName("rekeyTimestampBatchCopy");
+    copy->setEnabled(false);
+    connect(result,&QPlainTextEdit::textChanged,copy,[copy,result]{copy->setEnabled(!result->toPlainText().isEmpty());});
+    auto invalidate=[result,status]{result->clear();status->clear();};
+    connect(source,&QPlainTextEdit::textChanged,this,invalidate);
+    connect(sort,&QCheckBox::toggled,this,[invalidate](bool){invalidate();});
+    v->addWidget(Hint(QStringLiteral("不正行は行番号で確認できます。入力順では不正な行をまたぐ差を計算しません。JSTは固定+09:00、夏時間は推定しません。UNIX(ms)欄のみミリ秒未満を切り下げます。時刻順は記録値の順序であり、時計が同期しているとは限りません。")));
+    v->addStretch();
+  }
+
   void BuildCalculations(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
         "入力した式だけをPC内で計算します。式や結果は保存しません。"
@@ -1362,6 +1413,9 @@ class Tools final : public QDialog {
     add("平日数（土日除外、祝日考慮なし）", "weekdays:2026/12/17~2026/12/23");
     add("指定日から5平日後（祝日考慮なし）", "2026/12/23+5平日");
     add("転送時間の理論値", "30TB/1Gbps");
+    add("UTC・JST・UNIX時刻", "ts:2026-12-24T12:00:00.123456700Z");
+    add("UNIX秒を時刻に変換", "unix:0");
+    add("UNIXミリ秒を時刻に変換", "unixms:1");
     add("来週の金曜日", "来週金曜日");
     add("10進数を16進数へ", "hex:255");
     add("16進数を2進数へ", "bin:0xA5");

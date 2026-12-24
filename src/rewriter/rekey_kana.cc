@@ -474,6 +474,7 @@ constexpr Pair kLongAuxiliaryEndings[] = {
       {"いただけるとたすかります", "いただけると助かります"},
       {"いただきありがとうございます", "いただきありがとうございます"},
       {"くださりありがとうございます", "くださりありがとうございます"},
+      {"くださいますようおねがいいたします", "くださいますようお願いいたします"},
 };
 
 // In an otherwise exact, complete grammatical ending, tolerate only these
@@ -525,8 +526,8 @@ std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
         const bool honorific = tail.starts_with("いただ") || tail.starts_with("くださ");
         if (honorific && (head.action.prefix != "ご" ||
                          !head.particle.empty())) continue;
-        if (after_object && (!head.action.prefix.empty() ||
-                             !head.particle.empty())) continue;
+        if (after_object && (!head.particle.empty() ||
+                             (!head.action.prefix.empty() && !honorific))) continue;
         const auto* stem = lookup.Get(head.action.key);
         if (!stem || stem->surface.empty() || stem->cost>4200) continue;
         std::string prefix = std::string(head.action.prefix)
@@ -535,6 +536,7 @@ std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
           if (!native_top.starts_with(prefix)) continue;
           const auto inflection = native_top.substr(prefix.size());
           if (!inflection.empty() && !IsKana(inflection)) continue;
+          if (honorific && !typed.starts_with(inflection)) continue;
         }
         // Potential でき… stays explicit-only: it can be a valid locative.
         const bool preview = !tail.starts_with("でき");
@@ -1013,21 +1015,45 @@ std::optional<Suggestion> Suggest(const Input& input,
     }
   }
   Choice repair;
-  if (aggressive && key.starts_with("ご")) {
-    // Honorific requests can omit して: ご確認ください. Require an exact
-    // high-confidence verbal noun and the unchanged native surface before
-    // showing a repair. No generic standalone くたさい rewrite.
-    const View typo = key.ends_with("くたさい") ? "くたさい"
-                      : key.ends_with("くだささい") ? "くだささい"
-                                                    : "";
-    if (!typo.empty() && key.size() >= typo.size() + 4 * kKana) {
-      const View reading = key.substr(kKana, key.size() - kKana - typo.size());
-      const auto* stem = lookup.Get(reading);
-      if (stem && !stem->surface.empty() && stem->cost <= 4200) {
+  if (aggressive) {
+    // Explicit honorific requests without して. Preserve the complete
+    // dictionary-proven lexical head, and accept only a closed set of
+    // single internal deletion, repetition, transposition or dakuten slips.
+    // For a preceding object, the first native action candidate must also
+    // corroborate the exact head and any part of the mistyped ending.
+    constexpr std::pair<View,int> request_typos[] = {
+        {"くたさい", 3}, {"くだい", 2}, {"くさだい", 2},
+        {"くだささい", 1}, {"くください", 1}, {"くだださい", 1},
+    };
+    auto honorific_request = [&](View action, bool after_object) {
+      if (!action.starts_with("ご")) return;
+      for (const auto& [typo,cost] : request_typos) {
+        if (!action.ends_with(typo) ||
+            action.size() < typo.size() + 4*kKana) continue;
+        const View reading = action.substr(kKana, action.size()-kKana-typo.size());
+        const auto* stem = lookup.Get(reading);
+        if (!stem || stem->surface.empty() || stem->cost>4200) continue;
         std::string prefix = std::string("ご").append(stem->surface);
+        if (after_object) {
+          if (!input.after_object_top.starts_with(prefix) ||
+              !typo.starts_with(input.after_object_top.substr(prefix.size())))
+            continue;
+        }
         std::string value = std::string(prefix).append("ください");
-        repair.Offer(typo == "くたさい" ? 3 : 1, std::move(value),
-                     /*eligible=*/true, std::move(prefix));
+        repair.Offer(cost,std::move(value),true,std::move(prefix));
+      }
+    };
+    if (input.after_object_top.empty()) {
+      honorific_request(key,false);
+    } else {
+      const size_t marker = key.find("を");
+      if (marker!=View::npos && marker>=2*kKana &&
+          key.find("を",marker+kKana)==View::npos) {
+        honorific_request(key.substr(marker+kKana),true);
+        if (!repair.surface.empty() && !repair.ambiguous) {
+          return Suggestion{Kind::kReading,std::move(repair.surface),true,
+                            repair.ConfidentPreview(),std::move(repair.preview_prefix)};
+        }
       }
     }
   }

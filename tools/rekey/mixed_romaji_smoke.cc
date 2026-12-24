@@ -26,6 +26,11 @@ int main(int argc,char** argv) {
     {"xよろしく","xyoroshiku"},{"あrがとうございます","argatougozaimas"},
   }})
     assert(!Find(reading,raw));
+  assert(Find("かくにんshてください","kakuninnshtekudasai")->literal=="sh");
+  assert(Find("syつりょくします","sytsuryokushimasu")->surface=="出力します");
+  assert(!Find("かくにんshてください","kakuninnshitekudasai"));
+  assert(!Find("かくにんshて","kakuninnshte"));
+  assert(!Find("かくにんshてくださいx","kakuninnshtekudasaix"));
   std::ifstream f(argv[1]);std::string line;
   size_t cases=0,accepted=0,abstain=0;
   while(std::getline(f,line)){

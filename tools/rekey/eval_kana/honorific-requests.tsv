@@ -1,0 +1,376 @@
+# Synthetic complete honorific request forms, including explicit object scope. Known dictionary abstentions remain scored as misses.
+direct	ごかくにんくたさい	ご確認ください	4	0	0	-	preview=1
+object	しりょうをごかくにんくたさい	ご確認ください	4	0	0	-	top=ご確認	preview=1
+direct	ごかくにんくだい	ご確認ください	4	0	0	-	preview=1
+object	しりょうをごかくにんくだい	ご確認ください	4	0	0	-	top=ご確認	preview=1
+direct	ごかくにんくさだい	ご確認ください	4	0	0	-	preview=1
+object	しりょうをごかくにんくさだい	ご確認ください	4	0	0	-	top=ご確認	preview=1
+direct	ごかくにんくだささい	ご確認ください	4	0	0	-	preview=1
+object	しりょうをごかくにんくだささい	ご確認ください	4	0	0	-	top=ご確認	preview=1
+direct	ごかくにんくください	ご確認ください	4	0	0	-	preview=1
+object	しりょうをごかくにんくください	ご確認ください	4	0	0	-	top=ご確認	preview=1
+direct	ごかくにんくだださい	ご確認ください	4	0	0	-	preview=1
+object	しりょうをごかくにんくだださい	ご確認ください	4	0	0	-	top=ご確認	preview=1
+object_formal	しりょうをごかくにんいただけますでしょか	ご確認いただけますでしょうか	4	0	0	-	top=ご確認	preview=1
+object_formal	しりょうをごかくにんいただけないでしょか	ご確認いただけないでしょうか	4	0	0	-	top=ご確認	preview=1
+object_formal	しりょうをごかくにんいただけれればさいわいです	ご確認いただければ幸いです	4	0	0	-	top=ご確認	preview=1
+object_formal	しりょうをごかくにんいただきありがとうござます	ご確認いただきありがとうございます	4	0	0	-	top=ご確認	preview=1
+object_formal	しりょうをごかくにんくださいますようおねがいいたしまます	ご確認くださいますようお願いいたします	4	0	0	-	top=ご確認	preview=1
+complete	ごかくにんください	-	4	0	0	-
+complete	しりょうをごかくにんください	-	4	0	0	-	top=ご確認
+partial	ごかくにんくださ	-	4	0	0	-
+partial	しりょうをごかくにんくださ	-	4	0	0	-	top=ご確認
+protected	しりょうをごかくにんくだい	-	4	0	0	-	top=ご確認書
+protected	しりょうをごかくにんくだい	-	4	0	0	-	top=ごかくにん
+direct	ごほぞんくたさい	ご保存ください	4	0	0	-	preview=1
+object	しりょうをごほぞんくたさい	ご保存ください	4	0	0	-	top=ご保存	preview=1
+direct	ごほぞんくだい	ご保存ください	4	0	0	-	preview=1
+object	しりょうをごほぞんくだい	ご保存ください	4	0	0	-	top=ご保存	preview=1
+direct	ごほぞんくさだい	ご保存ください	4	0	0	-	preview=1
+object	しりょうをごほぞんくさだい	ご保存ください	4	0	0	-	top=ご保存	preview=1
+direct	ごほぞんくだささい	ご保存ください	4	0	0	-	preview=1
+object	しりょうをごほぞんくだささい	ご保存ください	4	0	0	-	top=ご保存	preview=1
+direct	ごほぞんくください	ご保存ください	4	0	0	-	preview=1
+object	しりょうをごほぞんくください	ご保存ください	4	0	0	-	top=ご保存	preview=1
+direct	ごほぞんくだださい	ご保存ください	4	0	0	-	preview=1
+object	しりょうをごほぞんくだださい	ご保存ください	4	0	0	-	top=ご保存	preview=1
+object_formal	しりょうをごほぞんいただけますでしょか	ご保存いただけますでしょうか	4	0	0	-	top=ご保存	preview=1
+object_formal	しりょうをごほぞんいただけないでしょか	ご保存いただけないでしょうか	4	0	0	-	top=ご保存	preview=1
+object_formal	しりょうをごほぞんいただけれればさいわいです	ご保存いただければ幸いです	4	0	0	-	top=ご保存	preview=1
+object_formal	しりょうをごほぞんいただきありがとうござます	ご保存いただきありがとうございます	4	0	0	-	top=ご保存	preview=1
+object_formal	しりょうをごほぞんくださいますようおねがいいたしまます	ご保存くださいますようお願いいたします	4	0	0	-	top=ご保存	preview=1
+complete	ごほぞんください	-	4	0	0	-
+complete	しりょうをごほぞんください	-	4	0	0	-	top=ご保存
+partial	ごほぞんくださ	-	4	0	0	-
+partial	しりょうをごほぞんくださ	-	4	0	0	-	top=ご保存
+protected	しりょうをごほぞんくだい	-	4	0	0	-	top=ご保存書
+protected	しりょうをごほぞんくだい	-	4	0	0	-	top=ごほぞん
+direct	ごれんらくくたさい	ご連絡ください	4	0	0	-	preview=1
+object	しりょうをごれんらくくたさい	ご連絡ください	4	0	0	-	top=ご連絡	preview=1
+direct	ごれんらくくだい	ご連絡ください	4	0	0	-	preview=1
+object	しりょうをごれんらくくだい	ご連絡ください	4	0	0	-	top=ご連絡	preview=1
+direct	ごれんらくくさだい	ご連絡ください	4	0	0	-	preview=1
+object	しりょうをごれんらくくさだい	ご連絡ください	4	0	0	-	top=ご連絡	preview=1
+direct	ごれんらくくだささい	ご連絡ください	4	0	0	-	preview=1
+object	しりょうをごれんらくくだささい	ご連絡ください	4	0	0	-	top=ご連絡	preview=1
+direct	ごれんらくくください	ご連絡ください	4	0	0	-	preview=1
+object	しりょうをごれんらくくください	ご連絡ください	4	0	0	-	top=ご連絡	preview=1
+direct	ごれんらくくだださい	ご連絡ください	4	0	0	-	preview=1
+object	しりょうをごれんらくくだださい	ご連絡ください	4	0	0	-	top=ご連絡	preview=1
+object_formal	しりょうをごれんらくいただけますでしょか	ご連絡いただけますでしょうか	4	0	0	-	top=ご連絡	preview=1
+object_formal	しりょうをごれんらくいただけないでしょか	ご連絡いただけないでしょうか	4	0	0	-	top=ご連絡	preview=1
+object_formal	しりょうをごれんらくいただけれればさいわいです	ご連絡いただければ幸いです	4	0	0	-	top=ご連絡	preview=1
+object_formal	しりょうをごれんらくいただきありがとうござます	ご連絡いただきありがとうございます	4	0	0	-	top=ご連絡	preview=1
+object_formal	しりょうをごれんらくくださいますようおねがいいたしまます	ご連絡くださいますようお願いいたします	4	0	0	-	top=ご連絡	preview=1
+complete	ごれんらくください	-	4	0	0	-
+complete	しりょうをごれんらくください	-	4	0	0	-	top=ご連絡
+partial	ごれんらくくださ	-	4	0	0	-
+partial	しりょうをごれんらくくださ	-	4	0	0	-	top=ご連絡
+protected	しりょうをごれんらくくだい	-	4	0	0	-	top=ご連絡書
+protected	しりょうをごれんらくくだい	-	4	0	0	-	top=ごれんらく
+direct	ごたいおうくたさい	ご対応ください	4	0	0	-	preview=1
+object	しりょうをごたいおうくたさい	ご対応ください	4	0	0	-	top=ご対応	preview=1
+direct	ごたいおうくだい	ご対応ください	4	0	0	-	preview=1
+object	しりょうをごたいおうくだい	ご対応ください	4	0	0	-	top=ご対応	preview=1
+direct	ごたいおうくさだい	ご対応ください	4	0	0	-	preview=1
+object	しりょうをごたいおうくさだい	ご対応ください	4	0	0	-	top=ご対応	preview=1
+direct	ごたいおうくだささい	ご対応ください	4	0	0	-	preview=1
+object	しりょうをごたいおうくだささい	ご対応ください	4	0	0	-	top=ご対応	preview=1
+direct	ごたいおうくください	ご対応ください	4	0	0	-	preview=1
+object	しりょうをごたいおうくください	ご対応ください	4	0	0	-	top=ご対応	preview=1
+direct	ごたいおうくだださい	ご対応ください	4	0	0	-	preview=1
+object	しりょうをごたいおうくだださい	ご対応ください	4	0	0	-	top=ご対応	preview=1
+object_formal	しりょうをごたいおういただけますでしょか	ご対応いただけますでしょうか	4	0	0	-	top=ご対応	preview=1
+object_formal	しりょうをごたいおういただけないでしょか	ご対応いただけないでしょうか	4	0	0	-	top=ご対応	preview=1
+object_formal	しりょうをごたいおういただけれればさいわいです	ご対応いただければ幸いです	4	0	0	-	top=ご対応	preview=1
+object_formal	しりょうをごたいおういただきありがとうござます	ご対応いただきありがとうございます	4	0	0	-	top=ご対応	preview=1
+object_formal	しりょうをごたいおうくださいますようおねがいいたしまます	ご対応くださいますようお願いいたします	4	0	0	-	top=ご対応	preview=1
+complete	ごたいおうください	-	4	0	0	-
+complete	しりょうをごたいおうください	-	4	0	0	-	top=ご対応
+partial	ごたいおうくださ	-	4	0	0	-
+partial	しりょうをごたいおうくださ	-	4	0	0	-	top=ご対応
+protected	しりょうをごたいおうくだい	-	4	0	0	-	top=ご対応書
+protected	しりょうをごたいおうくだい	-	4	0	0	-	top=ごたいおう
+direct	ごしゅうせいくたさい	ご修正ください	4	0	0	-	preview=1
+object	しりょうをごしゅうせいくたさい	ご修正ください	4	0	0	-	top=ご修正	preview=1
+direct	ごしゅうせいくだい	ご修正ください	4	0	0	-	preview=1
+object	しりょうをごしゅうせいくだい	ご修正ください	4	0	0	-	top=ご修正	preview=1
+direct	ごしゅうせいくさだい	ご修正ください	4	0	0	-	preview=1
+object	しりょうをごしゅうせいくさだい	ご修正ください	4	0	0	-	top=ご修正	preview=1
+direct	ごしゅうせいくだささい	ご修正ください	4	0	0	-	preview=1
+object	しりょうをごしゅうせいくだささい	ご修正ください	4	0	0	-	top=ご修正	preview=1
+direct	ごしゅうせいくください	ご修正ください	4	0	0	-	preview=1
+object	しりょうをごしゅうせいくください	ご修正ください	4	0	0	-	top=ご修正	preview=1
+direct	ごしゅうせいくだださい	ご修正ください	4	0	0	-	preview=1
+object	しりょうをごしゅうせいくだださい	ご修正ください	4	0	0	-	top=ご修正	preview=1
+object_formal	しりょうをごしゅうせいいただけますでしょか	ご修正いただけますでしょうか	4	0	0	-	top=ご修正	preview=1
+object_formal	しりょうをごしゅうせいいただけないでしょか	ご修正いただけないでしょうか	4	0	0	-	top=ご修正	preview=1
+object_formal	しりょうをごしゅうせいいただけれればさいわいです	ご修正いただければ幸いです	4	0	0	-	top=ご修正	preview=1
+object_formal	しりょうをごしゅうせいいただきありがとうござます	ご修正いただきありがとうございます	4	0	0	-	top=ご修正	preview=1
+object_formal	しりょうをごしゅうせいくださいますようおねがいいたしまます	ご修正くださいますようお願いいたします	4	0	0	-	top=ご修正	preview=1
+complete	ごしゅうせいください	-	4	0	0	-
+complete	しりょうをごしゅうせいください	-	4	0	0	-	top=ご修正
+partial	ごしゅうせいくださ	-	4	0	0	-
+partial	しりょうをごしゅうせいくださ	-	4	0	0	-	top=ご修正
+protected	しりょうをごしゅうせいくだい	-	4	0	0	-	top=ご修正書
+protected	しりょうをごしゅうせいくだい	-	4	0	0	-	top=ごしゅうせい
+direct	ごせっていくたさい	ご設定ください	4	0	0	-	preview=1
+object	しりょうをごせっていくたさい	ご設定ください	4	0	0	-	top=ご設定	preview=1
+direct	ごせっていくだい	ご設定ください	4	0	0	-	preview=1
+object	しりょうをごせっていくだい	ご設定ください	4	0	0	-	top=ご設定	preview=1
+direct	ごせっていくさだい	ご設定ください	4	0	0	-	preview=1
+object	しりょうをごせっていくさだい	ご設定ください	4	0	0	-	top=ご設定	preview=1
+direct	ごせっていくだささい	ご設定ください	4	0	0	-	preview=1
+object	しりょうをごせっていくだささい	ご設定ください	4	0	0	-	top=ご設定	preview=1
+direct	ごせっていくください	ご設定ください	4	0	0	-	preview=1
+object	しりょうをごせっていくください	ご設定ください	4	0	0	-	top=ご設定	preview=1
+direct	ごせっていくだださい	ご設定ください	4	0	0	-	preview=1
+object	しりょうをごせっていくだださい	ご設定ください	4	0	0	-	top=ご設定	preview=1
+object_formal	しりょうをごせっていいただけますでしょか	ご設定いただけますでしょうか	4	0	0	-	top=ご設定	preview=1
+object_formal	しりょうをごせっていいただけないでしょか	ご設定いただけないでしょうか	4	0	0	-	top=ご設定	preview=1
+object_formal	しりょうをごせっていいただけれればさいわいです	ご設定いただければ幸いです	4	0	0	-	top=ご設定	preview=1
+object_formal	しりょうをごせっていいただきありがとうござます	ご設定いただきありがとうございます	4	0	0	-	top=ご設定	preview=1
+object_formal	しりょうをごせっていくださいますようおねがいいたしまます	ご設定くださいますようお願いいたします	4	0	0	-	top=ご設定	preview=1
+complete	ごせっていください	-	4	0	0	-
+complete	しりょうをごせっていください	-	4	0	0	-	top=ご設定
+partial	ごせっていくださ	-	4	0	0	-
+partial	しりょうをごせっていくださ	-	4	0	0	-	top=ご設定
+protected	しりょうをごせっていくだい	-	4	0	0	-	top=ご設定書
+protected	しりょうをごせっていくだい	-	4	0	0	-	top=ごせってい
+direct	ごていしゅつくたさい	ご提出ください	4	0	0	-	preview=1
+object	しりょうをごていしゅつくたさい	ご提出ください	4	0	0	-	top=ご提出	preview=1
+direct	ごていしゅつくだい	ご提出ください	4	0	0	-	preview=1
+object	しりょうをごていしゅつくだい	ご提出ください	4	0	0	-	top=ご提出	preview=1
+direct	ごていしゅつくさだい	ご提出ください	4	0	0	-	preview=1
+object	しりょうをごていしゅつくさだい	ご提出ください	4	0	0	-	top=ご提出	preview=1
+direct	ごていしゅつくだささい	ご提出ください	4	0	0	-	preview=1
+object	しりょうをごていしゅつくだささい	ご提出ください	4	0	0	-	top=ご提出	preview=1
+direct	ごていしゅつくください	ご提出ください	4	0	0	-	preview=1
+object	しりょうをごていしゅつくください	ご提出ください	4	0	0	-	top=ご提出	preview=1
+direct	ごていしゅつくだださい	ご提出ください	4	0	0	-	preview=1
+object	しりょうをごていしゅつくだださい	ご提出ください	4	0	0	-	top=ご提出	preview=1
+object_formal	しりょうをごていしゅついただけますでしょか	ご提出いただけますでしょうか	4	0	0	-	top=ご提出	preview=1
+object_formal	しりょうをごていしゅついただけないでしょか	ご提出いただけないでしょうか	4	0	0	-	top=ご提出	preview=1
+object_formal	しりょうをごていしゅついただけれればさいわいです	ご提出いただければ幸いです	4	0	0	-	top=ご提出	preview=1
+object_formal	しりょうをごていしゅついただきありがとうござます	ご提出いただきありがとうございます	4	0	0	-	top=ご提出	preview=1
+object_formal	しりょうをごていしゅつくださいますようおねがいいたしまます	ご提出くださいますようお願いいたします	4	0	0	-	top=ご提出	preview=1
+complete	ごていしゅつください	-	4	0	0	-
+complete	しりょうをごていしゅつください	-	4	0	0	-	top=ご提出
+partial	ごていしゅつくださ	-	4	0	0	-
+partial	しりょうをごていしゅつくださ	-	4	0	0	-	top=ご提出
+protected	しりょうをごていしゅつくだい	-	4	0	0	-	top=ご提出書
+protected	しりょうをごていしゅつくだい	-	4	0	0	-	top=ごていしゅつ
+direct	ごせつぞくくたさい	ご接続ください	4	0	0	-	preview=1
+object	しりょうをごせつぞくくたさい	ご接続ください	4	0	0	-	top=ご接続	preview=1
+direct	ごせつぞくくだい	ご接続ください	4	0	0	-	preview=1
+object	しりょうをごせつぞくくだい	ご接続ください	4	0	0	-	top=ご接続	preview=1
+direct	ごせつぞくくさだい	ご接続ください	4	0	0	-	preview=1
+object	しりょうをごせつぞくくさだい	ご接続ください	4	0	0	-	top=ご接続	preview=1
+direct	ごせつぞくくだささい	ご接続ください	4	0	0	-	preview=1
+object	しりょうをごせつぞくくだささい	ご接続ください	4	0	0	-	top=ご接続	preview=1
+direct	ごせつぞくくください	ご接続ください	4	0	0	-	preview=1
+object	しりょうをごせつぞくくください	ご接続ください	4	0	0	-	top=ご接続	preview=1
+direct	ごせつぞくくだださい	ご接続ください	4	0	0	-	preview=1
+object	しりょうをごせつぞくくだださい	ご接続ください	4	0	0	-	top=ご接続	preview=1
+object_formal	しりょうをごせつぞくいただけますでしょか	ご接続いただけますでしょうか	4	0	0	-	top=ご接続	preview=1
+object_formal	しりょうをごせつぞくいただけないでしょか	ご接続いただけないでしょうか	4	0	0	-	top=ご接続	preview=1
+object_formal	しりょうをごせつぞくいただけれればさいわいです	ご接続いただければ幸いです	4	0	0	-	top=ご接続	preview=1
+object_formal	しりょうをごせつぞくいただきありがとうござます	ご接続いただきありがとうございます	4	0	0	-	top=ご接続	preview=1
+object_formal	しりょうをごせつぞくくださいますようおねがいいたしまます	ご接続くださいますようお願いいたします	4	0	0	-	top=ご接続	preview=1
+complete	ごせつぞくください	-	4	0	0	-
+complete	しりょうをごせつぞくください	-	4	0	0	-	top=ご接続
+partial	ごせつぞくくださ	-	4	0	0	-
+partial	しりょうをごせつぞくくださ	-	4	0	0	-	top=ご接続
+protected	しりょうをごせつぞくくだい	-	4	0	0	-	top=ご接続書
+protected	しりょうをごせつぞくくだい	-	4	0	0	-	top=ごせつぞく
+direct	ごほうこくくたさい	ご報告ください	4	0	0	-	preview=1
+object	しりょうをごほうこくくたさい	ご報告ください	4	0	0	-	top=ご報告	preview=1
+direct	ごほうこくくだい	ご報告ください	4	0	0	-	preview=1
+object	しりょうをごほうこくくだい	ご報告ください	4	0	0	-	top=ご報告	preview=1
+direct	ごほうこくくさだい	ご報告ください	4	0	0	-	preview=1
+object	しりょうをごほうこくくさだい	ご報告ください	4	0	0	-	top=ご報告	preview=1
+direct	ごほうこくくだささい	ご報告ください	4	0	0	-	preview=1
+object	しりょうをごほうこくくだささい	ご報告ください	4	0	0	-	top=ご報告	preview=1
+direct	ごほうこくくください	ご報告ください	4	0	0	-	preview=1
+object	しりょうをごほうこくくください	ご報告ください	4	0	0	-	top=ご報告	preview=1
+direct	ごほうこくくだださい	ご報告ください	4	0	0	-	preview=1
+object	しりょうをごほうこくくだださい	ご報告ください	4	0	0	-	top=ご報告	preview=1
+object_formal	しりょうをごほうこくいただけますでしょか	ご報告いただけますでしょうか	4	0	0	-	top=ご報告	preview=1
+object_formal	しりょうをごほうこくいただけないでしょか	ご報告いただけないでしょうか	4	0	0	-	top=ご報告	preview=1
+object_formal	しりょうをごほうこくいただけれればさいわいです	ご報告いただければ幸いです	4	0	0	-	top=ご報告	preview=1
+object_formal	しりょうをごほうこくいただきありがとうござます	ご報告いただきありがとうございます	4	0	0	-	top=ご報告	preview=1
+object_formal	しりょうをごほうこくくださいますようおねがいいたしまます	ご報告くださいますようお願いいたします	4	0	0	-	top=ご報告	preview=1
+complete	ごほうこくください	-	4	0	0	-
+complete	しりょうをごほうこくください	-	4	0	0	-	top=ご報告
+partial	ごほうこくくださ	-	4	0	0	-
+partial	しりょうをごほうこくくださ	-	4	0	0	-	top=ご報告
+protected	しりょうをごほうこくくだい	-	4	0	0	-	top=ご報告書
+protected	しりょうをごほうこくくだい	-	4	0	0	-	top=ごほうこく
+direct	ごそうふくたさい	ご送付ください	4	0	0	-	abstain
+object	しりょうをごそうふくたさい	ご送付ください	4	0	0	-	top=ご送付	abstain
+direct	ごそうふくだい	ご送付ください	4	0	0	-	abstain
+object	しりょうをごそうふくだい	ご送付ください	4	0	0	-	top=ご送付	abstain
+direct	ごそうふくさだい	ご送付ください	4	0	0	-	abstain
+object	しりょうをごそうふくさだい	ご送付ください	4	0	0	-	top=ご送付	abstain
+direct	ごそうふくだささい	ご送付ください	4	0	0	-	abstain
+object	しりょうをごそうふくだささい	ご送付ください	4	0	0	-	top=ご送付	abstain
+direct	ごそうふくください	ご送付ください	4	0	0	-	abstain
+object	しりょうをごそうふくください	ご送付ください	4	0	0	-	top=ご送付	abstain
+direct	ごそうふくだださい	ご送付ください	4	0	0	-	abstain
+object	しりょうをごそうふくだださい	ご送付ください	4	0	0	-	top=ご送付	abstain
+object_formal	しりょうをごそうふいただけますでしょか	ご送付いただけますでしょうか	4	0	0	-	top=ご送付	abstain
+object_formal	しりょうをごそうふいただけないでしょか	ご送付いただけないでしょうか	4	0	0	-	top=ご送付	abstain
+object_formal	しりょうをごそうふいただけれればさいわいです	ご送付いただければ幸いです	4	0	0	-	top=ご送付	abstain
+object_formal	しりょうをごそうふいただきありがとうござます	ご送付いただきありがとうございます	4	0	0	-	top=ご送付	abstain
+object_formal	しりょうをごそうふくださいますようおねがいいたしまます	ご送付くださいますようお願いいたします	4	0	0	-	top=ご送付	abstain
+complete	ごそうふください	-	4	0	0	-
+complete	しりょうをごそうふください	-	4	0	0	-	top=ご送付
+partial	ごそうふくださ	-	4	0	0	-
+partial	しりょうをごそうふくださ	-	4	0	0	-	top=ご送付
+protected	しりょうをごそうふくだい	-	4	0	0	-	top=ご送付書
+protected	しりょうをごそうふくだい	-	4	0	0	-	top=ごそうふ
+direct	ごけんとうくたさい	ご検討ください	4	0	0	-	preview=1
+object	しりょうをごけんとうくたさい	ご検討ください	4	0	0	-	top=ご検討	preview=1
+direct	ごけんとうくだい	ご検討ください	4	0	0	-	preview=1
+object	しりょうをごけんとうくだい	ご検討ください	4	0	0	-	top=ご検討	preview=1
+direct	ごけんとうくさだい	ご検討ください	4	0	0	-	preview=1
+object	しりょうをごけんとうくさだい	ご検討ください	4	0	0	-	top=ご検討	preview=1
+direct	ごけんとうくだささい	ご検討ください	4	0	0	-	preview=1
+object	しりょうをごけんとうくだささい	ご検討ください	4	0	0	-	top=ご検討	preview=1
+direct	ごけんとうくください	ご検討ください	4	0	0	-	preview=1
+object	しりょうをごけんとうくください	ご検討ください	4	0	0	-	top=ご検討	preview=1
+direct	ごけんとうくだださい	ご検討ください	4	0	0	-	preview=1
+object	しりょうをごけんとうくだださい	ご検討ください	4	0	0	-	top=ご検討	preview=1
+object_formal	しりょうをごけんとういただけますでしょか	ご検討いただけますでしょうか	4	0	0	-	top=ご検討	preview=1
+object_formal	しりょうをごけんとういただけないでしょか	ご検討いただけないでしょうか	4	0	0	-	top=ご検討	preview=1
+object_formal	しりょうをごけんとういただけれればさいわいです	ご検討いただければ幸いです	4	0	0	-	top=ご検討	preview=1
+object_formal	しりょうをごけんとういただきありがとうござます	ご検討いただきありがとうございます	4	0	0	-	top=ご検討	preview=1
+object_formal	しりょうをごけんとうくださいますようおねがいいたしまます	ご検討くださいますようお願いいたします	4	0	0	-	top=ご検討	preview=1
+complete	ごけんとうください	-	4	0	0	-
+complete	しりょうをごけんとうください	-	4	0	0	-	top=ご検討
+partial	ごけんとうくださ	-	4	0	0	-
+partial	しりょうをごけんとうくださ	-	4	0	0	-	top=ご検討
+protected	しりょうをごけんとうくだい	-	4	0	0	-	top=ご検討書
+protected	しりょうをごけんとうくだい	-	4	0	0	-	top=ごけんとう
+direct	ごせつめいくたさい	ご説明ください	4	0	0	-	preview=1
+object	しりょうをごせつめいくたさい	ご説明ください	4	0	0	-	top=ご説明	preview=1
+direct	ごせつめいくだい	ご説明ください	4	0	0	-	preview=1
+object	しりょうをごせつめいくだい	ご説明ください	4	0	0	-	top=ご説明	preview=1
+direct	ごせつめいくさだい	ご説明ください	4	0	0	-	preview=1
+object	しりょうをごせつめいくさだい	ご説明ください	4	0	0	-	top=ご説明	preview=1
+direct	ごせつめいくだささい	ご説明ください	4	0	0	-	preview=1
+object	しりょうをごせつめいくだささい	ご説明ください	4	0	0	-	top=ご説明	preview=1
+direct	ごせつめいくください	ご説明ください	4	0	0	-	preview=1
+object	しりょうをごせつめいくください	ご説明ください	4	0	0	-	top=ご説明	preview=1
+direct	ごせつめいくだださい	ご説明ください	4	0	0	-	preview=1
+object	しりょうをごせつめいくだださい	ご説明ください	4	0	0	-	top=ご説明	preview=1
+object_formal	しりょうをごせつめいいただけますでしょか	ご説明いただけますでしょうか	4	0	0	-	top=ご説明	preview=1
+object_formal	しりょうをごせつめいいただけないでしょか	ご説明いただけないでしょうか	4	0	0	-	top=ご説明	preview=1
+object_formal	しりょうをごせつめいいただけれればさいわいです	ご説明いただければ幸いです	4	0	0	-	top=ご説明	preview=1
+object_formal	しりょうをごせつめいいただきありがとうござます	ご説明いただきありがとうございます	4	0	0	-	top=ご説明	preview=1
+object_formal	しりょうをごせつめいくださいますようおねがいいたしまます	ご説明くださいますようお願いいたします	4	0	0	-	top=ご説明	preview=1
+complete	ごせつめいください	-	4	0	0	-
+complete	しりょうをごせつめいください	-	4	0	0	-	top=ご説明
+partial	ごせつめいくださ	-	4	0	0	-
+partial	しりょうをごせつめいくださ	-	4	0	0	-	top=ご説明
+protected	しりょうをごせつめいくだい	-	4	0	0	-	top=ご説明書
+protected	しりょうをごせつめいくだい	-	4	0	0	-	top=ごせつめい
+direct	ごきょうゆうくたさい	ご共有ください	4	0	0	-	preview=1
+object	しりょうをごきょうゆうくたさい	ご共有ください	4	0	0	-	top=ご共有	preview=1
+direct	ごきょうゆうくだい	ご共有ください	4	0	0	-	preview=1
+object	しりょうをごきょうゆうくだい	ご共有ください	4	0	0	-	top=ご共有	preview=1
+direct	ごきょうゆうくさだい	ご共有ください	4	0	0	-	preview=1
+object	しりょうをごきょうゆうくさだい	ご共有ください	4	0	0	-	top=ご共有	preview=1
+direct	ごきょうゆうくだささい	ご共有ください	4	0	0	-	preview=1
+object	しりょうをごきょうゆうくだささい	ご共有ください	4	0	0	-	top=ご共有	preview=1
+direct	ごきょうゆうくください	ご共有ください	4	0	0	-	preview=1
+object	しりょうをごきょうゆうくください	ご共有ください	4	0	0	-	top=ご共有	preview=1
+direct	ごきょうゆうくだださい	ご共有ください	4	0	0	-	preview=1
+object	しりょうをごきょうゆうくだださい	ご共有ください	4	0	0	-	top=ご共有	preview=1
+object_formal	しりょうをごきょうゆういただけますでしょか	ご共有いただけますでしょうか	4	0	0	-	top=ご共有	preview=1
+object_formal	しりょうをごきょうゆういただけないでしょか	ご共有いただけないでしょうか	4	0	0	-	top=ご共有	preview=1
+object_formal	しりょうをごきょうゆういただけれればさいわいです	ご共有いただければ幸いです	4	0	0	-	top=ご共有	preview=1
+object_formal	しりょうをごきょうゆういただきありがとうござます	ご共有いただきありがとうございます	4	0	0	-	top=ご共有	preview=1
+object_formal	しりょうをごきょうゆうくださいますようおねがいいたしまます	ご共有くださいますようお願いいたします	4	0	0	-	top=ご共有	preview=1
+complete	ごきょうゆうください	-	4	0	0	-
+complete	しりょうをごきょうゆうください	-	4	0	0	-	top=ご共有
+partial	ごきょうゆうくださ	-	4	0	0	-
+partial	しりょうをごきょうゆうくださ	-	4	0	0	-	top=ご共有
+protected	しりょうをごきょうゆうくだい	-	4	0	0	-	top=ご共有書
+protected	しりょうをごきょうゆうくだい	-	4	0	0	-	top=ごきょうゆう
+direct	ごていせいくたさい	ご訂正ください	4	0	0	-	preview=1
+object	しりょうをごていせいくたさい	ご訂正ください	4	0	0	-	top=ご訂正	preview=1
+direct	ごていせいくだい	ご訂正ください	4	0	0	-	preview=1
+object	しりょうをごていせいくだい	ご訂正ください	4	0	0	-	top=ご訂正	preview=1
+direct	ごていせいくさだい	ご訂正ください	4	0	0	-	preview=1
+object	しりょうをごていせいくさだい	ご訂正ください	4	0	0	-	top=ご訂正	preview=1
+direct	ごていせいくだささい	ご訂正ください	4	0	0	-	preview=1
+object	しりょうをごていせいくだささい	ご訂正ください	4	0	0	-	top=ご訂正	preview=1
+direct	ごていせいくください	ご訂正ください	4	0	0	-	preview=1
+object	しりょうをごていせいくください	ご訂正ください	4	0	0	-	top=ご訂正	preview=1
+direct	ごていせいくだださい	ご訂正ください	4	0	0	-	preview=1
+object	しりょうをごていせいくだださい	ご訂正ください	4	0	0	-	top=ご訂正	preview=1
+object_formal	しりょうをごていせいいただけますでしょか	ご訂正いただけますでしょうか	4	0	0	-	top=ご訂正	preview=1
+object_formal	しりょうをごていせいいただけないでしょか	ご訂正いただけないでしょうか	4	0	0	-	top=ご訂正	preview=1
+object_formal	しりょうをごていせいいただけれればさいわいです	ご訂正いただければ幸いです	4	0	0	-	top=ご訂正	preview=1
+object_formal	しりょうをごていせいいただきありがとうござます	ご訂正いただきありがとうございます	4	0	0	-	top=ご訂正	preview=1
+object_formal	しりょうをごていせいくださいますようおねがいいたしまます	ご訂正くださいますようお願いいたします	4	0	0	-	top=ご訂正	preview=1
+complete	ごていせいください	-	4	0	0	-
+complete	しりょうをごていせいください	-	4	0	0	-	top=ご訂正
+partial	ごていせいくださ	-	4	0	0	-
+partial	しりょうをごていせいくださ	-	4	0	0	-	top=ご訂正
+protected	しりょうをごていせいくだい	-	4	0	0	-	top=ご訂正書
+protected	しりょうをごていせいくだい	-	4	0	0	-	top=ごていせい
+direct	ごかいとうくたさい	ご回答ください	4	0	0	-	preview=1
+object	しりょうをごかいとうくたさい	ご回答ください	4	0	0	-	top=ご回答	preview=1
+direct	ごかいとうくだい	ご回答ください	4	0	0	-	preview=1
+object	しりょうをごかいとうくだい	ご回答ください	4	0	0	-	top=ご回答	preview=1
+direct	ごかいとうくさだい	ご回答ください	4	0	0	-	preview=1
+object	しりょうをごかいとうくさだい	ご回答ください	4	0	0	-	top=ご回答	preview=1
+direct	ごかいとうくだささい	ご回答ください	4	0	0	-	preview=1
+object	しりょうをごかいとうくだささい	ご回答ください	4	0	0	-	top=ご回答	preview=1
+direct	ごかいとうくください	ご回答ください	4	0	0	-	preview=1
+object	しりょうをごかいとうくください	ご回答ください	4	0	0	-	top=ご回答	preview=1
+direct	ごかいとうくだださい	ご回答ください	4	0	0	-	preview=1
+object	しりょうをごかいとうくだださい	ご回答ください	4	0	0	-	top=ご回答	preview=1
+object_formal	しりょうをごかいとういただけますでしょか	ご回答いただけますでしょうか	4	0	0	-	top=ご回答	preview=1
+object_formal	しりょうをごかいとういただけないでしょか	ご回答いただけないでしょうか	4	0	0	-	top=ご回答	preview=1
+object_formal	しりょうをごかいとういただけれればさいわいです	ご回答いただければ幸いです	4	0	0	-	top=ご回答	preview=1
+object_formal	しりょうをごかいとういただきありがとうござます	ご回答いただきありがとうございます	4	0	0	-	top=ご回答	preview=1
+object_formal	しりょうをごかいとうくださいますようおねがいいたしまます	ご回答くださいますようお願いいたします	4	0	0	-	top=ご回答	preview=1
+complete	ごかいとうください	-	4	0	0	-
+complete	しりょうをごかいとうください	-	4	0	0	-	top=ご回答
+partial	ごかいとうくださ	-	4	0	0	-
+partial	しりょうをごかいとうくださ	-	4	0	0	-	top=ご回答
+protected	しりょうをごかいとうくだい	-	4	0	0	-	top=ご回答書
+protected	しりょうをごかいとうくだい	-	4	0	0	-	top=ごかいとう
+direct	ごしょうにんくたさい	ご承認ください	4	0	0	-	preview=1
+object	しりょうをごしょうにんくたさい	ご承認ください	4	0	0	-	top=ご承認	preview=1
+direct	ごしょうにんくだい	ご承認ください	4	0	0	-	preview=1
+object	しりょうをごしょうにんくだい	ご承認ください	4	0	0	-	top=ご承認	preview=1
+direct	ごしょうにんくさだい	ご承認ください	4	0	0	-	preview=1
+object	しりょうをごしょうにんくさだい	ご承認ください	4	0	0	-	top=ご承認	preview=1
+direct	ごしょうにんくだささい	ご承認ください	4	0	0	-	preview=1
+object	しりょうをごしょうにんくだささい	ご承認ください	4	0	0	-	top=ご承認	preview=1
+direct	ごしょうにんくください	ご承認ください	4	0	0	-	preview=1
+object	しりょうをごしょうにんくください	ご承認ください	4	0	0	-	top=ご承認	preview=1
+direct	ごしょうにんくだださい	ご承認ください	4	0	0	-	preview=1
+object	しりょうをごしょうにんくだださい	ご承認ください	4	0	0	-	top=ご承認	preview=1
+object_formal	しりょうをごしょうにんいただけますでしょか	ご承認いただけますでしょうか	4	0	0	-	top=ご承認	preview=1
+object_formal	しりょうをごしょうにんいただけないでしょか	ご承認いただけないでしょうか	4	0	0	-	top=ご承認	preview=1
+object_formal	しりょうをごしょうにんいただけれればさいわいです	ご承認いただければ幸いです	4	0	0	-	top=ご承認	preview=1
+object_formal	しりょうをごしょうにんいただきありがとうござます	ご承認いただきありがとうございます	4	0	0	-	top=ご承認	preview=1
+object_formal	しりょうをごしょうにんくださいますようおねがいいたしまます	ご承認くださいますようお願いいたします	4	0	0	-	top=ご承認	preview=1
+complete	ごしょうにんください	-	4	0	0	-
+complete	しりょうをごしょうにんください	-	4	0	0	-	top=ご承認
+partial	ごしょうにんくださ	-	4	0	0	-
+partial	しりょうをごしょうにんくださ	-	4	0	0	-	top=ご承認
+protected	しりょうをごしょうにんくだい	-	4	0	0	-	top=ご承認書
+protected	しりょうをごしょうにんくだい	-	4	0	0	-	top=ごしょうにん
+unknown	ごぐふわりくだい	-	4	0	0	-
+unknown	しりょうをごぐふわりくだい	-	4	0	0	-	top=ごぐふわり
+unknown	ごてきとうなくだい	-	4	0	0	-
+unknown	しりょうをごてきとうなくだい	-	4	0	0	-	top=ごてきとうな
+multi_object	しりょうをせっていをごかくにんくだい	-	4	0	0	-	top=ご確認
+disabled	ごかくにんくだい	-	0	0	0	-
+prediction	ごかくにんくだい	-	4	0	1	-

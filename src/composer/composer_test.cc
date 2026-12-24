@@ -1521,12 +1521,17 @@ TEST_F(ComposerTest, AutomaticEnglishSuffixNeedsVisibleLatin) {
     rule.set_behavior(Config::EnglishInputException::CANDIDATE_ONLY);
   }
   check("snapshot", "ｓなｐしょｔ");
+  // Personal typo candidate opt-in cannot turn a candidate-only exact
+  // spelling into an automatic preedit override.
+  config_->set_rekey_custom_english_typo_candidates(true);
+  check("snapshot", "ｓなｐしょｔ");
   check("ashitamade", "あしたまで");
   check("kakuninnsite", "かくにんして");
 
   for (auto& rule : *config_->mutable_english_input_exceptions()) {
     rule.set_behavior(Config::EnglishInputException::AUTO_ASCII);
   }
+  check("snapshot", "snapshot");
   config_->set_enable_english_input_exceptions(false);
   check("snapshot", "ｓなｐしょｔ");
 }

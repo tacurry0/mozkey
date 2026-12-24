@@ -622,6 +622,65 @@ TEST_F(RekeyCorrectionTest, FormalRequestFamiliesKeepNativeHeadAndNegation) {
                converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
 }
 
+TEST_F(RekeyCorrectionTest, HonorificRequestsPreserveObjectAndNativeHead) {
+  config_.set_rekey_correction_level(4);
+  for (const auto typo : {"くたさい", "くだい", "くさだい", "くだささい",
+                          "くください", "くだださい"}) {
+    segments_.Clear();
+    const std::string key = std::string("ごかくにん") + typo;
+    const std::string original = std::string("ご確認") + typo;
+    Add(key,original);
+    ASSERT_TRUE(Run(key)) << typo;
+    const auto& s=segments_.conversion_segment(0);
+    EXPECT_EQ(s.candidate(0).value,original);
+    EXPECT_EQ(s.candidate(1).value,"ご確認ください");
+    EXPECT_TRUE(s.candidate(1).ranking_constraints &
+                converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    EXPECT_TRUE(s.candidate(1).ranking_constraints &
+                converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(s.candidate(1).attributes & converter::Attribute::NO_LEARNING);
+    segments_.Clear();
+    Add("しりょうを","資料を");
+    Add("ごかくにん","ご確認");
+    Add(typo,typo);
+    ASSERT_TRUE(Run(std::string("しりょうを") + key));
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料を");
+    const auto& repair=segments_.conversion_segment(1).candidate(1);
+    EXPECT_EQ(repair.value,"ご確認ください");
+    EXPECT_EQ(repair.effective_converted_segment_count(),2);
+    EXPECT_TRUE(repair.ranking_constraints &
+                converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  }
+  segments_.Clear();
+  Add("しりょうを","資料を");
+  Add("ごかくにん","ご確認");
+  Add("いただけないでしょか","いただけないでしょか");
+  ASSERT_TRUE(Run("しりょうをごかくにんいただけないでしょか"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料を");
+  const auto& repair=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(repair.value,"ご確認いただけないでしょうか");
+  EXPECT_TRUE(repair.ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  segments_.Clear();
+  Add("しりょうを","資料を");
+  Add("ごかくにん","ご確認書");
+  Add("くだい","くだい");
+  EXPECT_FALSE(Run("しりょうをごかくにんくだい"));
+  for (const auto tail : {"ください","くださ"}) {
+    segments_.Clear();
+    Add("しりょうを","資料を");
+    Add("ごかくにん","ご確認");
+    Add(tail,tail);
+    EXPECT_FALSE(Run(std::string("しりょうをごかくにん")+tail));
+  }
+  segments_.Clear();
+  Add("しりょうを","資料を");
+  Add("ごかくにん","ご確認");
+  Add("くだい","くだい");
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("しりょうをごかくにんくだい"));
+}
+
 TEST_F(RekeyCorrectionTest, StandaloneAndLongLexicalRepairIsExplicitOnly) {
   config_.set_rekey_correction_level(4);
   constexpr absl::string_view reading = "かくんに";
