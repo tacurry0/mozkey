@@ -148,7 +148,7 @@ jobs:
             throw 'Built Qt6Core.dll missing'
           }
           $env:PATH = $qtBin + [IO.Path]::PathSeparator + $env:PATH
-          bazelisk test --config oss_windows --config release_build --test_env=PATH --test_output=errors //gui/rekey_assist:draft_test
+          bazelisk test --config oss_windows --config release_build --test_env=PATH --test_output=errors //gui/rekey_assist:draft_test //gui/config_dialog:rekey_typo_backup_test
 
       - name: Verify session and client privacy boundaries
         working-directory: src
@@ -236,12 +236,12 @@ jobs:
           - scenario: UpgradeFrom0515
             run: '51349195792'
             artifact: '17678022451'
-          - scenario: UpgradeFrom0524
-            run: '51513498243'
-            artifact: '17743325385'
           - scenario: UpgradeFrom0525
             run: '51526149706'
             artifact: '17750096680'
+          - scenario: UpgradeFrom0526
+            run: '51542921531'
+            artifact: '17753342473'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -323,6 +323,8 @@ jobs:
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-5f74b7d021fd.msi'
           } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0525') {
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e8b1f2b977be.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0526') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-27e69c9e7df0.msi'
           } else {
             Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
           }

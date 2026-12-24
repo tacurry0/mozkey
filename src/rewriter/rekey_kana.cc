@@ -400,7 +400,53 @@ constexpr Pair kLongAuxiliaryEndings[] = {
       {"していません", "していません"},
       {"しませんでした", "しませんでした"},
       {"できませんでした", "できませんでした"},
+      // Productive request grammar: the verbal noun is still proved by the
+      // system dictionary. These are not hard-coded complete sentences.
+      {"していただけますでしょうか", "していただけますでしょうか"},
+      {"していただけないでしょうか", "していただけないでしょうか"},
+      {"していただければさいわいです", "していただければ幸いです"},
+      {"していただけるとたすかります", "していただけると助かります"},
+      {"していただきありがとうございます", "していただきありがとうございます"},
+      {"してくださりありがとうございます", "してくださりありがとうございます"},
+      {"しておいていただけますか", "しておいていただけますか"},
+      {"しておいていただけますでしょうか", "しておいていただけますでしょうか"},
+      {"しておいていただけないでしょうか", "しておいていただけないでしょうか"},
+      {"してもらえるとたすかります", "してもらえると助かります"},
+      {"してもらっていいですか", "してもらっていいですか"},
+      {"してくださいますようおねがいいたします", "してくださいますようお願いいたします"},
+      // Short honorific constructions omit して but require explicit ご.
+      {"いただけますか", "いただけますか"},
+      {"いただけませんか", "いただけませんか"},
+      {"いただけますでしょうか", "いただけますでしょうか"},
+      {"いただけないでしょうか", "いただけないでしょうか"},
+      {"いただければさいわいです", "いただければ幸いです"},
+      {"いただけるとたすかります", "いただけると助かります"},
+      {"いただきありがとうございます", "いただきありがとうございます"},
+      {"くださりありがとうございます", "くださりありがとうございます"},
 };
+
+// In an otherwise exact, complete grammatical ending, tolerate only these
+// established malformed closing phrases. The caller must prove the unchanged
+// lexical head and keep negation/question/tense exactly. Never fix arbitrary
+// homophones, arbitrary terminal substitutions or incomplete prefixes.
+int FormalClosingEdit(View typed, View target) {
+  constexpr Pair closing[] = {
+    {"でしょか", "でしょうか"},
+    {"くたさい", "ください"},
+    {"くだささい", "ください"},
+    {"くだい", "ください"},
+    {"ありがとうござます", "ありがとうございます"},
+    {"ありがとございます", "ありがとうございます"},
+  };
+  for (const auto& [bad, good] : closing) {
+    if (!typed.ends_with(bad) || !target.ends_with(good)) continue;
+    const auto prefix = target.substr(0,target.size()-good.size());
+    if (prefix.size() < 2*kKana ||
+        typed.substr(0,typed.size()-bad.size()) != prefix) continue;
+    return 2;
+  }
+  return kNoMatch;
+}
 
 std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
                                                LookupBudget& lookup) {
@@ -416,11 +462,18 @@ std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
         const size_t size = (tail.size()/kKana + delta)*kKana;
         if (action.size() < size + 3*kKana) continue;
         const auto typed = action.substr(action.size()-size);
-        if (!typed.starts_with(tail.substr(0,2*kKana)) ||
-            !typed.ends_with(tail.substr(tail.size()-2*kKana)) ||
-            EditCost(typed,tail,false)>2 ||
-            !IsReversibleLiveReadingEdit(typed,tail)) continue;
+        if (!typed.starts_with(tail.substr(0,2*kKana))) continue;
+        const int closing_cost = FormalClosingEdit(typed,tail);
+        const int ordinary_cost = EditCost(typed,tail,false);
+        const bool ordinary = typed.ends_with(tail.substr(tail.size()-2*kKana)) &&
+                              ordinary_cost <= 2 &&
+                              IsReversibleLiveReadingEdit(typed,tail);
+        if (!ordinary && closing_cost == kNoMatch) continue;
+        const int cost = ordinary ? ordinary_cost : closing_cost;
         const auto head = SplitEndingHead(action.substr(0,action.size()-size));
+        const bool honorific = tail.starts_with("いただ") || tail.starts_with("くださ");
+        if (honorific && (head.action.prefix != "ご" ||
+                         !head.particle.empty())) continue;
         if (after_object && (!head.action.prefix.empty() ||
                              !head.particle.empty())) continue;
         const auto* stem = lookup.Get(head.action.key);
@@ -434,8 +487,13 @@ std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
         }
         // Potential でき… stays explicit-only: it can be a valid locative.
         const bool preview = !tail.starts_with("でき");
-        repair.Offer(EditCost(typed,tail,false),std::string(prefix).append(surface),
-                     preview, preview ? prefix : std::string());
+        // Require the native spelling to contain the lexical head AND two
+        // unchanged opening kana of the actual ending. A longer compound
+        // such as 確認書 must never qualify simply because it starts 確認.
+        std::string witness = preview ? std::string(prefix).append(tail.substr(0,2*kKana))
+                                      : std::string();
+        repair.Offer(cost,std::string(prefix).append(surface),
+                     preview, std::move(witness));
       }
     }
     if (repair.ambiguous || repair.surface.empty()) return std::nullopt;
@@ -601,6 +659,7 @@ bool ValidPersonalReadingRule(PersonalReadingRule rule) {
          rule.corrected.size() >= 3 * kKana &&
          rule.typed != rule.corrected &&
          !rule.corrected.starts_with(rule.typed) &&
+         !(rule.allow_suffix && rule.allow_segments) &&
          ValidPersonalSurface(rule.surface);
 }
 
@@ -666,6 +725,71 @@ std::optional<PersonalSuffixMatch> PersonalReadingSuffix(
     return PersonalSuffixMatch{offset, std::move(*suggestion)};
   }
   return std::nullopt;
+}
+
+std::optional<PersonalSuffixMatch> PersonalReadingSegments(
+    View reading, std::span<const NativeReadingSegment> segments,
+    std::span<const PersonalReadingRule> rules) {
+  if (!IsKana(reading) || segments.empty() || segments.size()>8 ||
+      rules.empty() || rules.size()>300) return std::nullopt;
+  // Avoid scanning ordinary typing where no explicit segment-scope rule
+  // exists. Preserve original native values, not reconstructed readings.
+  if (std::none_of(rules.begin(),rules.end(),
+                   [](const auto& r){return r.allow_segments;})) {
+    return std::nullopt;
+  }
+  std::array<size_t,9> offsets{};
+  for (size_t i=0;i<segments.size();++i) {
+    const auto& unit=segments[i];
+    if (!IsKana(unit.reading) || unit.surface.empty() ||
+        !ValidPersonalSurface(unit.surface) ||
+        offsets[i]+unit.reading.size()>reading.size() ||
+        reading.substr(offsets[i],unit.reading.size())!=unit.reading) {
+      return std::nullopt;
+    }
+    offsets[i+1]=offsets[i]+unit.reading.size();
+  }
+  if (offsets[segments.size()]!=reading.size())return std::nullopt;
+
+  size_t first=segments.size();
+  bool safe_preview=true;
+  bool segment_seen=false;
+  std::string output;
+  for(size_t i=0;i<segments.size();) {
+    bool found=false;
+    for(size_t end=segments.size();end>i;--end) {
+      const View key=reading.substr(offsets[i],offsets[end]-offsets[i]);
+      // One longest complete native unit span; no raw-document matching.
+      const auto selected=std::find_if(rules.begin(),rules.end(),
+          [&](const PersonalReadingRule& r){
+            return r.typed==key &&
+                   (r.allow_segments||(r.allow_suffix&&end==segments.size()));
+          });
+      if(selected==rules.end())continue;
+      auto repaired=PersonalReading(key,rules);
+      if(!repaired)return std::nullopt;
+      if(first==segments.size())first=i;
+      segment_seen=segment_seen||selected->allow_segments;
+      safe_preview=safe_preview&&repaired->reversible_live_preview;
+      output.append(repaired->value);
+      i=end;found=true;break;
+    }
+    if(!found) {
+      if(first!=segments.size())output.append(segments[i].surface);
+      ++i;
+    }
+    // Same preview/candidate surface budget as the native path. An explicit
+    // rule list cannot cause an unbounded multi-unit candidate.
+    if(output.size()>192)return std::nullopt;
+  }
+  // No matching opt-in native-unit rule: leave all existing suffix-only
+  // behavior to PersonalReadingSuffix; never change ordinary predictions.
+  if(!segment_seen || first==segments.size())return std::nullopt;
+  std::string original;
+  for(size_t i=first;i<segments.size();++i)original.append(segments[i].surface);
+  if(output==original)return std::nullopt;
+  return PersonalSuffixMatch{offsets[first],Suggestion{Kind::kReading,
+      std::move(output),false,safe_preview}};
 }
 
 bool IsReversibleLiveReadingEdit(View typed, View target,

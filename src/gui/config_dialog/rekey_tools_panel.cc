@@ -98,7 +98,9 @@ bool ValidPhrase(const QJsonObject& obj) {
   const auto valid_fields = rekey_tools::ExpandLocalTemplate(
       std::string_view(bytes.constData(), bytes.size()),
       {std::chrono::year{2026}/1/1, 12, 0}).has_value();
-  return valid_fields && !reading.trimmed().isEmpty() && reading == reading.trimmed() &&
+  const auto manual_fields = rekey_tools::ManualTemplateFields(
+      std::string_view(bytes.constData(), bytes.size()));
+  return valid_fields && manual_fields.has_value() && !reading.trimmed().isEmpty() && reading == reading.trimmed() &&
          reading.toUtf8().size() <= 96 && !reading.contains(QChar('\n')) &&
          !reading.contains(QChar('\r')) && !reading.contains(QChar('\t')) &&
          !phrase.trimmed().isEmpty() && phrase.size() <= 4096 &&
@@ -146,7 +148,8 @@ bool ParseTypoRules(const QString& text, QJsonArray* rules, QString* error) {
     const auto cells = line.split(QChar('\t'));
     const QString surface = cells.size() >= 3 ? cells.at(2) : QString();
     const bool suffix = cells.size() == 4 && cells.at(3) == QStringLiteral("末尾");
-    if ((cells.size() != 2 && cells.size() != 3 && !suffix) ||
+    const bool units = cells.size() == 4 && cells.at(3) == QStringLiteral("変換単位");
+    if ((cells.size() != 2 && cells.size() != 3 && !suffix && !units) ||
         !kana.match(cells.at(0)).hasMatch() ||
         !kana.match(cells.at(1)).hasMatch() ||
         (!surface.isEmpty() && !display.match(surface).hasMatch()) ||
@@ -160,9 +163,111 @@ bool ParseTypoRules(const QString& text, QJsonArray* rules, QString* error) {
     QJsonObject entry{{"typed", cells.at(0)}, {"corrected", cells.at(1)}};
     if (!surface.isEmpty()) entry.insert("surface", surface);
     if (suffix) entry.insert("allow_suffix", true);
+    if (units) entry.insert("allow_segments", true);
     parsed.append(entry);
   }
   *rules = parsed;
+  return true;
+}
+
+namespace {
+QString FormatTypoRules(const QJsonArray& rules) {
+  QStringList rows;
+  for (const auto& value : rules) {
+    const auto rule = value.toObject();
+    auto row = rule.value("typed").toString() + QChar('\t') +
+               rule.value("corrected").toString();
+    const bool suffix = rule.value("allow_suffix").toBool();
+    const bool units = rule.value("allow_segments").toBool();
+    const auto surface = rule.value("surface").toString();
+    if (suffix || units || !surface.isEmpty()) row += QChar('\t') + surface;
+    if (suffix) row += QChar('\t') + QStringLiteral("末尾");
+    else if (units) row += QChar('\t') + QStringLiteral("変換単位");
+    rows.append(row);
+  }
+  return rows.join(QChar('\n'));
+}
+std::vector<rekey_tools::PersonalRuleEntry> RuleEntries(
+    const QJsonArray& rules) {
+  std::vector<rekey_tools::PersonalRuleEntry> result;
+  for (const auto& value : rules) {
+    const auto rule = value.toObject();
+    result.push_back({rule.value("typed").toString().toUtf8().toStdString(),
+                      rule.value("corrected").toString().toUtf8().toStdString(),
+                      rule.value("surface").toString().toUtf8().toStdString(),
+                      rule.value("allow_suffix").toBool() ?
+                          rekey_tools::PersonalRuleScope::kSuffix :
+                      rule.value("allow_segments").toBool() ?
+                          rekey_tools::PersonalRuleScope::kUnits :
+                          rekey_tools::PersonalRuleScope::kWhole});
+  }
+  return result;
+}
+QString RulesText(const std::vector<rekey_tools::PersonalRuleEntry>& entries) {
+  QJsonArray rows;
+  for (const auto& e : entries) {
+    QJsonObject row{{"typed",QString::fromStdString(e.typed)},
+                    {"corrected",QString::fromStdString(e.corrected)}};
+    if (!e.surface.empty()) row.insert("surface",QString::fromStdString(e.surface));
+    if (e.scope==rekey_tools::PersonalRuleScope::kSuffix) row.insert("allow_suffix",true);
+    if (e.scope==rekey_tools::PersonalRuleScope::kUnits) row.insert("allow_segments",true);
+    rows.append(row);
+  }
+  return FormatTypoRules(rows);
+}
+}  // namespace
+
+QByteArray ExportTypoRules(const QString& text, QString* error) {
+  if (!error) return {};
+  QJsonArray rows;
+  if (!ParseTypoRules(text,&rows,error)) return {};
+  if (rows.isEmpty()) {
+    *error=QStringLiteral("登録済みの補正ルールがありません。");
+    return {};
+  }
+  return FormatTypoRules(rows).toUtf8();
+}
+
+bool MergeTypoRuleFile(const QByteArray& data, const QString& current,
+                       QString* merged, int* added, int* duplicates,
+                       QStringList* conflicts, QString* error) {
+  if (!merged || !added || !duplicates || !conflicts || !error) return false;
+  error->clear();
+  if (data.isEmpty() || data.size()>kMaxFile) {
+    *error=QStringLiteral("読み込みファイルのサイズが不正です。");
+    return false;
+  }
+  QByteArray bytes=data;
+  if (bytes.startsWith("\xef\xbb\xbf")) bytes.remove(0,3);
+  const QString text=QString::fromUtf8(bytes);
+  if (text.toUtf8()!=bytes || text.contains(QChar(0))) {
+    *error=QStringLiteral("UTF-8のタブ区切りファイルを選んでください。");
+    return false;
+  }
+  QJsonArray old_rows,new_rows;
+  if (!ParseTypoRules(current,&old_rows,error)) return false;
+  if (!ParseTypoRules(text,&new_rows,error)) return false;
+  if (new_rows.isEmpty()) {
+    *error=QStringLiteral("追加する補正ルールがありません。");
+    return false;
+  }
+  auto result=rekey_tools::MergePersonalRuleTables(
+      RuleEntries(old_rows),RuleEntries(new_rows));
+  if (!result.ok) {
+    *error=QStringLiteral("登録上限300件を超えるか、不正な行があります。変更していません。");
+    return false;
+  }
+  const auto preview=RulesText(result.rows);
+  // Use the same parser for the whole proposed draft, including its combined
+  // byte/character budget. No partial import if any row is invalid.
+  QJsonArray verified;
+  if (!ParseTypoRules(preview,&verified,error)) return false;
+  QStringList conflict_keys;
+  for (const auto& key : result.conflicts) conflict_keys.append(QString::fromStdString(key));
+  *merged=preview;
+  *added=static_cast<int>(result.added);
+  *duplicates=static_cast<int>(result.duplicates);
+  *conflicts=conflict_keys;
   return true;
 }
 
@@ -488,6 +593,89 @@ class Tools final : public QDialog {
     if (!expanded) return std::nullopt;
     return QString::fromUtf8(expanded->data(), expanded->size());
   }
+  bool FillPhraseDialog(const QString& raw) {
+    if (Private()) {
+      Notify(QStringLiteral("プライベート入力中は差し込みフォームを使用できません。"));
+      return false;
+    }
+    const auto utf8 = raw.toUtf8();
+    const std::string source(utf8.constData(), utf8.size());
+    const auto fields = rekey_tools::ManualTemplateFields(source);
+    if (!fields || fields->empty()) {
+      Notify(QStringLiteral("入力欄の指定を確認してください。"));
+      return false;
+    }
+    // One clock snapshot for this explicit preview/copy. No edits to the
+    // original registered phrase and no storage of the entered values.
+    const auto clock = rekey_tools::LocalTemplateClock();
+    QDialog dialog(this);
+    dialog.setObjectName("rekeyFillPhraseDialog");
+    dialog.setWindowTitle(QStringLiteral("定型文の入力・コピー"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(Hint(QStringLiteral(
+        "必要な項目を入力して完成文を確認してください。同じ項目は一度の入力で反映します。"
+        "入力内容は設定や履歴に保存しません。機密情報は入力しないでください。")));
+    auto* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    auto* container = new QWidget;
+    auto* form = new QFormLayout(container);
+    scroll->setWidget(container);
+    layout->addWidget(scroll, 1);
+    std::vector<std::pair<std::string,QLineEdit*>> inputs;
+    for (const auto& field : *fields) {
+      const auto name = QString::fromUtf8(field.data(), field.size());
+      auto* input = new QLineEdit;
+      input->setObjectName("rekeyFillField");
+      input->setAccessibleName(name);
+      input->setMaxLength(1024);
+      input->setPlaceholderText(QStringLiteral("入力してください"));
+      inputs.emplace_back(field,input);
+      form->addRow(Hint(name),input);
+    }
+    layout->addWidget(Hint(QStringLiteral("完成文プレビュー")));
+    auto* preview = new QPlainTextEdit;
+    preview->setReadOnly(true);
+    preview->setObjectName("rekeyFillResult");
+    layout->addWidget(preview, 1);
+    auto* status = Hint(QStringLiteral("すべての項目を入力してください。"));
+    layout->addWidget(status);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto* copy = buttons->addButton(QStringLiteral("完成文をコピー"),QDialogButtonBox::AcceptRole);
+    copy->setObjectName("rekeyFillCopy");
+    copy->setAutoDefault(false);
+    copy->setEnabled(false);
+    layout->addWidget(buttons);
+    auto completed = std::make_shared<std::optional<std::string>>();
+    const auto update = [source,clock,inputs,preview,status,copy,completed] {
+      std::map<std::string,std::string> values;
+      for (const auto& field : inputs) {
+        const auto bytes = field.second->text().toUtf8();
+        values.emplace(field.first,std::string(bytes.constData(),bytes.size()));
+      }
+      *completed = rekey_tools::FillManualTemplate(source,clock,values);
+      copy->setEnabled(completed->has_value());
+      if (*completed) {
+        const auto& value = **completed;
+        preview->setPlainText(QString::fromUtf8(value.data(),value.size()));
+        status->setText(QStringLiteral("入力完了。コピー前に内容を確認してください。"));
+      } else {
+        preview->clear();
+        status->setText(QStringLiteral("未入力・無効な文字・または長すぎる入力があります。"));
+      }
+    };
+    for (const auto& field : inputs)
+      connect(field.second,&QLineEdit::textChanged,&dialog,update);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    connect(copy,&QPushButton::clicked,&dialog,[this,&dialog,completed] {
+      if (Private() || !*completed) return;
+      const auto& value = **completed;
+      if (CopyText(QString::fromUtf8(value.data(),value.size()))) dialog.accept();
+    });
+    dialog.resize(530, std::min(570, screen()->availableGeometry().height()-70));
+    inputs.front().second->setFocus();
+    update();
+    return dialog.exec() == QDialog::Accepted;
+  }
   void BuildTableTools(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
         "CSV・タブ区切りの表をPC内で整形します。先頭の0、空欄、引用符付き改行を保持します。"
@@ -559,7 +747,7 @@ class Tools final : public QDialog {
   }
   void BuildPersonalTypos(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
-        "自分がよく間違える読みを登録します。通常は読み全体が一致した場合のみ。末尾の許可を付けたルールは、変換の区切りから最後まで一致した場合にも使えます。"
+        "自分がよく間違える読みを登録します。通常は読み全体が一致した場合のみ。「末尾」「変換単位」を選ぶと、登録した読み全体が実際の変換の区切りと一致する場合にも利用できます。"
         "最強＋ライブ変換では、1文字の誤りに限り未確定表示も補正します。確定や文章の書き換えは自動で行いません。")));
     auto* form = new QFormLayout;
     v->addLayout(form);
@@ -572,38 +760,32 @@ class Tools final : public QDialog {
     typed->setObjectName("PersonalTypoTyped");
     corrected->setObjectName("PersonalTypoCorrected");
     surface->setObjectName("PersonalTypoSurface");
+    for (auto* field : {typed,corrected,surface})
+      field->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
     form->addRow(QStringLiteral("間違えて入力する読み"), typed);
     form->addRow(QStringLiteral("正しい読み"), corrected);
     form->addRow(QStringLiteral("表示する文字（任意）"), surface);
-    auto* suffix = new QCheckBox(QStringLiteral("変換文の末尾でも使う"));
-    suffix->setObjectName("PersonalTypoSuffix");
-    suffix->setToolTip(QStringLiteral("区切りから末尾の読みが完全一致する場合だけ。前の文字は変更しません。"));
-    form->addRow(QStringLiteral("適用範囲"), suffix);
+    auto* scope = new QComboBox;
+    scope->setObjectName("PersonalTypoScope");
+    scope->addItems({QStringLiteral("読み全体"),QStringLiteral("末尾でも"),QStringLiteral("変換単位でも")});
+    scope->setToolTip(QStringLiteral("完全一致の読みだけを補正し、それ以外の変換結果は保持します。"));
+    form->addRow(QStringLiteral("適用範囲"), scope);
     auto* actions = new QHBoxLayout;
     v->addLayout(actions);
     typo_editor_ = new QPlainTextEdit;
     typo_editor_->setObjectName("PersonalTypoEditor");
+    typo_editor_->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
     typo_editor_->setAccessibleName(QStringLiteral("登録済み補正ルール"));
-    typo_editor_->setPlaceholderText(QStringLiteral("間違った読み[TAB]正しい読み[TAB]表示する文字（任意）[TAB]末尾（任意）"));
-    QStringList rows;
-    for (const auto& value : draft_.typo_rules) {
-      const auto rule = value.toObject();
-      auto row = rule.value("typed").toString() + QChar('\t') +
-                 rule.value("corrected").toString();
-      const bool use_suffix = rule.value("allow_suffix").toBool();
-      if (use_suffix || !rule.value("surface").toString().isEmpty())
-        row += QChar('\t') + rule.value("surface").toString();
-      if (use_suffix) row += QChar('\t') + QStringLiteral("末尾");
-      rows.append(row);
-    }
-    typo_editor_->setPlainText(rows.join(QChar('\n')));
-    Action(actions, QStringLiteral("補正ルールを追加"), [this, typed, corrected, surface, suffix] {
+    typo_editor_->setPlaceholderText(QStringLiteral("間違った読み[TAB]正しい読み[TAB]表示する文字（任意）[TAB]末尾 または 変換単位（任意）"));
+    typo_editor_->setPlainText(FormatTypoRules(draft_.typo_rules));
+    Action(actions, QStringLiteral("補正ルールを追加"), [this, typed, corrected, surface, scope] {
       auto text = typo_editor_->toPlainText();
       if (!text.isEmpty() && !text.endsWith(QChar('\n'))) text += QChar('\n');
       text += typed->text() + QChar('\t') + corrected->text();
-      if (suffix->isChecked() || !surface->text().isEmpty())
+      if (scope->currentIndex()!=0 || !surface->text().isEmpty())
         text += QChar('\t') + surface->text();
-      if (suffix->isChecked()) text += QChar('\t') + QStringLiteral("末尾");
+      if (scope->currentIndex()==1) text += QChar('\t') + QStringLiteral("末尾");
+      else if (scope->currentIndex()==2) text += QChar('\t') + QStringLiteral("変換単位");
       QJsonArray rules;
       QString error;
       if (!ParseTypoRules(text, &rules, &error)) {
@@ -614,11 +796,42 @@ class Tools final : public QDialog {
       typed->clear();
       corrected->clear();
       surface->clear();
-      suffix->setChecked(false);
+      scope->setCurrentIndex(0);
       Notify(QStringLiteral("%1件の補正ルール。設定を適用すると反映されます。").arg(rules.size()));
     });
+    auto* files = new QHBoxLayout;
+    v->addLayout(files);
+    Action(files,QStringLiteral("補正ルールを読み込み"),[this] {
+      const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("補正ルールを追加"),{},QStringLiteral("UTF-8 タブ区切り (*.tsv *.txt)"));
+      if (path.isEmpty()) return;
+      QFile f(path);
+      if (!f.open(QIODevice::ReadOnly)) { Notify(QStringLiteral("読み込めませんでした。"));return; }
+      QString merged,error;
+      int added=0,duplicates=0;
+      QStringList conflicts;
+      if (!MergeTypoRuleFile(f.read(kMaxFile+1),typo_editor_->toPlainText(),
+                             &merged,&added,&duplicates,&conflicts,&error)) {
+        Notify(error);return;
+      }
+      auto summary=QStringLiteral("追加 %1 件、同一 %2 件、競合 %3 件。競合した既存ルールは変更しません。")
+                    .arg(added).arg(duplicates).arg(conflicts.size());
+      if (!conflicts.isEmpty()) summary+=QStringLiteral("\n競合した読み：")+conflicts.mid(0,10).join(QStringLiteral("、"))+
+          (conflicts.size()>10?QStringLiteral(" ほか"):QString());
+      if (added==0) { Notify(summary);return; }
+      if (!Confirm(summary+QStringLiteral("\nこの一覧を下書きに追加しますか？ 元の設定は「適用」まで変更されません。"))) return;
+      typo_editor_->setPlainText(merged);
+      Notify(QStringLiteral("%1件を下書きに追加しました。設定を適用すると反映されます。").arg(added));
+    });
+    Action(files,QStringLiteral("補正ルールを書き出す"),[this] {
+      QString error;
+      const auto bytes=ExportTypoRules(typo_editor_->toPlainText(),&error);
+      if (bytes.isEmpty()) { Notify(error);return; }
+      if (!Confirm(QStringLiteral("表示中の補正ルールを平文のTSVに書き出します。個人情報・保存先にご注意ください。"))) return;
+      const auto path=QFileDialog::getSaveFileName(this,QStringLiteral("補正ルールを書き出す"),QStringLiteral("Rekey-typo-rules.tsv"),QStringLiteral("UTF-8 タブ区切り (*.tsv)"));
+      if (!path.isEmpty()) Notify(WriteFile(path,bytes)?QStringLiteral("書き出しました。"):QStringLiteral("保存できませんでした。"));
+    });
     v->addWidget(Hint(QStringLiteral(
-        "登録済みルール（1行に1件、タブ区切り、2〜4列。4列目は「末尾」のみ）。行を編集・削除できます。コピーした一覧も貼り付け可能です。"
+        "登録済みルール（1行に1件、タブ区切り、2〜4列。4列目は「末尾」または「変換単位」）。行を編集・削除できます。コピーした一覧も貼り付け可能です。"
         "既存のユーザー辞書・個人設定、シークレット入力は優先して保護します。")));
     typo_editor_->setMinimumHeight(180);
     v->addWidget(typo_editor_, 1);
@@ -1182,9 +1395,32 @@ class Tools final : public QDialog {
         body->setFocus();
       });
       form->addRow(QStringLiteral("日付・時刻"), fields);
+      auto* manual_row = new QHBoxLayout;
+      auto* manual_name = new QLineEdit;
+      manual_name->setObjectName("rekeyManualFieldName");
+      manual_name->setPlaceholderText(QStringLiteral("例：対象者、作業内容"));
+      manual_name->setMaxLength(32);
+      auto* manual_insert = new QPushButton(QStringLiteral("入力欄を追加"));
+      manual_insert->setObjectName("rekeyManualFieldInsert");
+      manual_insert->setAutoDefault(false);
+      manual_row->addWidget(manual_name,1);
+      manual_row->addWidget(manual_insert);
+      connect(manual_insert,&QPushButton::clicked,&d,[this,manual_name,body] {
+        const auto text = manual_name->text().trimmed();
+        const auto utf8 = text.toUtf8();
+        if (!rekey_tools::SafeManualFieldText(
+                std::string_view(utf8.constData(),utf8.size()),true)) {
+          Notify(QStringLiteral("入力欄名は1〜64バイト、記号 { } : と制御文字は不可です。"));
+          return;
+        }
+        body->insertPlainText(QStringLiteral("{{rekey-input:%1}}").arg(text));
+        body->setFocus();
+      });
+      form->addRow(QStringLiteral("コピー時に入力"),manual_row);
+
       form->addRow(Hint(QStringLiteral(
           "日付・時刻は変換・コピー時にPCの現在日時で展開します。"
-          "本文は4,096文字以内。改行・タブはコピー専用です。"
+          "本文は4,096文字以内。改行・タブ・入力欄付きはコピー専用です。"
           "設定ファイルに保存されるため機密情報は登録しないでください。")));
       auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
       connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
@@ -1222,6 +1458,11 @@ class Tools final : public QDialog {
     auto* copy = Action(edit, QStringLiteral("コピー"), [this, index, preview] {
       if (index() < 0) return;
       const auto raw = draft_.phrases.at(index()).toObject().value("phrase").toString();
+      const auto utf8 = raw.toUtf8();
+      const auto fields = rekey_tools::ManualTemplateFields(
+          std::string_view(utf8.constData(),utf8.size()));
+      if (!fields) { Notify(QStringLiteral("入力欄の指定を確認してください。")); return; }
+      if (!fields->empty()) { FillPhraseDialog(raw); return; }
       const auto expanded = ExpandedPhrase(raw);
       if (!expanded) { Notify(QStringLiteral("日付・時刻の差し込み欄を確認してください。")); return; }
       preview->setPlainText(*expanded);
@@ -1290,7 +1531,7 @@ class Tools final : public QDialog {
                                   ? QStringLiteral("書き出しました。") : QStringLiteral("保存できませんでした。"));
     });
     v->addWidget(Hint(QStringLiteral(
-        "登録したよみを変換すると通常候補の後に表示。例文は登録なしでも使えます。改行・タブを含む本文はコピー専用です。")));
+        "登録したよみを変換すると通常候補の後に表示。例文は登録なしでも使えます。改行・タブや入力欄がある本文はコピー専用。入力欄付きはコピー時にフォームを開きます。")));
     reload(0);
   }
 

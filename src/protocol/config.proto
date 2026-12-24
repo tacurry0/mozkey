@@ -929,6 +929,7 @@ message Config {
     // Optional explicit Japanese display text, never inferred.
     optional string surface = 3;
     optional bool allow_suffix = 4 [default = false];
+    optional bool allow_segments = 5 [default = false];
   }
   repeated RekeyTypoRule rekey_typo_rules = 11041;
 

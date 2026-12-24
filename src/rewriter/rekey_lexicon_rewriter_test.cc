@@ -261,6 +261,75 @@ TEST_F(RekeyLexiconRewriterTest, RawTechnicalTokenIsSecondaryWholeSpan) {
   check_block();  // Even disabled custom entries have precedence.
 }
 
+TEST_F(RekeyLexiconRewriterTest, TechnicalTypoRequiresStrongestAndSelection) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_enable_english_input_exceptions(true);
+  config_.set_preedit_method(config::Config::ROMAN);
+  config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);
+  const auto table = std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_, config_));
+  const auto check = [&](std::string_view raw, std::string_view want,
+                         bool protected_candidate = false) {
+    composer::Composer composer(table, request_, config_);
+    for (char ch : raw) {
+      commands::KeyEvent key;
+      key.set_key_code(ch);
+      ASSERT_TRUE(composer.InsertCharacterKeyEvent(key));
+    }
+    ASSERT_EQ(composer.GetRawString(), raw);
+    const ConversionRequest req = ConversionRequestBuilder()
+        .SetComposer(composer).SetConfig(config_).SetContext(context_)
+        .SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION)
+        .Build();
+    const std::string key(req.key());
+    size_t split = 1;
+    while (split < key.size() &&
+           (static_cast<unsigned char>(key[split]) & 0xc0) == 0x80) ++split;
+    Segments segments;
+    auto* first = Add(segments, key.substr(0, split));
+    Add(segments, key.substr(split));
+    if (protected_candidate)
+      first->mutable_candidate(0)->attributes |= converter::Attribute::USER_DICTIONARY;
+    if (want.empty()) {
+      EXPECT_FALSE(rewriter_.Rewrite(req, &segments));
+      return;
+    }
+    ASSERT_TRUE(rewriter_.Rewrite(req, &segments));
+    EXPECT_EQ(first->candidate(0).value, "標準候補0");
+    EXPECT_EQ(first->candidate(1).value, want);
+    EXPECT_EQ(first->candidate(1).description, "Rekey 英字補正");
+    EXPECT_EQ(first->candidate(1).effective_converted_segment_count(), 2);
+    EXPECT_TRUE(first->candidate(1).attributes & converter::Attribute::NO_LEARNING);
+    EXPECT_TRUE(first->candidate(1).ranking_constraints & converter::RankingConstraint::NO_TOP);
+    EXPECT_FALSE(rewriter_.Rewrite(req, &segments));
+  };
+  for (int level : {0, 1, 2, 3}) {
+    config_.set_rekey_correction_level(level);
+    check("snaphsot", "");
+  }
+  config_.set_rekey_correction_level(4);
+  check("snaphsot", "snapshot");
+  check("snappshot", "snapshot");
+  check("fortigtae", "FortiGate");
+  check("direcotry", "Directory");
+  check("widnows", "Windows");
+  check("mcirosoft", "Microsoft");
+  check("snapsho", "");
+  check("snapshotno", "");
+  check("snaphsot", "", true);
+  context_.set_is_private_input(true);
+  check("snaphsot", "");
+  context_.Clear();
+  auto* exception = config_.add_english_input_exceptions();
+  exception->set_input("snapshot");
+  exception->set_preferred("SNAPSHOT");
+  exception->set_enabled(false);
+  check("snaphsot", "");
+  exception->set_input("snaphsot");
+  check("snaphsot", "");
+}
+
 TEST_F(RekeyLexiconRewriterTest, SyncRestoreRejectStaleAndDelete) {
   const std::string empty = rekey::EncodeCounts({});
   ASSERT_EQ(store_.Snapshot(), empty);

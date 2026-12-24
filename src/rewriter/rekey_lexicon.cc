@@ -313,6 +313,89 @@ std::string_view FindRawTechnicalSpelling(std::string_view raw) {
 }
 
 
+std::string_view FindRawTechnicalTypo(std::string_view raw) {
+  if (raw.size() < 6 || raw.size() > 32 ||
+      raw.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") !=
+          std::string_view::npos ||
+      raw.find_first_of("abcdefghijklmnopqrstuvwxyz") == std::string_view::npos ||
+      !FindRawTechnicalSpelling(raw).empty()) return {};
+  const auto lower = [](char c) {
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+  };
+  const auto same = [&](std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
+        [&](char x, char y) { return lower(x) == lower(y); });
+  };
+  // Never change a complete known catalog spelling, even outside IT.
+  for (const auto& term : Lexicon()) {
+    if (same(raw, term.text)) return {};
+  }
+  const auto matches = [&](std::string_view target) {
+    if (target.size() < 6 || target.size() > 32 ||
+        target.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") !=
+            std::string_view::npos ||
+        lower(raw.front()) != lower(target.front()) ||
+        lower(raw.back()) != lower(target.back())) return false;
+    if (raw.size() == target.size()) {
+      for (size_t i = 1; i + 2 < raw.size(); ++i) {
+        if (lower(raw[i]) != lower(raw[i+1]) &&
+            lower(raw[i]) == lower(target[i+1]) &&
+            lower(raw[i+1]) == lower(target[i]) &&
+            same(raw.substr(0,i), target.substr(0,i)) &&
+            same(raw.substr(i+2), target.substr(i+2))) return true;
+      }
+    } else if (raw.size() == target.size() + 1) {
+      for (size_t i = 1; i + 1 < raw.size(); ++i) {
+        if (((i >= 2 && lower(raw[i]) == lower(raw[i-1])) ||
+             (i + 2 < raw.size() && lower(raw[i]) == lower(raw[i+1]))) &&
+            same(raw.substr(0,i), target.substr(0,i)) &&
+            same(raw.substr(i+1), target.substr(i))) return true;
+      }
+    } else if (raw.size() + 1 == target.size()) {
+      for (size_t i = 1; i + 1 < target.size(); ++i) {
+        if (same(raw.substr(0,i), target.substr(0,i)) &&
+            same(raw.substr(i), target.substr(i+1))) return true;
+      }
+    }
+    return false;
+  };
+  std::string_view found;
+  const auto offer = [&](std::string_view target) {
+    if (!matches(target)) return true;
+    if (!found.empty() && found != target) {
+      if (!same(found, target)) return false;
+      // Canonical standalone catalog spelling wins over a case-only
+      // difference from a compound label (e.g. Hyper Backup / backup).
+      const auto canonical = FindRawTechnicalSpelling(target);
+      if (canonical.empty()) return false;
+      found = canonical;
+    } else {
+      found = target;
+    }
+    return true;
+  };
+  // A single alphabetic word in an existing multi-word IT catalog label
+  // (e.g. Microsoft / Directory) is also a witnessed spelling. Do not
+  // split hyphenated identifiers, numbers, punctuation or code tokens.
+  for (const auto& term : Lexicon()) {
+    if (term.domain != kIT) continue;
+    std::string_view remaining = term.text;
+    while (!remaining.empty()) {
+      const auto space = remaining.find(' ');
+      const auto word = remaining.substr(0, space);
+      if (same(raw, word)) return {};
+      if (!offer(word)) return {};
+      if (space == std::string_view::npos) break;
+      remaining.remove_prefix(space + 1);
+    }
+  }
+  for (std::string_view word :
+       {"snapshot", "backup", "firewall", "firmware", "subnet"}) {
+    if (!offer(word)) return {};
+  }
+  return found;
+}
+
 std::span<const Term> FindTerms(std::string_view reading) {
   if (reading.empty() || reading.size() > 96) return {};
   auto terms = Lexicon();

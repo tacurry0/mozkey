@@ -29,6 +29,12 @@ void OpenRekeyTools(QPlainTextEdit* edit, int initial_tab = 0);
 
 namespace tools_panel {
 bool ParseTypoRules(const QString& text, QJsonArray* rules, QString* error);
+// Strict UTF-8 TSV export/import of correction-rule drafts. Existing
+// conflicting entries are retained; imports never save settings directly.
+QByteArray ExportTypoRules(const QString& text, QString* error);
+bool MergeTypoRuleFile(const QByteArray& data, const QString& current,
+                       QString* merged, int* added, int* duplicates,
+                       QStringList* conflicts, QString* error);
 bool ImportPhrases(const QByteArray& data, QJsonArray* dest);
 QByteArray ExportPhrases(const QJsonArray& phrases);
 struct Clip {

@@ -82,6 +82,9 @@ def main() -> None:
         print("candidate: long polite auxiliary family", flush=True)
         subprocess.run([binary, SRC / "data/dictionary_oss",
                         HERE / "long-auxiliary.tsv"], check=True)
+        print("candidate: formal request grammar families", flush=True)
+        subprocess.run([binary, SRC / "data/dictionary_oss",
+                        HERE / "formal-requests.tsv"], check=True)
         print("candidate: explicit lexical correction", flush=True)
         subprocess.run([binary, SRC / "data/dictionary_oss",
                         HERE / "lexical.tsv"], check=True)

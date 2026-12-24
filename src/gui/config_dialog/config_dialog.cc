@@ -6354,7 +6354,8 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
         {"typed", QString::fromStdString(entry.typed())},
         {"corrected", QString::fromStdString(entry.corrected())},
         {"surface", QString::fromStdString(entry.surface())},
-        {"allow_suffix", entry.allow_suffix()}});
+        {"allow_suffix", entry.allow_suffix()},
+        {"allow_segments", entry.allow_segments()}});
   }
   tools.picker = QJsonDocument::fromJson(
       QByteArray::fromStdString(config.rekey_picker_preferences())).object();
@@ -6818,6 +6819,7 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
     const auto surface = obj.value("surface").toString();
     if (!surface.isEmpty()) rule->set_surface(surface.toStdString());
     if (obj.value("allow_suffix").toBool()) rule->set_allow_suffix(true);
+    if (obj.value("allow_segments").toBool()) rule->set_allow_segments(true);
   }
   if (config->rekey_context_symbols() != tools.context_symbols)
     config->set_rekey_context_symbols(tools.context_symbols);

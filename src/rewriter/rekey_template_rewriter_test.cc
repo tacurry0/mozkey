@@ -91,6 +91,30 @@ TEST(RekeyTemplateRewriterTest, ExplicitDynamicPhraseHonorsSelectionAndPrivacy) 
       ConversionRequestBuilder().SetConfig(config).Build(), &private_s));
 }
 
+TEST(RekeyTemplateRewriterTest, FillInPhraseNeverBecomesAnImeCandidate) {
+  RekeyTemplateRewriter rewriter;
+  config::Config config;
+  config.set_rekey_correction_level(4);
+  config.set_use_dictionary_suggest(true);
+  auto* phrase=config.add_rekey_phrases();
+  phrase->set_reading("ひなかたふぉーむ");
+  phrase->set_phrase("対象：{{rekey-input:対象}} / {{rekey:今日}}");
+  Segments full;
+  AddSegment(&full,"ひなかたふぉーむ");
+  const auto request=ConversionRequestBuilder().SetConfig(config)
+      .SetKey("ひなかたふぉーむ").Build();
+  EXPECT_FALSE(rewriter.Rewrite(request,&full));
+  EXPECT_EQ(full.conversion_segment(0).candidates_size(),1);
+  Segments prefix;
+  AddSegment(&prefix,"ひなかた");
+  const auto suggestion=ConversionRequestBuilder().SetConfig(config)
+      .SetRequestType(ConversionRequest::SUGGESTION).SetKey("ひなかた").Build();
+  rewriter.Rewrite(suggestion,&prefix);
+  const auto& segment=prefix.conversion_segment(0);
+  for (size_t i=0;i<segment.candidates_size();++i)
+    EXPECT_EQ(segment.candidate(i).value.find("{{rekey-input:"),std::string::npos);
+}
+
 TEST(RekeyTemplateRewriterTest, PersonalPhrasesPredictWithoutReplacingTop) {
   RekeyTemplateRewriter rewriter;
   config::Config config;

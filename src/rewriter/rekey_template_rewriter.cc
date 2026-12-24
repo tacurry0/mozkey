@@ -55,7 +55,8 @@ bool HasPhrase(const ConversionRequest& request, absl::string_view key) {
     // Multi-line text is available via explicit copy in the picker. Never
     // bypass the candidate filter to inject newlines into an application.
     if (entry.reading() == key && !entry.phrase().empty() &&
-        entry.phrase().find_first_of("\n\r\t") == std::string::npos) return true;
+        entry.phrase().find_first_of("\n\r\t") == std::string::npos &&
+        entry.phrase().find(rekey_tools::kManualTemplateMarker) == std::string::npos) return true;
   }
   for (const auto& entry : rekey_tools::kTemplates) {
     if (key == entry.key) return true;
@@ -284,6 +285,8 @@ bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
   };
   for (const auto& entry : request.config().rekey_phrases()) {
     if (entry.reading() != key) continue;
+    // Fill-in forms are picker-only; never commit unresolved fields.
+    if (entry.phrase().find(rekey_tools::kManualTemplateMarker) != std::string::npos) continue;
     // Dynamic fields are evaluated only at the full explicit reading. Never
     // expose current clock data through implicit or zero-query prediction.
     if (entry.phrase().find(rekey_tools::kTemplateMarker) == std::string::npos) {

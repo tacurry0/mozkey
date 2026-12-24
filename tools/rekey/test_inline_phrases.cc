@@ -117,5 +117,31 @@ int main(){
  assert(!ExpandLocalTemplate("{{rekey:時刻",stamp));
  assert(!ExpandLocalTemplate("{{rekey:日付}}",TemplateClock{}));
  assert(ExpandLocalTemplate("現状\n{{rekey:曜日}}",stamp)=="現状\n木曜日");
+ const std::string form="対象：{{rekey-input:対象}}\n実施：{{rekey:日付}}\n{{rekey-input:対象}} / {{rekey-input:作業}}";
+ auto fields=ManualTemplateFields(form);
+ assert(fields && *fields==std::vector<std::string>({"対象","作業"}));
+ assert(FillManualTemplate(form,stamp,{{"対象","PC-001"},{"作業","更新"}})==
+        "対象：PC-001\n実施：2026/12/31\nPC-001 / 更新");
+ assert(FillManualTemplate("{{対象}} {{rekey:曜日}}",stamp,{})=="{{対象}} 木曜日");
+ assert(!FillManualTemplate(form,stamp,{{"対象","PC-001"}}));
+ assert(!FillManualTemplate(form,stamp,{{"対象","PC-001"},{"作業"," "}}));
+ assert(!FillManualTemplate(form,stamp,{{"対象","PC-001"},{"作業","更新"},{"余計","値"}}));
+ assert(!FillManualTemplate(form,stamp,{{"対象","PC-001"},{"作業","a\nb"}}));
+ assert(!ManualTemplateFields("{{rekey-input:}}"));
+ assert(!ManualTemplateFields("{{rekey-input:対象"));
+ assert(!ManualTemplateFields("{{rekey-input:{{rekey:今日}}}}"));
+ assert(!ManualTemplateFields("{{rekey-input:対象:部署}}"));
+ assert(!ManualTemplateFields("{{rekey-input:　}}"));
+ assert(!SafeManualFieldText("\xED\xA0\x80",false));
+ assert(!SafeManualFieldText("\u202e悪",false));
+ assert(FillManualTemplate("{{rekey-input:x}}",stamp,{{"x","{{rekey:日時}}"}})=="{{rekey:日時}}");
+ std::string fields13;
+ for(int i=0;i<13;++i)fields13+="{{rekey-input:"+std::to_string(i)+"}}";
+ assert(!ManualTemplateFields(fields13));
+ std::string repeated;
+ for(int i=0;i<65;++i)repeated+="{{rekey-input:x}}";
+ assert(!ManualTemplateFields(repeated));
+ assert(!FillManualTemplate("{{rekey-input:x}}{{rekey-input:x}}{{rekey-input:x}}{{rekey-input:x}}{{rekey-input:x}}",stamp,{{"x",std::string(4096,'a')}}));
+
  std::cout<<"20 seeded completions plus arbitrary personal phrase prefix, limits and dedupe passed\n";
 }

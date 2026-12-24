@@ -189,6 +189,56 @@ TEST_F(RekeyCorrectionTest, OptInSuffixRequiresExactNativeBoundaryAndScope) {
   EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value, "ぬぬめり");
 }
 
+TEST_F(RekeyCorrectionTest, RegisteredNativeUnitsKeepUnchangedText) {
+  auto* a = config_.add_rekey_typo_rules();
+  a->set_typed("かくんに");
+  a->set_corrected("かくにん");
+  a->set_surface("確認");
+  a->set_allow_segments(true);
+  auto* b = config_.add_rekey_typo_rules();
+  b->set_typed("くたさい");
+  b->set_corrected("ください");
+  b->set_allow_segments(true);
+  config_.set_rekey_correction_level(4);
+  Add("しりょうを","資料を");
+  Add("かくんに","かくんに");
+  Add("して","して");
+  Add("くたさい","くたさい");
+  ASSERT_TRUE(Run("しりょうをかくんにしてくたさい"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidates_size(),1);
+  const auto& unit=segments_.conversion_segment(1);
+  ASSERT_EQ(unit.candidates_size(),2);
+  EXPECT_EQ(unit.candidate(0).value,"かくんに");
+  EXPECT_EQ(unit.candidate(1).key,"かくんにしてくたさい");
+  EXPECT_EQ(unit.candidate(1).value,"確認してください");
+  EXPECT_EQ(unit.candidate(1).effective_converted_segment_count(),3);
+  EXPECT_TRUE(unit.candidate(1).ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_FALSE(Run("しりょうをかくんにしてくたさい"));
+}
+
+TEST_F(RekeyCorrectionTest, RegisteredNativeUnitNeedsBoundariesAndProtectedContext) {
+  auto* a=config_.add_rekey_typo_rules();
+  a->set_typed("ぬぬめれ");
+  a->set_corrected("ぬぬめり");
+  a->set_allow_segments(true);
+  config_.set_rekey_correction_level(4);
+  Add("あぬぬめれ","あぬぬめれ");
+  Add("です","です");
+  EXPECT_FALSE(Run("あぬぬめれです"));
+  segments_.Clear();
+  Add("ぬぬめれ","ぬぬめれ");
+  auto* suffix=Add("です","です");
+  suffix->attributes=converter::Attribute::NO_MODIFICATION;
+  EXPECT_FALSE(Run("ぬぬめれです"));
+  suffix->attributes=0;
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("ぬぬめれです"));
+  context_.set_is_private_input(false);
+  ASSERT_TRUE(Run("ぬぬめれです"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(1).value,"ぬぬめりです");
+}
+
 TEST_F(RekeyCorrectionTest, PersonalRulePreservesProtectedAndPrivateInput) {
   auto* rule = config_.add_rekey_typo_rules();
   rule->set_typed("ぬぬめれ");
@@ -533,6 +583,43 @@ TEST_F(RekeyCorrectionTest, ExtendedPoliteAuxiliaryKeepsNegationAndOriginal) {
     Add(input,input);
     EXPECT_FALSE(Run(input));
   }
+}
+
+TEST_F(RekeyCorrectionTest, FormalRequestFamiliesKeepNativeHeadAndNegation) {
+  config_.set_rekey_correction_level(4);
+  constexpr absl::string_view key = "ごかくにんいただけないでしょか";
+  Add(key, "ご確認いただけないでしょか");
+  ASSERT_TRUE(Run(key));
+  const auto& segment = segments_.conversion_segment(0);
+  ASSERT_EQ(segment.candidates_size(),2);
+  EXPECT_EQ(segment.candidate(0).value,"ご確認いただけないでしょか");
+  EXPECT_EQ(segment.candidate(1).value,"ご確認いただけないでしょうか");
+  EXPECT_TRUE(segment.candidate(1).ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(segment.candidate(1).ranking_constraints &
+              converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(segment.candidate(1).attributes & converter::Attribute::NO_LEARNING);
+  segments_.Clear();
+  constexpr absl::string_view object = "しりょうをかくにんしておいてくたさい";
+  Add("しりょうを","資料を");
+  Add("かくにんして","確認して");
+  Add("おいてくたさい","おいてくたさい");
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run(object));
+  context_.set_is_private_input(false);
+  ASSERT_TRUE(Run(object));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料を");
+  const auto& repair=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(repair.effective_converted_segment_count(),2);
+  EXPECT_EQ(repair.value,"確認しておいてください");
+  EXPECT_TRUE(repair.ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  segments_.Clear();
+  constexpr absl::string_view ambiguous = "かくにんしていただけますでしょか";
+  Add(ambiguous,"確認書していただけますでしょか");
+  ASSERT_TRUE(Run(ambiguous));
+  EXPECT_FALSE(segments_.conversion_segment(0).candidate(1).ranking_constraints &
+               converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
 }
 
 TEST_F(RekeyCorrectionTest, StandaloneAndLongLexicalRepairIsExplicitOnly) {

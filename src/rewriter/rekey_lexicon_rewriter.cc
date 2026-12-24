@@ -15,6 +15,7 @@
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
+#include "request/rekey_policy.h"
 #include "rewriter/rekey_lexicon.h"
 
 namespace mozc {
@@ -35,7 +36,11 @@ bool CanUseCounts(const ConversionRequest& request) {
 
 // Whole physical Roman-token rescue for IT spellings. This does not alter the
 // reading, composer, default conversion, or user-defined English exceptions.
-std::string_view RawTechnicalSpelling(const ConversionRequest& request) {
+struct RawTechnicalCandidate {
+  std::string_view spelling;
+  bool typo = false;
+};
+RawTechnicalCandidate RawTechnicalSpelling(const ConversionRequest& request) {
   const auto& config = request.config();
   const auto& composer = request.composer();
   if (!config.enable_english_input_exceptions() ||
@@ -62,7 +67,20 @@ std::string_view RawTechnicalSpelling(const ConversionRequest& request) {
   for (const auto& entry : config.english_input_exceptions()) {
     if (same(entry.input())) return {};
   }
-  return rekey::FindRawTechnicalSpelling(raw);
+  if (const auto exact = rekey::FindRawTechnicalSpelling(raw); !exact.empty())
+    return {exact, false};
+  if (!rekey::Policy(config).aggressive_candidates()) return {};
+  const auto fixed = rekey::FindRawTechnicalTypo(raw);
+  if (fixed.empty()) return {};
+  // A user-owned target also has precedence. Do not invent a preferred
+  // spelling even if the registered exception is currently disabled.
+  for (const auto& entry : config.english_input_exceptions()) {
+    const auto word = std::string_view(entry.input());
+    if (word.size() == fixed.size() &&
+        std::equal(word.begin(), word.end(), fixed.begin(),
+                   [&](char a, char b) { return lower(a) == lower(b); })) return {};
+  }
+  return {fixed, true};
 }
 
 struct Match {
@@ -94,7 +112,9 @@ bool RekeyLexiconRewriter::Rewrite(const ConversionRequest& request,
   if (span == 0 || span > 16) return false;
   const std::string_view reading(request.key().data(), request.key().size());
   const auto terms = rekey::FindTerms(reading);
-  const auto raw_technical = terms.empty() ? RawTechnicalSpelling(request) : std::string_view();
+  const auto technical = terms.empty() ? RawTechnicalSpelling(request)
+                                      : RawTechnicalCandidate{};
+  const auto raw_technical = technical.spelling;
   if (terms.empty() && raw_technical.empty()) return false;
 
   // Match the entire typed key, not a prefix, surname or substring. Never
@@ -145,7 +165,7 @@ bool RekeyLexiconRewriter::Rewrite(const ConversionRequest& request,
     added->lid = lid;
     added->rid = rid;
     added->cost = cost;
-    added->description = "Rekey 英字復元";
+    added->description = technical.typo ? "Rekey 英字補正" : "Rekey 英字復元";
     added->attributes |= kTermAttributes;
     added->ranking_constraints |= RankingConstraint::NO_TOP;
     return true;

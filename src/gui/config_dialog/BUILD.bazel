@@ -347,3 +347,14 @@ mozc_macos_qt_application(
     ],
     deps = [":config_dialog_main_lib"],
 )
+
+# Pure Qt string/JSON conversion: never opens dialogs, clipboard or profile.
+mozc_cc_test(
+    name = "rekey_typo_backup_test",
+    size = "small",
+    srcs = ["rekey_typo_backup_test.cc"],
+    deps = [
+        ":config_dialog",
+        "//testing:gunit_main",
+    ],
+)

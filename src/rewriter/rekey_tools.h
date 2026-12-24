@@ -837,6 +837,103 @@ inline std::optional<std::string> ExpandLocalTemplate(
   return out;
 }
 
+// Explicit prompt fields for the local phrase picker. They are independent
+// from clock fields and legacy literal {{text}} placeholders. Never expand
+// prompt fields in the IME candidate path or store their entered values.
+inline constexpr std::string_view kManualTemplateMarker = "{{rekey-input:";
+struct ManualTemplateSlot {
+  size_t start;
+  size_t end;
+  std::string name;
+};
+inline bool SafeManualFieldText(std::string_view text, bool label) {
+  if (text.empty() || text.size() > (label ? 64u : 4096u)) return false;
+  bool nonspace = false;
+  for (size_t i = 0; i < text.size();) {
+    const unsigned char first = text[i++];
+    uint32_t cp = first;
+    unsigned tail = 0;
+    if (first >= 0xc2 && first <= 0xdf) { cp = first & 0x1f; tail = 1; }
+    else if (first >= 0xe0 && first <= 0xef) { cp = first & 0xf; tail = 2; }
+    else if (first >= 0xf0 && first <= 0xf4) { cp = first & 7; tail = 3; }
+    else if (first >= 0x80) return false;
+    const unsigned count = tail;
+    if (i + tail > text.size()) return false;
+    while (tail--) {
+      const unsigned char c = text[i++];
+      if ((c & 0xc0) != 0x80) return false;
+      cp = (cp << 6) | (c & 0x3f);
+    }
+    if ((count == 1 && cp < 0x80) || (count == 2 && cp < 0x800) ||
+        (count == 3 && cp < 0x10000) || cp > 0x10ffff ||
+        (cp >= 0xd800 && cp <= 0xdfff) || cp < 0x20 ||
+        (cp >= 0x7f && cp <= 0x9f) || cp == 0x061c ||
+        cp == 0x200e || cp == 0x200f || cp == 0x2028 || cp == 0x2029 ||
+        (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069))
+      return false;
+    if (label && (cp == '{' || cp == '}' || cp == ':' || cp == 0xff1a))
+      return false;
+    if (cp != ' ' && cp != 0x3000 && cp != 0xa0) nonspace = true;
+  }
+  return nonspace && (!label || (text.front() != ' ' && text.back() != ' '));
+}
+inline std::optional<std::vector<ManualTemplateSlot>> ManualTemplateSlots(
+    std::string_view source) {
+  if (source.size() > 16384) return std::nullopt;
+  std::vector<ManualTemplateSlot> slots;
+  std::set<std::string> names;
+  size_t pos = 0;
+  for (;;) {
+    const size_t start = source.find(kManualTemplateMarker, pos);
+    if (start == source.npos) break;
+    const size_t begin = start + kManualTemplateMarker.size();
+    const size_t end = source.find("}}", begin);
+    if (end == source.npos || slots.size() >= 64 ||
+        !SafeManualFieldText(source.substr(begin, end-begin), true))
+      return std::nullopt;
+    std::string name(source.substr(begin,end-begin));
+    names.insert(name);
+    if (names.size() > 12) return std::nullopt;
+    pos = end + 2;
+    slots.push_back({start,pos,std::move(name)});
+  }
+  return slots;
+}
+inline std::optional<std::vector<std::string>> ManualTemplateFields(
+    std::string_view source) {
+  auto slots = ManualTemplateSlots(source);
+  if (!slots) return std::nullopt;
+  std::vector<std::string> fields;
+  for (const auto& slot : *slots)
+    if (std::find(fields.begin(), fields.end(), slot.name) == fields.end())
+      fields.push_back(slot.name);
+  return fields;
+}
+inline std::optional<std::string> FillManualTemplate(
+    std::string_view source, TemplateClock clock,
+    const std::map<std::string,std::string>& values) {
+  auto expanded = ExpandLocalTemplate(source,clock);
+  if (!expanded) return std::nullopt;
+  auto slots = ManualTemplateSlots(*expanded);
+  auto fields = ManualTemplateFields(*expanded);
+  if (!slots || !fields || fields->size() != values.size())
+    return std::nullopt;
+  std::string output;
+  size_t previous = 0;
+  for (const auto& slot : *slots) {
+    auto value = values.find(slot.name);
+    if (value == values.end() || !SafeManualFieldText(value->second,false))
+      return std::nullopt;
+    output += std::string_view(*expanded).substr(previous,slot.start-previous);
+    output += value->second;
+    if (output.size() > 16384) return std::nullopt;
+    previous = slot.end;
+  }
+  output += std::string_view(*expanded).substr(previous);
+  if (output.size() > 16384) return std::nullopt;
+  return output;
+}
+
 // Explicit local table conversion. No implicit clipboard read, network or saved history.
 // Keep each field verbatim: leading zeros, trailing spaces and empty columns matter.
 enum class TableMode { kCsvToTsv, kTsvToCsv, kUniqueCsv, kUniqueTsv,
@@ -1433,6 +1530,64 @@ inline AddressExtractResult ExtractAddresses(std::string_view text) {
       entry.lines.push_back(line);
     ++result.occurrences[static_cast<size_t>(item->kind)];
   }
+  return result;
+}
+
+// Personal rules have already passed the same native UI parser. Keep
+// duplicate detection and the no-overwrite merge policy separate from Qt.
+enum class PersonalRuleScope { kWhole, kSuffix, kUnits };
+struct PersonalRuleEntry {
+  std::string typed;
+  std::string corrected;
+  std::string surface;
+  PersonalRuleScope scope = PersonalRuleScope::kWhole;
+  bool operator==(const PersonalRuleEntry&) const = default;
+};
+struct PersonalRuleMerge {
+  bool ok = false;
+  std::vector<PersonalRuleEntry> rows;
+  size_t added = 0;
+  size_t duplicates = 0;
+  std::vector<std::string> conflicts;
+};
+inline PersonalRuleMerge MergePersonalRuleTables(
+    const std::vector<PersonalRuleEntry>& current,
+    const std::vector<PersonalRuleEntry>& imported) {
+  constexpr size_t kLimit = 300;
+  PersonalRuleMerge result;
+  if (current.size() > kLimit || imported.empty() || imported.size() > kLimit)
+    return result;
+  std::map<std::string, size_t> current_keys;
+  std::set<std::string> incoming_keys;
+  auto valid = [](const PersonalRuleEntry& e) {
+    return !e.typed.empty() && !e.corrected.empty() &&
+        e.typed.size() <= 144 && e.corrected.size() <= 144 &&
+        e.surface.size() <= 144 &&
+        (e.scope == PersonalRuleScope::kWhole ||
+         e.scope == PersonalRuleScope::kSuffix ||
+         e.scope == PersonalRuleScope::kUnits);
+  };
+  for (size_t i = 0; i < current.size(); ++i) {
+    if (!valid(current[i]) || !current_keys.emplace(current[i].typed,i).second)
+      return {};
+  }
+  for (const auto& e : imported) {
+    if (!valid(e) || !incoming_keys.insert(e.typed).second) return {};
+  }
+  result.rows = current;
+  for (const auto& e : imported) {
+    const auto it = current_keys.find(e.typed);
+    if (it == current_keys.end()) {
+      if (result.rows.size() == kLimit) return {};
+      result.rows.push_back(e);
+      ++result.added;
+    } else if (current[it->second] == e) {
+      ++result.duplicates;
+    } else {
+      result.conflicts.push_back(e.typed);
+    }
+  }
+  result.ok = true;
   return result;
 }
 

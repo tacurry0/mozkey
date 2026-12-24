@@ -129,6 +129,27 @@ int main() {
     assert(FindRawTechnicalSpelling(typed) == expected);
   }
   std::cout << "PASS: " << std::size(raw_cases) << " exact raw IT spelling tests\n";
+  // The physical-token typo path is a separate opt-in suggestion. The raw
+  // exact path above must not turn a prefix or a typo into an exact match.
+  constexpr std::pair<std::string_view, std::string_view> typo_cases[] = {
+    {"snaphsot","snapshot"},{"snappshot","snapshot"},{"snpshot","snapshot"},
+    {"bakcup","backup"},{"bacckup","backup"},{"firewll","firewall"},
+    {"firweall","firewall"},{"firewwall","firewall"},{"fimrware","firmware"},
+    {"firmmware","firmware"},{"firmwre","firmware"},{"fortigtae","FortiGate"},
+    {"fortiigate","FortiGate"},{"fortigte","FortiGate"},{"outllook","Outlook"},
+    {"outolok","Outlook"},{"outlok","Outlook"},{"direcotry","Directory"},
+    {"widnows","Windows"},{"mcirosoft","Microsoft"},
+    {"snapsho",""},{"snapshotno",""},{"snapshot",""},{"SNAPHSOT",""},
+    {"snapsh0t",""},{"snap-shot",""},{"snapshot.example",""},{"snaps hot",""},
+    {"ssnapshot",""},{"napshot",""},{"snaphsotx",""},{"Outlook",""},
+    {"firewall",""},{"firewaly",""},{"passwrod",""},{"directory",""},
+    {"windows",""},{"microsof",""},{"こんにちは",""},{"snap",""},
+    {"firmwar",""},{"backupp",""}
+  };
+  for (const auto& [typed, expected] : typo_cases) {
+    assert(FindRawTechnicalTypo(typed) == expected);
+  }
+  std::cout << "PASS: " << std::size(typo_cases) << " explicit raw IT typo tests\n";
   SelectionHistory history;
   const Selection key{AppScope("explorer.exe"), 1001};
   assert(!history.Learn({0, 0}, 1));

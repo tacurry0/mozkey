@@ -74,13 +74,15 @@ class StemRanker {
 bool IsReversibleLiveReadingEdit(std::string_view typed,
                                  std::string_view target,
                                  bool known_expression = false);
-// Explicit rules never match a prefix or substring; invalid/duplicate keys
-// fail closed. At most one ordinary kana edit qualifies a reversible preview.
+// Explicit rules match complete readings or opted-in native unit boundaries,
+// never arbitrary substrings. Invalid/duplicate keys fail closed. At most
+// one ordinary kana edit per matched rule qualifies a reversible preview.
 struct PersonalReadingRule {
   std::string_view typed;
   std::string_view corrected;
   std::string_view surface = {};
   bool allow_suffix = false;
+  bool allow_segments = false;
 };
 bool ValidPersonalReadingRule(PersonalReadingRule rule);
 std::optional<Suggestion> PersonalReading(
@@ -94,6 +96,19 @@ struct PersonalSuffixMatch {
 };
 std::optional<PersonalSuffixMatch> PersonalReadingSuffix(
     std::string_view reading, std::span<const size_t> segment_offsets,
+    std::span<const PersonalReadingRule> rules);
+// Opt-in whole native conversion units: no mid-segment or partial matches.
+// Compose an explicit candidate from the first repaired unit to the end,
+// keeping every unchanged native surface. Existing whole and suffix-only
+// rules retain their behavior; multiple nonoverlapping registered units can
+// be repaired together, but automatic preview still requires every repair
+// to qualify independently as a single edit.
+struct NativeReadingSegment {
+  std::string_view reading;
+  std::string_view surface;
+};
+std::optional<PersonalSuffixMatch> PersonalReadingSegments(
+    std::string_view reading, std::span<const NativeReadingSegment> segments,
     std::span<const PersonalReadingRule> rules);
 bool PoliteContext(std::string_view previous);
 // Correct exactly one repeated internal hiragana in a complete polite

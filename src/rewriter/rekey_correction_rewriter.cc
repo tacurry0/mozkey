@@ -227,7 +227,7 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
     }
   }
   // A user rule is explicit and local. By default it is whole-reading only.
-  // Opt-in suffix rules are limited to native segment boundaries; never use
+  // Opt-in suffix/unit rules are limited to native segment boundaries; never use
   // partial predictions, protected candidates or surrounding/committed text.
   std::optional<rekey::Suggestion> suggestion;
   bool personal = false;
@@ -238,12 +238,20 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
     std::vector<rekey::PersonalReadingRule> rules;
     rules.reserve(request.config().rekey_typo_rules_size());
     for (const auto& rule : request.config().rekey_typo_rules()) {
-      rules.push_back({rule.typed(), rule.corrected(), rule.surface(), rule.allow_suffix()});
+      rules.push_back({rule.typed(), rule.corrected(), rule.surface(), rule.allow_suffix(), rule.allow_segments()});
     }
     suggestion = rekey::PersonalReading(reading, rules);
     if (!suggestion && exact_native_keys) {
       const std::span<const size_t> offsets(native_offsets.data(), last + 1);
-      if (auto matched = rekey::PersonalReadingSuffix(reading, offsets, rules)) {
+      std::array<rekey::NativeReadingSegment,8> units{};
+      for (size_t i=0;i<=last;++i) {
+        const Segment& unit=segments->conversion_segment(i);
+        units[i]={std::string_view(unit.key().data(),unit.key().size()),unit.candidate(0).value};
+      }
+      auto matched=rekey::PersonalReadingSegments(reading,
+          std::span<const rekey::NativeReadingSegment>(units.data(),last+1),rules);
+      if(!matched)matched=rekey::PersonalReadingSuffix(reading,offsets,rules);
+      if (matched) {
         personal_offset = matched->offset;
         personal_start = static_cast<size_t>(
             std::find(offsets.begin(), offsets.end(), personal_offset) -
@@ -295,8 +303,17 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
                            suggestion->kind == rekey::Kind::kReading &&
                            suggestion->reversible_live_preview;
   if (preview_qualified && !suggestion->live_preview_required_prefix.empty()) {
-    const std::string native = prefix + segments->conversion_segment(last).candidate(0).value;
-    preview_qualified = native.starts_with(suggestion->live_preview_required_prefix);
+    // The witness describes the repaired action, not an earlier object
+    // segment. Check the actual native scope, while leaving the prefix intact.
+    const size_t witness_start = suggestion->after_object ? action_start : 0;
+    if (suggestion->after_object && witness_start == 0) {
+      preview_qualified = false;
+    } else {
+      std::string native;
+      for (size_t i = witness_start; i <= last; ++i)
+        native += segments->conversion_segment(i).candidate(0).value;
+      preview_qualified = native.starts_with(suggestion->live_preview_required_prefix);
+    }
   }
   size_t target_segment = last;
   size_t span = 1;

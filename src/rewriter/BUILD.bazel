@@ -1598,6 +1598,7 @@ mozc_cc_library(
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//request:conversion_request",
+        "//request:rekey_policy",
         "//transliteration",
     ],
 )

@@ -78,6 +78,9 @@ int main(int argc, char** argv) {
   REQUIRE(scoped.first().toObject().value("allow_suffix").toBool());
   REQUIRE(!ParseTypoRules(QStringLiteral("かくんに\tかくにん\t確認\tどこでも"), &scoped, &typo_error));
   REQUIRE(scoped.first().toObject().value("allow_suffix").toBool());
+  REQUIRE(ParseTypoRules(QStringLiteral("かくんに\tかくにん\t確認\t変換単位"), &scoped, &typo_error));
+  REQUIRE(scoped.first().toObject().value("allow_segments").toBool());
+  REQUIRE(!scoped.first().toObject().value("allow_suffix").toBool());
   QJsonArray with_surface;
   REQUIRE(ParseTypoRules(QStringLiteral("かくんに\tかくにん\t確認"), &with_surface, &typo_error));
   REQUIRE(with_surface.first().toObject().value("surface").toString() == "確認");
@@ -87,6 +90,41 @@ int main(int argc, char** argv) {
   REQUIRE(typo.size() == 2);
   REQUIRE(!ParseTypoRules(QStringLiteral("こんにち\tこんにちは"), &typo, &typo_error));
   REQUIRE(!ParseTypoRules(QStringLiteral("abc\tあいう"), &typo, &typo_error));
+  // Backup and import of actual user-rule data: retain both existing
+  // scopes and spelling on conflicts; no partial mutation on a bad file.
+  const auto original_rules = QStringLiteral("かくんに\tかくにん\t確認\t末尾\n"
+                                          "くたさい\tください");
+  const auto file_rules = QStringLiteral("かくんに\tかくにん\t確認\t変換単位\r\n"
+                                       "くたさい\tください\r\n"
+                                       "こにちは\tこんにちは\t今日は\t変換単位");
+  const auto exported=ExportTypoRules(original_rules,&typo_error);
+  REQUIRE(exported==original_rules.toUtf8());
+  QString merged;
+  QStringList collisions;
+  int added=-1,duplicates=-1;
+  REQUIRE(MergeTypoRuleFile(QByteArray("\xef\xbb\xbf")+file_rules.toUtf8(),original_rules,
+                            &merged,&added,&duplicates,&collisions,&typo_error));
+  REQUIRE(added==1 && duplicates==1 && collisions==QStringList{QStringLiteral("かくんに")});
+  REQUIRE(merged.startsWith(original_rules+QChar('\n')));
+  QJsonArray combined;
+  REQUIRE(ParseTypoRules(merged,&combined,&typo_error));
+  REQUIRE(combined.size()==3);
+  REQUIRE(combined.at(0).toObject().value("allow_suffix").toBool());
+  REQUIRE(combined.at(2).toObject().value("allow_segments").toBool());
+  const auto merged_before=merged;
+  REQUIRE(MergeTypoRuleFile(ExportTypoRules(merged,&typo_error),merged,
+                            &merged,&added,&duplicates,&collisions,&typo_error));
+  REQUIRE(added==0 && duplicates==3 && collisions.isEmpty() && merged==merged_before);
+  const auto bad=QByteArray("\xff\xfe",2);
+  for (const auto& data : {bad,QByteArray(),QByteArray(512*1024+1,'x'),
+       QStringLiteral("こにちは\tこんにちは\nこにちは\tこんばんわ").toUtf8(),
+       QStringLiteral("こにちは\tこんにちは\tURL").toUtf8()}) {
+    REQUIRE(!MergeTypoRuleFile(data,merged_before,&merged,&added,&duplicates,&collisions,&typo_error));
+    REQUIRE(merged==merged_before && added==0 && duplicates==3 && collisions.isEmpty());
+  }
+  REQUIRE(!MergeTypoRuleFile(exported,QStringLiteral("invalid"),&merged,&added,&duplicates,&collisions,&typo_error));
+  REQUIRE(merged==merged_before && added==0 && duplicates==3);
+  REQUIRE(ExportTypoRules(QStringLiteral("こにちは"),&typo_error).isEmpty());
   draft.typo_rules = typo;
   draft.Set(edit);
   REQUIRE(RekeyToolsDraft::Get(edit).typo_rules == typo);
@@ -408,9 +446,9 @@ int main(int argc, char** argv) {
     auto* corrected = w->findChild<QLineEdit*>("PersonalTypoCorrected");
     auto* rules = w->findChild<QPlainTextEdit*>("PersonalTypoEditor");
     auto* surface = w->findChild<QLineEdit*>("PersonalTypoSurface");
-    auto* scope = w->findChild<QCheckBox*>("PersonalTypoSuffix");
-    REQUIRE(scope && !scope->isChecked());
-    scope->setChecked(true);
+    auto* scope = w->findChild<QComboBox*>("PersonalTypoScope");
+    REQUIRE(scope && scope->currentIndex()==0);
+    scope->setCurrentIndex(2);
     REQUIRE(typed && corrected && surface && rules && rules->toPlainText().contains("くたさい"));
     typed->setText(QStringLiteral("かくんに"));
     corrected->setText(QStringLiteral("かくにん"));
@@ -431,11 +469,50 @@ int main(int argc, char** argv) {
   REQUIRE(changed.typo_rules.size() == 3);
   REQUIRE(changed.typo_rules.last().toObject().value("corrected").toString() == "かくにん");
   REQUIRE(changed.typo_rules.last().toObject().value("surface").toString() == "確認");
-  REQUIRE(changed.typo_rules.last().toObject().value("allow_suffix").toBool());
+  REQUIRE(changed.typo_rules.last().toObject().value("allow_segments").toBool());
   REQUIRE(changed.phrases.size() == 3);
   REQUIRE(changed.phrases.first().toObject().value("favorite").toBool());
   REQUIRE(changed.phrases.last().toObject().value("phrase").toString() == "合成例文\n試験用");
   REQUIRE(changed.picker.value("⚾").toObject().value("star").toBool());
+  // New fill-in phrase is explicitly registered, uses a single input for
+  // repeated names and never writes the entered values to the draft.
+  auto form_draft = changed;
+  form_draft.phrases.append(QJsonObject{{"reading","さぎょう"},
+      {"phrase","対象：{{rekey-input:対象}} / {{rekey-input:対象}} / {{rekey-input:作業}}" }});
+  QJsonArray form_import;
+  REQUIRE(ImportPhrases(ExportPhrases(form_draft.phrases),&form_import));
+  REQUIRE(form_import.size()==form_draft.phrases.size());
+  auto bad_form=form_import;
+  bad_form.append(QJsonObject{{"reading","さぎょう2"},{"phrase","{{rekey-input:}}" }});
+  REQUIRE(!ImportPhrases(ExportPhrases(bad_form),&form_import));
+  form_draft.Set(edit);
+  QTimer::singleShot(30,[&]{
+    auto* w=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+    REQUIRE(w);
+    auto* rows=w->findChild<QListWidget*>("rekeyPhraseList");
+    REQUIRE(rows&&rows->count()==4);
+    rows->setCurrentRow(3);
+    QTimer::singleShot(20,[&]{
+      auto* d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+      REQUIRE(d&&d!=w&&d->objectName()=="rekeyFillPhraseDialog");
+      auto fields=d->findChildren<QLineEdit*>("rekeyFillField");
+      auto* result=d->findChild<QPlainTextEdit*>("rekeyFillResult");
+      auto* copy=d->findChild<QPushButton*>("rekeyFillCopy");
+      REQUIRE(fields.size()==2&&result&&copy&&!copy->isEnabled());
+      fields[0]->setText("PC001");
+      REQUIRE(!copy->isEnabled());
+      fields[1]->setText("更新");
+      REQUIRE(copy->isEnabled()&&result->toPlainText()=="対象：PC001 / PC001 / 更新");
+      fields[1]->clear();
+      REQUIRE(!copy->isEnabled()&&result->toPlainText().isEmpty());
+      d->reject();  // no real system clipboard use
+    });
+    Button(w,"コピー")->click();
+    REQUIRE(RekeyToolsDraft::Get(edit).phrases==form_draft.phrases);
+    w->reject(); // no values persist
+  });
+  OpenRekeyTools(edit,0);
+  REQUIRE(RekeyToolsDraft::Get(edit).phrases==form_draft.phrases);
   private_box->setChecked(true);
   QTimer::singleShot(30, [&] {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
