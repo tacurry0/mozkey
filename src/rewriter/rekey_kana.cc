@@ -1071,6 +1071,108 @@ std::optional<std::string_view> RepairRepeatedPotentialAuxiliary(View typed) {
   return std::nullopt;
 }
 
+bool NativeTeFormBoundary(const NativeTeUnit& current,
+                          const NativeTeUnit* before) {
+  constexpr View te="て", de="で";
+  if (!IsKana(current.key) || current.value.empty())return false;
+  if (current.key==te||current.key==de) {
+    if (!before || current.value!=current.key ||
+        !IsKana(before->key) || before->value.empty() ||
+        !before->verb_right) return false;
+    return current.key==te ?
+        current.te_left&&current.te_right :
+        current.connective_left&&current.connective_right;
+  }
+  if(current.key.size()<=te.size()||!current.verb_left)return false;
+  if(current.key.ends_with(te)&&current.value.ends_with(te)&&current.te_right)
+    return true;
+  return current.key.ends_with(de)&&current.value.ends_with(de)&&
+      current.connective_right&&!current.content_key.empty()&&
+      !current.content_value.empty()&&
+      current.key==std::string(current.content_key).append(de)&&
+      current.value==std::string(current.content_value).append(de);
+}
+
+std::optional<std::string> RepairTeFormAuxiliary(
+    View typed, View native_tail, bool* reversible_preview) {
+  if (reversible_preview) *reversible_preview=false;
+  if (!IsKana(typed) || typed != native_tail || typed.size() < 3*kKana)
+    return std::nullopt;
+  constexpr Pair endings[] = {
+      {"ください","ください"},{"くださいませ","くださいませ"},
+      {"いただけますか","いただけますか"},
+      {"いただけませんか","いただけませんか"},
+      {"いただけますでしょうか","いただけますでしょうか"},
+      {"いただけないでしょうか","いただけないでしょうか"},
+      {"いただければさいわいです","いただければ幸いです"},
+      {"いただけるとたすかります","いただけると助かります"},
+      {"いただきました","いただきました"},
+      {"いただきありがとうございます","いただきありがとうございます"},
+      {"くださりありがとうございます","くださりありがとうございます"},
+      {"もらえますか","もらえますか"},
+      {"もらえませんか","もらえませんか"},
+      {"もらえるとたすかります","もらえると助かります"},
+      {"もらっていいですか","もらっていいですか"},
+      {"おいてください","おいてください"},
+      {"おいていただけますか","おいていただけますか"},
+      {"おいていただけませんか","おいていただけませんか"},
+      {"おきました","おきました"},
+      {"いませんでした","いませんでした"},
+      {"いました","いました"},
+      {"います","います"},{"いません","いません"},
+      {"おります","おります"},{"おりません","おりません"},
+      {"おりました","おりました"},{"おりませんでした","おりませんでした"},
+      {"まいります","まいります"},{"まいりました","まいりました"},
+      {"しまいました","しまいました"},{"しまいます","しまいます"},
+      {"みてください","みてください"},
+      {"みていただけますか","みていただけますか"},
+      {"みていただけませんか","みていただけませんか"},
+      {"おいていただけますでしょうか","おいていただけますでしょうか"},
+      {"おいていただけないでしょうか","おいていただけないでしょうか"},
+  };
+  for (const auto& ending : endings)
+    if (typed==ending.key||ending.key.starts_with(typed))return std::nullopt;
+  Choice repair;
+  for (const auto& [tail,surface] : endings) {
+    int cost=kNoMatch;
+    bool known_request_preview=false;
+    if (tail=="ください" || tail=="くださいませ" ||
+        tail=="おいてください" || tail=="みてください") {
+      const auto at=tail.find("ください");
+      const View before=tail.substr(0,at);
+      const View after=tail.substr(at+View("ください").size());
+      for (View bad : {"くたさい","くだい","くさだい","くだささい",
+                       "くください","くだださい"}) {
+        if (typed==std::string(before).append(bad).append(after)) {
+          cost=2;
+          known_request_preview=bad=="くたさい"||bad=="くだい"||bad=="くさだい";
+        }
+      }
+    }
+    if (tail=="います"||tail=="おります"||tail=="いました"||
+        tail=="おりました"||tail=="いません"||tail=="おりません") {
+      for (size_t at=kKana;at+kKana<tail.size();at+=kKana) {
+        if (typed==std::string(tail.substr(0,at+kKana)).append(
+                tail.substr(at,kKana)).append(tail.substr(at+kKana)))cost=2;
+      }
+    }
+    if (typed.starts_with(tail.substr(0,2*kKana))) {
+      cost=std::min(cost,FormalClosingEdit(typed,tail));
+      const int one=EditCost(typed,tail,false);
+      if (one<=2 && typed.ends_with(tail.substr(tail.size()-2*kKana)) &&
+          IsReversibleLiveReadingEdit(typed,tail)) cost=std::min(cost,one);
+    }
+    if (cost<kNoMatch) {
+      const bool eligible=surface==tail&&
+          (known_request_preview||(cost<=2&&IsReversibleLiveReadingEdit(typed,tail)));
+      repair.Offer(cost,std::string(surface),eligible);
+    }
+  }
+  if (repair.ambiguous||repair.surface.empty())return std::nullopt;
+  if (reversible_preview)*reversible_preview=repair.ConfidentPreview();
+  return std::move(repair.surface);
+}
+
 std::optional<Suggestion> Suggest(const Input& input,
                                   const StemDictionary& dictionary) {
   const View key = input.reading;

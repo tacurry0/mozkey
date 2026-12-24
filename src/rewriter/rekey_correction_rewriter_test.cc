@@ -961,6 +961,59 @@ TEST_F(RekeyCorrectionTest, NativeHonorificRequestsKeepNativeHeadAndObject) {
   EXPECT_FALSE(Run("おしらせくたさい"));
 }
 
+TEST_F(RekeyCorrectionTest, NativeTeFormRecoveryMergedAndSplitPreview) {
+  config_.set_rekey_correction_level(4);
+  Add("しりょうを","資料を");
+  auto* verb=Add("おくって","送って");
+  verb->lid=pos_.GetWeakCompoundVerbSuffixId();verb->rid=pos_.GetTeSuffixId();
+  Add("いただけまま","いただけまま");Add("せんか","せんか");
+  ASSERT_TRUE(Run("しりょうをおくっていただけまませんか"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料を");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(0).value,"送って");
+  const auto& tail=segments_.conversion_segment(2).candidate(1);
+  EXPECT_EQ(tail.value,"いただけませんか");
+  EXPECT_EQ(tail.effective_converted_segment_count(),2);
+  EXPECT_TRUE(tail.ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(tail.ranking_constraints & converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(tail.attributes & converter::Attribute::NO_LEARNING);
+  segments_.Clear();
+  verb=Add("よん","読ん");verb->lid=verb->rid=pos_.GetWeakCompoundVerbSuffixId();
+  auto* connector=Add("で","で");connector->lid=connector->rid=pos_.GetVerbSuffixId();
+  Add("くたさい","くたさい");
+  ASSERT_TRUE(Run("よんでくたさい"));
+  EXPECT_EQ(segments_.conversion_segment(2).candidate(1).value,"ください");
+  EXPECT_TRUE(segments_.conversion_segment(2).candidate(1).ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  segments_.Clear();
+  auto* noun=Add("かいぎ","会議");noun->lid=noun->rid=pos_.GetGeneralNounId();
+  connector=Add("で","で");connector->lid=connector->rid=pos_.GetVerbSuffixId();
+  Add("くたさい","くたさい");
+  EXPECT_FALSE(Run("かいぎでくたさい"));
+}
+TEST_F(RekeyCorrectionTest, NativeTeRecoveryRespectsProtectedAndWeakChoices) {
+  config_.set_rekey_correction_level(4);
+  auto* verb=Add("おくって","送って");
+  verb->lid=pos_.GetWeakCompoundVerbSuffixId();verb->rid=pos_.GetTeSuffixId();
+  Add("いただければさいいわいです","いただければさいいわいです");
+  ASSERT_TRUE(Run("おくっていただければさいいわいです"));
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"いただければ幸いです");
+  EXPECT_FALSE(segments_.conversion_segment(1).candidate(1).ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  segments_.Clear();
+  verb=Add("おくって","送って");
+  verb->lid=pos_.GetWeakCompoundVerbSuffixId();verb->rid=pos_.GetTeSuffixId();
+  Add("くたさい","くたさい");
+  auto* protected_choice=segments_.mutable_conversion_segment(1)->add_candidate();
+  protected_choice->key=protected_choice->content_key="くたさい";
+  protected_choice->value=protected_choice->content_value="区多才";
+  protected_choice->attributes|=converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run("おくってくたさい"));
+  segments_.Clear();
+  verb=Add("おくって","送って");verb->lid=pos_.GetWeakCompoundVerbSuffixId();verb->rid=pos_.GetTeSuffixId();
+  Add("くたさい","くたさい");
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("おくってくたさい"));
+}
 TEST(RekeyStemTest, AmbiguousNamesAndUsersBlockCorrections) {
   rekey::StemRanker rank;
   EXPECT_TRUE(rank.Consider("確認", 2000, true, false, false));

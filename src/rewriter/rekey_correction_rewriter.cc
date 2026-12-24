@@ -298,6 +298,39 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       }
     }
   }
+  // Preserve the unchanged actual native verb and all preceding segments.
+  bool native_te=false;
+  size_t te_start=0,te_offset=0;
+  if (!suggestion && aggressive && exact_native_keys &&
+      Util::GetScriptType(reading)==Util::HIRAGANA) {
+    const auto native_unit=[&](size_t index) {
+      const Segment& part=segments->conversion_segment(index);
+      const auto& top=part.candidate(0);
+      return rekey::NativeTeUnit{
+          std::string_view(part.key().data(),part.key().size()),
+          top.value,top.content_key,top.content_value,
+          pos_.IsWeakCompoundVerbSuffix(top.lid),
+          pos_.IsWeakCompoundVerbSuffix(top.rid),
+          pos_.IsTeSuffix(top.lid),pos_.IsTeSuffix(top.rid),
+          pos_.IsVerbSuffix(top.lid),pos_.IsVerbSuffix(top.rid)};
+    };
+    for (size_t i=1;i<=last;++i) {
+      const auto current=native_unit(i-1);
+      const auto before=i>1?std::optional<rekey::NativeTeUnit>(native_unit(i-2)):std::nullopt;
+      if (!rekey::NativeTeFormBoundary(current,before?&*before:nullptr))continue;
+      std::string tail;
+      for (size_t j=i;j<=last;++j)tail+=segments->conversion_segment(j).candidate(0).value;
+      const size_t offset=native_offsets[i];
+      bool reversible_preview=false;
+      auto repaired=rekey::RepairTeFormAuxiliary(
+          std::string_view(reading).substr(offset),tail,&reversible_preview);
+      if (!repaired)continue;
+      if (native_te)return false;
+      native_te=true;te_start=i;te_offset=offset;
+      suggestion=rekey::Suggestion{rekey::Kind::kReading,std::move(*repaired),
+                                   /*after_object=*/false,reversible_preview};
+    }
+  }
   if (!suggestion) return false;
   bool preview_qualified = aggressive &&
                            suggestion->kind == rekey::Kind::kReading &&
@@ -325,11 +358,11 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       native_suffix += segments->conversion_segment(i).candidate(0).value;
     }
     if (native_suffix == suggestion->value) return false;
-  } else if (suggestion->after_object || after_subject) {
+  } else if (suggestion->after_object || after_subject || native_te) {
     // The prefix remains a native selection. Only the tail can be consumed
     // on explicit selection; it is never ranked above the native first.
     if (suggestion->after_object && action_top.empty()) return false;
-    target_segment = after_subject ? subject_start : action_start;
+    target_segment = native_te ? te_start : after_subject ? subject_start : action_start;
     span = last - target_segment + 1;
     std::string native_action;
     for (size_t i = target_segment; i <= last; ++i) {
@@ -350,7 +383,7 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
     target_segment = 0;
     span = last + 1;
   }
-  if (personal || span > 1 || suggestion->after_object || after_subject) {
+  if (personal || span > 1 || suggestion->after_object || after_subject || native_te) {
     for (size_t i = 0; i <= last; ++i) {
       const Segment& part = segments->conversion_segment(i);
       for (size_t j = 0; j < part.candidates_size(); ++j) {
@@ -386,6 +419,7 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   candidate->key = std::string(segment->key());
   if (span > 1) {
     const size_t offset = personal ? personal_offset
+                          : native_te ? te_offset
                           : after_subject ? subject_offset
                           : suggestion->after_object ? action_offset : 0;
     candidate->key = reading.substr(offset);

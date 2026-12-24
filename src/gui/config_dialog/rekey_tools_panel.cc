@@ -538,6 +538,7 @@ class Tools final : public QDialog {
     BuildTimestampBatch(page(QStringLiteral("ログ時刻")));
     BuildCIDRUnion(page(QStringLiteral("CIDR集約")));
     BuildCIDRDiff(page(QStringLiteral("CIDR差分")));
+    BuildTableQuery(page(QStringLiteral("表の抽出")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -749,6 +750,74 @@ class Tools final : public QDialog {
     v->addWidget(status);
     v->addWidget(Hint(QStringLiteral("列数が異なる行は変換時にはそのまま保持し、転置時のみ停止します。元の文書を自動変更することはありません。")));
     v->addStretch();
+  }
+  void BuildTableQuery(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("CSV・TSVから必要な列を選び、条件で絞り込み、正確な順序で並べ替えできます。元の列番号で指定します。")));
+    auto* format=new QComboBox;format->setObjectName("rekeyQueryFormat");
+    format->addItems({QStringLiteral("TSV（タブ区切り）"),QStringLiteral("CSV")});
+    auto* header=new QCheckBox(QStringLiteral("先頭行は列名（条件・並べ替えの対象外）"));
+    header->setObjectName("rekeyQueryHeader");header->setChecked(true);v->addWidget(format);v->addWidget(header);
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyQuerySource");
+    source->setAccessibleName(QStringLiteral("元の表"));
+    source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    source->setPlaceholderText(QStringLiteral("表を貼り付け（CSV・TSV）"));
+    source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setMinimumHeight(100);v->addWidget(source,1);
+    auto* columns=new QLineEdit;columns->setObjectName("rekeyQueryColumns");
+    columns->setAccessibleName(QStringLiteral("出力列番号"));
+    columns->setPlaceholderText(QStringLiteral("出力列：例 3,1,5（空欄なら全列）"));v->addWidget(columns);
+    auto* filter=new QComboBox;filter->setObjectName("rekeyQueryFilter");
+    filter->addItems({QStringLiteral("絞り込みなし"),QStringLiteral("完全一致"),QStringLiteral("含む"),
+      QStringLiteral("完全不一致"),QStringLiteral("空欄のみ"),QStringLiteral("空欄以外")});
+    auto* fc=new QSpinBox;fc->setObjectName("rekeyQueryFilterColumn");fc->setRange(1,256);fc->setPrefix(QStringLiteral("条件列 "));
+    auto* term=new QLineEdit;term->setObjectName("rekeyQueryTerm");
+    term->setAccessibleName(QStringLiteral("一致させる文字列"));term->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    term->setPlaceholderText(QStringLiteral("条件の文字列（大文字小文字を区別）"));
+    auto* frow=new QHBoxLayout;frow->addWidget(fc);frow->addWidget(filter,1);v->addLayout(frow);v->addWidget(term);
+    auto* sort=new QComboBox;sort->setObjectName("rekeyQuerySort");
+    sort->addItems({QStringLiteral("元の行順"),QStringLiteral("文字列 昇順（文字コード順）"),
+      QStringLiteral("文字列 降順"),QStringLiteral("数値 昇順"),QStringLiteral("数値 降順")});
+    auto* sc=new QSpinBox;sc->setObjectName("rekeyQuerySortColumn");sc->setRange(1,256);sc->setPrefix(QStringLiteral("順序列 "));
+    auto* srow=new QHBoxLayout;srow->addWidget(sc);srow->addWidget(sort,1);v->addLayout(srow);
+    auto* status=Hint(QString());status->setObjectName("rekeyQueryStatus");
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyQueryOutput");
+    output->setAccessibleName(QStringLiteral("抽出結果"));output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(110);
+    auto* run=Action(v,QStringLiteral("条件で抽出する"),[source,format,header,columns,filter,fc,term,sort,sc,output,status]{
+      output->clear();rekey_tools::TableQueryOptions o;
+      o.csv=format->currentIndex()==1;o.header=header->isChecked();o.columns=columns->text().toUtf8().toStdString();
+      o.filter=static_cast<rekey_tools::QueryFilter>(filter->currentIndex());o.filter_col=static_cast<size_t>(fc->value());
+      o.term=term->text().toUtf8().toStdString();o.sort=static_cast<rekey_tools::QuerySort>(sort->currentIndex());o.sort_col=static_cast<size_t>(sc->value());
+      auto bytes=source->toPlainText().toUtf8();auto r=rekey_tools::QueryTable(std::string_view(bytes.constData(),bytes.size()),o);
+      if(!r.error.empty()){
+        QString msg=QStringLiteral("表を抽出できません。引用符・入力・上限を確認してください。");
+        if(r.error=="rectangle")msg=QStringLiteral("%1行目の列数が一致しません。").arg(static_cast<qulonglong>(r.error_row));
+        else if(r.error=="number")msg=QStringLiteral("%1行目の並べ替え列が厳密な10進数ではありません。").arg(static_cast<qulonglong>(r.error_row));
+        else if(r.error=="columns")msg=QStringLiteral("出力列は実在する列番号を重複なく指定してください。");
+        else if(r.error=="filter_col"||r.error=="sort_col")msg=QStringLiteral("条件列または順序列が表にありません。");
+        status->setText(msg);return;
+      }
+      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+      QString msg=QStringLiteral("データ %1行 → %2行 / %3列").arg(static_cast<qulonglong>(r.input_rows)).arg(static_cast<qulonglong>(r.rows)).arg(static_cast<qulonglong>(r.cols));
+      if(r.rows==0)msg+=QStringLiteral("\n条件に一致するデータ行はありません。");
+      if(r.formula_like)msg+=QStringLiteral("\n式に見える値があります。Excelでは文字列として貼り付けてください。");
+      status->setText(msg);
+    });
+    run->setObjectName("rekeyQueryRun");v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("抽出結果をTSVでコピー"),[this,output]{
+      if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());
+    });
+    copy->setObjectName("rekeyQueryCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[copy,output]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[output,status,filter,fc,term,sort,sc]{
+      output->clear();status->clear();fc->setEnabled(filter->currentIndex()!=0);
+      term->setEnabled(filter->currentIndex()>=1&&filter->currentIndex()<=3);sc->setEnabled(sort->currentIndex()!=0);
+    };
+    connect(source,&QPlainTextEdit::textChanged,this,clear);connect(header,&QCheckBox::toggled,this,[clear](bool){clear();});
+    for(auto* w:{format,filter,sort})connect(w,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[clear](int){clear();});
+    for(auto* w:{columns,term})connect(w,&QLineEdit::textChanged,this,[clear](const QString&){clear();});
+    for(auto* w:{fc,sc})connect(w,QOverload<int>::of(&QSpinBox::valueChanged),this,[clear](int){clear();});
+    clear();v->addWidget(status);
+    v->addWidget(Hint(QStringLiteral("数値順は符号付き10進数（小数対応）で比較し、空欄は末尾・同値は元の順序。出力はTSV。元のデータを変えず、自動保存・通信はありません。")));v->addStretch();
   }
   void BuildPersonalTypos(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
@@ -1592,6 +1661,8 @@ class Tools final : public QDialog {
     add("実測の処理件数速度（件数, 経過時間）", "files:580000,2:00:00");
     add("保存容量の削減率（元容量, 保存容量）", "compression:30TB,11.01TB");
     add("容量差・増減率（以前, 現在）", "sizechange:787.69GB,12.18TB");
+    add("残り時間（全量, 処理済み, 経過時間）", "eta:31TB,1.6TB,2:00");
+    add("定期処理の一巡（全量, 1回量, 日間隔, 1回時間）", "cycle:31TB,1.6TB,7d,1:00");
     add("UTC・JST・UNIX時刻", "ts:2026-12-24T12:00:00.123456700Z");
     add("UNIX秒を時刻に変換", "unix:0");
     add("UNIXミリ秒を時刻に変換", "unixms:1");

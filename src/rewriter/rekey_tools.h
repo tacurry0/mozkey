@@ -652,6 +652,100 @@ inline std::string BackupMetrics(std::string_view expr) {
   return "容量差："+size+" / "+relation+"率："+percent;
 }
 
+constexpr uint64_t kWorkTimeCap=3155760000ULL;
+inline std::optional<uint64_t> WorkUnsigned(std::string_view text,uint64_t cap) {
+  if(text.empty()||text.size()>19||text.find_first_not_of("0123456789")!=text.npos)return std::nullopt;
+  uint64_t n=0;auto r=std::from_chars(text.data(),text.data()+text.size(),n);
+  if(r.ec!=std::errc{}||r.ptr!=text.data()+text.size()||n>cap)return std::nullopt;
+  return n;
+}
+struct WorkQuantity {uint64_t value;bool files;};
+inline std::optional<WorkQuantity> ParseWorkQuantity(std::string_view text) {
+  constexpr uint64_t cap=1000000000000000000ULL;
+  for(auto suffix:{std::string_view("件"),std::string_view("f")})
+    if(text.ends_with(suffix)){
+      const auto n=WorkUnsigned(text.substr(0,text.size()-suffix.size()),1000000000000ULL);
+      if(!n)return std::nullopt;return WorkQuantity{*n,true};
+    }
+  struct Unit{std::string_view suffix;uint64_t mult;};
+  constexpr Unit units[]={{"TiB",1099511627776ULL},{"GiB",1073741824ULL},{"MiB",1048576ULL},{"KiB",1024ULL},{"TB",1000000000000ULL},{"GB",1000000000ULL},{"MB",1000000ULL},{"kB",1000ULL},{"B",1ULL}};
+  for(const auto& u:units)if(text.ends_with(u.suffix)){
+    auto n=text.substr(0,text.size()-u.suffix.size());size_t dot=n.find('.');
+    auto whole=WorkUnsigned(n.substr(0,dot),cap/u.mult);if(!whole)return std::nullopt;
+    uint64_t amount=*whole*u.mult;
+    if(dot!=n.npos){
+      auto frac=n.substr(dot+1);if(frac.empty()||frac.size()>6)return std::nullopt;
+      auto f=WorkUnsigned(frac,999999);if(!f)return std::nullopt;
+      uint64_t divisor=1;for(size_t i=0;i<frac.size();++i)divisor*=10;
+      uint64_t product=*f*u.mult,rounded=product/divisor+(product%divisor>=divisor/2);
+      if(rounded>cap-amount)return std::nullopt;amount+=rounded;
+    }
+    return WorkQuantity{amount,false};
+  }
+  return std::nullopt;
+}
+// Quotient/remainder doubling avoids even transient product overflow.
+inline std::optional<uint64_t> WorkCeilProduct(uint64_t a,uint64_t b,uint64_t divisor,uint64_t cap=kWorkTimeCap) {
+  if(divisor==0)return std::nullopt;
+  if(a==0||b==0)return uint64_t{0};
+  uint64_t q=a/divisor,r=a%divisor,oq=0,orr=0;
+  while(b){
+    if(b&1){
+      const bool carry=orr>=divisor-r;
+      orr=carry?orr-(divisor-r):orr+r;
+      if(q>cap-oq)return std::nullopt;oq+=q;
+      if(carry){if(oq==cap)return std::nullopt;++oq;}
+    }
+    b>>=1;if(!b)break;
+    const bool carry=r>=divisor-r;
+    r=carry?r-(divisor-r):r+r;
+    if(q>cap/2)return std::nullopt;q*=2;
+    if(carry){if(q==cap)return std::nullopt;++q;}
+  }
+  if(orr){if(oq==cap)return std::nullopt;++oq;}
+  return oq;
+}
+inline std::string WorkTimeText(uint64_t sec) {
+  return (sec>=86400?std::to_string(sec/86400)+"日":"")+
+      std::to_string(sec/3600%24)+"時間"+std::to_string(sec/60%60)+"分"+
+      std::to_string(sec%60)+"秒";
+}
+inline std::string WorkEstimate(std::string_view expr) {
+  const bool cycle=expr.starts_with("cycle:");
+  if(!cycle&&!expr.starts_with("eta:"))return {};
+  expr.remove_prefix(cycle?6:4);
+  std::array<std::string_view,4> args{};
+  const size_t need=cycle?4:3;
+  for(size_t i=0;i<need;++i){
+    auto pos=expr.find(',');
+    if((i+1<need&&pos==expr.npos)||(i+1==need&&pos!=expr.npos))return {};
+    args[i]=expr.substr(0,pos);
+    if(pos!=expr.npos)expr.remove_prefix(pos+1);
+  }
+  const auto total=ParseWorkQuantity(args[0]),done=ParseWorkQuantity(args[1]);
+  const auto duration=BackupDuration(args[need-1]);
+  if(!total||!done||!duration||!total->value||!done->value||total->files!=done->files)return {};
+  if(!cycle){
+    if(done->value>total->value)return {};
+    auto left=WorkCeilProduct(total->value-done->value,*duration,done->value);
+    if(!left||*duration>kWorkTimeCap-*left)return {};
+    return "進捗：約"+BackupFormat(double(done->value)*100.0/double(total->value))+"% / 残り時間：約"+
+      WorkTimeText(*left)+" / 合計：約"+WorkTimeText(*left+*duration);
+  }
+  if(!args[2].ends_with("d"))return {};
+  auto days=WorkUnsigned(args[2].substr(0,args[2].size()-1),36525);
+  if(!days||!*days||*duration>*days*86400)return {};
+  const uint64_t n=total->value/done->value+(total->value%done->value!=0);
+  const uint64_t interval=*days*86400;
+  if(n-1>kWorkTimeCap/interval)return {};
+  const uint64_t last_start=(n-1)*interval;
+  const uint64_t last_quantity=total->value%done->value?total->value%done->value:done->value;
+  auto last=WorkCeilProduct(last_quantity,*duration,done->value);
+  if(!last||*last>kWorkTimeCap-last_start||(n-1)> (kWorkTimeCap-*last)/ *duration)return {};
+  return "必要回数："+std::to_string(n)+"回 / 最終開始："+WorkTimeText(last_start)+
+      "後 / 完了：約"+WorkTimeText(last_start+*last)+"後 / 実作業：約"+WorkTimeText((n-1)* *duration+*last);
+}
+
 // Explicit, unsigned 64-bit IT conversions. Never executes a command.
 inline std::optional<uint64_t> ParseTechInteger(std::string_view text) {
   int base = 10;
@@ -943,6 +1037,7 @@ inline std::string TimestampBatchTSV(const TimestampBatchResult& result) {
 }
 
 inline std::string Compute(std::string_view expr) {
+  if(expr.starts_with("eta:")||expr.starts_with("cycle:"))return WorkEstimate(expr);
   if(expr.starts_with("rate:")||expr.starts_with("files:")||
       expr.starts_with("sizechange:")||expr.starts_with("compression:"))
     return BackupMetrics(expr);
@@ -1422,6 +1517,134 @@ inline TableResult TransformTable(std::string_view input, TableMode mode) {
     }
   }
   return result;
+}
+
+// Explicit column projection, literal filtering and exact stable sorting.
+enum class QueryFilter { kNone, kEqual, kContains, kNotEqual, kEmpty, kNotEmpty };
+enum class QuerySort { kNone, kTextAsc, kTextDesc, kDecimalAsc, kDecimalDesc };
+struct TableQueryOptions {
+  bool csv=false, header=true;
+  std::string columns;
+  QueryFilter filter=QueryFilter::kNone;
+  size_t filter_col=1;
+  std::string term;
+  QuerySort sort=QuerySort::kNone;
+  size_t sort_col=1;
+};
+struct TableQueryResult {
+  std::string text,error;
+  size_t rows=0,input_rows=0,cols=0,error_row=0;
+  bool formula_like=false;
+};
+struct ExactDecimalSortKey {
+  bool negative=false,blank=false;
+  std::string_view whole,fraction;
+};
+inline std::optional<ExactDecimalSortKey> DecimalSortKey(std::string_view s) {
+  if(s.empty())return ExactDecimalSortKey{false,true,{},{}};
+  if(s.size()>128)return std::nullopt;
+  bool negative=s.front()=='-';
+  if(negative||s.front()=='+')s.remove_prefix(1);
+  const size_t dot=s.find('.');
+  auto whole=s.substr(0,dot),fraction=dot==std::string_view::npos?
+      std::string_view{}:s.substr(dot+1);
+  auto digits=[](std::string_view t) {
+    return std::all_of(t.begin(),t.end(),[](char c){return c>='0'&&c<='9';});
+  };
+  if(whole.empty()||!digits(whole)||(dot!=std::string_view::npos&&
+      (fraction.empty()||!digits(fraction))))return std::nullopt;
+  while(!whole.empty()&&whole.front()=='0')whole.remove_prefix(1);
+  while(!fraction.empty()&&fraction.back()=='0')fraction.remove_suffix(1);
+  if(whole.empty()&&fraction.empty())negative=false;
+  return ExactDecimalSortKey{negative,false,whole,fraction};
+}
+inline int CompareDecimalSortKey(const ExactDecimalSortKey& a,const ExactDecimalSortKey& b) {
+  if(a.negative!=b.negative)return a.negative?-1:1;
+  int cmp=0;
+  if(a.whole.size()!=b.whole.size())cmp=a.whole.size()<b.whole.size()?-1:1;
+  else if(a.whole!=b.whole)cmp=a.whole<b.whole?-1:1;
+  else if(a.fraction!=b.fraction)cmp=a.fraction<b.fraction?-1:1;
+  return a.negative?-cmp:cmp;
+}
+inline TableQueryResult QueryTable(std::string_view input,const TableQueryOptions& o) {
+  TableQueryResult r;
+  auto fail=[&](std::string error,size_t row=0){
+    r.text.clear();r.rows=0;r.error=std::move(error);r.error_row=row;return r;
+  };
+  auto parsed=ParseTable(input,o.csv?',':'\t');
+  if(!parsed.error.empty())return fail(std::move(parsed.error));
+  const auto& table=parsed.rows;
+  const size_t width=table.front().size(),first=o.header?1:0;
+  r.input_rows=table.size()-first;
+  for(size_t i=0;i<table.size();++i)if(table[i].size()!=width)return fail("rectangle",i+1);
+  if(static_cast<int>(o.filter)<0||static_cast<int>(o.filter)>5||
+     static_cast<int>(o.sort)<0||static_cast<int>(o.sort)>4)return fail("option");
+  std::vector<size_t> columns;
+  if(o.columns.empty()) {
+    for(size_t i=0;i<width;++i)columns.push_back(i);
+  }else{
+    std::string_view rest=o.columns;
+    for(;;){
+      const auto comma=rest.find(',');auto part=rest.substr(0,comma);
+      while(!part.empty()&&part.front()==' ')part.remove_prefix(1);
+      while(!part.empty()&&part.back()==' ')part.remove_suffix(1);
+      if(part.empty())return fail("columns");
+      unsigned col=0;auto conv=std::from_chars(part.data(),part.data()+part.size(),col);
+      if(conv.ec!=std::errc{}||conv.ptr!=part.data()+part.size()||col<1||col>width||
+          std::find(columns.begin(),columns.end(),col-1)!=columns.end())return fail("columns");
+      columns.push_back(col-1);
+      if(comma==std::string_view::npos)break;
+      rest.remove_prefix(comma+1);
+    }
+  }
+  r.cols=columns.size();
+  if(o.filter!=QueryFilter::kNone&&(o.filter_col<1||o.filter_col>width))return fail("filter_col");
+  if(o.sort!=QuerySort::kNone&&(o.sort_col<1||o.sort_col>width))return fail("sort_col");
+  if(o.term.size()>4096)return fail("term");
+  std::vector<size_t> rows;
+  const bool numeric=o.sort==QuerySort::kDecimalAsc||o.sort==QuerySort::kDecimalDesc;
+  std::vector<ExactDecimalSortKey> keys(table.size());
+  for(size_t i=first;i<table.size();++i){
+    if(o.filter!=QueryFilter::kNone){
+      const auto& v=table[i][o.filter_col-1];
+      const bool keep=o.filter==QueryFilter::kEqual?v==o.term:
+          o.filter==QueryFilter::kContains?v.find(o.term)!=std::string::npos:
+          o.filter==QueryFilter::kNotEqual?v!=o.term:
+          o.filter==QueryFilter::kEmpty?v.empty():!v.empty();
+      if(!keep)continue;
+    }
+    if(numeric){
+      auto key=DecimalSortKey(table[i][o.sort_col-1]);if(!key)return fail("number",i+1);keys[i]=*key;
+    }
+    rows.push_back(i);
+  }
+  if(o.sort!=QuerySort::kNone){
+    const bool desc=o.sort==QuerySort::kTextDesc||o.sort==QuerySort::kDecimalDesc;
+    std::stable_sort(rows.begin(),rows.end(),[&](size_t a,size_t b){
+      if(numeric){
+        if(keys[a].blank!=keys[b].blank)return !keys[a].blank;
+        if(keys[a].blank)return false;
+        int cmp=CompareDecimalSortKey(keys[a],keys[b]);return desc?cmp>0:cmp<0;
+      }
+      const auto& x=table[a][o.sort_col-1];const auto& y=table[b][o.sort_col-1];return desc?x>y:x<y;
+    });
+  }
+  r.rows=rows.size();if(o.header)rows.insert(rows.begin(),0);
+  for(size_t i=0;i<rows.size();++i){
+    if(i)r.text+='\n';
+    for(size_t j=0;j<columns.size();++j){
+      if(j)r.text+='\t';
+      const auto& field=table[rows[i]][columns[j]];
+      const auto pos=field.find_first_not_of(" \t\r\n");
+      r.formula_like|=pos!=std::string::npos&&std::string_view("=+-@").find(field[pos])!=std::string_view::npos;
+      const bool quoted=(columns.size()==1&&field.empty())||field.find_first_of("\t\r\n\"")!=std::string::npos;
+      if(quoted)r.text+='"';
+      for(char c:field){if(c=='"')r.text+='"';r.text+=c;}
+      if(quoted)r.text+='"';
+      if(r.text.size()>524288)return fail("limit");
+    }
+  }
+  return r;
 }
 
 // Compare two explicit one-column lists without mutating the original strings.

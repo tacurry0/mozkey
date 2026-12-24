@@ -643,6 +643,32 @@ TEST(RekeyTableToolsTest, UniqueTransposeAndRejectInvalidData) {
   EXPECT_EQ(TransformTable(std::string(262145, 'a'), TableMode::kCsvToTsv).error, "size");
 }
 
+TEST(RekeyWorkEstimateTest, RecoveredExactRemainingAndPeriodicCycle) {
+  using namespace rekey_tools;
+  EXPECT_EQ(Compute("cycle:31TB,1.6TB,7d,1:00"),
+      "必要回数：20回 / 最終開始：133日0時間0分0秒後 / 完了：約133日0時間22分30秒後 / 実作業：約19時間22分30秒");
+  EXPECT_EQ(Compute("eta:31TB,1.6TB,2:00"),
+      "進捗：約5.16129% / 残り時間：約1日12時間45分0秒 / 合計：約1日14時間45分0秒");
+  EXPECT_TRUE(Compute("cycle:1TB,1GB,1d,25:00").empty());
+  EXPECT_TRUE(Compute("eta:100B,10f,1:00").empty());
+  EXPECT_EQ(ParseWorkQuantity("0.5B")->value,1);
+  EXPECT_EQ(ParseWorkQuantity("1.5GiB")->value,1610612736ULL);
+  EXPECT_EQ(WorkCeilProduct(1000000000000000000ULL,3600,1000000000000000000ULL),3600);
+  EXPECT_FALSE(WorkCeilProduct(18446744073709551615ULL,18446744073709551615ULL,1));
+}
+TEST(RekeyTableToolsTest, RecoveredQueryFilterProjectionExactSort) {
+  using namespace rekey_tools;
+  TableQueryOptions o;o.csv=true;o.columns="3,1";o.filter=QueryFilter::kEqual;o.filter_col=3;o.term="未適用";o.sort=QuerySort::kDecimalAsc;o.sort_col=2;
+  auto r=QueryTable("ID,N,状態\n0007,2.01,未適用\n0008,2.010,未適用\n0002,-2.00,未適用\n0001,,未適用\n0004,1,済",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.rows,4);EXPECT_EQ(r.input_rows,5);
+  EXPECT_EQ(r.text,"状態\tID\n未適用\t0002\n未適用\t0007\n未適用\t0008\n未適用\t0001");
+  o.filter=QueryFilter::kNone;o.columns="1,2";o.sort=QuerySort::kDecimalDesc;
+  EXPECT_EQ(QueryTable("ID,N\nA,9999999999999999999999999.1\nB,9999999999999999999999999.2",o).text,"ID\tN\nB\t9999999999999999999999999.2\nA\t9999999999999999999999999.1");
+  EXPECT_EQ(QueryTable("ID,N\nA,1e3",o).error,"number");
+  EXPECT_EQ(QueryTable("ID,N\nA",o).error,"rectangle");
+  o.columns="1,1";EXPECT_EQ(QueryTable("ID,N\nA,1",o).error,"columns");
+}
+
 TEST(RekeyListCompareTest, ExactDiffAndExplicitNormalization) {
   using rekey_tools::CompareLists;
   const auto exact = CompareLists("PC001\r\nPC002\nPC001\n0007\n",

@@ -115,6 +115,20 @@ bool PoliteContext(std::string_view previous);
 // potential auxiliary. Call only after verifying a grammatical native prefix.
 std::optional<std::string_view> RepairRepeatedPotentialAuxiliary(
     std::string_view reading);
+// Genuine native verb + te/de boundary, merged or separate.
+struct NativeTeUnit {
+  std::string_view key, value, content_key, content_value;
+  bool verb_left=false, verb_right=false;
+  bool te_left=false, te_right=false;
+  bool connective_left=false, connective_right=false;
+};
+bool NativeTeFormBoundary(const NativeTeUnit& current,
+                          const NativeTeUnit* before = nullptr);
+// Exact native hiragana tail only. Reversible preedit is more conservative
+// than the explicit candidate, and requires the strongest live policy.
+std::optional<std::string> RepairTeFormAuxiliary(
+    std::string_view typed, std::string_view native_tail,
+    bool* reversible_preview=nullptr);
 std::optional<Suggestion> Suggest(const Input& input,
                                   const StemDictionary& dictionary);
 
