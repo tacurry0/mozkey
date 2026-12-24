@@ -19,6 +19,7 @@ struct RekeyToolsDraft {
   QJsonObject picker;
   bool context_symbols = false;
   bool typing_stats = false;
+  QJsonArray typo_rules;
   void Set(QPlainTextEdit* edit) const;
   static RekeyToolsDraft Get(const QPlainTextEdit* edit);
 };
@@ -27,6 +28,7 @@ using RekeyPrivacyProbe = std::function<bool()>;
 void OpenRekeyTools(QPlainTextEdit* edit, int initial_tab = 0);
 
 namespace tools_panel {
+bool ParseTypoRules(const QString& text, QJsonArray* rules, QString* error);
 bool ImportPhrases(const QByteArray& data, QJsonArray* dest);
 QByteArray ExportPhrases(const QJsonArray& phrases);
 struct Clip {

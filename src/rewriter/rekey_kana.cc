@@ -575,6 +575,71 @@ Stem StemRanker::Finish() const {
   return {true, value_, best_};
 }
 
+namespace {
+bool ValidPersonalSurface(View value) {
+  if (value.empty()) return true;
+  if (value.size() % kKana || value.size() > 48 * kKana) return false;
+  for (size_t i = 0; i < value.size(); i += kKana) {
+    const auto a = static_cast<unsigned char>(value[i]);
+    const auto b = static_cast<unsigned char>(value[i + 1]);
+    const auto c = static_cast<unsigned char>(value[i + 2]);
+    if (a < 0xe0 || a > 0xef || (b & 0xc0) != 0x80 || (c & 0xc0) != 0x80)
+      return false;
+    const uint32_t cp = ((a & 15) << 12) | ((b & 63) << 6) | (c & 63);
+    if (!((cp >= 0x3041 && cp <= 0x3096) ||
+          (cp >= 0x30a1 && cp <= 0x30fa) ||
+          (cp >= 0x3400 && cp <= 0x4dbf) ||
+          (cp >= 0x4e00 && cp <= 0x9fff))) return false;
+  }
+  return true;
+}
+}  // namespace
+
+bool ValidPersonalReadingRule(PersonalReadingRule rule) {
+  return IsKana(rule.typed) && IsKana(rule.corrected) &&
+         rule.typed.size() >= 3 * kKana &&
+         rule.corrected.size() >= 3 * kKana &&
+         rule.typed != rule.corrected &&
+         !rule.corrected.starts_with(rule.typed) &&
+         ValidPersonalSurface(rule.surface);
+}
+
+std::optional<Suggestion> PersonalReading(
+    std::string_view typed, std::span<const PersonalReadingRule> rules) {
+  if (rules.empty() || rules.size() > 300 || !IsKana(typed)) {
+    return std::nullopt;
+  }
+  const PersonalReadingRule* match = nullptr;
+  for (const auto& rule : rules) {
+    if (rule.typed != typed) continue;
+    if (match || !ValidPersonalReadingRule(rule)) return std::nullopt;
+    match = &rule;
+  }
+  if (!match) return std::nullopt;
+  const auto target = match->corrected;
+  // The user explicitly chose this exact correction; strong live preview is
+  // limited to a single substitution, insertion, deletion or adjacent swap.
+  size_t at = 0;
+  while (at < std::min(typed.size(), target.size()) &&
+         typed.substr(at, kKana) == target.substr(at, kKana)) at += kKana;
+  bool one_edit = false;
+  if (typed.size() == target.size()) {
+    one_edit = typed.substr(at + kKana) == target.substr(at + kKana);
+    if (!one_edit && at + 2 * kKana <= typed.size()) {
+      one_edit = typed.substr(at, kKana) == target.substr(at + kKana, kKana) &&
+                 typed.substr(at + kKana, kKana) == target.substr(at, kKana) &&
+                 typed.substr(at + 2 * kKana) == target.substr(at + 2 * kKana);
+    }
+  } else if (typed.size() + kKana == target.size()) {
+    one_edit = typed.substr(at) == target.substr(at + kKana);
+  } else if (typed.size() == target.size() + kKana) {
+    one_edit = typed.substr(at + kKana) == target.substr(at);
+  }
+  const auto surface = match->surface.empty() ? target : match->surface;
+  return Suggestion{Kind::kReading, std::string(surface), false,
+                    one_edit && target.size() >= 4 * kKana};
+}
+
 bool IsReversibleLiveReadingEdit(View typed, View target,
                                  bool known_expression) {
   if (!IsKana(typed) || !IsKana(target) || target.size() < 4 * kKana ||

@@ -3,9 +3,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/strings/string_view.h"
 #include "base/util.h"
@@ -217,9 +219,25 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       action_top = action.candidate(0).value;
     }
   }
-  auto suggestion = rekey::Suggest(
-      {reading, policy, predict,
-       request.request().rekey_app_style(), polite, action_top}, dictionary);
+  // A user rule is explicit, whole-reading and local. Never apply it to a
+  // partial prediction, protected candidate, surrounding/committed text.
+  std::optional<rekey::Suggestion> suggestion;
+  bool personal = false;
+  if (!predict && request.config().rekey_typo_rules_size() > 0 &&
+      request.config().rekey_typo_rules_size() <= 300) {
+    std::vector<rekey::PersonalReadingRule> rules;
+    rules.reserve(request.config().rekey_typo_rules_size());
+    for (const auto& rule : request.config().rekey_typo_rules()) {
+      rules.push_back({rule.typed(), rule.corrected(), rule.surface()});
+    }
+    suggestion = rekey::PersonalReading(reading, rules);
+    personal = suggestion.has_value();
+  }
+  if (!personal) {
+    suggestion = rekey::Suggest(
+        {reading, policy, predict,
+         request.request().rekey_app_style(), polite, action_top}, dictionary);
+  }
   bool after_subject = false;
   if (!suggestion && subject_start != 0) {
     // Do not use adjacent kana alone: e.g. 会議で聞きました is valid. A
@@ -262,7 +280,12 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   }
   size_t target_segment = last;
   size_t span = 1;
-  if (suggestion->after_object || after_subject) {
+  if (personal) {
+    target_segment = 0;
+    span = last + 1;
+    if (prefix + segments->conversion_segment(last).candidate(0).value ==
+        suggestion->value) return false;
+  } else if (suggestion->after_object || after_subject) {
     // The prefix remains a native selection. Only the tail can be consumed
     // on explicit selection; it is never ranked above the native first.
     if (suggestion->after_object && action_top.empty()) return false;
@@ -287,7 +310,7 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
     target_segment = 0;
     span = last + 1;
   }
-  if (span > 1 || suggestion->after_object || after_subject) {
+  if (personal || span > 1 || suggestion->after_object || after_subject) {
     for (size_t i = 0; i <= last; ++i) {
       const Segment& part = segments->conversion_segment(i);
       for (size_t j = 0; j < part.candidates_size(); ++j) {

@@ -25,6 +25,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QScreen>
+#include <QSet>
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -66,7 +67,8 @@ QByteArray Compact(const QJsonObject& obj) {
 
 void RekeyToolsDraft::Set(QPlainTextEdit* edit) const {
   const auto data = Compact({{"phrases", phrases}, {"picker", picker},
-                             {"symbols", context_symbols}, {"stats", typing_stats}});
+                             {"symbols", context_symbols}, {"stats", typing_stats},
+                             {"typo_rules", typo_rules}});
   // Qt plain text can normalize U+2028/U+2029; preserve exact payload bytes.
   edit->setPlainText(QString::fromLatin1(data.toBase64()));
 }
@@ -74,7 +76,8 @@ RekeyToolsDraft RekeyToolsDraft::Get(const QPlainTextEdit* edit) {
   const auto source = QByteArray::fromBase64(edit->toPlainText().toLatin1());
   const auto obj = QJsonDocument::fromJson(source).object();
   return {obj.value("phrases").toArray(), obj.value("picker").toObject(),
-          obj.value("symbols").toBool(), obj.value("stats").toBool()};
+          obj.value("symbols").toBool(), obj.value("stats").toBool(),
+          obj.value("typo_rules").toArray()};
 }
 
 namespace tools_panel {
@@ -119,6 +122,43 @@ bool WriteFile(const QString& path, const QByteArray& bytes) {
          file.commit();
 }
 }  // namespace
+
+bool ParseTypoRules(const QString& text, QJsonArray* rules, QString* error) {
+  if (!rules || !error) return false;
+  error->clear();
+  if (text.size() > 45000) {
+    *error = QStringLiteral("補正ルールの入力が長すぎます。最大300件です。");
+    return false;
+  }
+  QJsonArray parsed;
+  QSet<QString> seen;
+  const auto lines = text.split(QChar('\n'));
+  static const QRegularExpression kana(QStringLiteral("^[ぁ-ゖ]{3,48}$"));
+  static const QRegularExpression display(QStringLiteral("^[ぁ-ゖァ-ヺ㐀-䶿一-鿿]{1,48}$"));
+  for (int i = 0; i < lines.size(); ++i) {
+    QString line = lines.at(i);
+    if (line.endsWith(QChar('\r'))) line.chop(1);
+    if (line.isEmpty()) continue;
+    const auto cells = line.split(QChar('\t'));
+    const QString surface = cells.size() == 3 ? cells.at(2) : QString();
+    if ((cells.size() != 2 && cells.size() != 3) ||
+        !kana.match(cells.at(0)).hasMatch() ||
+        !kana.match(cells.at(1)).hasMatch() ||
+        (!surface.isEmpty() && !display.match(surface).hasMatch()) ||
+        cells.at(1).startsWith(cells.at(0)) ||
+        seen.contains(cells.at(0)) || parsed.size() >= 300) {
+      *error = QStringLiteral("%1行目：読みはひらがな3〜48文字、表示は任意の日本語1〜48文字。重複なし・最大300件です。")
+                   .arg(i + 1);
+      return false;
+    }
+    seen.insert(cells.at(0));
+    QJsonObject entry{{"typed", cells.at(0)}, {"corrected", cells.at(1)}};
+    if (!surface.isEmpty()) entry.insert("surface", surface);
+    parsed.append(entry);
+  }
+  *rules = parsed;
+  return true;
+}
 
 QByteArray ExportPhrases(const QJsonArray& phrases) {
   return Compact({{"format", "Rekey.Phrases.1"}, {"entries", phrases}});
@@ -379,6 +419,8 @@ class Tools final : public QDialog {
     BuildTableTools(page(QStringLiteral("表データ")));
     BuildListCompare(page(QStringLiteral("リスト照合")));
     BuildKeyedTableDiff(page(QStringLiteral("台帳差分")));
+    const int typo_tab = tabs->count();
+    BuildPersonalTypos(page(QStringLiteral("補正ルール")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -391,7 +433,15 @@ class Tools final : public QDialog {
     auto* buttons = new QDialogButtonBox;
     buttons->addButton(QStringLiteral("設定に戻る"), QDialogButtonBox::AcceptRole);
     buttons->addButton(QStringLiteral("設定変更を破棄"), QDialogButtonBox::RejectRole);
-    connect(buttons, &QDialogButtonBox::accepted, this, [this] {
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, tabs, typo_tab] {
+      QJsonArray rules;
+      QString error;
+      if (!ParseTypoRules(typo_editor_->toPlainText(), &rules, &error)) {
+        tabs->setCurrentIndex(typo_tab);
+        Notify(error);
+        return;
+      }
+      draft_.typo_rules = rules;
       draft_.Set(edit_);
       accept();
     });
@@ -499,6 +549,63 @@ class Tools final : public QDialog {
     v->addWidget(status);
     v->addWidget(Hint(QStringLiteral("列数が異なる行は変換時にはそのまま保持し、転置時のみ停止します。元の文書を自動変更することはありません。")));
     v->addStretch();
+  }
+  void BuildPersonalTypos(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral(
+        "自分がよく間違える読みを登録します。入力中の読み全体が一致したときだけ候補を追加します。"
+        "最強＋ライブ変換では、1文字の誤りに限り未確定表示も補正します。確定や文章の書き換えは自動で行いません。")));
+    auto* form = new QFormLayout;
+    v->addLayout(form);
+    auto* typed = new QLineEdit;
+    auto* corrected = new QLineEdit;
+    auto* surface = new QLineEdit;
+    typed->setPlaceholderText(QStringLiteral("かくんに"));
+    corrected->setPlaceholderText(QStringLiteral("かくにん"));
+    surface->setPlaceholderText(QStringLiteral("確認（空欄なら正しい読み）"));
+    typed->setObjectName("PersonalTypoTyped");
+    corrected->setObjectName("PersonalTypoCorrected");
+    surface->setObjectName("PersonalTypoSurface");
+    form->addRow(QStringLiteral("間違えて入力する読み"), typed);
+    form->addRow(QStringLiteral("正しい読み"), corrected);
+    form->addRow(QStringLiteral("表示する文字（任意）"), surface);
+    auto* actions = new QHBoxLayout;
+    v->addLayout(actions);
+    typo_editor_ = new QPlainTextEdit;
+    typo_editor_->setObjectName("PersonalTypoEditor");
+    typo_editor_->setAccessibleName(QStringLiteral("登録済み補正ルール"));
+    typo_editor_->setPlaceholderText(QStringLiteral("間違った読み[TAB]正しい読み[TAB]表示する文字（任意）"));
+    QStringList rows;
+    for (const auto& value : draft_.typo_rules) {
+      const auto rule = value.toObject();
+      auto row = rule.value("typed").toString() + QChar('\t') +
+                 rule.value("corrected").toString();
+      if (!rule.value("surface").toString().isEmpty())
+        row += QChar('\t') + rule.value("surface").toString();
+      rows.append(row);
+    }
+    typo_editor_->setPlainText(rows.join(QChar('\n')));
+    Action(actions, QStringLiteral("補正ルールを追加"), [this, typed, corrected, surface] {
+      auto text = typo_editor_->toPlainText();
+      if (!text.isEmpty() && !text.endsWith(QChar('\n'))) text += QChar('\n');
+      text += typed->text() + QChar('\t') + corrected->text();
+      if (!surface->text().isEmpty()) text += QChar('\t') + surface->text();
+      QJsonArray rules;
+      QString error;
+      if (!ParseTypoRules(text, &rules, &error)) {
+        Notify(error);
+        return;
+      }
+      typo_editor_->setPlainText(text);
+      typed->clear();
+      corrected->clear();
+      surface->clear();
+      Notify(QStringLiteral("%1件の補正ルール。設定を適用すると反映されます。").arg(rules.size()));
+    });
+    v->addWidget(Hint(QStringLiteral(
+        "登録済みルール（1行に1件、タブ区切り、2列または3列）。行を編集・削除できます。コピーした一覧も貼り付け可能です。"
+        "既存のユーザー辞書・個人設定、シークレット入力は優先して保護します。")));
+    typo_editor_->setMinimumHeight(180);
+    v->addWidget(typo_editor_, 1);
   }
   void BuildListCompare(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
@@ -1441,6 +1548,7 @@ class Tools final : public QDialog {
   Clips clips_;
   std::unique_ptr<QLockFile> clip_lock_;
   QLabel* info_ = nullptr;
+  QPlainTextEdit* typo_editor_ = nullptr;
 };
 }  // namespace
 }  // namespace tools_panel

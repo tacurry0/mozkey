@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -72,6 +73,16 @@ class StemRanker {
 bool IsReversibleLiveReadingEdit(std::string_view typed,
                                  std::string_view target,
                                  bool known_expression = false);
+// Explicit rules never match a prefix or substring; invalid/duplicate keys
+// fail closed. At most one ordinary kana edit qualifies a reversible preview.
+struct PersonalReadingRule {
+  std::string_view typed;
+  std::string_view corrected;
+  std::string_view surface = {};
+};
+bool ValidPersonalReadingRule(PersonalReadingRule rule);
+std::optional<Suggestion> PersonalReading(
+    std::string_view typed, std::span<const PersonalReadingRule> rules);
 bool PoliteContext(std::string_view previous);
 // Correct exactly one repeated internal hiragana in a complete polite
 // potential auxiliary. Call only after verifying a grammatical native prefix.

@@ -92,6 +92,81 @@ class RekeyCorrectionTest : public ::testing::Test {
   }
 };
 
+TEST_F(RekeyCorrectionTest, PersonalRuleExactWholeReadingAndReversiblePreview) {
+  auto* rule = config_.add_rekey_typo_rules();
+  rule->set_typed("くたさい");
+  rule->set_corrected("ください");
+  config_.set_rekey_correction_level(4);
+  Add("くた", "くた");
+  Add("さい", "さい");
+  ASSERT_TRUE(Run("くたさい"));
+  const auto& first = segments_.conversion_segment(0);
+  ASSERT_EQ(first.candidates_size(), 2);
+  EXPECT_EQ(first.candidate(0).value, "くた");
+  EXPECT_EQ(first.candidate(1).key, "くたさい");
+  EXPECT_EQ(first.candidate(1).value, "ください");
+  EXPECT_EQ(first.candidate(1).effective_converted_segment_count(), 2);
+  EXPECT_TRUE(first.candidate(1).ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(first.candidate(1).attributes & converter::Attribute::NO_LEARNING);
+  EXPECT_FALSE(Run("くたさい"));
+  EXPECT_EQ(dictionary_.lookups, 0);
+}
+
+TEST_F(RekeyCorrectionTest, PersonalRuleExplicitKanjiSurface) {
+  auto* rule = config_.add_rekey_typo_rules();
+  rule->set_typed("かくにんしてくたさい");
+  rule->set_corrected("かくにんしてください");
+  rule->set_surface("確認してください");
+  config_.set_rekey_correction_level(4);
+  Add("かくにん", "確認");
+  Add("してくたさい", "してくたさい");
+  ASSERT_TRUE(Run("かくにんしてくたさい"));
+  const auto& first = segments_.conversion_segment(0);
+  ASSERT_EQ(first.candidates_size(), 2);
+  EXPECT_EQ(first.candidate(0).value, "確認");
+  EXPECT_EQ(first.candidate(1).key, "かくにんしてくたさい");
+  EXPECT_EQ(first.candidate(1).value, "確認してください");
+  EXPECT_EQ(first.candidate(1).effective_converted_segment_count(), 2);
+  EXPECT_TRUE(first.candidate(1).ranking_constraints &
+              converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_EQ(dictionary_.lookups, 0);
+}
+
+TEST_F(RekeyCorrectionTest, PersonalRulePreservesProtectedAndPrivateInput) {
+  auto* rule = config_.add_rekey_typo_rules();
+  rule->set_typed("ぬぬめれ");
+  rule->set_corrected("ぬぬめり");
+  config_.set_rekey_correction_level(4);
+  auto* native = Add("ぬぬめれ","ぬぬめれ");
+  native->attributes |= converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run("ぬぬめれ"));
+  native->attributes = 0;
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("ぬぬめれ"));
+  context_.set_is_private_input(false);
+  config_.set_rekey_correction_level(2);
+  ASSERT_TRUE(Run("ぬぬめれ"));
+  EXPECT_FALSE(segments_.conversion_segment(0).candidate(1).ranking_constraints &
+               converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_EQ(dictionary_.lookups, 0);
+}
+
+TEST_F(RekeyCorrectionTest, PersonalRuleDuplicateAndPartialNeverMatch) {
+  config_.set_rekey_correction_level(4);
+  auto* rule = config_.add_rekey_typo_rules();
+  rule->set_typed("ぬぬめれ");
+  rule->set_corrected("ぬぬめり");
+  Add("ぬぬめれか", "ぬぬめれか");
+  EXPECT_FALSE(Run("ぬぬめれか"));
+  segments_.Clear();
+  Add("ぬぬめれ", "ぬぬめれ");
+  auto* duplicate = config_.add_rekey_typo_rules();
+  duplicate->set_typed("ぬぬめれ");
+  duplicate->set_corrected("ぬぬめろ");
+  EXPECT_FALSE(Run("ぬぬめれ"));
+}
+
 TEST_F(RekeyCorrectionTest, AlternativesAreExplicitAndDoNotLearn) {
   const std::string reading = "ていしゅつおねがします";
   Add(reading, reading);

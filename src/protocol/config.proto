@@ -922,6 +922,15 @@ message Config {
   }
   repeated RekeyPhrase rekey_phrases = 11001;
 
+  // User-entered whole-reading typo rules, not learned or imported from text.
+  message RekeyTypoRule {
+    optional string typed = 1;
+    optional string corrected = 2;
+    // Optional explicit Japanese display text, never inferred.
+    optional string surface = 3;
+  }
+  repeated RekeyTypoRule rekey_typo_rules = 11041;
+
   // Obsolete cloud sync fields.
   reserved 300;
   reserved "sync_config";

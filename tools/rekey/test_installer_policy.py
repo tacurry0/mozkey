@@ -40,17 +40,17 @@ class InstallerPolicyTest(unittest.TestCase):
                           r"\n            artifact: '(\d+)')?$", matrix, re.M)
         self.assertCountEqual(rows, [
             ('Clean', '', ''),
-            ('UpgradeFrom0521', '51467836200', '17724739929'),
             ('UpgradeFrom0522', '51485465571', '17730706344'),
+            ('UpgradeFrom0523', '51501641114', '17737422967'),
         ])
-        for suffix in ('0521','0522'):
+        for suffix in ('0522','0523'):
             trial_pin = pins['Previous' + suffix]
             self.assertIn(('UpgradeFrom' + suffix, str(trial_pin['run']), str(trial_pin['artifact'])), rows)
         previous = pins['Previous051']
         self.assertEqual(previous['version'], '102.5.1')
         self.assertEqual(previous['name'], 'Rekey')
         self.assertEqual(previous['upgrade'], pins['First']['upgrade'])
-        self.assertEqual(len({p['product'] for p in pins.values()}), 23)
+        self.assertEqual(len({p['product'] for p in pins.values()}), 24)
         self.assertEqual(previous['sha256'],
                          'ad443b79857875678498d7c5fb85a691663433a2a19411314bda193062f4a45c')
         self.assertIn("history/Rekey-DRAFT-VM-only-x64-" + previous['commit'][:12] + ".msi", lifecycle)
@@ -164,7 +164,7 @@ class InstallerPolicyTest(unittest.TestCase):
         script = (TOOLS / 'Test-RekeyLifecycle.ps1').read_text(encoding='utf8')
         self.assertIn('Assert-MsiHash $msi[$kind] $digests[$kind]', script)
         self.assertIn('Assert-HistoricalIdentity $metadata[$kind] $pins.$kind', script)
-        self.assertIn("if ($Scenario -cin @('UpgradeFrom052','UpgradeFrom053','UpgradeFrom054','UpgradeFrom055','UpgradeFrom057','UpgradeFrom058','UpgradeFrom059','UpgradeFrom0510','UpgradeFrom0511','UpgradeFrom0512','UpgradeFrom0513','UpgradeFrom0514','UpgradeFrom0515','UpgradeFrom0516','UpgradeFrom0517','UpgradeFrom0518','UpgradeFrom0519','UpgradeFrom0520','UpgradeFrom0521','UpgradeFrom0522')) { $fixtureArgs += '--rekey-spelling-off' }", script)
+        self.assertIn("if ($Scenario -cin @('UpgradeFrom052','UpgradeFrom053','UpgradeFrom054','UpgradeFrom055','UpgradeFrom057','UpgradeFrom058','UpgradeFrom059','UpgradeFrom0510','UpgradeFrom0511','UpgradeFrom0512','UpgradeFrom0513','UpgradeFrom0514','UpgradeFrom0515','UpgradeFrom0516','UpgradeFrom0517','UpgradeFrom0518','UpgradeFrom0519','UpgradeFrom0520','UpgradeFrom0521','UpgradeFrom0522','UpgradeFrom0523')) { $fixtureArgs += '--rekey-spelling-off' }", script)
         self.assertIn("$code -ne 1603", script)
         self.assertIn("-SimpleMatch 'NewerVersionError'", script)
         self.assertIn("Assert-UpgradeLineage", (TOOLS / 'Verify-RekeyDraft.ps1').read_text())

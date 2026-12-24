@@ -6349,6 +6349,12 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
         {"category", QString::fromStdString(entry.category())},
         {"favorite", entry.favorite()}});
   }
+  for (const auto& entry : config.rekey_typo_rules()) {
+    tools.typo_rules.append(QJsonObject{
+        {"typed", QString::fromStdString(entry.typed())},
+        {"corrected", QString::fromStdString(entry.corrected())},
+        {"surface", QString::fromStdString(entry.surface())}});
+  }
   tools.picker = QJsonDocument::fromJson(
       QByteArray::fromStdString(config.rekey_picker_preferences())).object();
   tools.context_symbols = config.rekey_context_symbols();
@@ -6801,6 +6807,15 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
     const auto group = obj.value("category").toString();
     if (!group.isEmpty()) entry->set_category(group.toStdString());
     if (obj.value("favorite").toBool()) entry->set_favorite(true);
+  }
+  config->clear_rekey_typo_rules();
+  for (const auto& row : tools.typo_rules) {
+    const auto obj = row.toObject();
+    auto* rule = config->add_rekey_typo_rules();
+    rule->set_typed(obj.value("typed").toString().toStdString());
+    rule->set_corrected(obj.value("corrected").toString().toStdString());
+    const auto surface = obj.value("surface").toString();
+    if (!surface.isEmpty()) rule->set_surface(surface.toStdString());
   }
   if (config->rekey_context_symbols() != tools.context_symbols)
     config->set_rekey_context_symbols(tools.context_symbols);
