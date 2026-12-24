@@ -1296,6 +1296,57 @@ std::optional<std::string> RepairNativeDesireAuxiliary(
   return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
 }
 
+// Only unchanged native lexical noun/adjectival units are eligible; a
+// nominal POS witness is required on both ends. Do not consume particles.
+bool NativeCopulaBoundary(const NativeTeUnit& unit, bool nominal_left,
+                         bool nominal_right) {
+  return nominal_left && nominal_right && IsKana(unit.key) &&
+      !unit.value.empty() && unit.key==unit.content_key &&
+      unit.value==unit.content_value;
+}
+
+std::optional<std::string> RepairNativeCopulaAuxiliary(
+    View typed, View native_tail, bool* reversible_preview) {
+  constexpr View endings[]={
+    "です","でした","ですか","でしたか","ですね","ですよね",
+    "でしょう","でしょうか","でしょうね","でございます",
+    "でございました","でございますか","ではありません",
+    "ではありませんでした","ではありませんか","ではないです",
+    "ではなかったです","ではないでしょうか","ではなかったでしょうか",
+    "じゃありません","じゃありませんでした","じゃないです",
+    "じゃなかったです","じゃないでしょうか","じゃなかったでしょうか",
+  };
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+// The caller verifies both native POS ends are independent dictionary-form
+// verbs. The lexical head must be complete and unchanged in the native top.
+bool NativeTerminalVerbBoundary(const NativeTeUnit& unit) {
+  if(!IsKana(unit.key)||unit.value.empty()||!unit.verb_left||
+     !unit.verb_right||unit.te_right||unit.connective_right||
+     unit.key!=unit.content_key||unit.value!=unit.content_value)return false;
+  const View suffix=unit.key.substr(unit.key.size()-kKana);
+  constexpr View terminal[]={"う","く","ぐ","す","つ","ぬ","ぶ","む","る"};
+  return std::find(std::begin(terminal),std::end(terminal),suffix)!=std::end(terminal);
+}
+
+std::optional<std::string> RepairNativeTerminalClause(
+    View typed,View native_tail,bool* reversible_preview) {
+  constexpr View endings[]={
+    "ようにします","ようにしました","ようにしてください",
+    "ようにしていただけますか","ようにしていただけませんか",
+    "ようにしています","ようにしていました","ようにしております",
+    "ようにしておきます","ようにしておいてください",
+    "ことにします","ことにしました","ことになります","ことになりました",
+    "ことができます","ことができました","ことができません",
+    "ことができませんでした","ことができるでしょうか","ことはできますか",
+    "ことはありません","ことはありませんでした","ことがあります",
+    "ことがありました","こともあります","こともありません",
+    "までおまちください","までおまちいただけますか",
+  };
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
 // An honorific opening must be witnessed by the native prefix POS and
 // independent verb stem, not by the spelling お alone. For split units the
 // caller also checks that the earlier native unit is exactly お.

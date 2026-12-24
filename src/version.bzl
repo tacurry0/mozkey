@@ -44,7 +44,7 @@ REVISION = 100
 # should match the GitHub release tag without the leading "v".
 MOZKEY_RELEASE_VERSION_MAJOR = 0
 MOZKEY_RELEASE_VERSION_MINOR = 5
-MOZKEY_RELEASE_VERSION_PATCH = 65
+MOZKEY_RELEASE_VERSION_PATCH = 69
 
 # macOS bundle and installer versions must advance beyond existing Mozc builds
 # (such as 3.33.6153.101) while retaining the user-visible Mozkey version.
@@ -71,7 +71,7 @@ DEFAULT_BUILD_LABEL_MACOS = "%d.%d.%d.%d" % (MAJOR, MINOR, BUILD, REVISION + 1)
 #  * POS matcher definition and/or conversion models were changed,
 #  * New data are added to the data set file, and/or
 #  * Any changes that loose data compatibility are made.
-ENGINE_VERSION = 26
+ENGINE_VERSION = 27
 
 # This version is used to manage the data version and is included only in the
 # data set file.  DATA_VERSION can be incremented without updating

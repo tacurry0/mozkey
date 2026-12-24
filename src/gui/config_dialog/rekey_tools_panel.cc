@@ -28,6 +28,8 @@
 #include <QSet>
 #include <QScrollArea>
 #include <QSpinBox>
+#include <QTabBar>
+#include <QSignalBlocker>
 #include <QTabWidget>
 #include <QTimer>
 #include <QTextBlock>
@@ -508,7 +510,30 @@ class Tools final : public QDialog {
     const int inset = compact ? 8 : 18;
     layout->setContentsMargins(inset, inset, inset, inset);
     layout->setSpacing(compact ? 6 : 12);
-    auto* tabs = new QTabWidget;
+    // Replace the long horizontal tab strip with three compact controls.
+    // Preserve all existing page indices and programmatic shortcuts.
+    auto* toolbar=new QHBoxLayout;
+    auto* category=new QComboBox;category->setObjectName("rekeyToolCategory");
+    category->setAccessibleName(QStringLiteral("入力ツールの分類"));
+    category->addItem(QStringLiteral("すべて"),-1);
+    category->addItem(QStringLiteral("入力・辞書"),0);
+    category->addItem(QStringLiteral("履歴・統計"),1);
+    category->addItem(QStringLiteral("計算・日時"),2);
+    category->addItem(QStringLiteral("表・台帳"),3);
+    category->addItem(QStringLiteral("ネットワーク"),4);
+    auto* search=new QLineEdit;search->setObjectName("rekeyToolSearch");
+    search->setAccessibleName(QStringLiteral("機能名を検索"));
+    search->setPlaceholderText(QStringLiteral("機能検索（CIDR、集計など）"));
+    search->setClearButtonEnabled(true);search->setMaxLength(100);search->setMinimumWidth(100);
+    search->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    auto* choose=new QComboBox;choose->setObjectName("rekeyToolSelect");
+    choose->setAccessibleName(QStringLiteral("機能を選択"));
+    choose->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    choose->setMinimumContentsLength(12);
+    toolbar->addWidget(category);toolbar->addWidget(search,1);toolbar->addWidget(choose,1);
+    layout->addLayout(toolbar);
+    auto* tabs = new QTabWidget;tabs->setObjectName("rekeyToolPages");
+    tabs->tabBar()->hide();
     layout->addWidget(tabs, 1);
     auto page = [tabs, compact](const QString& name) {
       auto* wrap = new QScrollArea;
@@ -542,12 +567,39 @@ class Tools final : public QDialog {
     BuildTableGroup(page(QStringLiteral("表の集計")));
     BuildTableLookup(page(QStringLiteral("台帳の照合")));
     BuildSubnetSplit(page(QStringLiteral("CIDR分割")));
+    BuildTablePivot(page(QStringLiteral("クロス集計")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
       if (tab == 3 && stats->count() == 0) BuildStats(stats);
     });
+    const auto refresh_navigation=[=]{
+      // Filtering does not open a page. Only an explicit selection does.
+      const auto bytes=search->text().toUtf8();
+      const auto matches=rekey_tools::FindToolNavigation(category->currentData().toInt(),
+          std::string_view(bytes.constData(),bytes.size()));
+      const QSignalBlocker guard(choose);
+      choose->clear();
+      choose->addItem(matches.empty()?QStringLiteral("該当する機能なし"):QStringLiteral("機能を選択"),-1);
+      for(int index:matches)if(index<tabs->count())choose->addItem(tabs->tabText(index),index);
+      const int selected=choose->findData(tabs->currentIndex());
+      choose->setCurrentIndex(selected<0?0:selected);
+      choose->setEnabled(!matches.empty());
+      choose->setToolTip(QStringLiteral("表示中：%1").arg(tabs->tabText(tabs->currentIndex())));
+    };
+    connect(category,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){refresh_navigation();});
+    connect(search,&QLineEdit::textChanged,this,[=](const QString&){refresh_navigation();});
+    connect(choose,QOverload<int>::of(&QComboBox::activated),this,[=](int item){
+      const int index=choose->itemData(item).toInt();
+      if(index>=0&&index<tabs->count())tabs->setCurrentIndex(index);
+      refresh_navigation();
+    });
+    connect(search,&QLineEdit::returnPressed,this,[=]{
+      if(choose->count()==2){const int index=choose->itemData(1).toInt();if(index>=0)tabs->setCurrentIndex(index);}
+    });
+    connect(tabs,&QTabWidget::currentChanged,this,[=](int){refresh_navigation();});
     tabs->setCurrentIndex(initial_tab);
+    refresh_navigation();
     info_ = Hint(learn ? QStringLiteral("設定変更は「設定に戻る」の後、元の画面で適用してください。")
                        : QStringLiteral("シークレットまたは学習停止中：使用履歴・統計は追加しません。"));
     layout->addWidget(info_);
@@ -754,6 +806,57 @@ class Tools final : public QDialog {
     v->addWidget(Hint(QStringLiteral("列数が異なる行は変換時にはそのまま保持し、転置時のみ停止します。元の文書を自動変更することはありません。")));
     v->addStretch();
   }
+  void BuildTablePivot(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("部署×適用状況など、行と列の分類別に件数または数値合計を集計します。行・列・全体の合計も出力します。")));
+    auto* format=new QComboBox;format->setObjectName("rekeyPivotFormat");
+    format->addItems({QStringLiteral("TSV（タブ区切り）"),QStringLiteral("CSV")});v->addWidget(format);
+    auto* header=new QCheckBox(QStringLiteral("先頭行は列名"));header->setObjectName("rekeyPivotHeader");header->setChecked(true);v->addWidget(header);
+    auto* input=new QPlainTextEdit;input->setObjectName("rekeyPivotSource");input->setAccessibleName(QStringLiteral("集計元の表"));
+    input->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);input->setLineWrapMode(QPlainTextEdit::NoWrap);
+    input->setPlaceholderText(QStringLiteral("部署\t状態\t容量\n情シス\t未適用\t123.45"));input->setMinimumHeight(100);v->addWidget(input,1);
+    auto* fields=new QFormLayout;v->addLayout(fields);
+    auto col=[&](const char* name,const QString& label,int min,int val){
+      auto* box=new QSpinBox;box->setObjectName(name);box->setRange(min,256);box->setValue(val);
+      fields->addRow(label,box);return box;
+    };
+    auto* row=col("rekeyPivotRow",QStringLiteral("行の分類列番号"),1,1);
+    auto* column=col("rekeyPivotColumn",QStringLiteral("列の分類列番号"),1,2);
+    auto* measure=col("rekeyPivotMeasure",QStringLiteral("合計する数値列番号"),0,0);
+    measure->setSpecialValueText(QStringLiteral("件数だけ"));
+    auto* status=Hint(QString());status->setObjectName("rekeyPivotStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyPivotOutput");output->setAccessibleName(QStringLiteral("クロス集計結果"));
+    output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
+    auto* run=Action(v,QStringLiteral("クロス集計する"),[=]{
+      output->clear();rekey_tools::TablePivotOptions o;
+      o.csv=format->currentIndex()==1;o.header=header->isChecked();
+      o.row_col=row->value();o.column_col=column->value();o.measure_col=measure->value();
+      auto bytes=input->toPlainText().toUtf8();const auto r=rekey_tools::PivotTable(std::string_view(bytes.constData(),bytes.size()),o);
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!r.error.empty()){
+        QString msg=QStringLiteral("入力の表形式・サイズを確認してください。");
+        if(r.error=="columns")msg=QStringLiteral("行・列・数値の列番号は異なる実在する列を指定してください。");
+        else if(r.error=="rectangle")msg=QStringLiteral("%1行目の列数が違います。").arg(n(r.error_row));
+        else if(r.error=="number")msg=QStringLiteral("%1行目の数値が不正です。符号付き10進数（小数6桁まで）を指定してください。").arg(n(r.error_row));
+        else if(r.error=="groups")msg=QStringLiteral("行256分類、列64分類までです。対象を絞ってください。");
+        status->setText(msg);return;
+      }
+      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+      QString msg=QStringLiteral("%1行を集計：行 %2分類 × 列 %3分類").arg(n(r.input_rows)).arg(n(r.row_groups)).arg(n(r.column_groups));
+      if(o.measure_col)msg+=QStringLiteral(" / 数値 %1 / 空欄 %2").arg(n(r.values)).arg(n(r.missing));
+      if(r.formula_like)msg+=QStringLiteral("\n式に見える値があります。Excelでは文字列として貼り付けてください。");
+      status->setText(msg);
+    });run->setObjectName("rekeyPivotRun");v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeyPivotCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[=]{output->clear();status->clear();};
+    connect(input,&QPlainTextEdit::textChanged,this,clear);
+    connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    for(auto* box:{row,column,measure})connect(box,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    v->addWidget(status);v->addWidget(Hint(QStringLiteral("分類は完全一致・初出順。件数は該当なしを0、合計は有効な数値がなければ空欄にします。元の表は変更・保存・通信しません。")));v->addStretch();
+  }
+
   void BuildTableGroup(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral("部署・端末状態・分類などの組み合わせ別に件数と容量・数量の合計、最小、最大を集計します。空欄の数値は別集計します。")));
     auto* format=new QComboBox;format->setObjectName("rekeyGroupFormat");

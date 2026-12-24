@@ -20,6 +20,64 @@
 #include <vector>
 
 namespace mozc::rekey_tools {
+// Stable tool indices are shared with the existing shortcuts and dialog
+// pages. Search is local metadata only, with no implicit page activation.
+struct ToolNavigationEntry { int group; const char* terms; };
+inline constexpr ToolNavigationEntry kToolNavigation[] = {
+  {0,"定型文 文章 挨拶 フレーズ テンプレート template"},
+  {0,"絵文字 顔文字 記号 emoji"},
+  {1,"クリップボード 履歴 コピー clipboard"},
+  {1,"入力統計 入力数 学習 stats"},
+  {2,"計算 変換 電卓 日付 容量 時間 calculator"},
+  {3,"表データ csv tsv 転置 重複 変換 table"},
+  {3,"リスト照合 一覧 突合 差分 list"},
+  {3,"台帳差分 比較 差分 資産 diff"},
+  {0,"補正ルール 誤字 辞書 キー 読み typo"},
+  {4,"アドレス抽出 ip ipv4 ipv6 mac アドレス extract"},
+  {4,"cidr照合 ip ipv4 ipv6 ネットワーク subnet 判定"},
+  {2,"ログ時刻 時刻 日付 タイムゾーン utc jst timestamp"},
+  {4,"cidr集約 ip ipv4 ipv6 ネットワーク まとめ union"},
+  {4,"cidr差分 ip ipv4 ipv6 ネットワーク 比較 diff"},
+  {3,"表の抽出 csv tsv フィルター 絞り込み 並べ替え query"},
+  {3,"表の集計 csv tsv グループ 分類 件数 合計 group"},
+  {3,"台帳の照合 csv tsv 参照 ルックアップ vlookup xlookup join"},
+  {4,"cidr分割 ip ipv4 ipv6 ネットワーク サブネット subnet split"},
+  {3,"クロス集計 csv tsv ピボット pivot 部署 状態 集計"},
+};
+inline std::string NavigationFold(std::string_view text) {
+  std::string result;
+  for(size_t i=0;i<text.size();++i){
+    if(text.substr(i,3)=="\xe3\x80\x80"){result+=' ';i+=2;continue;}
+    char c=text[i];
+    if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
+    if(c=='\t'||c=='\n'||c=='\r')c=' ';
+    result+=c;
+  }
+  return result;
+}
+inline std::vector<int> FindToolNavigation(int group,std::string_view query) {
+  std::vector<int> result;
+  if(group < -1 || group>4 || query.size()>512)return result;
+  const std::string folded=NavigationFold(query);
+  std::vector<std::string_view> tokens;
+  std::string_view rest=folded;
+  while(!rest.empty()){
+    if(rest.front()==' '){rest.remove_prefix(1);continue;}
+    const auto end=rest.find(' ');tokens.push_back(rest.substr(0,end));
+    if(end==std::string_view::npos)break;
+    rest.remove_prefix(end+1);
+  }
+  for(size_t i=0;i<std::size(kToolNavigation);++i){
+    const auto& entry=kToolNavigation[i];
+    if(group!=-1&&entry.group!=group)continue;
+    const std::string_view terms=entry.terms;
+    if(std::all_of(tokens.begin(),tokens.end(),[&](std::string_view t){
+      return terms.find(t)!=std::string_view::npos;
+    }))result.push_back(static_cast<int>(i));
+  }
+  return result;
+}
+
 struct Phrase {
   const char* key;
   const char* value;
@@ -1873,6 +1931,97 @@ inline TableGroupResult GroupTable(std::string_view input,const TableGroupOption
       if(r.text.size()>524288)return fail("limit");
     }
   }
+  return r;
+}
+
+// Exact local cross-tab: first-appearance row/column ordering, distinct
+// empty keys, counts or exact signed decimals, and explicit marginal totals.
+// No source mutation, file I/O, or implicit clipboard access.
+struct TablePivotOptions {
+  bool csv=false,header=true;
+  size_t row_col=1,column_col=2,measure_col=0;  // 0 means count.
+};
+struct TablePivotResult {
+  std::string text,error;
+  size_t input_rows=0,row_groups=0,column_groups=0,values=0,missing=0,error_row=0;
+  bool formula_like=false;
+};
+inline TablePivotResult PivotTable(std::string_view input,const TablePivotOptions& o) {
+  TablePivotResult r;
+  auto fail=[&](std::string error,size_t row=0){
+    r.text.clear();r.error=std::move(error);r.error_row=row;return r;
+  };
+  auto p=ParseTable(input,o.csv?',':'\t');if(!p.error.empty())return fail(p.error);
+  const auto& rows=p.rows;const size_t width=rows.front().size(),first=o.header?1:0;
+  if(rows.size()<=first)return fail("empty");
+  r.input_rows=rows.size()-first;
+  if(!o.row_col||o.row_col>width||!o.column_col||o.column_col>width||
+     o.row_col==o.column_col||o.measure_col>width||
+     (o.measure_col&&(o.measure_col==o.row_col||o.measure_col==o.column_col)))
+    return fail("columns");
+  std::map<std::string,size_t> row_index,col_index;
+  std::vector<std::string> row_names,col_names;
+  struct Cell {
+    size_t count=0,values=0;
+    GroupDecimal sum;
+    void Add(const std::optional<GroupDecimal>& value) {
+      ++count;if(value){++values;sum=GroupAdd(std::move(sum),*value);}
+    }
+    std::string Text(bool measure)const {
+      return measure?(values?GroupFormat(sum):""):std::to_string(count);
+    }
+  };
+  std::map<std::pair<size_t,size_t>,Cell> cells;
+  std::vector<Cell> row_totals,col_totals;Cell total;
+  for(size_t i=first;i<rows.size();++i){
+    if(rows[i].size()!=width)return fail("rectangle",i+1);
+    const auto& row=rows[i];
+    auto [ri,fresh_row]=row_index.emplace(row[o.row_col-1],row_names.size());
+    auto [ci,fresh_col]=col_index.emplace(row[o.column_col-1],col_names.size());
+    if(fresh_row){row_names.push_back(ri->first);row_totals.emplace_back();}
+    if(fresh_col){col_names.push_back(ci->first);col_totals.emplace_back();}
+    if(row_names.size()>256||col_names.size()>64||
+        row_names.size()*col_names.size()>16384)return fail("groups",i+1);
+    std::optional<GroupDecimal> value;
+    if(o.measure_col){
+      const auto& raw=row[o.measure_col-1];
+      if(!raw.empty()){value=GroupDecimalParse(raw);if(!value)return fail("number",i+1);}
+      if(value)++r.values;else ++r.missing;
+    }
+    cells[{ri->second,ci->second}].Add(value);
+    row_totals[ri->second].Add(value);col_totals[ci->second].Add(value);total.Add(value);
+  }
+  r.row_groups=row_names.size();r.column_groups=col_names.size();
+  const bool measure=o.measure_col!=0;
+  auto append_row=[&](const TableRow& row)->bool{
+    if(!r.text.empty())r.text+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)r.text+='\t';const auto& field=row[j];
+      const size_t pos=field.find_first_not_of(" \t\r\n");
+      r.formula_like|=pos!=std::string::npos&&std::string_view("=+-@").find(field[pos])!=std::string_view::npos;
+      const bool quoted=field.find_first_of("\t\r\n\"")!=std::string::npos;
+      if(quoted)r.text+='"';
+      for(char c:field){if(c=='"')r.text+='"';r.text+=c;}
+      if(quoted)r.text+='"';
+      if(r.text.size()>524288)return false;
+    }
+    return true;
+  };
+  TableRow header={"行種別",o.header?rows.front()[o.row_col-1]:"列"+std::to_string(o.row_col)};
+  for(const auto& name:col_names)header.push_back("分類:"+name);
+  header.push_back("合計");
+  if(!append_row(header))return fail("limit");
+  for(size_t i=0;i<row_names.size();++i){
+    TableRow row={"データ",row_names[i]};
+    for(size_t j=0;j<col_names.size();++j){
+      const auto it=cells.find({i,j});
+      row.push_back(it==cells.end()?(measure?"":"0"):it->second.Text(measure));
+    }
+    row.push_back(row_totals[i].Text(measure));if(!append_row(row))return fail("limit");
+  }
+  TableRow footer={"総計",""};
+  for(const auto& c:col_totals)footer.push_back(c.Text(measure));
+  footer.push_back(total.Text(measure));if(!append_row(footer))return fail("limit");
   return r;
 }
 

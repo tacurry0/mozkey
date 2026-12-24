@@ -162,4 +162,11 @@ RekeyNegativeVerbStem ^動詞,自立,*,*,*,未然形,
 # Rekey: independent verb continuative stem for desire/intent expressions.
 RekeyDesireVerbStem ^動詞,自立,*,*,*,連用形,
 
+# Rekey: exact native nominal predicate, excluding proper names, numbers,
+# pronouns, particles and non-independent nouns.
+RekeyCopulaNominal ^名詞,(一般|サ変接続|形容詞語幹),
+
+# Rekey: independent dictionary-form verb before a following clause.
+RekeyTerminalVerb ^動詞,自立,*,*,*,基本形,
+
 # LINT.ThenChange(//version.bzl)

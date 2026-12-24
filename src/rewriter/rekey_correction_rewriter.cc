@@ -324,6 +324,11 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
           pos_.IsRekeyNegativeVerbStem(head.rid)&&rekey::NativeNegativeVerbBoundary(current);
       const bool desire_boundary=pos_.IsRekeyDesireVerbStem(head.lid)&&
           pos_.IsRekeyDesireVerbStem(head.rid)&&polite_boundary;
+      const bool copula_boundary=rekey::NativeCopulaBoundary(
+          current,pos_.IsRekeyCopulaNominal(head.lid),
+          pos_.IsRekeyCopulaNominal(head.rid));
+      const bool terminal_boundary=pos_.IsRekeyTerminalVerb(head.lid)&&
+          pos_.IsRekeyTerminalVerb(head.rid)&&rekey::NativeTerminalVerbBoundary(current);
       const bool merged_prefix=pos_.IsWeakCompoundVerbPrefix(head.lid);
       bool split_prefix=false;
       if(i>1&&before&&before->key=="お"&&before->value=="お"){
@@ -332,7 +337,7 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
                      pos_.IsWeakCompoundVerbPrefix(marker.rid);
       }
       const bool honorific=rekey::NativeHonorificVerbBoundary(current,merged_prefix,split_prefix);
-      if(!te_boundary&&!polite_boundary&&!honorific&&!negative_boundary&&!desire_boundary)continue;
+      if(!te_boundary&&!polite_boundary&&!honorific&&!negative_boundary&&!desire_boundary&&!copula_boundary&&!terminal_boundary)continue;
       std::string tail;
       for (size_t j=i;j<=last;++j)tail+=segments->conversion_segment(j).candidate(0).value;
       const size_t offset=native_offsets[i];
@@ -345,6 +350,8 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
         if(polite_boundary)repaired=rekey::RepairNativePoliteAuxiliary(typed,tail,&reversible_preview);
         if(!repaired&&negative_boundary)repaired=rekey::RepairNativeNegativeAuxiliary(typed,tail,&reversible_preview);
         if(!repaired&&desire_boundary)repaired=rekey::RepairNativeDesireAuxiliary(typed,tail,&reversible_preview);
+        if(!repaired&&copula_boundary)repaired=rekey::RepairNativeCopulaAuxiliary(typed,tail,&reversible_preview);
+        if(!repaired&&terminal_boundary)repaired=rekey::RepairNativeTerminalClause(typed,tail,&reversible_preview);
       }
       if (!repaired)continue;
       if (native_te)return false;

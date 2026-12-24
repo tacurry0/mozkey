@@ -681,6 +681,30 @@ TEST(RekeyTableToolsTest, GroupExactTotalsAndBlanks) {
   o.keys="1,1";EXPECT_EQ(GroupTable("A,B\nx,y",o).error,"keys");
 }
 
+TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
+  using namespace rekey_tools;
+  EXPECT_EQ(FindToolNavigation(-1,"").size(),19);
+  EXPECT_EQ(FindToolNavigation(4,"CIDR SPLIT"),(std::vector<int>{17}));
+  EXPECT_EQ(FindToolNavigation(3,"CSV　ピボット"),(std::vector<int>{18}));
+  EXPECT_EQ(FindToolNavigation(4,"CSV"),(std::vector<int>{}));
+  EXPECT_EQ(FindToolNavigation(-1,"台帳 照合"),(std::vector<int>{16}));
+  EXPECT_TRUE(FindToolNavigation(99,"").empty());
+}
+
+TEST(RekeyToolsTest, PivotTablePreservesGroupsAndMissingValues) {
+  using namespace rekey_tools;
+  TablePivotOptions o;o.csv=true;
+  auto r=PivotTable("部署,状態,量\n001,未適用,0.1\n002,済,\n001,未適用,0.2",o);
+  EXPECT_EQ(r.text,"行種別\t部署\t分類:未適用\t分類:済\t合計\nデータ\t001\t2\t0\t2\nデータ\t002\t0\t1\t1\n総計\t\t2\t1\t3");
+  o.measure_col=3;r=PivotTable("部署,状態,量\n001,未適用,0.1\n002,済,\n001,未適用,0.2",o);
+  EXPECT_EQ(r.text,"行種別\t部署\t分類:未適用\t分類:済\t合計\nデータ\t001\t0.3\t\t0.3\nデータ\t002\t\t\t\n総計\t\t0.3\t\t0.3");
+  EXPECT_EQ(r.values,2);EXPECT_EQ(r.missing,1);
+  EXPECT_EQ(PivotTable("A,B,C\nx,y,1e3",o).error,"number");
+  EXPECT_EQ(PivotTable("A,B,C\nx,y",o).error,"rectangle");
+  o.column_col=1;EXPECT_EQ(PivotTable("A,B,C\nx,y,1",o).error,"columns");
+}
+
+
 TEST(RekeyListCompareTest, ExactDiffAndExplicitNormalization) {
   using rekey_tools::CompareLists;
   const auto exact = CompareLists("PC001\r\nPC002\nPC001\n0007\n",

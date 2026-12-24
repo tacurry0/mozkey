@@ -143,6 +143,16 @@ std::optional<std::string> RepairNativeNegativeAuxiliary(
 std::optional<std::string> RepairNativeDesireAuxiliary(
     std::string_view typed, std::string_view native_tail,
     bool* reversible_preview=nullptr);
+// Exact native non-proper noun or adjectival nominal stem plus complete copula.
+bool NativeCopulaBoundary(const NativeTeUnit& unit, bool nominal_left, bool nominal_right);
+std::optional<std::string> RepairNativeCopulaAuxiliary(
+    std::string_view typed, std::string_view native_tail,
+    bool* reversible_preview=nullptr);
+// Exact independent dictionary-form verb with a complete following clause.
+bool NativeTerminalVerbBoundary(const NativeTeUnit& unit);
+std::optional<std::string> RepairNativeTerminalClause(
+    std::string_view typed,std::string_view native_tail,
+    bool* reversible_preview=nullptr);
 // Actual native お-prefix plus independent conjugated verb witness.
 bool NativeHonorificVerbBoundary(const NativeTeUnit& current,
                                  bool merged_prefix, bool split_prefix);
