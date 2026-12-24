@@ -8,8 +8,11 @@ import subprocess
 import tempfile
 from xml.etree import ElementTree
 
-DAILY_SIZE = 36_532_024
-DAILY_SHA = 'dc5bc638ea9f275c2065235060e0d2e2b51331e88ba3c7842b558ab86a7be2e7'
+
+# Independently derived from the previously verified 25.0.oss dictionary:
+# all 44 other data chunks identical; only generated POS matcher and version change.
+DAILY_SIZE = 36_532_172
+DAILY_SHA = '9d7a17888953392e724b37934adf27cab09826d638a80c57cf4975f5009d13f5'
 GREETING = 'よろしくお願いします'
 POSITIVES = {
     'greeting_si': GREETING, 'greeting_shi': GREETING,
@@ -72,11 +75,11 @@ def verify_scope_xml(xml):
 
 def verify_dataset(path):
     if not path.is_file() or path.stat().st_size != DAILY_SIZE:
-        raise ValueError('Expected exact daily data build output; no fallback')
+        raise ValueError(f'Expected exact daily data build output; no fallback (size={path.stat().st_size if path.is_file() else None}, expected={DAILY_SIZE})')
     with path.open('rb') as handle:
         digest = hashlib.file_digest(handle, 'sha256').hexdigest()
     if digest != DAILY_SHA:
-        raise ValueError('Daily data SHA-256 differs from delivered 0.5.5')
+        raise ValueError(f'Daily data SHA-256 differs from the pinned engine-26 dictionary: {digest}')
     return digest
 
 
@@ -215,7 +218,7 @@ def main():
                                  capture_output=True, text=True,
                                  encoding='utf-8', errors='strict', timeout=45,
                                  check=False)
-            if run.returncode or 'Dataset version: 25.0.oss' not in run.stderr.splitlines():
+            if run.returncode or 'Dataset version: 26.0.oss' not in run.stderr.splitlines():
                 raise ValueError(f'Native probe or dataset error: {mode}/{delay}')
             total += verify_trace(run.stdout, mode, delay, live=live, zenz=zenz)
     print(f'Windows native SessionHandler: {len(configs)} profiles, {total} events; '
