@@ -256,6 +256,8 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
            rekey::NativeNegativeVerbBoundary(now))flags|=rekey::kClauseNegative;
         if(polite&&pos_.IsRekeyDesireVerbStem(top.lid)&&pos_.IsRekeyDesireVerbStem(top.rid))flags|=rekey::kClauseDesire;
         if(rekey::NativeCopulaBoundary(now,pos_.IsRekeyCopulaNominal(top.lid),pos_.IsRekeyCopulaNominal(top.rid)))flags|=rekey::kClauseCopula;
+        if(rekey::NativeCopulaBoundary(now,pos_.IsContentNoun(top.lid)&&!pos_.IsUniqueNoun(top.lid),
+           pos_.IsContentNoun(top.rid)&&!pos_.IsUniqueNoun(top.rid)))flags|=rekey::kClauseNounReport;
         if(pos_.IsRekeyTerminalVerb(top.lid)&&pos_.IsRekeyTerminalVerb(top.rid)&&
            rekey::NativeTerminalVerbBoundary(now))flags|=rekey::kClauseTerminal;
         if(rekey::NativeTerminalAdjectiveBoundary(now,pos_.IsRekeyTerminalAdjective(top.lid),
@@ -519,6 +521,9 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       const bool copula_boundary=rekey::NativeCopulaBoundary(
           current,pos_.IsRekeyCopulaNominal(head.lid),
           pos_.IsRekeyCopulaNominal(head.rid));
+      const bool noun_report_boundary=rekey::NativeCopulaBoundary(current,
+          pos_.IsContentNoun(head.lid)&&!pos_.IsUniqueNoun(head.lid),
+          pos_.IsContentNoun(head.rid)&&!pos_.IsUniqueNoun(head.rid));
       const bool terminal_boundary=pos_.IsRekeyTerminalVerb(head.lid)&&
           pos_.IsRekeyTerminalVerb(head.rid)&&rekey::NativeTerminalVerbBoundary(current);
       const bool adjective_boundary=rekey::NativeTerminalAdjectiveBoundary(
@@ -554,7 +559,7 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
                      pos_.IsWeakCompoundVerbPrefix(marker.rid);
       }
       const bool honorific=rekey::NativeHonorificVerbBoundary(current,merged_prefix,split_prefix);
-      if(!te_boundary&&!polite_boundary&&!honorific&&!negative_boundary&&!desire_boundary&&!copula_boundary&&!terminal_boundary&&!adjective_boundary&&!past_boundary&&!aspect_boundary&&!conditional_boundary)continue;
+      if(!te_boundary&&!polite_boundary&&!honorific&&!negative_boundary&&!desire_boundary&&!copula_boundary&&!terminal_boundary&&!adjective_boundary&&!past_boundary&&!aspect_boundary&&!conditional_boundary&&!noun_report_boundary)continue;
       std::string tail;
       for (size_t j=i;j<=last;++j)tail+=segments->conversion_segment(j).candidate(0).value;
       const size_t offset=native_offsets[i];
@@ -573,6 +578,8 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
         if(!repaired&&negative_boundary)repaired=rekey::RepairNativeNegativeAuxiliary(typed,grammar_witness,&reversible_preview);
         if(!repaired&&desire_boundary)repaired=rekey::RepairNativeDesireAuxiliary(typed,grammar_witness,&reversible_preview);
         if(!repaired&&copula_boundary)repaired=rekey::RepairNativeCopulaAuxiliary(typed,grammar_witness,&reversible_preview);
+        if(!repaired&&noun_report_boundary)
+          repaired=rekey::RepairNativeNounReportConnector(typed,grammar_witness,&reversible_preview);
         if(!repaired&&terminal_boundary)repaired=rekey::RepairNativeTerminalClause(typed,grammar_witness,&reversible_preview);
         if(!repaired&&(terminal_boundary||adjective_boundary))
           repaired=rekey::RepairNativeJudgementClause(typed,grammar_witness,adjective_boundary,&reversible_preview);

@@ -125,6 +125,7 @@ enum ClauseBoundary : uint32_t {
   kClauseTerminal=16u, kClauseAdjective=32u, kClauseDesire=64u,
   kClausePast=128u, kClauseAspect=256u, kClauseConditional=512u,
   kClauseHonorific=1024u,
+  kClauseNounReport=2048u,
 };
 // Explicit-only duplicate of a completed grammatical auxiliary. Both
 // complete copies must be present verbatim in the native tail, with a
@@ -200,6 +201,12 @@ std::optional<std::string> RepairNativeDesireAuxiliary(
 bool NativeCopulaBoundary(const NativeTeUnit& unit, bool nominal_left, bool nominal_right);
 std::optional<std::string> RepairNativeCopulaAuxiliary(
     std::string_view typed, std::string_view native_tail,
+    bool* reversible_preview=nullptr);
+// A separately witnessed ordinary content noun followed by a complete
+// business connector. Only internal duplicated kana is repaired; short
+// markers are explicit-only, names and arbitrary related words untouched.
+std::optional<std::string> RepairNativeNounReportConnector(
+    std::string_view typed,std::string_view native_tail,
     bool* reversible_preview=nullptr);
 // Exact independent dictionary-form verb with a complete following clause.
 bool NativeTerminalVerbBoundary(const NativeTeUnit& unit);

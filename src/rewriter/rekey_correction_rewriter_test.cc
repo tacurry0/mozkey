@@ -1361,6 +1361,60 @@ TEST_F(RekeyCorrectionTest, NativeNaAdjectivePoliteTail) {
   EXPECT_FALSE(Run("かのうではありまません"));
 }
 
+TEST_F(RekeyCorrectionTest, NounReportConnectorKeepsNativeHead) {
+  config_.set_rekey_correction_level(4);
+  auto* noun=Add("しりょう","資料");noun->lid=noun->rid=pos_.GetGeneralNounId();
+  Add("をふままえて","をふままえて");
+  ASSERT_TRUE(Run("しりょうをふままえて"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"をふまえて");
+  EXPECT_TRUE(segments_.conversion_segment(1).candidate(1).attributes&converter::Attribute::NO_LEARNING);
+  EXPECT_TRUE(segments_.conversion_segment(1).candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  segments_.Clear();noun=Add("しょうがい","障害");noun->lid=noun->rid=pos_.GetGeneralNounId();
+  Add("によよって","によよって");
+  ASSERT_TRUE(Run("しょうがいによよって"));
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"によって");
+  segments_.Clear();noun=Add("しりょう","資料");noun->lid=noun->rid=pos_.GetUniqueNounId();
+  Add("をふままえて","をふままえて");
+  EXPECT_FALSE(Run("しりょうをふままえて"));
+  segments_.Clear();noun=Add("しりょう","資料");noun->lid=noun->rid=pos_.GetGeneralNounId();
+  Add("をふまえて","をふまえて");EXPECT_FALSE(Run("しりょうをふまえて"));
+  segments_.Clear();noun=Add("しりょう","資料");noun->lid=noun->rid=pos_.GetGeneralNounId();
+  Add("をふままえて","をふままえて");context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("しりょうをふままえて"));
+}
+
+TEST_F(RekeyCorrectionTest, FormalReportGrammarRepairsOnlyProvenPredicate) {
+  config_.set_rekey_correction_level(4);
+  auto* stem=Add("おくる","送る");
+  stem->lid=stem->rid=pos_.GetRekeyTerminalVerbId();
+  Add("かのうせせいがあります","かのうせせいがあります");
+  ASSERT_TRUE(Run("おくるかのうせせいがあります"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"送る");
+  const auto& tail=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(tail.value,"かのうせいがあります");
+  EXPECT_TRUE(tail.ranking_constraints & converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(tail.attributes & converter::Attribute::NO_LEARNING);
+  segments_.Clear();
+  stem=Add("むずかしい","難しい");stem->lid=stem->rid=pos_.GetRekeyTerminalAdjectiveId();
+  Add("おそれがああります","おそれがああります");
+  ASSERT_TRUE(Run("むずかしいおそれがああります"));
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"おそれがあります");
+  segments_.Clear();
+  stem=Add("おくる","送る");stem->lid=stem->rid=pos_.GetGeneralNounId();
+  Add("かのうせせいがあります","かのうせせいがあります");
+  EXPECT_FALSE(Run("おくるかのうせせいがあります"));
+  segments_.Clear();
+  stem=Add("おくる","送る");stem->lid=stem->rid=pos_.GetRekeyTerminalVerbId();
+  Add("かのうせいがあります","かのうせいがあります");
+  EXPECT_FALSE(Run("おくるかのうせいがあります"));
+  segments_.Clear();
+  stem=Add("おくる","送る");stem->lid=stem->rid=pos_.GetRekeyTerminalVerbId();
+  Add("かのうせせいがあります","かのうせせいがあります");
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("おくるかのうせせいがあります"));
+}
+
 TEST_F(RekeyCorrectionTest, NativeTerminalClauseKeepsOriginalVerbAndMeaning) {
   config_.set_rekey_correction_level(4);
   auto* stem=Add("おくる","送る");

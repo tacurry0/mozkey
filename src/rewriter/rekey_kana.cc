@@ -1473,6 +1473,49 @@ bool NativeNegativeVerbBoundary(const NativeTeUnit& unit) {
 }
 
 namespace {
+// Complete formal report constructions. Reuse the established anchored
+// kana-only repair policy and the caller's actual independent lexical POS;
+// exact/partial endings stay protected, ambiguous edits are rejected, and
+// preview remains reversible and opt-in. Never infer a factual outcome.
+template <size_t... N>
+constexpr auto JoinFormalEndings(const View (&...sets)[N]){
+  std::array<View,(N+...)> joined{};
+  size_t at=0;
+  auto add=[&](const auto& items){for(View value:items)joined[at++]=value;};
+  (add(sets),...);
+  return joined;
+}
+constexpr View kFormalCommon[]={
+    "ばあい","ばあいは","ばあいには",
+    "ばあいも","かのうせいがあります","かのうせいがありません",
+    "かのうせいがありますか","かのうせいがあるでしょうか","おそれがあります",
+    "おそれがありません","おそれがありますか","おそれがあるでしょうか",
+};
+constexpr View kFormalPlanning[]={
+    "よていです","よていでした","よていはありません",
+    "みこみです","みこみでした","みこみはありません",
+};
+constexpr View kFormalVerbOnly[]={
+    "ひつようがあります","ひつようがありません","ひつようがありますか",
+    "ひつようがあるでしょうか","ことがひつようです","ことがひつようでした",
+};
+constexpr View kFormalPastOnly[]={
+    "けっか","けっかをふまえ","けっかをふまえて",
+    "けっかとして",
+};
+constexpr View kFormalNegative[]={
+    "ないばあい","ないばあいは","ないばあいには",
+    "ないばあいも","ないかのうせいがあります","ないかのうせいがありません",
+    "ないかのうせいがありますか","ないかのうせいがあるでしょうか","ないおそれがあります",
+    "ないおそれがありません","ないおそれがありますか","ないおそれがあるでしょうか",
+    "なかったばあい","なかったばあいは","なかったばあいには",
+    "なかったばあいも","なかったかのうせいがあります","なかったかのうせいがありません",
+    "なかったかのうせいがありますか","なかったかのうせいがあるでしょうか","なかったおそれがあります",
+    "なかったおそれがありません","なかったおそれがありますか","なかったおそれがあるでしょうか",
+    "ないよていです","ないよていでした","ないよていはありません",
+    "ないみこみです","ないみこみでした","ないみこみはありません",
+};
+
 std::optional<std::string> RepairNativeAnchoredAuxiliary(
     View typed, View native_tail, std::span<const View> endings,
     bool* reversible_preview) {
@@ -1525,7 +1568,8 @@ std::optional<std::string> RepairNativeNegativeAuxiliary(
     "ないです","なかったです","ないでしょうか","なかったでしょうか",
     "なければなりません","なくてはいけません","なくてもいいです",
   };
-  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+  const auto combined=JoinFormalEndings(endings,kFormalNegative);
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,combined,reversible_preview);
 }
 
 std::optional<std::string> RepairNativeDesireAuxiliary(
@@ -1544,6 +1588,38 @@ std::optional<std::string> RepairNativeDesireAuxiliary(
     "たいですか","たかったですか","たくないですか",
   };
   return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+// Unlike general lexical correction, this requires a witnessed native
+// content noun and a completed connective; only one internal identical
+// kana repetition is removable. Valid/unfinished alternate grammar is
+// protected and two possible target readings are never ranked by guess.
+std::optional<std::string> RepairNativeNounReportConnector(
+    View typed,View native_tail,bool* reversible_preview){
+  if(reversible_preview)*reversible_preview=false;
+  if(typed!=native_tail||!IsKana(typed)||typed.size()<4*kKana||typed.size()>144)return std::nullopt;
+  constexpr View forms[]={
+    "により","によって","によりまして","において","における","について","につきまして",
+    "につきましては","にかんして","にかんする","にたいして","にたいする",
+    "にともない","にともなって","にもとづき","にもとづいて","にしたがい","にしたがって",
+    "におうじて","にあわせて","のため","のために","のとおり",
+    "をふまえ","をふまえて","をつうじて","をふくめ","をふくめて","をのぞき","をのぞいて",
+    "をたいしょうとして","のいっかんとして","のかんてんから","のはんいないで",
+    "のじょうきょうにおうじて","にさきだち","にくわえて","とくらべて","とのひかく",
+  };
+  for(View form:forms)if(typed==form||form.starts_with(typed))return std::nullopt;
+  std::optional<std::string> answer;
+  for(View form:forms){
+    if(typed.size()!=form.size()+kKana)continue;
+    for(size_t at=kKana;at+kKana<form.size();at+=kKana){
+      if(typed!=std::string(form.substr(0,at+kKana)).append(form.substr(at,kKana)).append(form.substr(at+kKana)))continue;
+      if(answer&&*answer!=form)return std::nullopt;
+      answer=std::string(form);
+    }
+  }
+  if(answer&&reversible_preview)
+    *reversible_preview=answer->size()>=4*kKana&&IsReversibleLiveReadingEdit(typed,*answer);
+  return answer;
 }
 
 // Only unchanged native lexical noun/adjectival units are eligible; a
@@ -1599,7 +1675,8 @@ std::optional<std::string> RepairNativeTerminalClause(
     "ことがありました","こともあります","こともありません",
     "までおまちください","までおまちいただけますか",
   };
-  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+  const auto combined=JoinFormalEndings(endings,kFormalCommon,kFormalPlanning,kFormalVerbOnly);
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,combined,reversible_preview);
 }
 
 // No adjective inference from spelling alone. The whole native lexical
@@ -1651,14 +1728,12 @@ std::optional<std::string> RepairNativeJudgementClause(
     "のです","のですね","のでしょう","のだとおもいます",
   };
   if (!adjective) {
-    return RepairNativeAnchoredAuxiliary(typed,native_tail,kJudgementEndings,reversible_preview);
+    const auto combined=JoinFormalEndings(kJudgementEndings,kFormalCommon);
+    return RepairNativeAnchoredAuxiliary(typed,native_tail,combined,reversible_preview);
   }
   // A single combined offer set: complete/partial exact endings protect the
   // typed text and multiple possible meanings cause no automatic repair.
-  std::array<View,std::size(kJudgementEndings)+std::size(adjective_endings)> endings;
-  std::copy(std::begin(kJudgementEndings),std::end(kJudgementEndings),endings.begin());
-  std::copy(std::begin(adjective_endings),std::end(adjective_endings),
-            endings.begin()+std::size(kJudgementEndings));
+  const auto endings=JoinFormalEndings(kJudgementEndings,adjective_endings,kFormalCommon);
   return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
 }
 
@@ -1701,10 +1776,7 @@ std::optional<std::string> RepairNativePastClause(
     "あとで","あとに","あとなら","あとでも","うえで",
     "ときに","ときは","ときには","ときも",
   };
-  std::array<View,std::size(kJudgementEndings)+std::size(past_endings)> endings;
-  std::copy(std::begin(kJudgementEndings),std::end(kJudgementEndings),endings.begin());
-  std::copy(std::begin(past_endings),std::end(past_endings),
-            endings.begin()+std::size(kJudgementEndings));
+  const auto endings=JoinFormalEndings(kJudgementEndings,past_endings,kFormalCommon,kFormalPastOnly);
   return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
 }
 
@@ -1759,10 +1831,7 @@ std::optional<std::string> RepairNativeAspectClause(
     "さいちゅうです","ところです","ところなのですが","とちゅうです",
     "からです","ためです","ためでしょうか",
   };
-  std::array<View,std::size(kJudgementEndings)+std::size(aspect_endings)> endings;
-  std::copy(std::begin(kJudgementEndings),std::end(kJudgementEndings),endings.begin());
-  std::copy(std::begin(aspect_endings),std::end(aspect_endings),
-            endings.begin()+std::size(kJudgementEndings));
+  const auto endings=JoinFormalEndings(kJudgementEndings,aspect_endings,kFormalCommon);
   return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
 }
 
@@ -2192,6 +2261,7 @@ std::optional<NativeClauseRepair> RepairInternalNativeClause(
         if(flags&kClauseNegative)offer(RepairNativeNegativeAuxiliary(typed,witness));
         if(flags&kClauseDesire)offer(RepairNativeDesireAuxiliary(typed,witness));
         if(flags&kClauseCopula)offer(RepairNativeCopulaAuxiliary(typed,witness));
+        if(flags&kClauseNounReport)offer(RepairNativeNounReportConnector(typed,witness));
         if(flags&kClauseTerminal)offer(RepairNativeTerminalClause(typed,witness));
         if(flags&(kClauseTerminal|kClauseAdjective))
           offer(RepairNativeJudgementClause(typed,witness,flags&kClauseAdjective));

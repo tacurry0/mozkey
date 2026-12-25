@@ -180,6 +180,87 @@ inline Result Match(View networks,View addresses){
   }
   return r;
 }
+// Classify a pasted IP inventory without dropping the host ID, department,
+// or other original cells. This is prefix arithmetic, not route/firewall
+// evaluation; a tied longest prefix is never given an invented winner.
+struct InventoryResult {
+  std::string table,summary,error;
+  size_t rows=0,unique=0,ambiguous=0,outside=0,blank=0,invalid=0,error_row=0;
+  bool formula_like=false;
+};
+inline InventoryResult ClassifyInventory(View networks,View input,size_t ip_column,bool csv=false,bool header=true){
+  InventoryResult r;
+  auto fail=[&](std::string e,size_t row=0){r={};r.error=std::move(e);r.error_row=row;return r;};
+  std::vector<std::pair<size_t,View>> net_lines;
+  if(!Lines(networks,2048,&net_lines)||input.size()>262144)return fail("limit");
+  if(net_lines.empty())return fail("net_empty");
+  std::vector<Network> rules;
+  for(const auto& [line,value]:net_lines){
+    auto n=ParseNetwork(value,line);
+    if(!n)return fail("net_invalid",line);
+    if(n->normalized)return fail("host_bits",line);
+    rules.push_back(std::move(*n));
+  }
+  const auto parsed=ParseTable(input,csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& rows=parsed.rows;
+  const size_t first=header?1:0;
+  if(rows.size()<=first)return fail("empty");
+  const size_t width=rows.front().size();
+  if(width+8>256||rows.size()>2048)return fail("limit");
+  if(!ip_column||ip_column>width)return fail("columns");
+  for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
+  auto append=[&](std::string& target,const TableRow& row){
+    if(!target.empty())target+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)target+='\t';const auto& value=row[i];
+      const auto q=value.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=value.npos&&View("=+-@").find(value[q])!=View::npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      if(quote)target+='"';
+      for(char c:value){if(c=='"')target+='"';target+=c;if(target.size()>1048576)return false;}
+      if(quote)target+='"';if(target.size()>1048576)return false;
+    }return true;
+  };
+  TableRow heads={"原表レコード","判定","正規化IP","一致件数","最長候補数","最長CIDR","分類","参照行"};
+  if(header)heads.insert(heads.end(),rows[0].begin(),rows[0].end());
+  else for(size_t j=0;j<width;++j)heads.push_back("第"+std::to_string(j+1)+"列");
+  if(!append(r.table,heads)||!append(r.summary,{"参照行","CIDR","分類","一意分類件数","最長同率候補件数"}))return fail("limit");
+  std::vector<size_t> unique(rules.size()),ties(rules.size());
+  r.rows=rows.size()-first;
+  for(size_t i=first;i<rows.size();++i){
+    const auto& raw=rows[i];TableRow out(8);out[0]=std::to_string(i+1);
+    const auto value=Trim(raw[ip_column-1]);
+    if(value.empty()){out[1]="空欄";++r.blank;}
+    else if(auto ip=ParseIP(value);ip&&!Control(value)){
+      out[2]=Text(*ip);size_t all=0;std::vector<size_t> best;unsigned longest=0;
+      for(size_t j=0;j<rules.size();++j){
+        const auto& n=rules[j];
+        if(!Contains(n.ip,n.prefix,*ip))continue;
+        ++all;
+        if(best.empty()||n.prefix>longest){best.clear();longest=n.prefix;}
+        if(n.prefix==longest)best.push_back(j);
+      }
+      out[3]=std::to_string(all);out[4]=std::to_string(best.size());
+      if(best.empty()){out[1]="該当なし";++r.outside;}
+      else if(best.size()==1){
+        const auto& n=rules[best[0]];out[1]="一意";out[5]=n.canonical;out[6]=n.label;out[7]=std::to_string(n.line);
+        ++r.unique;++unique[best[0]];
+      }else{
+        out[1]="最長同率・要確認";out[5]=rules[best[0]].canonical;++r.ambiguous;
+        for(auto j:best){++ties[j];if(!out[7].empty())out[7]+=",";out[7]+=std::to_string(rules[j].line);}
+      }
+    }else{out[1]="IP形式不正";++r.invalid;}
+    out.insert(out.end(),raw.begin(),raw.end());
+    if(!append(r.table,out))return fail("limit");
+  }
+  for(size_t j=0;j<rules.size();++j){
+    const auto& n=rules[j];
+    if(!append(r.summary,{std::to_string(n.line),n.canonical,n.label,std::to_string(unique[j]),std::to_string(ties[j])}))return fail("limit");
+  }
+  return r;
+}
+
 // Exact union of address ranges, never a covering supernet that includes gaps.
 // This is address arithmetic, not firewall policy analysis. Labels are rejected
 // to avoid silently combining addresses with different rules or priorities.

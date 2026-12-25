@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "rewriter/rekey_tools.h"
+#include "rewriter/rekey_network_match.h"
 
 #include "converter/attribute.h"
 #include "converter/candidate.h"
@@ -394,6 +395,16 @@ TEST(RekeyTemplateRewriterTest, NativePredicateContentContinuation) {
   check("おくればよ","送ればよ","おくれ","送れ",pos.GetRekeyCopulaNominalId(),{});
   check("おくったの","送ったの","おくっ","送っ",pos.GetRekeyCopulaNominalId(),{});
   check("むずかしいことがで","難しいことがで","むずかしい","難しい",pos.GetRekeyTerminalAdjectiveId(),{});
+  check("しょうがいによ","障害によ","しょうがい","障害",pos.GetGeneralNounId(),
+      {"障害により、","障害によって、"});
+  check("しりょうをふま","資料をふま","しりょう","資料",pos.GetGeneralNounId(),{"資料を踏まえ、"});
+  check("へんこうにともな","変更にともな","へんこう","変更",pos.GetGeneralNounId(),{"変更に伴い、"});
+  check("しりょうについ","資料につい","しりょう","資料",pos.GetGeneralNounId(),{"資料について、"});
+  check("しりょうについて","資料について","しりょう","資料",pos.GetGeneralNounId(),{});
+  check("しりょうに","資料に","しりょう","資料",pos.GetGeneralNounId(),{});
+  check("しりょうをふま","資料をふま","しりょう","資料",pos.GetUniqueNounId(),{});
+  check("むずかしいについて","難しいについて","むずかしい","難しい",pos.GetRekeyTerminalAdjectiveId(),{});
+
 }
 // Deterministic dictionary interface fixture: real native POS matcher,
 // explicit source tokens, no fuzzy lookup or dependence on machine settings.
@@ -484,6 +495,9 @@ TEST(RekeyTemplateRewriterTest, InnerClauseUsesFinalDictionaryPredicate) {
   dict.tokens.emplace_back("おくり","送り",500,polite,polite,dictionary::Token::NONE);
   dict.tokens.emplace_back("おくら","送ら",500,negative,negative,dictionary::Token::NONE);
   dict.tokens.emplace_back("たいしょう","対象",500,copula,copula,dictionary::Token::NONE);
+  const auto noun=pos.GetGeneralNounId();
+  ASSERT_TRUE(pos.IsContentNoun(noun));
+  dict.tokens.emplace_back("しりょう","資料",500,noun,noun,dictionary::Token::NONE);
   dict.tokens.emplace_back("しらべる","調べる",500,terminal,terminal,dictionary::Token::NONE);
   dict.tokens.emplace_back("およい","泳い",500,generic,generic,dictionary::Token::NONE);
   dict.tokens.emplace_back("およぐ","泳ぐ",500,terminal,terminal,dictionary::Token::NONE);
@@ -530,6 +544,12 @@ TEST(RekeyTemplateRewriterTest, InnerClauseUsesFinalDictionaryPredicate) {
   check("げんいんを","原因を","しらべる","調べる","ことにしま",{},false,true);
   check("ふぁいるを","ファイルを","おくら","送ら","な",{"いです。","かったです。","いでください。"});
   check("こんかいは","今回は","たいしょう","対象","で",{"す。","しょうか。","した。"});
+  check("こんかいの","今回の","しりょう","資料","によ",{"り、","って、"});
+  check("こんかいの","今回の","しりょう","資料","につい",{"て、"});
+  check("こんかいの","今回の","しりょう","別資料","によ",{});
+  check("こんかいの","今回の","しりょう","資料","によ",{},true);
+  check("こんかいの","今回の","しりょう","資料","によ",{},false,true);
+
   check("げんいんを","原因を","しらべる","調べる","の",{"で、","ですが、","かどうか"});
   check("うみで","海で","およい","泳い","だの",{"で、","ですが、","かどうか"});
   // Never reinterpret native first POS or a mismatched lexical value.
@@ -1318,7 +1338,7 @@ TEST(RekeyToolsTest, UnpivotRetainsExactValuesAndOriginalCoordinates) {
 
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
-  EXPECT_EQ(FindToolNavigation(-1,"").size(),35);
+  EXPECT_EQ(FindToolNavigation(-1,"").size(),40);
   EXPECT_EQ(FindToolNavigation(3,"最新行抽出 latest"),(std::vector<int>{30}));
   EXPECT_EQ(FindToolNavigation(3,"path compare"),(std::vector<int>{29}));
   EXPECT_EQ(FindToolNavigation(3,"json records"),(std::vector<int>{28}));
@@ -1558,6 +1578,86 @@ TEST(RekeyToolsTest, LedgerAuditMatchesExplicitAddressAliasesAndAllowedValues) {
   o.canonical_address_keys=false;
   EXPECT_EQ(AuditLedger("ID\tIP\t部署\n001\t::ffff:192.0.2.1\t情シス\n002\t0:0:0:0:0:ffff:c000:201\t総務",o).duplicate_rows,0);
   o.allowed_values_tsv="4\ta";EXPECT_EQ(AuditLedger(input,o).error,"allowed");
+}
+TEST(RekeyToolsTest, FormalReportClausesKeepNativeLexicalSurface) {
+  using namespace rekey_tools;
+  InlinePhraseCollector a("かくにんするばあ");
+  OfferClauseContinuations("かくにんするばあ","確認するばあ","かくにんする","確認する",true,false,false,false,false,&a);
+  EXPECT_EQ(a.values(),(std::vector<std::string>{"確認する場合、"}));
+  InlinePhraseCollector b("おくったけっかをふ");
+  OfferClauseContinuations("おくったけっかをふ","送ったけっかをふ","おくっ","送っ",false,false,true,true,false,&b);
+  EXPECT_EQ(b.values(),(std::vector<std::string>{"送った結果を踏まえ、"}));
+  InlinePhraseCollector c("かくにんしないかのうせ");
+  OfferPredicateContinuations("かくにんしないかのうせ","確認しないかのうせ","かくにんし","確認し",false,true,&c);
+  EXPECT_EQ(c.values(),(std::vector<std::string>{"確認しない可能性があります。","確認しない可能性がありますか。"}));
+  InlinePhraseCollector d("たかいよて");
+  OfferClauseContinuations("たかいよて","高いよて","たかい","高い",false,true,false,false,false,&d);
+  EXPECT_TRUE(d.values().empty());
+  InlinePhraseCollector e("おくったけっ");
+  OfferClauseContinuations("おくったけっ","送ったけっ","おくっ","別",false,false,true,true,false,&e);
+  EXPECT_TRUE(e.values().empty());
+}
+TEST(RekeyToolsTest, UpdateRecordMatrixDoesNotInferInstallation) {
+  using namespace rekey_tools;
+  UpdateMatrixOptions o;
+  auto r=CheckUpdateMatrix("001\n002","KB1\nkb2","PC\tKB\t状態\n001\tkb1\tInstalled\n001\tKB1\tFailed\n001\tKB2\t\n003\tKB1\tInstalled\n002\tKB?\tx",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.pairs,4);EXPECT_EQ(r.conflict,1);EXPECT_EQ(r.blank,1);EXPECT_EQ(r.missing,2);EXPECT_EQ(r.outside,1);EXPECT_EQ(r.invalid,1);
+  EXPECT_EQ(r.matrix,"端末\tKB1\tKB2\n001\t複数異なる状態 (2)\t状態空欄\n002\t記録なし\t記録なし");
+  EXPECT_EQ(CheckUpdateMatrix("001\n001","KB1","PC\tKB\t状態",o).error,"duplicate_device");
+  EXPECT_EQ(CheckUpdateMatrix("001","KB1\nkb1","PC\tKB\t状態",o).error,"duplicate_kb");
+  EXPECT_EQ(FindToolNavigation(3,"WSUS KB"),(std::vector<int>{39}));
+}
+
+TEST(RekeyToolsTest, RowExplodePreservesOriginalAndCountsRepeatedValues) {
+  using namespace rekey_tools;
+  RowExplodeOptions o;const auto r=ExplodeRows("ID\t値\n001\tA,B,A\n002\t,C,",o);
+  EXPECT_TRUE(r.error.empty());EXPECT_EQ(r.input_rows,2);EXPECT_EQ(r.output_rows,6);EXPECT_EQ(r.blank_items,2);EXPECT_EQ(r.unique_values,4);
+  EXPECT_NE(r.table.find("2\t3\tA\t値あり\t001\tA,B,A"),std::string::npos);
+  EXPECT_NE(r.summary.find("A\t2\t1"),std::string::npos);
+  o.newlines=true;const auto lines=ExplodeRows("ID\t値\n01\t\"A\r\nB\rC\n\"",o);
+  EXPECT_TRUE(lines.error.empty());EXPECT_EQ(lines.output_rows,4);EXPECT_EQ(lines.blank_items,1);
+  o.newlines=false;o.delimiter="";EXPECT_EQ(ExplodeRows("ID\t値\n01\tA",o).error,"separator");
+  EXPECT_EQ(FindToolNavigation(3,"複数値の行展開 explode"),(std::vector<int>{38}));
+}
+
+TEST(RekeyToolsTest, IPInventoryKeepsRowsAndTiedPrefixes) {
+  using namespace rekey_tools;
+  const auto r=network_match::ClassifyInventory("192.0.2.0/24\tA\n192.0.2.0/26\tB\n192.0.2.0/26\tC\n2001:db8::/32\tD",
+      "ID\tIP\n001\t192.0.2.7\n002\t192.0.2.70\n003\t2001:db8::1\n004\t\n005\tbad\n006\t203.0.113.1",2);
+  EXPECT_TRUE(r.error.empty());EXPECT_EQ(r.rows,6);EXPECT_EQ(r.unique,2);EXPECT_EQ(r.ambiguous,1);EXPECT_EQ(r.blank,1);EXPECT_EQ(r.invalid,1);EXPECT_EQ(r.outside,1);
+  EXPECT_NE(r.table.find("最長同率・要確認"),std::string::npos);
+  EXPECT_NE(r.table.find("001\t192.0.2.7"),std::string::npos);
+  EXPECT_NE(r.summary.find("192.0.2.0/26\tB\t0\t1"),std::string::npos);
+  EXPECT_EQ(network_match::ClassifyInventory("192.0.2.1/24","IP\n192.0.2.1",1).error,"host_bits");
+  EXPECT_EQ(FindToolNavigation(4,"ip台帳分類 inventory"),(std::vector<int>{37}));
+}
+
+TEST(RekeyToolsTest, BackupBatchUsesExplicitSeparateMeasurements) {
+  using namespace rekey_tools;
+  BackupBatchOptions o;
+  auto r=MeasureBackupTable("ID\t元\t保存\t転送\t件数\t時間\n001\t10TB\t4TB\t\t100000\t4:00:00\n002\t\t\t0.2TB\t2500\t1:00:00\n003\t0B\t1B\t0B\t0\t0:00:00",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.rows,3);EXPECT_EQ(r.capacity_rows,2);EXPECT_EQ(r.ratio_rows,1);EXPECT_EQ(r.transfer_rows,1);EXPECT_EQ(r.file_rows,2);EXPECT_EQ(r.missing_rows,2);EXPECT_EQ(r.zero_basis_rows,1);EXPECT_EQ(r.zero_duration_rows,1);
+  EXPECT_NE(r.table.find("\t40\t60\t"),std::string::npos);EXPECT_NE(r.table.find("001"),std::string::npos);
+  EXPECT_NE(r.table.find("経過0秒・速度なし"),std::string::npos);
+  EXPECT_EQ(FindToolNavigation(2,"バックアップ計測一覧 throughput"),(std::vector<int>{36}));
+}
+TEST(RekeyToolsTest, ScheduleAuditUniqueCandidatesOnly) {
+  using namespace rekey_tools;
+  ScheduleAuditOptions o;
+  auto r=AuditSchedule("ID\t時刻\n001\tunix:0\n002\tunix:0\n003\tunix:0\n004\tunix:0\n004\tunix:60",
+                       "ID\t時刻\n001\tunix:20\n003\t不明\n004\tunix:30\n005\tunix:0",o);
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.matched,1);EXPECT_EQ(r.late,1);EXPECT_EQ(r.plan_unmatched,1);
+  EXPECT_EQ(r.plan_held,3);EXPECT_EQ(r.actual_held,1);EXPECT_EQ(r.actual_invalid,1);EXPECT_EQ(r.actual_unmatched,1);
+  EXPECT_NE(r.plan.find("20000"),std::string::npos);EXPECT_NE(r.plan.find("001"),std::string::npos);
+  EXPECT_NE(r.actual.find("005"),std::string::npos);
+  EXPECT_EQ(FindToolNavigation(2,"予定実績照合 schedule audit"),(std::vector<int>{35}));
+  o.early_minutes=0;o.late_minutes=0;
+  r=AuditSchedule("ID\t時刻\n001\t2026-12-25T10:00:00.000000001+09:00",
+                  "ID\t時刻\n001\t2026-12-25T01:00:00.000000001Z",o);
+  EXPECT_EQ(r.on_time,1);
+  r=AuditSchedule("ID\t時刻\n001\tunix:0","ID\t時刻",o);
+  EXPECT_EQ(r.plan_unmatched,1);EXPECT_EQ(r.actual_rows,0);
 }
 TEST(RekeyToolsTest, EventPairPreservesRowsAndWithholdsAmbiguity) {
   using namespace rekey_tools;

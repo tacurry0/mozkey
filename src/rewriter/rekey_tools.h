@@ -60,6 +60,11 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"台帳検査 必須 空欄 重複 複合キー 形式 ip mac 日付 sha256 許可値 選択肢 表記ゆれ csv tsv validation audit"},
   {2,"開始終了照合 開始 終了 ログ イベント 時刻 所要時間 バックアップ ジョブ 対応 event pairing start end duration"},
   {2,"時系列件数集計 時間帯 日別 月別 時刻 ログ 件数 発生 傾向 time bucket histogram hourly daily monthly"},
+  {2,"予定実績照合 定期処理 バックアップ ジョブ 実行 予定 実績 遅延 記録 時刻 照合 schedule audit planned actual timing"},
+  {2,"バックアップ計測一覧 容量比 削減率 転送速度 件数 所要時間 backup metrics throughput capacity batch"},
+  {4,"ip台帳分類 cidr ip ipv4 ipv6 ネットワーク 台帳 所属分類 最長一致 inventory subnet classify"},
+  {3,"複数値の行展開 csv tsv セル分割 一覧 複数値 行展開 正規化 件数 explode split rows"},
+  {3,"更新プログラム記録点検 wsus kb パッチ 端末 適用記録 update inventory matrix"},
 };
 inline std::string NavigationFold(std::string_view text) {
   std::string result;
@@ -355,6 +360,62 @@ inline void OfferDependentPoliteConnector(
   }
 }
 
+// Productive business/report clause endings, not fixed whole-sentence
+// templates. Keep the exact native lexical surface and any proven conjugation;
+// convert only the explicitly typed raw hiragana of a recognized grammatical
+// construction. No guessed subject, object, decision, completion or outcome.
+enum class FormalClauseKind : unsigned { kVerb=1,kAdjective=2,kPast=4,kNegative=8,kNegativePast=16 };
+inline bool OfferFormalClauseNoun(std::string_view typed,std::string_view lexical_surface,
+    std::string_view conjugation,std::string_view partial,FormalClauseKind kind,
+    InlinePhraseCollector* collector){
+  if(!collector||partial.size()<6||!typed.ends_with(partial)||lexical_surface.empty())return false;
+  // Only distinguishing partials of these exact constructions. A completed
+  // phrase is not extended with an invented object or proposition.
+  constexpr unsigned all=31,verb=1,plan=1|8,past=4;
+  struct Construction{unsigned mask;std::string_view prefix,reading,surface;};
+  constexpr Construction endings[]={
+    {all,"ばあ","ばあい","場合、"},
+    {all,"ばあい","ばあいは","場合は、"},
+    {all,"ばあい","ばあいには","場合には、"},
+    {all,"ばあいに","ばあいには","場合には、"},
+    {all,"かのうせ","かのうせいがあります","可能性があります。"},
+    {all,"かのうせ","かのうせいがありますか","可能性がありますか。"},
+    {all,"かのうせいが","かのうせいがあります","可能性があります。"},
+    {all,"かのうせいが","かのうせいがありますか","可能性がありますか。"},
+    {all,"かのうせいがあ","かのうせいがあります","可能性があります。"},
+    {all,"かのうせいがあ","かのうせいがありますか","可能性がありますか。"},
+    {all,"おそれが","おそれがあります","恐れがあります。"},
+    {all,"おそれが","おそれがありますか","恐れがありますか。"},
+    {all,"おそれがあ","おそれがあります","恐れがあります。"},
+    {verb,"ひつよ","ひつようがあります","必要があります。"},
+    {verb,"ひつよ","ひつようがありますか","必要がありますか。"},
+    {verb,"ひつようが","ひつようがあります","必要があります。"},
+    {verb,"ひつようが","ひつようがありますか","必要がありますか。"},
+    {verb,"ひつようがあ","ひつようがあります","必要があります。"},
+    {verb,"ことがひつ","ことがひつようです","ことが必要です。"},
+    {verb,"ことがひつよ","ことがひつようです","ことが必要です。"},
+    {plan,"よて","よていです","予定です。"},
+    {plan,"よて","よていでした","予定でした。"},
+    {plan,"よていで","よていです","予定です。"},
+    {plan,"よていで","よていでした","予定でした。"},
+    {plan,"みこ","みこみです","見込みです。"},
+    {plan,"みこみで","みこみです","見込みです。"},
+    {plan,"みこみで","みこみでした","見込みでした。"},
+    {past,"けっ","けっか","結果、"},
+    {past,"けっかをふ","けっかをふまえ","結果を踏まえ、"},
+    {past,"けっかをふま","けっかをふまえ","結果を踏まえ、"},
+  };
+  const auto count=collector->values().size();
+  for(const auto& e:endings){
+    if(!(e.mask&static_cast<unsigned>(kind))||partial!=e.prefix||
+       !e.reading.starts_with(partial)||e.reading.size()<=partial.size())continue;
+    std::string reading(typed);reading+=e.reading.substr(partial.size());
+    std::string value(lexical_surface);value+=conjugation;value+=e.surface;
+    collector->Offer(reading,value);
+  }
+  return collector->values().size()!=count;
+}
+
 // General native predicate completion. Unlike a substring catalog, require
 // the actual candidate's independent lexical content and exact unconverted
 // partial grammatical tail, plus the caller's native POS evidence.
@@ -408,6 +469,11 @@ inline void OfferPredicateContinuations(std::string_view typed,
   if(negative_stem){
     constexpr std::string_view negative_heads[]={"ない","なかった"};
     OfferDependentPoliteConnector(typed,native,tail,negative_heads,collector);
+    for(auto head:{std::string_view("なかった"),std::string_view("ない")}){
+      if(tail.starts_with(head)&&OfferFormalClauseNoun(typed,content_value,head,
+           tail.substr(head.size()),head=="ない"?FormalClauseKind::kNegative:
+             FormalClauseKind::kNegativePast,collector))return;
+    }
     struct NegativeContinuation{std::string_view typed,reading,display;};
     constexpr NegativeContinuation negative_continuations[]={
       {"ないの","ですが","ですが、"},
@@ -467,6 +533,56 @@ inline void OfferPredicateContinuations(std::string_view typed,
     // A predicted continuation adds only what has not been typed.
     std::string key(typed);key+=e.suffix;
     std::string value(native);value+=e.suffix;value+="。";
+    collector->Offer(key,value);
+  }
+}
+
+// Report connectors following a witnessed ordinary content noun. Require
+// an explicitly started distinguishing particle+reading; a bare noun or
+// particle cannot invent the relationship. Convert just the unfinished
+// grammatical tail, leaving the lexical native candidate byte-identical.
+inline void OfferNounReportConnectors(std::string_view typed,
+    std::string_view native,std::string_view content_key,std::string_view content_value,
+    bool content_noun,InlinePhraseCollector* collector){
+  if(!collector||!content_noun||!InlineReading(typed)||native.empty()||
+     native.size()>=216||content_key.size()<6||content_value.empty()||
+     !typed.starts_with(content_key)||!native.starts_with(content_value))return;
+  const auto partial=typed.substr(content_key.size());
+  if(partial.size()<6||native.substr(content_value.size())!=partial)return;
+  struct Item{std::string_view prefix,reading,value;};
+  constexpr Item rows[]={
+    {"によ","により","により、"},{"によ","によって","によって、"},
+    {"によっ","によって","によって、"},
+    {"におい","において","において、"},
+    {"につい","について","について、"},
+    {"にかん","にかんして","に関して、"},{"にかんし","にかんして","に関して、"},
+    {"にたい","にたいして","に対して、"},{"にたいし","にたいして","に対して、"},
+    {"にとも","にともない","に伴い、"},{"にともな","にともない","に伴い、"},
+    {"にもと","にもとづき","に基づき、"},{"にもとづ","にもとづき","に基づき、"},
+    {"にした","にしたがい","に従い、"},{"にしたが","にしたがい","に従い、"},
+    {"におう","におうじて","に応じて、"},{"におうじ","におうじて","に応じて、"},
+    {"にあわ","にあわせて","に合わせて、"},{"にあわせ","にあわせて","に合わせて、"},
+    {"のた","のため","のため、"},
+    {"のとお","のとおり","のとおり、"},
+    {"をふま","をふまえ","を踏まえ、"},
+    {"をつう","をつうじて","を通じて、"},{"をつうじ","をつうじて","を通じて、"},
+    {"をふく","をふくめて","を含めて、"},{"をふくめ","をふくめて","を含めて、"},
+    {"をのぞ","をのぞいて","を除いて、"},{"をのぞい","をのぞいて","を除いて、"},
+    {"をたいしょうと","をたいしょうとして","を対象として、"},
+    {"のいっかんと","のいっかんとして","の一環として、"},
+    {"のかんてんか","のかんてんから","の観点から、"},
+    {"のはんいない","のはんいないで","の範囲内で、"},
+    {"のじょうきょうにおう","のじょうきょうにおうじて","の状況に応じて、"},
+    {"にさきだ","にさきだち","に先立ち、"},
+    {"にくわ","にくわえて","に加えて、"},{"にくわえ","にくわえて","に加えて、"},
+    {"とくら","とくらべて","と比べて、"},{"とくらべ","とくらべて","と比べて、"},
+    {"とのひ","とのひかく","との比較、"},{"とのひか","とのひかく","との比較、"},
+    {"につきまし","につきましては","につきましては、"},
+  };
+  for(const auto& row:rows){
+    if(partial!=row.prefix||!row.reading.starts_with(partial)||row.reading.size()<=partial.size())continue;
+    std::string key(typed);key+=row.reading.substr(partial.size());
+    std::string value(content_value);value+=row.value;
     collector->Offer(key,value);
   }
 }
@@ -664,6 +780,12 @@ inline void OfferClauseContinuations(std::string_view typed,
   }else if(terminal_verb||terminal_adjective){
     family=Family::kTerminal;
   }else return;
+  if(family==Family::kTerminal||family==Family::kPast){
+    const auto kind=family==Family::kPast?FormalClauseKind::kPast:
+        terminal_verb?FormalClauseKind::kVerb:FormalClauseKind::kAdjective;
+    const auto head=family==Family::kPast?typed.substr(content_key.size(),3):std::string_view{};
+    if(OfferFormalClauseNoun(typed,content_value,head,tail,kind,collector))return;
+  }
   struct Ending {Family family;std::string_view typed,add,display;};
   constexpr Ending endings[]={
     {Family::kTerminal,"の","で","で、"},
@@ -737,9 +859,10 @@ inline void OfferClauseContinuations(std::string_view typed,
 struct PredicateProfile {
   bool polite=false,negative=false,nominal=false,adjective=false;
   bool te=false,generic=false,terminal=false,past=false,conditional=false;
+  bool noun_connector=false;
   bool operator==(const PredicateProfile&)const=default;
   bool Any()const{return polite||negative||nominal||adjective||te||
-                         terminal||past||conditional;}
+                         terminal||past||conditional||noun_connector;}
 };
 inline void OfferWitnessedInnerPredicate(
     std::string_view typed,std::string_view native,
@@ -760,6 +883,8 @@ inline void OfferWitnessedInnerPredicate(
   const size_t before=collector->values().size();
   OfferPredicateContinuations(typed,native,content_key,content_value,
       profile.polite,profile.negative,collector);
+  if(collector->values().size()==before)
+    OfferNounReportConnectors(typed,native,content_key,content_value,profile.noun_connector,collector);
   if(collector->values().size()==before)
     OfferCopulaContinuations(typed,native,content_key,content_value,
         profile.nominal,profile.adjective,collector);
@@ -3124,6 +3249,175 @@ inline ColumnTransformResult TransformColumns(std::string_view input,
 // Melt wide reports (e.g. room / Mon / Tue / Wed) into an auditable
 // long table. Original row and column numbers distinguish even identical
 // labels or keys. This does not merge, deduplicate, or coerce any value.
+// Expand a list inside one selected column to one output row per item.
+// Preserve the original row, item ordinal and empty items. Delimiters are
+// explicit literal strings; there is no guessing about CSV inside cells.
+struct RowExplodeOptions {
+  bool csv=false,header=true,trim=false,newlines=false;
+  size_t column=2;
+  std::string delimiter=",";
+};
+struct RowExplodeResult {
+  std::string table,summary,error;
+  size_t input_rows=0,output_rows=0,blank_items=0,unique_values=0,error_row=0;
+  bool formula_like=false;
+};
+inline RowExplodeResult ExplodeRows(std::string_view input,const RowExplodeOptions& o){
+  RowExplodeResult r;
+  auto fail=[&](std::string e,size_t row=0){r={};r.error=std::move(e);r.error_row=row;return r;};
+  if(input.size()>262144)return fail("limit");
+  if(!o.newlines&&(o.delimiter.empty()||o.delimiter.size()>64||o.delimiter.find_first_of("\r\n")!=std::string::npos))return fail("separator");
+  const auto parsed=ParseTable(input,o.csv?',':'\t');if(!parsed.error.empty())return fail(parsed.error);
+  const auto& rows=parsed.rows;size_t first=o.header?1:0;
+  if(rows.size()<=first)return fail("empty");size_t width=rows.front().size();
+  if(width+4>256||rows.size()>2048)return fail("limit");
+  if(!o.column||o.column>width)return fail("columns");
+  for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
+  auto append=[&](std::string& target,const TableRow& row){
+    if(!target.empty())target+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)target+='\t';const auto& v=row[i];
+      const auto q=v.find_first_not_of(" \t\r\n");r.formula_like|=q!=v.npos&&std::string_view("=+-@").find(v[q])!=v.npos;
+      const bool quote=v.find_first_of("\t\r\n\"")!=v.npos;
+      if(quote)target+='"';
+      for(char c:v){if(c=='"')target+='"';target+=c;if(target.size()>1048576)return false;}
+      if(quote)target+='"';if(target.size()>1048576)return false;
+    }return true;
+  };
+  TableRow heads={"原表レコード","項目順","展開値","判定"};
+  if(o.header)heads.insert(heads.end(),rows.front().begin(),rows.front().end());
+  else for(size_t i=0;i<width;++i)heads.push_back("第"+std::to_string(i+1)+"列");
+  if(!append(r.table,heads)||!append(r.summary,{"展開値","出現件数","原表行数"}))return fail("limit");
+  struct Counts{size_t items=0,source_rows=0,last_row=0;};
+  std::map<std::string,Counts> sums;
+  std::vector<std::string> order;
+  r.input_rows=rows.size()-first;
+  for(size_t i=first;i<rows.size();++i){
+    const auto& raw=rows[i];std::string_view rest=raw[o.column-1];size_t ordinal=0;
+    while(true){
+      if(++ordinal>256||r.output_rows>=4096)return fail("limit",i+1);
+      const auto at=o.newlines?rest.find_first_of("\r\n"):rest.find(o.delimiter);
+      auto value=rest.substr(0,at);
+      if(o.trim){while(!value.empty()&&(value.front()==' '||value.front()=='\t'))value.remove_prefix(1);while(!value.empty()&&(value.back()==' '||value.back()=='\t'))value.remove_suffix(1);}
+      const bool blank=value.empty();r.blank_items+=blank;
+      TableRow out={std::to_string(i+1),std::to_string(ordinal),std::string(value),blank?"空欄":"値あり"};
+      out.insert(out.end(),raw.begin(),raw.end());
+      if(!append(r.table,out))return fail("limit",i+1);
+      auto [it,inserted]=sums.try_emplace(std::string(value));if(inserted)order.push_back(it->first);
+      auto& count=it->second;++count.items;
+      if(count.last_row!=i+1){count.last_row=i+1;++count.source_rows;}
+      ++r.output_rows;
+      if(at==rest.npos)break;
+      const size_t length=o.newlines?(rest[at]=='\r'&&at+1<rest.size()&&rest[at+1]=='\n'?2:1):o.delimiter.size();
+      rest.remove_prefix(at+length);
+    }
+  }
+  r.unique_values=sums.size();
+  for(const auto& name:order){
+    const auto& n=sums.at(name);
+    if(!append(r.summary,{name,std::to_string(n.items),std::to_string(n.source_rows)}))return fail("limit");
+  }
+  return r;
+}
+
+// Compare a declared device × KB matrix against explicitly pasted observations.
+// The source status is an opaque value, not interpreted as installation success.
+struct UpdateMatrixOptions {
+  bool csv=false,header=true;
+  size_t device=1,kb=2,status=3;
+};
+struct UpdateMatrixResult {
+  std::string matrix,summary,observations,error;
+  size_t devices=0,kbs=0,pairs=0,missing=0,single=0,blank=0,repeated=0,conflict=0,
+         outside=0,invalid=0,matched_rows=0,error_row=0;
+  bool formula_like=false;
+};
+inline std::optional<std::string> UpdateKB(std::string_view s) {
+  if(s.size()<3||s.size()>14||(s[0]!='K'&&s[0]!='k')||(s[1]!='B'&&s[1]!='b'))return {};
+  for(char c:s.substr(2))if(c<'0'||c>'9')return {};
+  return "KB"+std::string(s.substr(2));
+}
+inline UpdateMatrixResult CheckUpdateMatrix(std::string_view device_list,std::string_view kb_list,
+                                             std::string_view evidence,const UpdateMatrixOptions& o){
+  UpdateMatrixResult r;
+  auto fail=[&](std::string e,size_t row=0){r={};r.error=std::move(e);r.error_row=row;return r;};
+  auto devices=ParseTable(device_list,'\t'),kbs=ParseTable(kb_list,'\t'),obs=ParseTable(evidence,o.csv?',':'\t');
+  if(!devices.error.empty()||!kbs.error.empty()||!obs.error.empty())return fail("format");
+  if(devices.rows.empty()||kbs.rows.empty()||devices.rows.size()>1024||kbs.rows.size()>128||
+     devices.rows.size()*kbs.rows.size()>4096||obs.rows.size()>2048)return fail("limit");
+  std::vector<std::string> device_ids,kb_ids;std::map<std::string,size_t> device_index,kb_index;
+  for(size_t i=0;i<devices.rows.size();++i){
+    const auto& row=devices.rows[i];if(row.size()!=1||row[0].empty()||row[0].size()>256||
+      row[0].find_first_of("\t\r\n")!=std::string::npos||row[0].find_first_not_of(" ")==std::string::npos)
+      return fail("device",i+1);
+    if(!device_index.emplace(row[0],i).second)return fail("duplicate_device",i+1);
+    device_ids.push_back(row[0]);
+  }
+  for(size_t i=0;i<kbs.rows.size();++i){
+    const auto& row=kbs.rows[i];if(row.size()!=1)return fail("kb",i+1);
+    auto key=UpdateKB(row[0]);if(!key)return fail("kb",i+1);
+    if(!kb_index.emplace(*key,i).second)return fail("duplicate_kb",i+1);
+    kb_ids.push_back(*key);
+  }
+  const auto& rows=obs.rows;const size_t first=o.header?1:0,width=rows.front().size();
+  if(width+2>256||!o.device||!o.kb||!o.status||o.device>width||o.kb>width||o.status>width||
+     o.device==o.kb||o.device==o.status||o.kb==o.status)return fail("columns");
+  for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
+  struct Cell{size_t count=0;std::string first;bool conflict=false;};
+  std::vector<Cell> cells(device_ids.size()*kb_ids.size());
+  std::vector<std::array<size_t,5>> totals(kb_ids.size());
+  auto append=[&](std::string& out,const TableRow& row){
+    if(!out.empty())out+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)out+='\t';const auto& v=row[i];auto n=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=n!=v.npos&&std::string_view("=+-@").find(v[n])!=v.npos;
+      bool q=v.find_first_of("\t\r\n\"")!=v.npos;if(q)out+='"';
+      for(char x:v){if(x=='"')out+='"';out+=x;if(out.size()>1048576)return false;}
+      if(q)out+='"';if(out.size()>1048576)return false;
+    }return true;
+  };
+  TableRow headings={"元レコード","対象判定"};
+  if(o.header)headings.insert(headings.end(),rows.front().begin(),rows.front().end());
+  else for(size_t i=0;i<width;++i)headings.push_back("第"+std::to_string(i+1)+"列");
+  if(!append(r.observations,headings))return fail("limit");
+  for(size_t i=first;i<rows.size();++i){
+    const auto& row=rows[i];const auto& device=row[o.device-1];auto kb=UpdateKB(row[o.kb-1]);
+    std::string disposition;
+    if(device.empty()||!kb){disposition="識別子不明・不正";++r.invalid;}
+    else {
+      auto d=device_index.find(device),k=kb_index.find(*kb);
+      if(d==device_index.end()||k==kb_index.end()){disposition="対象外";++r.outside;}
+      else {
+        disposition="対象記録";++r.matched_rows;
+        auto& cell=cells[d->second*kb_ids.size()+k->second];const auto& value=row[o.status-1];
+        if(cell.count==0)cell.first=value;else if(cell.first!=value)cell.conflict=true;
+        ++cell.count;
+      }
+    }
+    TableRow out={std::to_string(i+1),disposition};out.insert(out.end(),row.begin(),row.end());
+    if(!append(r.observations,out))return fail("limit",i+1);
+  }
+  r.devices=device_ids.size();r.kbs=kb_ids.size();r.pairs=cells.size();
+  TableRow matrix_head={"端末"};matrix_head.insert(matrix_head.end(),kb_ids.begin(),kb_ids.end());
+  if(!append(r.matrix,matrix_head)||!append(r.summary,{"更新番号","対象端末","記録なし","単一記録あり","単一状態空欄","複数同一状態","複数異なる状態"}))return fail("limit");
+  for(size_t i=0;i<device_ids.size();++i){
+    TableRow row={device_ids[i]};
+    for(size_t j=0;j<kb_ids.size();++j){
+      const auto& x=cells[i*kb_ids.size()+j];auto& n=totals[j];
+      if(!x.count){row.push_back("記録なし");++r.missing;++n[0];}
+      else if(x.count==1&&x.first.empty()){row.push_back("状態空欄");++r.blank;++n[2];}
+      else if(x.count==1){row.push_back("記録: "+x.first);++r.single;++n[1];}
+      else if(x.conflict){row.push_back("複数異なる状態 ("+std::to_string(x.count)+")");++r.conflict;++n[4];}
+      else{row.push_back("複数同一状態 ("+std::to_string(x.count)+"): "+(x.first.empty()?"状態空欄":x.first));++r.repeated;++n[3];}
+    }
+    if(!append(r.matrix,row))return fail("limit");
+  }
+  for(size_t j=0;j<kb_ids.size();++j){
+    const auto& n=totals[j];if(!append(r.summary,{kb_ids[j],std::to_string(r.devices),std::to_string(n[0]),std::to_string(n[1]),std::to_string(n[2]),std::to_string(n[3]),std::to_string(n[4])}))return fail("limit");
+  }
+  return r;
+}
+
 struct TableUnpivotOptions {
   bool csv=false,header=true,skip_empty=false;
   std::string id_columns="1",value_columns;
@@ -5193,6 +5487,247 @@ inline TimeBucketResult CountTimeBuckets(std::string_view input,const TimeBucket
     TableRow row={std::to_string(i+1),status[i],bucket[i]};
     row.insert(row.end(),rows[i].begin(),rows[i].end());
     if(!append(r.audit,row))return fail("limit");
+  }
+  return r;
+}
+
+// Audit explicitly supplied schedules against explicitly supplied event rows.
+// Match only mutually unique same-key candidates inside the stated window.
+// Never assign an event by proximity when there is a competing candidate.
+struct ScheduleAuditOptions {
+  bool csv_a=false,csv_b=false,header=true;
+  std::string keys_a="1",keys_b="1";
+  size_t time_a=2,time_b=2;
+  int zone_a=1,zone_b=1,early_minutes=5,late_minutes=30;
+};
+struct ScheduleAuditResult {
+  std::string plan,actual,error;
+  size_t plan_rows=0,actual_rows=0,matched=0,early=0,on_time=0,late=0,
+      plan_unmatched=0,actual_unmatched=0,plan_held=0,actual_held=0,
+      plan_invalid=0,actual_invalid=0,plan_blank=0,actual_blank=0,error_row=0;
+  bool formula_like=false;
+};
+inline ScheduleAuditResult AuditSchedule(std::string_view planned,std::string_view actual,
+                                          const ScheduleAuditOptions& o) {
+  ScheduleAuditResult r;
+  auto fail=[&](std::string err,size_t row=0){r={};r.error=std::move(err);r.error_row=row;return r;};
+  if(planned.size()>262144||actual.size()>262144||o.zone_a<0||o.zone_a>2||
+     o.zone_b<0||o.zone_b>2||o.early_minutes<0||o.early_minutes>1440||
+     o.late_minutes<0||o.late_minutes>1440)return fail("limit");
+  const auto a=ParseTable(planned,o.csv_a?',':'\t'),b=ParseTable(actual,o.csv_b?',':'\t');
+  if(!a.error.empty())return fail("A:"+a.error);
+  if(!b.error.empty())return fail("B:"+b.error);
+  const auto& ar=a.rows;const auto& br=b.rows;
+  const size_t first=o.header?1:0;
+  if(ar.empty()||br.empty()||ar.size()+br.size()<=2*first)return fail("empty");
+  for(size_t side=0;side<2;++side){
+    const auto& rows=side?br:ar;
+    if(rows.size()>2048||rows.front().size()+7>256)return fail("limit");
+    for(size_t j=0;j<rows.size();++j)
+      if(rows[j].size()!=rows.front().size())return fail(side?"B:rectangle":"A:rectangle",j+1);
+  }
+  auto keycols=[](std::string_view keys,size_t width){
+    return LedgerBlank(keys)?std::optional<std::vector<size_t>>(std::vector<size_t>{}):LookupColumns(keys,width,8);
+  };
+  const auto ak=keycols(o.keys_a,ar.front().size()),bk=keycols(o.keys_b,br.front().size());
+  if(!ak||!bk||ak->size()!=bk->size()||o.time_a<1||o.time_a>ar.front().size()||
+     o.time_b<1||o.time_b>br.front().size()||
+     std::find(ak->begin(),ak->end(),o.time_a-1)!=ak->end()||
+     std::find(bk->begin(),bk->end(),o.time_b-1)!=bk->end())return fail("columns");
+  struct Row { std::optional<int64_t> time;size_t candidates=0,other=0;
+    std::string status,reason;std::optional<int64_t> delta; };
+  struct Group {std::vector<size_t> a,b;bool invalid=false;};
+  std::map<TableRow,Group> groups;
+  std::vector<Row> aa(ar.size()),bb(br.size());
+  r.plan_rows=ar.size()-first;r.actual_rows=br.size()-first;
+  auto collect=[&](const auto& rows,const auto& keys,size_t t,int zone,auto& info,bool is_actual){
+    for(size_t j=first;j<rows.size();++j){
+      const auto& row=rows[j];auto& x=info[j];TableRow key;
+      bool blank=false;
+      for(auto k:keys){if(LedgerBlank(row[k]))blank=true;key.push_back(row[k]);}
+      if(blank){x.status="キー空欄";++(is_actual?r.actual_blank:r.plan_blank);continue;}
+      x.time=IntervalEndpoint(row[t-1],zone);
+      auto& g=groups[key];
+      (is_actual?g.b:g.a).push_back(j);
+      if(!x.time){x.status="時刻不正";g.invalid=true;++(is_actual?r.actual_invalid:r.plan_invalid);}
+    }
+  };
+  collect(ar,*ak,o.time_a,o.zone_a,aa,false);
+  collect(br,*bk,o.time_b,o.zone_b,bb,true);
+  const int64_t before=int64_t{o.early_minutes}*60000000000LL,after=int64_t{o.late_minutes}*60000000000LL;
+  auto delta=[](int64_t x,int64_t y)->std::optional<int64_t>{
+    if((y>0&&x<INT64_MIN+y)||(y<0&&x>INT64_MAX+y))return {};
+    return x-y;
+  };
+  for(const auto& [key,g]:groups){
+    if(g.invalid){
+      for(auto j:g.a)if(aa[j].time){aa[j].status="保留";aa[j].reason="同一キーに時刻不正";++r.plan_held;}
+      for(auto j:g.b)if(bb[j].time){bb[j].status="保留";bb[j].reason="同一キーに時刻不正";++r.actual_held;}
+      continue;
+    }
+    for(auto i:g.a)for(auto j:g.b){
+      const auto d=delta(*bb[j].time,*aa[i].time);
+      if(!d||*d<-before||*d>after)continue;
+      ++aa[i].candidates;aa[i].other=j;
+      ++bb[j].candidates;bb[j].other=i;
+    }
+    for(auto i:g.a){
+      auto& x=aa[i];
+      if(!x.candidates){x.status="該当実績なし";++r.plan_unmatched;continue;}
+      auto& y=bb[x.other];
+      if(x.candidates!=1||y.candidates!=1){x.status="保留";x.reason="複数の照合候補";++r.plan_held;continue;}
+      x.delta=delta(*y.time,*x.time);y.delta=x.delta;
+      const auto d=*x.delta;
+      x.status=y.status=d<0?"早い":d>0?"遅い":"時刻一致";
+      ++r.matched;if(d<0)++r.early;else if(d>0)++r.late;else ++r.on_time;
+    }
+    for(auto j:g.b){
+      auto& y=bb[j];
+      if(!y.status.empty())continue;
+      if(!y.candidates){y.status="該当予定なし";++r.actual_unmatched;}
+      else{y.status="保留";y.reason="複数の照合候補";++r.actual_held;}
+    }
+  }
+  auto append=[&](std::string& target,const TableRow& row){
+    if(!target.empty())target+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)target+='\t';const auto& value=row[j];
+      const auto q=value.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=value.npos&&std::string_view("=+-@").find(value[q])!=value.npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      if(quote)target+='\"';
+      for(char c:value){if(c=='\"')target+='\"';target+=c;if(target.size()>1048576)return false;}
+      if(quote)target+='\"';if(target.size()>1048576)return false;
+    }return true;
+  };
+  auto output=[&](std::string& target,const auto& rows,const auto& info,
+                  const auto& other_rows,size_t other_time,bool is_actual){
+    TableRow head={"原表レコード","判定","候補数",is_actual?"予定レコード":"実績レコード",
+      is_actual?"予定時刻原文":"実績時刻原文","実績－予定(ms)","補足"};
+    if(o.header)head.insert(head.end(),rows[0].begin(),rows[0].end());
+    else for(size_t j=0;j<rows[0].size();++j)head.push_back("第"+std::to_string(j+1)+"列");
+    if(!append(target,head))return false;
+    for(size_t i=first;i<rows.size();++i){
+      const auto& x=info[i];const bool paired=x.delta.has_value();
+      TableRow row={std::to_string(i+1),x.status,x.time&&x.reason!="同一キーに時刻不正"?std::to_string(x.candidates):"",
+        paired?std::to_string(x.other+1):"",paired?other_rows[x.other][other_time-1]:"",
+        paired?TimestampDeltaMillis(*x.delta):"",x.reason};
+      row.insert(row.end(),rows[i].begin(),rows[i].end());
+      if(!append(target,row))return false;
+    }return true;
+  };
+  if(!output(r.plan,ar,aa,br,o.time_b,false)||!output(r.actual,br,bb,ar,o.time_a,true))return fail("limit");
+  return r;
+}
+
+// Batch report calculations from user supplied measurements only. Keep source
+// size, stored size and transferred size separate: dedup, incrementals and
+// compression cannot be inferred from any of those values.
+struct BackupBatchOptions {
+  bool csv=false,header=true;
+  size_t source=2,stored=3,transferred=4,files=5,elapsed=6;
+};
+struct BackupBatchResult {
+  std::string table,error;
+  size_t rows=0,capacity_rows=0,ratio_rows=0,transfer_rows=0,file_rows=0,
+      missing_rows=0,invalid_rows=0,zero_duration_rows=0,zero_basis_rows=0,error_row=0;
+  bool formula_like=false;
+};
+inline std::optional<uint64_t> BackupBatchElapsed(std::string_view text){
+  const auto valid=BackupDuration(text);
+  if(valid)return valid;
+  // A recorded zero is not missing. It can be printed but cannot be used
+  // as a denominator. Only syntactically valid zero durations qualify.
+  auto colon=text.find(':');
+  if(colon<1||colon>4||text.substr(0,colon).find_first_not_of('0')!=text.npos)return {};
+  const auto tail=text.substr(colon+1);
+  return tail=="00"||tail=="00:00"?std::optional<uint64_t>(0):std::nullopt;
+}
+inline BackupBatchResult MeasureBackupTable(std::string_view input,const BackupBatchOptions& o){
+  BackupBatchResult r;
+  auto fail=[&](std::string err,size_t row=0){r={};r.error=std::move(err);r.error_row=row;return r;};
+  if(input.size()>262144)return fail("limit");
+  const auto parsed=ParseTable(input,o.csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& rows=parsed.rows;const size_t first=o.header?1:0;
+  if(rows.size()<=first)return fail("empty");
+  const size_t width=rows.front().size();
+  if(rows.size()>2048||width+11>256)return fail("limit");
+  for(size_t j=0;j<rows.size();++j)if(rows[j].size()!=width)return fail("rectangle",j+1);
+  const std::array<size_t,5> columns={o.source,o.stored,o.transferred,o.files,o.elapsed};
+  std::set<size_t> used;
+  for(auto col:columns)if(col&&(col>width||!used.insert(col).second))return fail("columns");
+  if(!((o.source&&o.stored)||(o.transferred&&o.elapsed)||(o.files&&o.elapsed)))return fail("columns");
+  auto append=[&](std::string& target,const TableRow& row){
+    if(!target.empty())target+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)target+='\t';const auto& value=row[j];
+      const auto q=value.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=value.npos&&std::string_view("=+-@").find(value[q])!=value.npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      if(quote)target+='\"';
+      for(char c:value){if(c=='\"')target+='\"';target+=c;if(target.size()>1048576)return false;}
+      if(quote)target+='\"';if(target.size()>1048576)return false;
+    }return true;
+  };
+  TableRow header={"原表レコード","計測確認","容量差(B概算)","保存容量比(%)","削減率(%)","経過秒",
+    "転送(MB/s)","転送(MiB/s)","転送(Mbps)","件/秒","件/時間"};
+  if(o.header)header.insert(header.end(),rows[0].begin(),rows[0].end());
+  else for(size_t j=0;j<width;++j)header.push_back("第"+std::to_string(j+1)+"列");
+  if(!append(r.table,header))return fail("limit");
+  r.rows=rows.size()-first;
+  for(size_t i=first;i<rows.size();++i){
+    const auto& row=rows[i];std::string notes;bool missing=false,invalid=false;
+    auto note=[&](std::string_view text){if(!notes.empty())notes+=" / ";notes+=text;};
+    auto raw=[&](size_t col,std::string_view label)->std::optional<std::string_view>{
+      if(!col)return {};
+      const auto value=LedgerTrimAscii(row[col-1]);
+      if(LedgerBlank(value)){missing=true;note(std::string(label)+"空欄");return {};}
+      return value;
+    };
+    auto bytes=[&](size_t col,std::string_view label)->std::optional<double>{
+      const auto value=raw(col,label);if(!value)return {};
+      const auto result=BackupBytes(*value);
+      if(!result){invalid=true;note(std::string(label)+"不正");}
+      return result;
+    };
+    const auto src=bytes(o.source,"元容量"),dst=bytes(o.stored,"保存容量"),sent=bytes(o.transferred,"転送容量");
+    std::optional<uint64_t> files,seconds;
+    if(const auto v=raw(o.files,"件数")){
+      files=WorkUnsigned(*v,1000000000000ULL);
+      if(!files){invalid=true;note("件数不正");}
+    }
+    if(const auto v=raw(o.elapsed,"経過時間")){
+      seconds=BackupBatchElapsed(*v);
+      if(!seconds){invalid=true;note("経過時間不正");}
+    }
+    TableRow out(11);
+    out[0]=std::to_string(i+1);
+    if(src&&dst){
+      ++r.capacity_rows;
+      const double delta=*dst-*src;
+      out[2]=BackupFormat(delta==0?0.0:delta);
+      if(*src>0){
+        ++r.ratio_rows;out[3]=BackupFormat(*dst / *src * 100.0);
+        // Negative reduction explicitly means an increase.
+        const double reduction=-delta / *src *100.0;out[4]=BackupFormat(reduction==0?0.0:reduction);
+      }else{note("元容量0・比率なし");++r.zero_basis_rows;}
+    }
+    if(seconds){
+      out[5]=std::to_string(*seconds);
+      if(*seconds==0){note("経過0秒・速度なし");++r.zero_duration_rows;}
+      else{
+        if(sent){++r.transfer_rows;const double speed=*sent/double(*seconds);
+          out[6]=BackupFormat(speed/1e6);out[7]=BackupFormat(speed/1048576.0);out[8]=BackupFormat(speed*8.0/1e6);}
+        if(files){++r.file_rows;const double speed=double(*files)/double(*seconds);
+          out[9]=BackupFormat(speed);out[10]=BackupFormat(speed*3600.0);}
+      }
+    }
+    if(missing)++r.missing_rows;
+    if(invalid)++r.invalid_rows;
+    out[1]=notes.empty()?"指定項目内OK":std::move(notes);
+    out.insert(out.end(),row.begin(),row.end());
+    if(!append(r.table,out))return fail("limit");
   }
   return r;
 }

@@ -179,7 +179,8 @@ rekey_tools::PredicateProfile LexicalProfile(dictionary::PosMatcher pos,
     pos.IsRekeyCopulaNominal(lid),pos.IsRekeyTerminalAdjective(lid),
     te,pos.IsRekeyTeGenericTaStem(lid),pos.IsRekeyTerminalVerb(lid),
     te||(pos.IsRekeyPastStem(lid)&&reading.ends_with("かっ")),
-    pos.IsRekeyConditionalStem(lid)};
+    pos.IsRekeyConditionalStem(lid),
+    pos.IsContentNoun(lid)&&!pos.IsUniqueNoun(lid)};
 }
 
 struct InnerPredicateWitness {
@@ -461,6 +462,11 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
           rekey_tools::OfferPredicateContinuations(
               request.key(),base.value,base.content_key,base.content_value,
               pos->IsRekeyDesireVerbStem(base.lid),pos->IsRekeyNegativeVerbStem(base.lid),&picks);
+          if(picks.values().size()==before){
+            rekey_tools::OfferNounReportConnectors(
+                request.key(),base.value,base.content_key,base.content_value,
+                pos->IsContentNoun(base.lid)&&!pos->IsUniqueNoun(base.lid),&picks);
+          }
           if(picks.values().size()==before){
             rekey_tools::OfferCopulaContinuations(
                 request.key(),base.value,base.content_key,base.content_value,
