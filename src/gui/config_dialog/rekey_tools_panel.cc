@@ -1418,7 +1418,7 @@ class Tools final : public QDialog {
     auto* status=Hint(QString());status->setTextFormat(Qt::PlainText);v->addWidget(status);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyCadenceOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
     auto result=std::make_shared<rekey_tools::CadenceResult>();
-    auto show=[=]{const auto& t=view->currentIndex()==0?result->slots:result->audit;output->setPlainText(QString::fromUtf8(t.data(),t.size()));};
+    auto show=[=]{const auto& t=view->currentIndex()==0?result->schedule_rows:result->audit;output->setPlainText(QString::fromUtf8(t.data(),t.size()));};
     auto* run=Action(v,QStringLiteral("予定枠と記録を点検"),[=]{
       rekey_tools::CadenceOptions o;o.start=start->text().toUtf8().toStdString();o.end=end->text().toUtf8().toStdString();o.zone=zone->currentIndex();o.minutes=step->value();o.tolerance=tolerance->value();o.csv=format->currentIndex()==1;o.header=header->isChecked();o.time_column=col->value();
       *result=rekey_tools::AuditCadence(source->toPlainText().toUtf8().toStdString(),o);

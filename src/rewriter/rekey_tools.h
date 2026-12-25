@@ -5731,7 +5731,7 @@ struct CadenceOptions {
   std::string start,end;
 };
 struct CadenceResult {
-  std::string slots,audit,error;
+  std::string schedule_rows,audit,error;
   size_t expected=0,single=0,missing=0,multiple=0,outside=0,invalid=0,
     observed=0,longest_missing=0,error_row=0;
   bool formula_like=false;
@@ -5782,7 +5782,7 @@ inline CadenceResult AuditCadence(std::string_view input,const CadenceOptions& o
       if(quote)out+='"';if(out.size()>1048576)return false;
     }return true;
   };
-  if(!append(r.slots,{"予定時刻(JST)","判定","記録件数","実績時刻原文","差(ms)","元レコード"}))return fail("limit");
+  if(!append(r.schedule_rows,{"予定時刻(JST)","判定","記録件数","実績時刻原文","差(ms)","元レコード"}))return fail("limit");
   size_t streak=0;
   for(size_t j=0;j<grid.size();++j){
     const auto& found=groups[j];
@@ -5793,7 +5793,7 @@ inline CadenceResult AuditCadence(std::string_view input,const CadenceOptions& o
       if(found.size()==1){++r.single;row[1]="単一記録";size_t i=found.front();row[3]=rows[i][o.time_column-1];row[4]=TimestampDeltaMillis(*items[i].delta);row[5]=std::to_string(i+1);}
       else{++r.multiple;row[1]="複数記録・要確認";}
     }
-    if(!append(r.slots,row))return fail("limit");
+    if(!append(r.schedule_rows,row))return fail("limit");
   }
   TableRow head={"元レコード","判定","予定時刻(JST)","差(ms)"};
   if(o.header)head.insert(head.end(),rows.front().begin(),rows.front().end());

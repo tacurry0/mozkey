@@ -1647,7 +1647,7 @@ TEST(RekeyToolsTest, CadenceUsesExplicitIntervalsAndNoSuccessInference) {
   CadenceOptions o;o.start="2026-12-25 00:00:00";o.end="2026-12-25 04:00:00";
   auto r=AuditCadence("時刻\t注記\n2026-12-25 00:01:00\t001\n2026-12-25 03:00:00\t002\n2026-12-25 03:01:00\t003\nbad\t004\n2026-12-25 07:00:00\t005",o);
   ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.expected,5);EXPECT_EQ(r.single,1);EXPECT_EQ(r.multiple,1);EXPECT_EQ(r.missing,3);EXPECT_EQ(r.longest_missing,2);EXPECT_EQ(r.invalid,1);EXPECT_EQ(r.outside,1);
-  EXPECT_NE(r.slots.find("複数記録・要確認"),std::string::npos);EXPECT_NE(r.audit.find("004"),std::string::npos);
+  EXPECT_NE(r.schedule_rows.find("複数記録・要確認"),std::string::npos);EXPECT_NE(r.audit.find("004"),std::string::npos);
   o.tolerance=30;EXPECT_EQ(AuditCadence("時刻",o).error,"interval");
   EXPECT_EQ(FindToolNavigation(2,"snapshot cadence"),(std::vector<int>{40}));
 }
