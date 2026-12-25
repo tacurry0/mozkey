@@ -262,6 +262,8 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
            rekey::NativeTerminalVerbBoundary(now))flags|=rekey::kClauseTerminal;
         if(rekey::NativeTerminalAdjectiveBoundary(now,pos_.IsRekeyTerminalAdjective(top.lid),
            pos_.IsRekeyTerminalAdjective(top.rid)))flags|=rekey::kClauseAdjective;
+        if(rekey::NativeAdjectiveKuBoundary(now,pos_.IsRekeyContinuativeAdjective(top.lid),
+           pos_.IsRekeyContinuativeAdjective(top.rid)))flags|=rekey::kClauseAdjectiveKu;
         // Apply the same witnessed boundary families used by the ordinary
         // suffix path, but never take a preceding witness across punctuation.
         const auto* before_prior=i>1&&prior&&!units[i-2].mark?&native[i-2]:nullptr;
@@ -529,6 +531,8 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       const bool adjective_boundary=rekey::NativeTerminalAdjectiveBoundary(
           current,pos_.IsRekeyTerminalAdjective(head.lid),
           pos_.IsRekeyTerminalAdjective(head.rid));
+      const bool adjective_ku_boundary=rekey::NativeAdjectiveKuBoundary(current,
+          pos_.IsRekeyContinuativeAdjective(head.lid),pos_.IsRekeyContinuativeAdjective(head.rid));
       bool before_stem=false;
       if(i>1&&before){
         const auto& prev=segments->conversion_segment(i-2).candidate(0);
@@ -559,7 +563,7 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
                      pos_.IsWeakCompoundVerbPrefix(marker.rid);
       }
       const bool honorific=rekey::NativeHonorificVerbBoundary(current,merged_prefix,split_prefix);
-      if(!te_boundary&&!polite_boundary&&!honorific&&!negative_boundary&&!desire_boundary&&!copula_boundary&&!terminal_boundary&&!adjective_boundary&&!past_boundary&&!aspect_boundary&&!conditional_boundary&&!noun_report_boundary)continue;
+      if(!te_boundary&&!polite_boundary&&!honorific&&!negative_boundary&&!desire_boundary&&!copula_boundary&&!terminal_boundary&&!adjective_boundary&&!past_boundary&&!aspect_boundary&&!conditional_boundary&&!noun_report_boundary&&!adjective_ku_boundary)continue;
       std::string tail;
       for (size_t j=i;j<=last;++j)tail+=segments->conversion_segment(j).candidate(0).value;
       const size_t offset=native_offsets[i];
@@ -580,6 +584,8 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
         if(!repaired&&copula_boundary)repaired=rekey::RepairNativeCopulaAuxiliary(typed,grammar_witness,&reversible_preview);
         if(!repaired&&noun_report_boundary)
           repaired=rekey::RepairNativeNounReportConnector(typed,grammar_witness,&reversible_preview);
+        if(!repaired&&adjective_ku_boundary)
+          repaired=rekey::RepairNativeAdjectiveKu(typed,grammar_witness,&reversible_preview);
         if(!repaired&&terminal_boundary)repaired=rekey::RepairNativeTerminalClause(typed,grammar_witness,&reversible_preview);
         if(!repaired&&(terminal_boundary||adjective_boundary))
           repaired=rekey::RepairNativeJudgementClause(typed,grammar_witness,adjective_boundary,&reversible_preview);

@@ -125,7 +125,7 @@ enum ClauseBoundary : uint32_t {
   kClauseTerminal=16u, kClauseAdjective=32u, kClauseDesire=64u,
   kClausePast=128u, kClauseAspect=256u, kClauseConditional=512u,
   kClauseHonorific=1024u,
-  kClauseNounReport=2048u,
+  kClauseNounReport=2048u, kClauseAdjectiveKu=4096u,
 };
 // Explicit-only duplicate of a completed grammatical auxiliary. Both
 // complete copies must be present verbatim in the native tail, with a
@@ -203,8 +203,8 @@ std::optional<std::string> RepairNativeCopulaAuxiliary(
     std::string_view typed, std::string_view native_tail,
     bool* reversible_preview=nullptr);
 // A separately witnessed ordinary content noun followed by a complete
-// business connector. Only internal duplicated kana is repaired; short
-// markers are explicit-only, names and arbitrary related words untouched.
+// business connector. One internal duplicated kana or vetted missing
+// dakuten/sokuon spelling; short forms explicit-only. No lexical guesses.
 std::optional<std::string> RepairNativeNounReportConnector(
     std::string_view typed,std::string_view native_tail,
     bool* reversible_preview=nullptr);
@@ -214,6 +214,9 @@ std::optional<std::string> RepairNativeTerminalClause(
     std::string_view typed,std::string_view native_tail,
     bool* reversible_preview=nullptr);
 // Independent i-adjective dictionary form, proven by both native POS ends.
+bool NativeAdjectiveKuBoundary(const NativeTeUnit& unit,bool adjective_left,bool adjective_right);
+std::optional<std::string> RepairNativeAdjectiveKu(
+    std::string_view typed,std::string_view native_tail,bool* reversible_preview=nullptr);
 bool NativeTerminalAdjectiveBoundary(const NativeTeUnit& unit, bool adjective_left,
                                      bool adjective_right);
 // Preserve the lexical verb/adjective, modality, tense, and negation while

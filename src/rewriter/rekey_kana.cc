@@ -1357,7 +1357,8 @@ constexpr View kPoliteConnectorHeads[]={"ます","ました","ません","ませ
 constexpr View kNominalConnectorHeads[]={"です","でした","でございます",
     "でございました","ではありません","ではありませんでした",
     "じゃありません","じゃありませんでした","ではないです",
-    "ではなかったです","じゃないです","じゃなかったです"};
+    "ではなかったです","じゃないです","じゃなかったです",
+    "である","であった","ではない","ではなかった","でない","でなかった"};
 constexpr View kAdjectiveConnectorHeads[]={"です"};
 constexpr View kNegativeConnectorHeads[]={"ない","なかった"};
 constexpr View kDesireConnectorHeads[]={"たい","たかった","たくない","たくなかった"};
@@ -1591,13 +1592,13 @@ std::optional<std::string> RepairNativeDesireAuxiliary(
 }
 
 // Unlike general lexical correction, this requires a witnessed native
-// content noun and a completed connective; only one internal identical
-// kana repetition is removable. Valid/unfinished alternate grammar is
-// protected and two possible target readings are never ranked by guess.
+// content noun and a completed connective. A repeated internal kana or
+// one specifically vetted missing dakuten/sokuon spelling can be repaired.
+// Correct/unfinished alternates stay protected; never infer a lexical head.
 std::optional<std::string> RepairNativeNounReportConnector(
     View typed,View native_tail,bool* reversible_preview){
   if(reversible_preview)*reversible_preview=false;
-  if(typed!=native_tail||!IsKana(typed)||typed.size()<4*kKana||typed.size()>144)return std::nullopt;
+  if(typed!=native_tail||!IsKana(typed)||typed.size()<3*kKana||typed.size()>144)return std::nullopt;
   constexpr View forms[]={
     "により","によって","によりまして","において","における","について","につきまして",
     "につきましては","にかんして","にかんする","にたいして","にたいする",
@@ -1609,16 +1610,38 @@ std::optional<std::string> RepairNativeNounReportConnector(
   };
   for(View form:forms)if(typed==form||form.starts_with(typed))return std::nullopt;
   std::optional<std::string> answer;
+  bool preview=false;
+  auto offer=[&](View form,bool safe){
+    if(answer&&*answer!=form)return false;
+    if(answer)preview=preview&&safe;
+    else{answer=std::string(form);preview=safe;}
+    return true;
+  };
+  // Fixed readings only; no fuzzy dictionary edit or lexical substitution.
+  // In particular, do not turn ordinary 「にしたかい」 into に従い or
+  // 「のいかんとして」 into 一環として; both can have another reading.
+  struct Fixed {View typed,target;bool safe;};
+  constexpr Fixed fixed[]={
+    {"によて","によって",false},{"によつて","によって",false},
+    {"にともなて","にともなって",false},{"にともなつて","にともなって",false},
+    {"にしたがて","にしたがって",false},{"にしたがつて","にしたがって",false},
+    {"のいつかんとして","のいっかんとして",false},
+    {"にもとつき","にもとづき",false},{"にもとついて","にもとづいて",true},
+    {"にしたかって","にしたがって",true},
+    {"におうして","におうじて",false},{"をつうして","をつうじて",false},
+    {"をのそき","をのぞき",false},{"をのそいて","をのぞいて",true},
+    {"にさきたち","にさきだち",false},{"とくらへて","とくらべて",false},
+    {"のじょうきょうにおうして","のじょうきょうにおうじて",false},
+  };
+  for(const auto& item:fixed)if(typed==item.typed&&!offer(item.target,item.safe))return std::nullopt;
   for(View form:forms){
     if(typed.size()!=form.size()+kKana)continue;
     for(size_t at=kKana;at+kKana<form.size();at+=kKana){
       if(typed!=std::string(form.substr(0,at+kKana)).append(form.substr(at,kKana)).append(form.substr(at+kKana)))continue;
-      if(answer&&*answer!=form)return std::nullopt;
-      answer=std::string(form);
+      if(!offer(form,form.size()>=4*kKana&&IsReversibleLiveReadingEdit(typed,form)))return std::nullopt;
     }
   }
-  if(answer&&reversible_preview)
-    *reversible_preview=answer->size()>=4*kKana&&IsReversibleLiveReadingEdit(typed,*answer);
+  if(answer&&reversible_preview)*reversible_preview=preview;
   return answer;
 }
 
@@ -1646,6 +1669,25 @@ std::optional<std::string> RepairNativeCopulaAuxiliary(
     "ではなかったです","ではないでしょうか","ではなかったでしょうか",
     "じゃありません","じゃありませんでした","じゃないです",
     "じゃなかったです","じゃないでしょうか","じゃなかったでしょうか",
+    // Plain/formal nominal clauses: do not convert tense, negation,
+    // speculation or a valid partial. A complete lexical POS boundary is
+    // independently checked by the native caller.
+    "である","であり","であった","であって","であっても","であれば","であれ",
+    "であろう","であろうか","でありながら","でありました","であります",
+    "であるため","であったため","であることから","であったことから",
+    "であること","であったこと","であることを","であったことを",
+    "であることが","であったことが","であると","であったと",
+    "であるという","であったという","であるということ","であったということ",
+    "であるか","であるかどうか","であるとは","であるなら","であるならば",
+    "であったか","であったかどうか","であったなら","であったならば",
+    "であるとおもいます","であるとかんがえます",
+    "ではない","ではなかった","ではなく","ではなくて","ではなくても",
+    "ではなければ","ではないか","ではなかったか","ではないため","ではなかったため",
+    "ではないこと","ではないことから","ではなかったことから",
+    "ではないと","ではなかったと","ではないという","ではないかどうか",
+    "でない","でなかった","でなく","でなくて","でなくても","でなければ",
+    "でないため","でなかったため","でないこと","でないことから","でないか",
+    "じゃない","じゃなかった","じゃなく","じゃなくて","じゃなくても",
   };
   return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
 }
@@ -1681,6 +1723,46 @@ std::optional<std::string> RepairNativeTerminalClause(
 
 // No adjective inference from spelling alone. The whole native lexical
 // candidate must be unchanged and both endpoints must prove the dictionary form.
+// -ku is a distinct native adjective inflection. Spelling alone cannot
+// distinguish the continuative of a verb or the end of a noun.
+bool NativeAdjectiveKuBoundary(const NativeTeUnit& unit,bool adjective_left,bool adjective_right){
+  return adjective_left&&adjective_right&&IsKana(unit.key)&&unit.key.size()>=2*kKana&&
+      unit.key.ends_with("く")&&unit.value.size()>kKana&&unit.value.ends_with("く")&&
+      unit.key==unit.content_key&&unit.value==unit.content_value;
+}
+
+std::optional<std::string> RepairNativeAdjectiveKu(View typed,View native_tail,bool* reversible_preview){
+  if(reversible_preview)*reversible_preview=false;
+  if(typed!=native_tail||!IsKana(typed))return std::nullopt;
+  constexpr View heads[]={"ない","なかった","ありません","ありませんでした",
+    "なります","なりました","なりません","なりませんでした"};
+  const auto dependent=RepairPoliteConnector(typed,native_tail,heads);
+  if(dependent.protected_tail||dependent.value){
+    if(reversible_preview)*reversible_preview=dependent.preview;return dependent.value;
+  }
+  // Include complete valid neighboring forms to protect questions,
+  // negation, conjunction and partial compositions from forced repairs.
+  constexpr View endings[]={
+    "ない","ないです","ないですか","ないでしょうか","ないですね","ないか","ないよ",
+    "ないので","ないのですが","ないけれど","ないから","ないため","ないばあい",
+    "なかった","なかったです","なかったですか","なかったでしょうか","なかったので",
+    "なかったのですが","なかったため","なかったばあい","なかったら","なかったか",
+    "なくて","なくても","なくない","なくなかった","なくなって","なくなりました",
+    "なくなります","なければ","ならない","ならなかった","ならないです",
+    "ありません","ありませんか","ありませんでした","ありませんでしたか",
+    "ありませんでしょうか","ありませんので","ありませんでしたので",
+    "なる","なれば","なりそう","なりそうです","なります","なりました",
+    "なりません","なりませんでした","なりますか","なりましたか","なりませんか",
+    "なりますので","なりましたので","なりませんので","なって","なっています",
+    "なっていました","なっていません","なっていませんでした","なってしまいました",
+    "なるでしょうか","なっているでしょうか","なっていないでしょうか",
+    "て","ても","ては","てよい","ていい","てよかった","てよかったです",
+    "てこまります","てこまりました","てこまっています","てすみません",
+    "てもうしわけありません","てもうしわけありませんでした",
+  };
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
 bool NativeTerminalAdjectiveBoundary(const NativeTeUnit& unit,
                                      bool adjective_left, bool adjective_right) {
   return adjective_left && adjective_right && IsKana(unit.key) &&
@@ -2262,6 +2344,7 @@ std::optional<NativeClauseRepair> RepairInternalNativeClause(
         if(flags&kClauseDesire)offer(RepairNativeDesireAuxiliary(typed,witness));
         if(flags&kClauseCopula)offer(RepairNativeCopulaAuxiliary(typed,witness));
         if(flags&kClauseNounReport)offer(RepairNativeNounReportConnector(typed,witness));
+        if(flags&kClauseAdjectiveKu)offer(RepairNativeAdjectiveKu(typed,witness));
         if(flags&kClauseTerminal)offer(RepairNativeTerminalClause(typed,witness));
         if(flags&(kClauseTerminal|kClauseAdjective))
           offer(RepairNativeJudgementClause(typed,witness,flags&kClauseAdjective));

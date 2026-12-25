@@ -1384,6 +1384,62 @@ TEST_F(RekeyCorrectionTest, NounReportConnectorKeepsNativeHead) {
   EXPECT_FALSE(Run("しりょうをふままえて"));
 }
 
+TEST_F(RekeyCorrectionTest, NounReportConnectorVettedDakuonAndSokuon) {
+  config_.set_rekey_correction_level(4);
+  auto* noun=Add("しりょう","資料");noun->lid=noun->rid=pos_.GetGeneralNounId();
+  Add("にもとついて","にもとついて");
+  ASSERT_TRUE(Run("しりょうにもとついて"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料");
+  const auto& repaired=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(repaired.value,"にもとづいて");
+  EXPECT_TRUE(repaired.attributes&converter::Attribute::NO_LEARNING);
+  EXPECT_TRUE(repaired.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  segments_.Clear();noun=Add("しょうがい","障害");noun->lid=noun->rid=pos_.GetGeneralNounId();
+  Add("によて","によて");
+  ASSERT_TRUE(Run("しょうがいによて"));
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"によって");
+  EXPECT_FALSE(segments_.conversion_segment(1).candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  segments_.Clear();noun=Add("しりょう","資料");noun->lid=noun->rid=pos_.GetGeneralNounId();
+  Add("にしたかい","にしたかい");EXPECT_FALSE(Run("しりょうにしたかい"));
+  segments_.Clear();noun=Add("しりょう","資料");noun->lid=noun->rid=pos_.GetUniqueNounId();
+  Add("にもとついて","にもとついて");EXPECT_FALSE(Run("しりょうにもとついて"));
+}
+
+TEST_F(RekeyCorrectionTest, NativeAdjectiveKuRepairsNegativeAndTransition) {
+  config_.set_rekey_correction_level(4);
+  auto* adj=Add("むずかしく","難しく");adj->lid=adj->rid=pos_.GetRekeyContinuativeAdjectiveId();
+  Add("ありませんででした","ありませんででした");
+  ASSERT_TRUE(Run("むずかしくありませんででした"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"難しく");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"ありませんでした");
+  EXPECT_TRUE(segments_.conversion_segment(1).candidate(1).attributes&converter::Attribute::NO_LEARNING);
+  segments_.Clear();adj=Add("おそく","遅く");adj->lid=adj->rid=pos_.GetRekeyContinuativeAdjectiveId();
+  Add("なりまましいた","なりまましいた"); // not a vetted grammar error
+  EXPECT_FALSE(Run("おそくなりまましいた"));
+  segments_.Clear();adj=Add("おそく","遅く");adj->lid=adj->rid=pos_.GetGeneralNounId();
+  Add("ありませんででした","ありませんででした");EXPECT_FALSE(Run("おそくありませんででした"));
+  segments_.Clear();adj=Add("むずかしく","難しく");adj->lid=adj->rid=pos_.GetRekeyContinuativeAdjectiveId();
+  Add("なかった","なかった");EXPECT_FALSE(Run("むずかしくなかった"));
+}
+
+TEST_F(RekeyCorrectionTest, PlainFormalNominalCopulaPreservesNativePolarity) {
+  config_.set_rekey_correction_level(4);
+  auto* noun=Add("たいしょう","対象");noun->lid=noun->rid=pos_.GetRekeyCopulaNominalId();
+  Add("であったたため","であったたため");
+  ASSERT_TRUE(Run("たいしょうであったたため"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"対象");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"であったため");
+  EXPECT_TRUE(segments_.conversion_segment(1).candidate(1).attributes&converter::Attribute::NO_LEARNING);
+  segments_.Clear();noun=Add("ひつよう","必要");noun->lid=noun->rid=pos_.GetRekeyCopulaNominalId();
+  Add("ではなかっったため","ではなかっったため");
+  ASSERT_TRUE(Run("ひつようではなかっったため"));
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"ではなかったため");
+  segments_.Clear();noun=Add("たいしょう","対象");noun->lid=noun->rid=pos_.GetRekeyCopulaNominalId();
+  Add("であれば","であれば");EXPECT_FALSE(Run("たいしょうであれば"));
+  segments_.Clear();noun=Add("むずかしい","難しい");noun->lid=noun->rid=pos_.GetRekeyTerminalAdjectiveId();
+  Add("であったたため","であったたため");EXPECT_FALSE(Run("むずかしいであったたため"));
+}
+
 TEST_F(RekeyCorrectionTest, FormalReportGrammarRepairsOnlyProvenPredicate) {
   config_.set_rekey_correction_level(4);
   auto* stem=Add("おくる","送る");

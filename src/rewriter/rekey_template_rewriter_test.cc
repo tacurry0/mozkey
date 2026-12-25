@@ -306,6 +306,14 @@ TEST(RekeyTemplateRewriterTest, NativePredicateContentContinuation) {
   check("しらべることになりま","調べることになりま","しらべる","調べる",pos.GetRekeyTerminalVerbId(),
       {"調べることになりました。","調べることになります。"});
   check("むずかしいつも","難しいつも","むずかしい","難しい",pos.GetRekeyTerminalAdjectiveId(),{});
+  check("むずかしくなかっ","難しくなかっ","むずかしく","難しく",pos.GetRekeyContinuativeAdjectiveId(),
+      {"難しくなかったです。","難しくなかったでしょうか。"});
+  check("おそくなりま","遅くなりま","おそく","遅く",pos.GetRekeyContinuativeAdjectiveId(),
+      {"遅くなります。","遅くなりました。","遅くなりません。"});
+  check("おおくありませ","多くありませ","おおく","多く",pos.GetRekeyContinuativeAdjectiveId(),
+      {"多くありません。","多くありませんでした。","多くありませんか。"});
+  check("むずかしくなかっ","難しくなかっ","むずかしく","難しく",pos.GetGeneralNounId(),{});
+  check("むずかしくなかった","難しくなかった","むずかしく","難しく",pos.GetRekeyContinuativeAdjectiveId(),{});
   check("おくりますの","送りますの","おくり","送り",pos.GetRekeyDesireVerbStemId(),
       {"送りますので、"});
   check("おくりませんでしたけ","送りませんでしたけ","おくり","送り",pos.GetRekeyDesireVerbStemId(),
@@ -336,6 +344,14 @@ TEST(RekeyTemplateRewriterTest, NativePredicateContentContinuation) {
   check("おくりま","送りま","おくりま","送りま",pos.GetRekeyDesireVerbStemId(),{});
   check("たいしょうで","対象で","たいしょう","対象",pos.GetRekeyCopulaNominalId(),
       {"対象です。","対象でしょうか。","対象でした。"});
+  check("たいしょうであ","対象であ","たいしょう","対象",pos.GetRekeyCopulaNominalId(),
+      {"対象である。","対象であり、","対象であった。"});
+  check("ひつようであることか","必要であることか","ひつよう","必要",pos.GetRekeyCopulaNominalId(),
+      {"必要であることから、"});
+  check("ひつようではなかっ","必要ではなかっ","ひつよう","必要",pos.GetRekeyCopulaNominalId(),
+      {"必要ではなかった。","必要ではなかったため、"});
+  check("たいしょうであれば","対象であれば","たいしょう","対象",pos.GetRekeyCopulaNominalId(),{});
+  check("むずかしいであ","難しいであ","むずかしい","難しい",pos.GetRekeyTerminalAdjectiveId(),{});
   // This is the generic na-adjective POS in data/test/dictionary/id.def;
   // the old misspelled rule omitted it. Do not use the general-noun ID.
   constexpr uint16_t kMockNaAdjective=2018;
@@ -1338,7 +1354,7 @@ TEST(RekeyToolsTest, UnpivotRetainsExactValuesAndOriginalCoordinates) {
 
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
-  EXPECT_EQ(FindToolNavigation(-1,"").size(),40);
+  EXPECT_EQ(FindToolNavigation(-1,"").size(),43);
   EXPECT_EQ(FindToolNavigation(3,"最新行抽出 latest"),(std::vector<int>{30}));
   EXPECT_EQ(FindToolNavigation(3,"path compare"),(std::vector<int>{29}));
   EXPECT_EQ(FindToolNavigation(3,"json records"),(std::vector<int>{28}));
@@ -1597,6 +1613,45 @@ TEST(RekeyToolsTest, FormalReportClausesKeepNativeLexicalSurface) {
   OfferClauseContinuations("おくったけっ","送ったけっ","おくっ","別",false,false,true,true,false,&e);
   EXPECT_TRUE(e.values().empty());
 }
+TEST(RekeyToolsTest, PastedTextDiffPreservesOrderAndTerminalNewline) {
+  using namespace rekey_tools;
+  auto r=ComparePastedText("A\nB\nB\nC","A\nB\nD\nC\n");
+  EXPECT_EQ(r.equal,2);EXPECT_EQ(r.removed,2);EXPECT_EQ(r.added,2);
+  EXPECT_NE(r.changes.find("削除\t3\tB\tあり"),std::string::npos);
+  EXPECT_NE(r.changes.find("削除\t4\tC\tなし"),std::string::npos);
+  EXPECT_NE(r.changes.find("追加\t\t\t\t4\tC\tあり"),std::string::npos);
+  TextDiffOptions o;o.ignore_edge_space=true;
+  r=ComparePastedText("  A\r\nB\n","A\nB\n",o);
+  EXPECT_EQ(r.equal,1);EXPECT_EQ(r.space_only,1);EXPECT_EQ(r.added,0);EXPECT_EQ(r.removed,0);
+  EXPECT_NE(r.changes.find("前後空白差\t1\t  A\tあり\t1\tA"),std::string::npos);
+  EXPECT_EQ(ComparePastedText("","\n").added,1);
+  EXPECT_EQ(FindToolNavigation(0,"diff text line"),(std::vector<int>{42}));
+}
+
+TEST(RekeyToolsTest, SelectedColumnMaskingPreservesOtherCellsAndRejectsAmbiguity) {
+  using namespace rekey_tools;
+  ColumnMaskOptions o;o.columns="1,2";o.mode=ColumnMaskMode::kPseudonym;
+  auto r=MaskTableColumns("PC\tUser\tID\na\ta\t001\na\tb\t002\n\t\t003",o);
+  EXPECT_EQ(r.text,"PC\tUser\tID\n<REKEY_COLUMN_1_1>\t<REKEY_COLUMN_2_1>\t001\n<REKEY_COLUMN_1_1>\t<REKEY_COLUMN_2_2>\t002\n\t\t003");
+  EXPECT_EQ(r.changed,4);EXPECT_EQ(r.blank,2);EXPECT_EQ(r.unique,3);
+  o.mode=ColumnMaskMode::kRemove;
+  EXPECT_EQ(MaskTableColumns("A\tB\tC\nx\ty\t001\nx\ty\t",o).text,"C\n001\n\"\"");
+  o.columns="1,2,3";EXPECT_EQ(MaskTableColumns("A\tB\tC\nx\ty\tz",o).error,"all_columns");
+  o.mode=ColumnMaskMode::kMask;o.columns="1";
+  EXPECT_EQ(MaskTableColumns("A\tB\nx\t<REKEY_COLUMN_1_1>",o).error,"reserved");
+  EXPECT_EQ(FindToolNavigation(3,"column pseudonym"),(std::vector<int>{41}));
+}
+
+TEST(RekeyToolsTest, CadenceUsesExplicitIntervalsAndNoSuccessInference) {
+  using namespace rekey_tools;
+  CadenceOptions o;o.start="2026-12-25 00:00:00";o.end="2026-12-25 04:00:00";
+  auto r=AuditCadence("時刻\t注記\n2026-12-25 00:01:00\t001\n2026-12-25 03:00:00\t002\n2026-12-25 03:01:00\t003\nbad\t004\n2026-12-25 07:00:00\t005",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.expected,5);EXPECT_EQ(r.single,1);EXPECT_EQ(r.multiple,1);EXPECT_EQ(r.missing,3);EXPECT_EQ(r.longest_missing,2);EXPECT_EQ(r.invalid,1);EXPECT_EQ(r.outside,1);
+  EXPECT_NE(r.slots.find("複数記録・要確認"),std::string::npos);EXPECT_NE(r.audit.find("004"),std::string::npos);
+  o.tolerance=30;EXPECT_EQ(AuditCadence("時刻",o).error,"interval");
+  EXPECT_EQ(FindToolNavigation(2,"snapshot cadence"),(std::vector<int>{40}));
+}
+
 TEST(RekeyToolsTest, UpdateRecordMatrixDoesNotInferInstallation) {
   using namespace rekey_tools;
   UpdateMatrixOptions o;

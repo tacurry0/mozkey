@@ -65,6 +65,9 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {4,"ip台帳分類 cidr ip ipv4 ipv6 ネットワーク 台帳 所属分類 最長一致 inventory subnet classify"},
   {3,"複数値の行展開 csv tsv セル分割 一覧 複数値 行展開 正規化 件数 explode split rows"},
   {3,"更新プログラム記録点検 wsus kb パッチ 端末 適用記録 update inventory matrix"},
+  {2,"定期記録の欠落点検 スナップショット バックアップ 間隔 予定枠 時刻 観測 snapshot cadence gap"},
+  {3,"台帳の列伏字 csv tsv 個人情報 ホスト名 氏名 列削除 pseudonym column redact mask"},
+  {0,"文章差分 テキスト差分 設定比較 行番号 順序 入れ替え diff text line"},
 };
 inline std::string NavigationFold(std::string_view text) {
   std::string result;
@@ -602,12 +605,44 @@ inline void OfferCopulaContinuations(std::string_view typed,
   if(tail.empty()||native.substr(content_value.size())!=tail)return;
   constexpr std::string_view nominal_heads[]={"です","でした","でございます",
     "でございました","ではありません","ではありませんでした","じゃありません",
-    "じゃありませんでした","ではないです","ではなかったです","じゃないです","じゃなかったです"};
+    "じゃありませんでした","ではないです","ではなかったです","じゃないです","じゃなかったです",
+    "である","であった","ではない","ではなかった","でない","でなかった"};
   constexpr std::string_view adjective_heads[]={"です"};
   const size_t before=collector->values().size();
   OfferDependentPoliteConnector(typed,native,tail,
       nominal?std::span<const std::string_view>(nominal_heads):std::span<const std::string_view>(adjective_heads),collector);
   if(collector->values().size()>before)return;
+  // The user has started a distinguishable formal nominal construction.
+  // Do not append a reason, fact, subject or polarity to a bare noun,
+  // bare で, completed predicate or an i-adjective. Preserve the native
+  // lexical content and all already typed grammar.
+  if(nominal){
+    struct Formal{std::string_view prefix,reading,display;};
+    constexpr Formal formal[]={
+      {"であ","る","る。"},{"であ","り","り、"},{"であ","った","った。"},
+      {"であっ","た","た。"},{"であっ","て","て、"},{"であっ","ても","ても、"},
+      {"であれ","ば","ば、"},{"であろ","う","う。"},{"であろ","うか","うか。"},
+      {"であるた","め","め、"},{"であるためで","す","す。"},
+      {"であったた","め","め、"},{"であることか","ら","ら、"},
+      {"であったことか","ら","ら、"},{"であるかど","うか","うか"},
+      {"であるかどう","か","か"},{"であったかど","うか","うか"},
+      {"であるな","ら","ら、"},{"であるなら","ば","ば、"},
+      {"ではなかっ","た","た。"},{"ではなかっ","たため","たため、"},
+      {"ではないた","め","め、"},{"ではなかったた","め","め、"},
+      {"ではないことか","ら","ら、"},{"ではなかったことか","ら","ら、"},
+      {"でなかっ","た","た。"},{"でなかっ","たため","たため、"},
+      {"でないた","め","め、"},{"でなかったた","め","め、"},
+      {"でないことか","ら","ら、"},{"でなくて","も","も、"},
+    };
+    const size_t count=collector->values().size();
+    for(const auto& item:formal){
+      if(tail!=item.prefix)continue;
+      std::string key(typed);key+=item.reading;
+      std::string value(native);value+=item.display;
+      collector->Offer(key,value);
+    }
+    if(collector->values().size()>count)return;
+  }
   struct Ending{std::string_view typed,suffix;bool nominal_only;};
   constexpr Ending endings[]={
     {"で","す",false},{"で","しょうか",false},{"で","した",true},
@@ -628,6 +663,48 @@ inline void OfferCopulaContinuations(std::string_view typed,
     if(tail!=e.typed||(e.nominal_only&&!nominal))continue;
     std::string key(typed);key+=e.suffix;
     std::string value(native);value+=e.suffix;value+="。";
+    collector->Offer(key,value);
+  }
+}
+
+// Actual independent dictionary i-adjective -ku continuative. Only
+// explicitly started negative/transition/te conjunction forms; do not
+// offer an arbitrary judgement, alter the lexical head or invent facts.
+inline void OfferAdjectiveKuContinuations(std::string_view typed,std::string_view native,
+    std::string_view content_key,std::string_view content_value,bool adjective_ku,
+    InlinePhraseCollector* collector){
+  if(!collector||!adjective_ku||!InlineReading(typed)||native.empty()||native.size()>=216||
+     content_key.size()<6||content_value.empty()||!content_key.ends_with("く")||
+     !content_value.ends_with("く")||!typed.starts_with(content_key)||!native.starts_with(content_value))return;
+  const auto tail=typed.substr(content_key.size());
+  if(tail.empty()||native.substr(content_value.size())!=tail)return;
+  constexpr std::string_view heads[]={"ない","なかった","ありません","ありませんでした",
+     "なります","なりました","なりません","なりませんでした"};
+  const auto before=collector->values().size();
+  OfferDependentPoliteConnector(typed,native,tail,heads,collector);
+  if(collector->values().size()>before)return;
+  struct Ending{std::string_view typed,add,display;};
+  constexpr Ending forms[]={
+    {"なか","ったです","ったです。"},{"なか","ったでしょうか","ったでしょうか。"},
+    {"なかっ","たです","たです。"},{"なかっ","たでしょうか","たでしょうか。"},
+    {"ないで","す","す。"},{"ないで","しょうか","しょうか。"},
+    {"なかったで","す","す。"},{"なかったで","しょうか","しょうか。"},
+    {"ありま","せん","せん。"},{"ありま","せんでした","せんでした。"},
+    {"ありませ","ん","ん。"},{"ありませ","んでした","んでした。"},
+    {"ありませ","んか","んか。"},{"ありませんで","した","した。"},
+    {"なりま","す","す。"},{"なりま","した","した。"},{"なりま","せん","せん。"},
+    {"なりまし","た","た。"},{"なりませ","ん","ん。"},{"なりませ","んでした","んでした。"},
+    {"なりませんで","した","した。"},{"なりそ","うです","うです。"},
+    {"なっていま","す","す。"},{"なっていま","した","した。"},{"なっていま","せん","せん。"},
+    {"なっていませ","ん","ん。"},{"なっていませ","んでした","んでした。"},
+    {"なくなりま","す","す。"},{"なくなりま","した","した。"},{"なくなりま","せん","せん。"},
+    {"てこま","ります","ります。"},{"てこま","りました","りました。"},
+    {"てすみま","せん","せん。"},{"てもうしわけありませ","ん","ん。"},
+  };
+  for(const auto& f:forms){
+    if(tail!=f.typed)continue;
+    std::string key(typed);key+=f.add;
+    std::string value(native);value+=f.display;
     collector->Offer(key,value);
   }
 }
@@ -859,10 +936,10 @@ inline void OfferClauseContinuations(std::string_view typed,
 struct PredicateProfile {
   bool polite=false,negative=false,nominal=false,adjective=false;
   bool te=false,generic=false,terminal=false,past=false,conditional=false;
-  bool noun_connector=false;
+  bool noun_connector=false,adjective_ku=false;
   bool operator==(const PredicateProfile&)const=default;
   bool Any()const{return polite||negative||nominal||adjective||te||
-                         terminal||past||conditional||noun_connector;}
+                         terminal||past||conditional||noun_connector||adjective_ku;}
 };
 inline void OfferWitnessedInnerPredicate(
     std::string_view typed,std::string_view native,
@@ -883,6 +960,8 @@ inline void OfferWitnessedInnerPredicate(
   const size_t before=collector->values().size();
   OfferPredicateContinuations(typed,native,content_key,content_value,
       profile.polite,profile.negative,collector);
+  if(collector->values().size()==before)
+    OfferAdjectiveKuContinuations(typed,native,content_key,content_value,profile.adjective_ku,collector);
   if(collector->values().size()==before)
     OfferNounReportConnectors(typed,native,content_key,content_value,profile.noun_connector,collector);
   if(collector->values().size()==before)
@@ -3246,6 +3325,154 @@ inline ColumnTransformResult TransformColumns(std::string_view input,
   return r;
 }
 
+// Explicitly selected columns only. Do not return an original-to-label
+// mapping, coerce IDs, or imply that remaining columns are anonymous.
+// Repeated values are linked only within each selected column and this run.
+enum class ColumnMaskMode { kMask, kPseudonym, kRemove };
+struct ColumnMaskOptions {
+  bool csv=false,header=true;
+  ColumnMaskMode mode=ColumnMaskMode::kMask;
+  std::string columns;
+};
+struct ColumnMaskResult {
+  std::string text,error;
+  size_t rows=0,columns=0,selected=0,changed=0,blank=0,unique=0,error_row=0;
+  bool formula_like=false;
+};
+inline ColumnMaskResult MaskTableColumns(std::string_view input,const ColumnMaskOptions& o) {
+  auto fail=[](std::string error,size_t row=0){ColumnMaskResult r;r.error=std::move(error);r.error_row=row;return r;};
+  if(static_cast<int>(o.mode)<0||static_cast<int>(o.mode)>2)return fail("mode");
+  const auto parsed=ParseTable(input,o.csv?',':'\t');if(!parsed.error.empty())return fail(parsed.error);
+  const auto& table=parsed.rows;const size_t width=table.front().size(),first=o.header?1:0;
+  if(table.size()<=first)return fail("empty");
+  const auto cols=LookupColumns(o.columns,width,256);if(!cols)return fail("columns");
+  std::vector<bool> selected(width,false);for(size_t c:*cols)selected[c]=true;
+  if(o.mode==ColumnMaskMode::kRemove&&cols->size()==width)return fail("all_columns");
+  constexpr std::string_view marker="<REKEY_COLUMN_";
+  for(size_t i=0;i<table.size();++i){
+    if(table[i].size()!=width)return fail("rectangle",i+1);
+    if(o.mode!=ColumnMaskMode::kRemove)
+      for(const auto& cell:table[i])if(cell.find(marker)!=cell.npos)return fail("reserved",i+1);
+  }
+  ColumnMaskResult r;r.rows=table.size()-first;r.selected=cols->size();
+  r.columns=width-(o.mode==ColumnMaskMode::kRemove?cols->size():0);
+  std::vector<std::map<std::string,size_t>> seen(width);
+  for(size_t i=0;i<table.size();++i){
+    if(i)r.text+='\n';
+    size_t written=0;
+    for(size_t j=0;j<width;++j){
+      const auto& original=table[i][j];
+      if(selected[j]&&o.mode==ColumnMaskMode::kRemove){
+        if(i>=first){if(original.empty())++r.blank;else ++r.changed;}
+        continue;
+      }
+      std::string_view cell=original;std::string token;
+      if(i>=first&&selected[j]){
+        if(original.empty())++r.blank;
+        else{
+          ++r.changed;
+          if(o.mode==ColumnMaskMode::kMask)token="<REKEY_COLUMN_MASKED>";
+          else{
+            auto& values=seen[j];auto [it,added]=values.try_emplace(original,values.size()+1);
+            if(added)++r.unique;
+            token="<REKEY_COLUMN_"+std::to_string(j+1)+"_"+std::to_string(it->second)+">";
+          }
+          cell=token;
+        }
+      }
+      if(written++)r.text+='\t';
+      const auto q=cell.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=cell.npos&&std::string_view("=+-@").find(cell[q])!=cell.npos;
+      // A one-column blank final record must not disappear on reparse.
+      const bool quote=(cell.empty()&&r.columns==1)||cell.find_first_of("\t\r\n\"")!=cell.npos;
+      if(quote)r.text+='"';
+      for(char c:cell){if(c=='"')r.text+='"';r.text+=c;if(r.text.size()>524288)return fail("limit",i+1);}
+      if(quote)r.text+='"';if(r.text.size()>524288)return fail("limit",i+1);
+    }
+  }
+  return r;
+}
+
+// Quick local diff of pasted text, not a file editor or patch application.
+// Keep repeated lines, original text, line numbers and final-newline
+// distinction. CRLF/LF/CR are logical line boundaries (Qt paste also
+// normalizes them). Whitespace folding is explicit and affects matching only.
+struct TextDiffOptions {bool ignore_edge_space=false;};
+struct TextDiffResult {
+  std::string full,changes,error;
+  size_t a_rows=0,b_rows=0,equal=0,space_only=0,removed=0,added=0;
+  bool formula_like=false;
+};
+struct TextDiffLine {std::string_view value;bool ended=false;};
+inline std::optional<std::vector<TextDiffLine>> TextDiffLines(std::string_view text){
+  if(text.size()>262144)return {};
+  for(unsigned char c:text)if((c<32&&c!='\t'&&c!='\n'&&c!='\r')||c==127)return {};
+  std::vector<TextDiffLine> rows;
+  while(!text.empty()){
+    if(rows.size()==2048)return {};
+    const auto end=text.find_first_of("\r\n");
+    rows.push_back({text.substr(0,end),end!=text.npos});
+    if(end==text.npos)break;
+    const size_t advance=end+1+(text[end]=='\r'&&end+1<text.size()&&text[end+1]=='\n');
+    text.remove_prefix(advance);
+  }
+  return rows;
+}
+inline std::string_view TextDiffKey(std::string_view s,bool trim){
+  if(!trim)return s;
+  const auto first=s.find_first_not_of(" \t");if(first==s.npos)return {};
+  return s.substr(first,s.find_last_not_of(" \t")-first+1);
+}
+inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,const TextDiffOptions& o={}){
+  auto fail=[](std::string e){TextDiffResult r;r.error=std::move(e);return r;};
+  const auto left=TextDiffLines(a),right=TextDiffLines(b);
+  if(!left||!right)return fail("input_limit_or_control");
+  TextDiffResult r;r.a_rows=left->size();r.b_rows=right->size();
+  std::map<std::pair<std::string_view,bool>,size_t> intern;
+  auto ids=[&](const auto& rows){
+    std::vector<size_t> result;result.reserve(rows.size());
+    for(const auto& line:rows){
+      auto [it,added]=intern.try_emplace(std::make_pair(TextDiffKey(line.value,o.ignore_edge_space),line.ended),intern.size()+1);
+      result.push_back(it->second);
+    }return result;
+  };
+  const auto x=ids(*left),y=ids(*right);const size_t n=x.size(),m=y.size(),stride=m+1;
+  // Interning avoids repeated comparison of long identical lines. The
+  // bounded dynamic program yields a minimal add/delete alignment. Tie:
+  // consume A first; do not turn arbitrary replacements into matched rows.
+  std::vector<uint16_t> lcs((n+1)*(m+1),0);
+  for(size_t i=n;i-->0;)for(size_t j=m;j-->0;)
+    lcs[i*stride+j]=x[i]==y[j]?static_cast<uint16_t>(1+lcs[(i+1)*stride+j+1]):
+      std::max(lcs[(i+1)*stride+j],lcs[i*stride+j+1]);
+  auto append=[&](std::string& out,const TableRow& row){
+    if(!out.empty())out+='\n';
+    for(size_t k=0;k<row.size();++k){
+      if(k)out+='\t';const auto& cell=row[k];const auto q=cell.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=cell.npos&&std::string_view("=+-@").find(cell[q])!=cell.npos;
+      const bool quoted=cell.find_first_of("\t\r\n\"")!=cell.npos;if(quoted)out+='"';
+      for(char c:cell){if(c=='"')out+='"';out+=c;if(out.size()>1048576)return false;}
+      if(quoted)out+='"';if(out.size()>1048576)return false;
+    }return true;
+  };
+  const TableRow header={"判定","A行","A原文","A行末改行","B行","B原文","B行末改行"};
+  if(!append(r.full,header)||!append(r.changes,header))return fail("output_limit");
+  size_t i=0,j=0;
+  while(i<n||j<m){
+    TableRow row(7);bool changed;
+    auto set_left=[&]{row[1]=std::to_string(i+1);row[2]=std::string((*left)[i].value);row[3]=(*left)[i].ended?"あり":"なし";++i;};
+    auto set_right=[&]{row[4]=std::to_string(j+1);row[5]=std::string((*right)[j].value);row[6]=(*right)[j].ended?"あり":"なし";++j;};
+    if(i<n&&j<m&&x[i]==y[j]){
+      changed=(*left)[i].value!=(*right)[j].value;
+      if(changed){++r.space_only;row[0]="前後空白差";}else{++r.equal;row[0]="一致";}
+      set_left();set_right();
+    }else if(i<n&&(j==m||lcs[(i+1)*stride+j]>=lcs[i*stride+j+1])){
+      row[0]="削除";changed=true;++r.removed;set_left();
+    }else{row[0]="追加";changed=true;++r.added;set_right();}
+    if(!append(r.full,row)||(changed&&!append(r.changes,row)))return fail("output_limit");
+  }
+  return r;
+}
+
 // Melt wide reports (e.g. room / Mon / Tue / Wed) into an auditable
 // long table. Original row and column numbers distinguish even identical
 // labels or keys. This does not merge, deduplicate, or coerce any value.
@@ -5494,6 +5721,94 @@ inline TimeBucketResult CountTimeBuckets(std::string_view input,const TimeBucket
 // Audit explicitly supplied schedules against explicitly supplied event rows.
 // Match only mutually unique same-key candidates inside the stated window.
 // Never assign an event by proximity when there is a competing candidate.
+// Explicitly declared periodic recording grid, with a non-overlapping
+// tolerance around each planned timestamp. Observations do not prove that
+// a snapshot is recoverable or that a missing record means execution failed.
+struct CadenceOptions {
+  bool csv=false,header=true;
+  size_t time_column=1;
+  int zone=1,minutes=60,tolerance=5;
+  std::string start,end;
+};
+struct CadenceResult {
+  std::string slots,audit,error;
+  size_t expected=0,single=0,missing=0,multiple=0,outside=0,invalid=0,
+    observed=0,longest_missing=0,error_row=0;
+  bool formula_like=false;
+};
+inline CadenceResult AuditCadence(std::string_view input,const CadenceOptions& o){
+  CadenceResult r;
+  auto fail=[&](std::string e,size_t row=0){r={};r.error=std::move(e);r.error_row=row;return r;};
+  if(o.zone<0||o.zone>2||o.minutes<1||o.minutes>10080||o.tolerance<0||o.tolerance>=o.minutes||o.tolerance*2>=o.minutes)return fail("interval");
+  const auto start=IntervalEndpoint(o.start,o.zone),end=IntervalEndpoint(o.end,o.zone);
+  if(!start||!end||*end<*start)return fail("window");
+  if(*start<0&&*end>INT64_MAX+*start)return fail("window");
+  constexpr int64_t minute=60000000000LL;
+  const int64_t step=int64_t{o.minutes}*minute,tolerance=int64_t{o.tolerance}*minute,span=*end-*start;
+  if(span>366LL*1440*minute||span%step||span/step>=2048)return fail("window");
+  const auto parsed=ParseTable(input,o.csv?',':'\t');if(!parsed.error.empty())return fail(parsed.error);
+  const auto& rows=parsed.rows;const size_t first=o.header?1:0,width=rows.front().size();
+  if(!o.time_column||o.time_column>width||width+4>256||rows.size()>2048)return fail("columns");
+  for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
+  r.expected=static_cast<size_t>(span/step)+1;r.observed=rows.size()-first;
+  std::vector<int64_t> grid;grid.reserve(r.expected);
+  for(size_t i=0;i<r.expected;++i)grid.push_back(*start+static_cast<int64_t>(i)*step);
+  struct Observed{std::optional<int64_t> time;size_t slot=SIZE_MAX;std::optional<int64_t> delta;};
+  std::vector<Observed> items(rows.size());std::vector<std::vector<size_t>> groups(r.expected);
+  auto delta=[](int64_t a,int64_t b)->std::optional<int64_t>{
+    if((b>0&&a<INT64_MIN+b)||(b<0&&a>INT64_MAX+b))return {};
+    return a-b;
+  };
+  for(size_t i=first;i<rows.size();++i){
+    auto& x=items[i];x.time=IntervalEndpoint(rows[i][o.time_column-1],o.zone);
+    if(!x.time){++r.invalid;continue;}
+    const auto it=std::lower_bound(grid.begin(),grid.end(),*x.time);
+    size_t j=static_cast<size_t>(it-grid.begin());
+    auto check=[&](size_t k){
+      auto d=delta(*x.time,grid[k]);if(!d||*d<-tolerance||*d>tolerance)return;
+      x.slot=k;x.delta=d;groups[k].push_back(i);
+    };
+    if(j<grid.size())check(j);
+    if(j>0&&x.slot==SIZE_MAX)check(j-1);
+    if(x.slot==SIZE_MAX)++r.outside;
+  }
+  auto append=[&](std::string& out,const TableRow& row){
+    if(!out.empty())out+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)out+='\t';const auto& v=row[i];const auto n=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=n!=v.npos&&std::string_view("=+-@").find(v[n])!=v.npos;
+      const bool quote=v.find_first_of("\t\r\n\"")!=v.npos;if(quote)out+='"';
+      for(char x:v){if(x=='"')out+='"';out+=x;if(out.size()>1048576)return false;}
+      if(quote)out+='"';if(out.size()>1048576)return false;
+    }return true;
+  };
+  if(!append(r.slots,{"予定時刻(JST)","判定","記録件数","実績時刻原文","差(ms)","元レコード"}))return fail("limit");
+  size_t streak=0;
+  for(size_t j=0;j<grid.size();++j){
+    const auto& found=groups[j];
+    TableRow row={FormatTimestamp(grid[j]).jst,"",std::to_string(found.size()),"","",""};
+    if(found.empty()){row[1]="該当記録なし";++r.missing;++streak;r.longest_missing=std::max(r.longest_missing,streak);}
+    else{
+      streak=0;
+      if(found.size()==1){++r.single;row[1]="単一記録";size_t i=found.front();row[3]=rows[i][o.time_column-1];row[4]=TimestampDeltaMillis(*items[i].delta);row[5]=std::to_string(i+1);}
+      else{++r.multiple;row[1]="複数記録・要確認";}
+    }
+    if(!append(r.slots,row))return fail("limit");
+  }
+  TableRow head={"元レコード","判定","予定時刻(JST)","差(ms)"};
+  if(o.header)head.insert(head.end(),rows.front().begin(),rows.front().end());
+  else for(size_t i=0;i<width;++i)head.push_back("第"+std::to_string(i+1)+"列");
+  if(!append(r.audit,head))return fail("limit");
+  for(size_t i=first;i<rows.size();++i){
+    const auto& x=items[i];TableRow row={std::to_string(i+1),"","",""};
+    if(!x.time)row[1]="時刻不正";
+    else if(x.slot==SIZE_MAX)row[1]="予定枠外";
+    else{row[1]=groups[x.slot].size()==1?"単一記録":"複数記録・要確認";row[2]=FormatTimestamp(grid[x.slot]).jst;row[3]=TimestampDeltaMillis(*x.delta);}
+    row.insert(row.end(),rows[i].begin(),rows[i].end());if(!append(r.audit,row))return fail("limit",i+1);
+  }
+  return r;
+}
+
 struct ScheduleAuditOptions {
   bool csv_a=false,csv_b=false,header=true;
   std::string keys_a="1",keys_b="1";

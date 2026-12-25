@@ -176,6 +176,9 @@ RekeyTerminalVerb ^動詞,自立,*,*,*,基本形,
 # Rekey: exact independent modern i-adjective dictionary form.
 RekeyTerminalAdjective ^形容詞,自立,*,*,*,基本形,
 
+# Rekey: independently witnessed i-adjective -ku form, not a verb or noun.
+RekeyContinuativeAdjective ^形容詞,自立,*,*,*,連用テ接続,
+
 # Rekey: exact independent lexical stem preceding a native past auxiliary.
 RekeyPastStem (^動詞,自立,*,*,*,(連用形|連用タ接続),|^形容詞,自立,*,*,*,連用タ接続,)
 # Rekey: terminal ta/da auxiliary (not copula, not te/conditional).
