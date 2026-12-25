@@ -1747,7 +1747,7 @@ inline TableReconcileResult ReconcileTable(std::string_view a,std::string_view b
   for(size_t j=0;j<ka->size();++j)header.push_back("キー"+std::to_string(j+1));
   header.insert(header.end(),{"A件数","B件数","A入力行","B入力行"});
   if(!append(header))return fail("limit");
-  auto emit=[&](const Record& rec,std::string label){
+  auto append_record=[&](const Record& rec,std::string label){
     TableRow row={std::move(label)};row.insert(row.end(),rec.key.begin(),rec.key.end());
     row.push_back(std::to_string(rec.lines[0].size()));row.push_back(std::to_string(rec.lines[1].size()));
     row.push_back(lines(rec.lines[0]));row.push_back(lines(rec.lines[1]));
@@ -1756,15 +1756,15 @@ inline TableReconcileResult ReconcileTable(std::string_view a,std::string_view b
   // A first-seen order followed by B-only keys, no sorting or coercion.
   for(const auto& rec:records){
     if(rec.lines[0].size()>1||rec.lines[1].size()>1){
-      ++r.ambiguous;if(!emit(rec,"重複キー・要確認"))return fail("limit");
+      ++r.ambiguous;if(!append_record(rec,"重複キー・要確認"))return fail("limit");
     }else if(rec.lines[0].empty()){
-      ++r.b_only;if(!emit(rec,"Bのみ"))return fail("limit");
+      ++r.b_only;if(!append_record(rec,"Bのみ"))return fail("limit");
     }else if(rec.lines[1].empty()){
-      ++r.a_only;if(!emit(rec,"Aのみ"))return fail("limit");
+      ++r.a_only;if(!append_record(rec,"Aのみ"))return fail("limit");
     }else ++r.shared;
   }
   for(const auto& rec:blanks)
-    if(!emit(rec,rec.lines[0].empty()?"B空白キー":"A空白キー"))return fail("limit");
+    if(!append_record(rec,rec.lines[0].empty()?"B空白キー":"A空白キー"))return fail("limit");
   return r;
 }
 
