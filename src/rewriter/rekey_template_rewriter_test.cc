@@ -52,6 +52,8 @@ TEST(RekeyTemplateRewriterTest, ExplicitShortcutPreservesNormalCandidate) {
   EXPECT_EQ(segment.candidate(0).value, "ていけい");
   EXPECT_EQ(segment.candidate(1).value, "お世話になっております。");
   EXPECT_EQ(segment.candidate(1).description, "Rekey 定型文");
+  EXPECT_TRUE(segment.candidate(1).ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(segment.candidate(1).attributes & converter::Attribute::NO_LEARNING);
   EXPECT_FALSE(rewriter.Rewrite(request, &segments));
 }
 
@@ -70,6 +72,8 @@ TEST(RekeyTemplateRewriterTest, CustomPhraseHonorsPrivacyAndOrdering) {
   ASSERT_TRUE(rewriter.Rewrite(
       ConversionRequestBuilder().SetConfig(config).Build(), &segments));
   EXPECT_EQ(segments.conversion_segment(0).candidate(1).value, phrase->phrase());
+  EXPECT_EQ(segments.conversion_segment(0).candidate(0).value, "れんらく");
+  EXPECT_TRUE(segments.conversion_segment(0).candidate(1).ranking_constraints & converter::RankingConstraint::NO_TOP);
 }
 
 TEST(RekeyTemplateRewriterTest, ExplicitDynamicPhraseHonorsSelectionAndPrivacy) {

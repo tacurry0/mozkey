@@ -606,8 +606,10 @@ bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
     c->value = std::string(value);
     c->content_value = c->value;
     c->description = std::string(label);
+    // Both static and dynamic templates must remain optional candidates
+    // even when the user invokes conversion with the full registered reading.
     if (label == "Rekey 日付" || label == "Rekey 計算・単位" ||
-        label == "Rekey 動的定型文") {
+        label == "Rekey 定型文" || label == "Rekey 動的定型文") {
       c->ranking_constraints |= converter::RankingConstraint::NO_TOP;
     }
     c->attributes |= converter::Attribute::NO_LEARNING;
