@@ -445,6 +445,22 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
     }
     auto match=rekey::RepairNativeDuplicateParticle(
         std::span<const rekey::NativeParticleUnit>(units.data(),last+1));
+    if(!match&&!predict) {
+      // Only query the real dictionary for an actual repeated native
+      // nominal boundary, not every noun in the composition.
+      for(size_t i=0;i<last;++i) {
+        auto& first=units[i];const auto& next=units[i+1];
+        if(!first.noun_left||!first.noun_right||!next.noun_left||
+           first.reading!=first.content_key||first.surface!=first.content_value||
+           (next.reading!=first.reading&&next.content_key!=first.reading)||
+           (next.surface!=first.surface&&next.content_value!=first.surface))continue;
+        const auto witness=dictionary.Lookup(first.reading);
+        first.confirmed_action=!witness.surface.empty()&&witness.cost<=4200&&
+            witness.surface==first.surface;
+      }
+      match=rekey::RepairNativeRepeatedAction(
+          std::span<const rekey::NativeParticleUnit>(units.data(),last+1));
+    }
     if(match){
       auto it=std::find(native_offsets.begin(),native_offsets.begin()+last+1,match->offset);
       if(it==native_offsets.begin()+last+1)return false;

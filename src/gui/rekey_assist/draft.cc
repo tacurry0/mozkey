@@ -1,5 +1,6 @@
 // Copyright 2026. SPDX-License-Identifier: BSD-3-Clause
 #include "gui/rekey_assist/draft.h"
+#include "gui/rekey_assist/draft_diff.h"
 #include "gui/rekey_assist/request_context.h"
 #include "gui/rekey_assist/structured_notes.h"
 #include "gui/rekey_assist/draft_audit.h"
@@ -77,9 +78,20 @@ bool SafePreview(const QString& task, const QString& result) {
   static const QRegularExpression han(QStringLiteral("[一-龯]"));
   static const QRegularExpression latin(QStringLiteral("[a-zA-Z]"));
   // A script match is not a translation quality judgment.
+  if(task.startsWith("ollama-")){
+    const auto* spec=FindOllamaTask(task.toStdString());
+    if(!spec)return false;
+    switch(spec->language){
+      case OllamaLanguage::kJapanese:return result.contains(kana);
+      case OllamaLanguage::kEnglish:return result.contains(latin)&&!result.contains(kana)&&!result.contains(han)&&!result.contains(hangul);
+      case OllamaLanguage::kTraditionalChinese:return result.contains(han)&&!result.contains(kana);
+      case OllamaLanguage::kKorean:return result.contains(hangul)&&!result.contains(kana);
+    }
+    return false;
+  }
   if (task == "ko") return result.contains(hangul) && !result.contains(kana);
   if (task == "tw") return result.contains(han) && !result.contains(kana);
-  if (task == "ja" || task.startsWith("ollama-")) return result.contains(kana);
+  if (task == "ja") return result.contains(kana);
   if (task == "en")
     return result.contains(latin) && !result.contains(kana) &&
            !result.contains(han) && !result.contains(hangul);
@@ -90,13 +102,29 @@ bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
          task == "checklist" || task == "unique-lines" || task == "tidy-lines" ||
-         task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary";
+         task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register";
 }
 
 bool SafeRuleSelection(const QString& task, const QString& text) {
+  if(task=="ollama-protected"){
+    // Explicit separate opt-in. Source is never passed to the local daemon
+    // in its original form. Refuse secrets, command/code, URLs and paths
+    // before masking, and reapply the original strict gate to the result.
+    if(text.toUtf8().size()>4096||!SafeBusinessProse(text))return false;
+    const auto normalized=text.normalized(QString::NormalizationForm_KC);
+    static const QRegularExpression code(QStringLiteral(
+        R"([=;|#~]|(?:^|\s)[A-Za-z]:[/\\]|(?:^|[^A-Za-z])(?:netsh|regedit|diskpart|ipconfig|net\s+use|robocopy|certutil|invoke-webrequest)(?=$|[^A-Za-z])|個人番号|クレジットカード|口座番号|ワンタイムパスワード)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if(normalized.contains(code))return false;
+    const auto bytes=text.toUtf8();
+    auto plan=MaskOllamaValues(std::string_view(bytes.constData(),bytes.size()));
+    if(!plan)return false;
+    return SafeSelection(QString::fromUtf8(plan->masked.data(),static_cast<qsizetype>(plan->masked.size())));
+  }
+  if(task.startsWith("ollama-"))return FindOllamaTask(task.toStdString())&&SafeSelection(text);
   // Explicit user-supplied glossary rules also support ASCII-only business
   // terms. Keep the existing business secret/URL/code refusal.
-  if(task=="glossary")return SafeBusinessProse(text,false);
+  if(task=="glossary"||task=="quick-reply"||task=="task-register")return SafeBusinessProse(text,false);
   // These four operations only rearrange explicit draft lines in memory.
   // No model invocation, inference, history or automatic clipboard reading.
   // Keep the existing stricter selection gate for all other tasks.
@@ -120,6 +148,39 @@ bool SafeRuleSelection(const QString& task, const QString& text) {
 QStringList Suggestions(const QString& task, const QString& source) {
   if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
+  if(task=="task-register"){
+    const auto bytes=source.toUtf8();
+    const auto result=structured_notes::BuildTaskRegister(
+        std::string_view(bytes.constData(),bytes.size()));
+    if(!result)return {};
+    // Inspect each NFKC-normalized value without changing the returned bytes.
+    for(const auto& row:result->rows)for(const auto& value:row){
+      if(value.empty())continue;
+      const auto normalized=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size())).normalized(QString::NormalizationForm_KC);
+      if(normalized.contains(QChar(0x2028))||normalized.contains(QChar(0x2029))||normalized.contains(QChar(0x0085)))return {};
+      const auto normalized_bytes=normalized.trimmed().toUtf8();
+      if(!structured_notes::TaskCellSafe(std::string_view(normalized_bytes.constData(),normalized_bytes.size())))return {};
+    }
+    QStringList answers;
+    for(const auto& value:{result->tsv,result->summary}){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
+    return answers;
+  }
+  if(task=="quick-reply"){
+    const auto bytes=source.toUtf8();
+    const auto output=structured_notes::QuickReply(std::string_view(bytes.constData(),bytes.size()));
+    if(!output)return {};
+    QStringList answers;
+    for(const auto& value:*output){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      if(!answers.contains(candidate))answers<<candidate;
+    }
+    return answers;
+  }
   if(task=="draft-audit"){
     const auto bytes=source.toUtf8();
     const auto output=draft_audit::Report(std::string_view(bytes.constData(),bytes.size()));

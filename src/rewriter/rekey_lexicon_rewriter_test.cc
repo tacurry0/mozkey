@@ -103,6 +103,66 @@ TEST_F(RekeyLexiconRewriterTest, RespectsBoundariesAndExplicitUserChoices) {
   EXPECT_EQ(tail->candidate(0).value, "標準候補0");
 }
 
+
+TEST_F(RekeyLexiconRewriterTest, EmbeddedITRetainsSentenceAndNativeParticle) {
+  const std::string reading="きょうあくてぃぶでぃれくとりをかくにんします";
+  Segments segments;
+  auto* prefix=Add(segments,"きょう");
+  auto* first=Add(segments,"あくてぃぶ");
+  auto* last=Add(segments,"でぃれくとりを");
+  auto* tail=Add(segments,"かくにんします");
+  last->mutable_candidate(0)->value="ディレクトリを";
+  last->mutable_candidate(0)->content_key="でぃれくとり";
+  last->mutable_candidate(0)->content_value="ディレクトリ";
+  ASSERT_TRUE(rewriter_.Rewrite(Request(reading),&segments));
+  EXPECT_EQ(prefix->candidates_size(),6);
+  EXPECT_EQ(tail->candidates_size(),6);
+  EXPECT_EQ(last->candidates_size(),6);
+  ASSERT_EQ(first->candidates_size(),7);
+  EXPECT_EQ(first->candidate(0).value,"標準候補0");
+  const auto& added=first->candidate(2);
+  EXPECT_EQ(added.key,"あくてぃぶでぃれくとりを");
+  EXPECT_EQ(added.value,"Active Directoryを");
+  EXPECT_EQ(added.content_key,"あくてぃぶでぃれくとり");
+  EXPECT_EQ(added.content_value,"Active Directory");
+  EXPECT_EQ(added.effective_converted_segment_count(),2);
+  EXPECT_TRUE(added.attributes&converter::Attribute::NO_LEARNING);
+  EXPECT_TRUE(added.ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(rewriter_.Rewrite(Request(reading),&segments));
+  EXPECT_EQ(first->candidates_size(),7);
+}
+
+TEST_F(RekeyLexiconRewriterTest, AttachedNativeParticleSingleSegmentAndProtection) {
+  auto prepare=[&](Segments& segments) {
+    auto* part=Add(segments,"ふぉーてぃげーとを");
+    part->mutable_candidate(0)->value="フォーティゲートを";
+    part->mutable_candidate(0)->content_key="ふぉーてぃげーと";
+    part->mutable_candidate(0)->content_value="フォーティゲート";
+    return part;
+  };
+  Segments safe;
+  auto* part=prepare(safe);
+  ASSERT_TRUE(rewriter_.Rewrite(Request("ふぉーてぃげーとを"),&safe));
+  EXPECT_EQ(part->candidate(2).value,"FortiGateを");
+  EXPECT_EQ(part->candidate(2).effective_converted_segment_count(),1);
+  Segments protected_choice;
+  auto* protected_part=prepare(protected_choice);
+  protected_part->mutable_candidate(3)->attributes|=converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(rewriter_.Rewrite(Request("ふぉーてぃげーとを"),&protected_choice));
+  Segments private_request;
+  prepare(private_request);
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(rewriter_.Rewrite(Request("ふぉーてぃげーとを"),&private_request));
+  context_.Clear();
+  Segments wrong_suffix;
+  auto* wrong=prepare(wrong_suffix);
+  wrong->mutable_candidate(0)->content_value="フォーティゲートを";
+  EXPECT_FALSE(rewriter_.Rewrite(Request("ふぉーてぃげーとを"),&wrong_suffix));
+  Segments ambiguous;
+  Add(ambiguous,"なす");
+  Add(ambiguous,"をたべます");
+  EXPECT_FALSE(rewriter_.Rewrite(Request("なすをたべます"),&ambiguous));
+}
 TEST_F(RekeyLexiconRewriterTest, NoRewritingOrLearningInProtectedRequests) {
   config_.set_learn_rekey_lexicon(true);
   Segments selected;

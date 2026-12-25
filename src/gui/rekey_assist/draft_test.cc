@@ -248,6 +248,73 @@ TEST(DraftTest, OllamaLocalOnlyGateRejectsCloudRemoteAndMalformedModels) {
   EXPECT_FALSE(SafePreview("ollama-proof","English output"));
   EXPECT_TRUE(SafePreview("ollama-proof",QStringLiteral("確認してください。")));
 }
+TEST(DraftTest, OllamaExplicitCatalogTranslationAndBusinessModes) {
+  EXPECT_EQ(kOllamaTasks.size(),11);
+  for(const auto& task:kOllamaTasks){
+    EXPECT_EQ(FindOllamaTask(task.id),&task);
+    EXPECT_TRUE(OllamaInstruction(task.id).starts_with(task.instruction));
+    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(task.id.data()),QStringLiteral("明日の会議について。")));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(task.id.data()),QStringLiteral("認証コードは１２３４です。")));
+  }
+  EXPECT_FALSE(FindOllamaTask("ollama-custom"));
+  EXPECT_FALSE(SafeRuleSelection("ollama-custom","plain"));
+  EXPECT_FALSE(SafePreview("ollama-custom",QStringLiteral("明日です。")));
+  EXPECT_TRUE(SafePreview("ollama-en","Please confirm tomorrow."));
+  EXPECT_TRUE(SafePreview("ollama-tw",QStringLiteral("請確認明天的會議。")));
+  EXPECT_TRUE(SafePreview("ollama-ko",QStringLiteral("내일 회의를 확인해 주세요.")));
+  EXPECT_TRUE(SafePreview("ollama-ja",QStringLiteral("明日の会議をご確認ください。")));
+  EXPECT_FALSE(SafePreview("ollama-en",QStringLiteral("明日の会議をご確認ください。")));
+  EXPECT_FALSE(SafePreview("ollama-tw",QStringLiteral("明日の会議をご確認ください。")));
+  EXPECT_FALSE(SafePreview("ollama-ko","Please confirm tomorrow."));
+  for(auto id:{"ollama-mail","ollama-summary","ollama-bullets","ollama-ja","ollama-en","ollama-tw","ollama-ko"}){
+    ASSERT_TRUE(FindOllamaTask(id));EXPECT_FALSE(FindOllamaTask(id)->reviewable);
+  }
+  EXPECT_TRUE(FindOllamaTask("ollama-proof")->reviewable);
+}
+TEST(DraftTest, ProtectedOllamaBusinessTextPreservesOrderedValues) {
+  const auto plan=MaskOllamaValues("FW 7.6.9、2026/12/25にNAS-01を確認してくたさい。１２台、30TB、192.0.2.1。");
+  ASSERT_TRUE(plan);
+  EXPECT_EQ(plan->values,(std::vector<std::string>{"FW","7.6.9","2026/12/25","NAS-01","１２","30TB","192.0.2.1"}));
+  EXPECT_EQ(plan->masked,"【REKEYAA】 【REKEYAB】、【REKEYAC】に【REKEYAD】を確認してくたさい。【REKEYAE】台、【REKEYAF】、【REKEYAG】。");
+  auto corrected=plan->masked;
+  corrected.replace(corrected.find("くたさい"),std::string("くたさい").size(),"ください");
+  EXPECT_EQ(RestoreOllamaValues(*plan,corrected),"FW 7.6.9、2026/12/25にNAS-01を確認してください。１２台、30TB、192.0.2.1。");
+  EXPECT_FALSE(RestoreOllamaValues(*plan,corrected+"99"));
+  EXPECT_FALSE(RestoreOllamaValues(*plan,corrected+"【REKEYAA】"));
+  EXPECT_FALSE(RestoreOllamaValues(*plan,"確認してください。"));
+  EXPECT_FALSE(SafeRuleSelection("ollama-proof",QStringLiteral("FW 7.6.9を確認してください。")));
+  EXPECT_TRUE(SafeRuleSelection("ollama-protected",QStringLiteral("FW 7.6.9を確認してください。")));
+  EXPECT_FALSE(SafeRuleSelection("ollama-protected",QStringLiteral("パスワードは1234です。")));
+  EXPECT_FALSE(SafeRuleSelection("ollama-protected",QStringLiteral("netshで確認します。")));
+  EXPECT_FALSE(SafeRuleSelection("ollama-protected",QStringLiteral("https://example.invalidを確認します。")));
+  EXPECT_FALSE(SafeRuleSelection("ollama-protected",QStringLiteral("管理番号【REKEYAA】を確認します。")));
+}
+TEST(DraftTest, StructuredQuickReplyPreservesExplicitScheduleAndValues) {
+  const auto r=Suggestions("quick-reply",QStringLiteral("種類：日程\n第一希望：7日\n調整可能：8日\n同席：田中さん"));
+  ASSERT_EQ(r.size(),3);
+  EXPECT_EQ(r.first(),QStringLiteral("ご連絡ありがとうございます。\n第一希望は7日です。\n8日でも調整可能です。\n田中さんも同席させていただけますでしょうか。\nよろしくお願いいたします。"));
+  for(const auto& item:r){EXPECT_EQ(item.count(QStringLiteral("7日")),1);EXPECT_EQ(item.count(QStringLiteral("8日")),1);EXPECT_EQ(item.count(QStringLiteral("田中さん")),1);}
+  EXPECT_FALSE(Suggestions("quick-reply",QStringLiteral("種類：受領\n受領物：資料")).isEmpty());
+  EXPECT_FALSE(Suggestions("quick-reply",QStringLiteral("種類：確認\n確認対象：SW-01\n確認結果：異常なし")).isEmpty());
+  EXPECT_FALSE(Suggestions("quick-reply",QStringLiteral("種類：依頼\n依頼事項：資料をご確認ください。\n期限：12/28")).isEmpty());
+  EXPECT_TRUE(Suggestions("quick-reply",QStringLiteral("種類：日程\n第一希望：7日\n第一希望：8日")).isEmpty());
+  EXPECT_TRUE(Suggestions("quick-reply",QStringLiteral("種類：日程\n第一希望：7日\n期限：8日")).isEmpty());
+  EXPECT_TRUE(Suggestions("quick-reply",QStringLiteral("種類：受領\n受領物：パスワード")).isEmpty());
+}
+TEST(DraftTest, TaskRegisterProducesTwoReadOnlyExportFormats) {
+  const auto source=QStringLiteral("課題：FW-01設定確認\n期限：2026/12/29\n担当：田中\n状態：未着手\n課題：NAS-002\n対応：設定の確認");
+  const auto r=Suggestions("task-register",source);
+  ASSERT_EQ(r.size(),2);
+  EXPECT_EQ(r.at(0),QStringLiteral("課題\t担当\t期限\t状態\t対応\t補足\nFW-01設定確認\t田中\t2026/12/29\t未着手\t\t\nNAS-002\t\t\t\t設定の確認\t"));
+  EXPECT_EQ(r.at(1),QStringLiteral("■ FW-01設定確認\n担当：田中\n期限：2026/12/29\n状態：未着手\n\n■ NAS-002\n対応：設定の確認"));
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：設定\n担当：田中\n担当：佐藤")).isEmpty());
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("担当：田中\n課題：確認")).isEmpty());
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：確認\n期限：＝1＋2")).isEmpty());
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：確認\n補足：\u00a0=1+2")).isEmpty());
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：確認\n補足：左\u2028右")).isEmpty());
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：確認\n状態：")).isEmpty());
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：パスワード")).isEmpty());
+}
 TEST(DraftTest, RejectMalformedAndWrongScripts) {
   EXPECT_FALSE(SafePreview("ja", "Not Japanese."));
   EXPECT_FALSE(SafePreview("en", "会議 is tomorrow."));

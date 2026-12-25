@@ -1886,6 +1886,66 @@ std::optional<PersonalSuffixMatch> RepairNativeDuplicateParticle(
   return answer;
 }
 
+
+// A duplicated complete lexical action, not duplicated kana inside a noun.
+// Only offer an explicit candidate when both native surfaces and the
+// original dictionary's unique system verbal noun are confirmed, with a
+// complete suru-family grammatical ending. Never create a live rewrite.
+std::optional<PersonalSuffixMatch> RepairNativeRepeatedAction(
+    std::span<const NativeParticleUnit> units) {
+  if (units.size() < 2 || units.size() > 8) return std::nullopt;
+  std::array<size_t,8> offsets{};
+  size_t bytes=0;
+  for (size_t i=0;i<units.size();++i) {
+    offsets[i]=bytes;
+    if (!IsKana(units[i].reading)||units[i].surface.empty()) return std::nullopt;
+    bytes+=units[i].reading.size();
+    if (bytes>144) return std::nullopt;
+  }
+  auto lexical=[](const NativeParticleUnit& u) {
+    return u.reading==u.content_key&&u.surface==u.content_value;
+  };
+  auto ending=[](View v) {
+    constexpr View allowed[]={
+        "する","した","しない","しなかった","している","していた",
+        "します","しました","しません","しませんでした",
+        "してください","していただけますか","していただけませんか",
+        "をする","をした","をしない","をします","をしました","をしません",
+        "をしませんでした","をしてください"};
+    return std::find(std::begin(allowed),std::end(allowed),v)!=std::end(allowed);
+  };
+  std::optional<PersonalSuffixMatch> answer;
+  for (size_t i=0;i+1<units.size();++i) {
+    const auto& a=units[i];const auto& b=units[i+1];
+    if (!a.confirmed_action||!a.noun_left||!a.noun_right||!lexical(a)||
+        a.reading.size()<6||a.reading.size()>27||!IsActionSurface(a.surface)) continue;
+    if(i>0&&units[i-1].reading==a.reading&&units[i-1].surface==a.surface)continue;
+    std::string tail_key,tail_value;
+    if (b.noun_left&&b.noun_right&&lexical(b)&&b.reading==a.reading&&b.surface==a.surface) {
+      for(size_t j=i+2;j<units.size();++j) {
+        tail_key+=units[j].reading;tail_value+=units[j].surface;
+      }
+    } else if (b.noun_left&&b.content_key==a.reading&&
+               b.content_value==a.surface&&b.reading.starts_with(a.reading)&&
+               b.surface.starts_with(a.surface)) {
+      tail_key=std::string(b.reading.substr(a.reading.size()));
+      tail_value=std::string(b.surface.substr(a.surface.size()));
+      for(size_t j=i+2;j<units.size();++j) {
+        tail_key+=units[j].reading;tail_value+=units[j].surface;
+      }
+    } else continue;
+    // Full finite ending, still in kana. No partial prefix, inferred
+    // meaning, or removal of any unrelated following clause.
+    if(tail_key!=tail_value||!ending(tail_key))continue;
+    if(answer)return std::nullopt;
+    std::string output(a.surface);output+=tail_value;
+    if(output.size()>192)return std::nullopt;
+    answer=PersonalSuffixMatch{offsets[i],Suggestion{
+        Kind::kReading,std::move(output),false,false}};
+  }
+  return answer;
+}
+
 std::optional<NativeClauseRepair> RepairInternalNativeClause(
     std::span<const NativeClauseUnit> units) {
   if(units.size()<4||units.size()>8)return std::nullopt;

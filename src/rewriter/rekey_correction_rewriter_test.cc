@@ -1524,6 +1524,41 @@ TEST_F(RekeyCorrectionTest, DuplicateNativeCaseParticlePreservesLexicalText) {
   EXPECT_FALSE(Run("しりょうををかくにんしてください"));
 }
 
+
+TEST_F(RekeyCorrectionTest, RepeatedSystemActionOnlyExplicitCandidate) {
+  config_.set_rekey_correction_level(4);
+  const auto build=[&](bool merged) {
+    segments_.Clear();
+    Add("しりょうを","資料を");
+    auto* first=Add("かくにん","確認");
+    first->lid=first->rid=pos_.GetRekeyCopulaNominalId();
+    auto* second=Add(merged?"かくにんしました":"かくにん",merged?"確認しました":"確認");
+    second->lid=pos_.GetRekeyCopulaNominalId();
+    second->rid=merged?pos_.GetFunctionalId():pos_.GetRekeyCopulaNominalId();
+    second->content_key="かくにん";second->content_value="確認";
+    if(!merged)Add("しました","しました");
+  };
+  for(bool merged:{false,true}){
+    build(merged);const auto span=segments_.conversion_segments_size();
+    ASSERT_TRUE(Run("しりょうをかくにんかくにんしました"));
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料を");
+    const auto& part=segments_.conversion_segment(1);
+    EXPECT_EQ(part.candidate(0).value,"確認");
+    const auto& fixed=part.candidate(1);
+    EXPECT_EQ(fixed.key,"かくにんかくにんしました");
+    EXPECT_EQ(fixed.value,"確認しました");
+    EXPECT_EQ(fixed.effective_converted_segment_count(),span-1);
+    EXPECT_TRUE(fixed.ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_FALSE(fixed.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  }
+  build(false);
+  segments_.mutable_conversion_segment(1)->mutable_candidate(0)->value="架空";
+  EXPECT_FALSE(Run("しりょうをかくにんかくにんしました"));
+  build(true);context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("しりょうをかくにんかくにんしました"));
+  context_.Clear();config_.set_rekey_correction_level(1);build(true);
+  EXPECT_FALSE(Run("しりょうをかくにんかくにんしました"));
+}
 TEST_F(RekeyCorrectionTest, InternalClausePreservesFollowingNativeTextExplicitly) {
   config_.set_rekey_correction_level(4);
   const auto build=[&](absl::string_view mark){

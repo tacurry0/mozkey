@@ -28,6 +28,7 @@
 
 #include "gui/rekey_assist/draft.h"
 #include "gui/rekey_assist/draft_diff.h"
+#include "gui/rekey_assist/structured_notes.h"
 #include "gui/rekey_assist/local_job.h"
 #include "gui/rekey_assist/microphone.h"
 
@@ -89,6 +90,8 @@ class DraftDialog final : public QDialog {
     add("tidy-lines", "余分な空行・末尾の空白を整理");
     add("work-report", "ラベル付きメモ→作業報告");
     add("meeting-notes", "ラベル付きメモ→議事録");
+    add("quick-reply", "ラベル付きメモ→業務チャット返信");
+    add("task-register", "ラベル付きメモ→課題管理表・共有文");
     add("draft-audit", "文章チェック（原文を変更しない）");
     add("glossary", "用語・表記ゆれを一括修正");
     const bool writer = writer_.present();
@@ -112,9 +115,8 @@ class DraftDialog final : public QDialog {
       add("ko", "翻訳  /  한국어");
     }
 #ifdef _WIN32
-    add("ollama-proof", "Ollama / 誤字・文法");
-    add("ollama-polite", "Ollama / 丁寧な文章");
-    add("ollama-short", "Ollama / 簡潔な文章");
+    for(const auto& task:kOllamaTasks)
+      add(task.id.data(),task.label.data());
 #endif
     bar->addWidget(action_, 1);
     preview_ = Button("assistPreview", "候補を作る");
@@ -165,7 +167,7 @@ class DraftDialog final : public QDialog {
     ollama_panel_=new QWidget;
     auto* ol=new QVBoxLayout(ollama_panel_);
     ol->setContentsMargins(0,0,0,0);
-    auto* oh=new QLabel(QStringLiteral("既存のOllamaをPC内で使用します。クラウド無効とローカルGGUFを確認します。モデルの追加・起動は行いません。"));
+    auto* oh=new QLabel(QStringLiteral("既存のOllamaをPC内で使用します。クラウド無効とローカルGGUFを確認します。業務文校正では英数字を伏せ、原文の値を復元します。モデルの追加・起動は行いません。"));
     oh->setWordWrap(true);
     ol->addWidget(oh);
     auto* ob=new QHBoxLayout;
@@ -178,6 +180,22 @@ class DraftDialog final : public QDialog {
     ol->addLayout(ob);
     ollama_panel_->hide();
     root->addWidget(ollama_panel_);
+    reply_panel_=new QWidget;
+    auto* reply_bar=new QHBoxLayout(reply_panel_);
+    reply_bar->setContentsMargins(0,0,0,0);
+    reply_template_=new QComboBox;
+    reply_template_->setObjectName("assistReplyTemplate");
+    reply_template_->setAccessibleName(QStringLiteral("返信の種類"));
+    reply_template_->addItem(QStringLiteral("日程調整"),QStringLiteral("日程"));
+    reply_template_->addItem(QStringLiteral("受領連絡"),QStringLiteral("受領"));
+    reply_template_->addItem(QStringLiteral("確認結果"),QStringLiteral("確認"));
+    reply_template_->addItem(QStringLiteral("依頼"),QStringLiteral("依頼"));
+    reply_bar->addWidget(reply_template_,1);
+    reply_fill_=Button("assistReplyFill","入力ひな形");
+    reply_fill_->setToolTip(QStringLiteral("下書きが空の場合だけ必要な入力欄を入れます。既存の文章は上書きしません。"));
+    reply_bar->addWidget(reply_fill_);
+    reply_panel_->hide();
+    root->addWidget(reply_panel_);
 
     auto* panels = new QBoxLayout(width() < 650 ? QBoxLayout::TopToBottom
                                                 : QBoxLayout::LeftToRight);
@@ -300,6 +318,19 @@ class DraftDialog final : public QDialog {
     connect(action_, &QComboBox::currentIndexChanged, this,
             [this] { Invalidate(); });
     connect(glossary_rules_,&QPlainTextEdit::textChanged,this,[this]{Invalidate();});
+    connect(reply_fill_,&QPushButton::clicked,this,[this]{
+      if(job_||microphone_.recording()||action_->currentData().toString()!="quick-reply"||!source_->toPlainText().isEmpty())return;
+      const auto kind=reply_template_->currentData().toString().toStdString();
+      const auto skeleton=structured_notes::QuickReplyTemplate(kind);
+      if(!skeleton)return;
+      source_->setPlainText(QString::fromUtf8(skeleton->data(),static_cast<qsizetype>(skeleton->size())));
+      auto cursor=source_->textCursor();
+      cursor.movePosition(QTextCursor::Start);
+      cursor.movePosition(QTextCursor::NextBlock);
+      cursor.movePosition(QTextCursor::EndOfBlock);
+      source_->setTextCursor(cursor);
+      source_->setFocus();
+    });
     connect(ollama_discover_,&QPushButton::clicked,this,[this]{DiscoverOllama();});
     connect(ollama_models_,&QComboBox::currentIndexChanged,this,[this]{Invalidate();});
     connect(preview_, &QPushButton::clicked, this, [this] { Preview(); });
@@ -313,11 +344,11 @@ class DraftDialog final : public QDialog {
       const QString result = target_->toPlainText();
       if (!Matches() || !SafePreview(task_, result)) return;
       QApplication::clipboard()->setText(result, QClipboard::Clipboard);
-      status_->setText(task_=="draft-audit"?QStringLiteral("確認結果をコピーしました。下書きは変更していません。"):QStringLiteral("候補をコピーしました。下書きは変更していません。"));
+      status_->setText((task_=="draft-audit"||task_=="task-register")?QStringLiteral("確認結果をコピーしました。下書きは変更していません。"):QStringLiteral("候補をコピーしました。下書きは変更していません。"));
     });
     connect(target_, &QPlainTextEdit::textChanged, this, [this] {
       const bool good = Matches() && SafePreview(task_, target_->toPlainText());
-      const bool writable=good&&task_!="draft-audit";
+      const bool writable=good&&task_!="draft-audit"&&task_!="task-register";
       apply_->setEnabled(writable);
       copy_->setEnabled(good);
       diff_toggle_->setEnabled(writable);
@@ -393,6 +424,8 @@ class DraftDialog final : public QDialog {
     preview_->setEnabled(free&&(!IsOllama()||ollama_models_->currentIndex()>=0));
     ollama_discover_->setEnabled(free);
     ollama_models_->setEnabled(free&&ollama_models_->count()>0);
+    reply_template_->setEnabled(free);
+    reply_fill_->setEnabled(free&&source_->toPlainText().isEmpty());
     action_->setEnabled(free);
     cancel_->setEnabled(!free && (valid_||discovering_));
     if (mic_) {
@@ -428,6 +461,7 @@ class DraftDialog final : public QDialog {
     const bool audit=action_->currentData().toString()=="draft-audit";
     glossary_->setVisible(action_->currentData().toString()=="glossary");
     ollama_panel_->setVisible(IsOllama());
+    reply_panel_->setVisible(action_->currentData().toString()=="quick-reply");
     if(auto* label=findChild<QLabel*>("assistTargetLabel"))
       label->setText(audit?QStringLiteral("確認結果 / 読み取り専用"):QStringLiteral("候補  /  編集できます"));
     target_->setAccessibleName(audit?QStringLiteral("確認結果"):QStringLiteral("候補"));
@@ -444,6 +478,10 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("ローカルモデルを選び、候補を作成してください。原文は確認して反映するまで変更されません。"));
     } else if(audit) {
       status_->setText(QStringLiteral("対象範囲の括弧・連続する同一行・句読点・英数字の全角半角を確認します。原文は変更せず、内容の正しさを保証しません。"));
+    } else if(action_->currentData().toString()=="quick-reply") {
+      status_->setText(QStringLiteral("例：種類：日程\n第一希望：7日\n調整可能：8日\n同席：田中さん\n日程：第一希望、調整可能・同席（任意）。受領：受領物、次の対応（任意）。確認：確認対象・確認結果、次の対応（任意）。依頼：依頼事項、期限（任意）。宛名・補足も任意です。"));
+    } else if(action_->currentData().toString()=="task-register") {
+      status_->setText(QStringLiteral("例：課題：設定確認\n担当：田中\n期限：12/29\n状態：未着手\n対応：現行設定を確認\n補足：確認後に共有\n次の課題は再び「課題：」から。担当・期限・状態・対応・補足は任意。Excel用TSVとチャット共有文を作成します。原文は変更しません。Excelは貼り付け先を文字列形式に設定してください。"));
     } else if(action_->currentData().toString()=="work-report") {
       status_->setText(QStringLiteral("例：対象：FW 7.6.9\n作業内容：設定確認\n結果：異常なし\n次回対応：再確認。分類ラベルを付け、続きは・または字下げ。事実の追記はしません。"));
     } else if(action_->currentData().toString()=="meeting-notes") {
@@ -490,15 +528,17 @@ class DraftDialog final : public QDialog {
     if (!SafeRuleSelection(task_, original_)) {
       Invalidate();
       status_->setText(QStringLiteral(
-          "入力内容が処理できません。AI編集では数値・識別子や4,096バイト超を"
-          "除外します。ローカルの文章整理・行整形では数値を保持できますが、機密らしい表記や長す"
-          "ぎる入力は対象外です。"));
+          "入力内容が処理できません。通常のAI編集では数値・識別子を除外します。"
+          "Ollamaの業務文校正では英数字を伏せて保持できます。機密らしい表記、"
+          "コード、URL、上限を超えた入力は対象外です。"));
       return;
     }
     if(task_.startsWith("ollama-")){
       const auto model=ollama_models_->currentText();
       if(model.isEmpty()){Invalidate();return;}
-      status_->setText(QStringLiteral("ローカル専用状態を再確認し、既存モデルで処理します。最長90秒です。"));
+      status_->setText(task_=="ollama-protected"?
+          QStringLiteral("英数字を伏せ、ローカル専用モデルで校正します。保持できない候補は破棄します。最長90秒です。"):
+          QStringLiteral("ローカル専用状態を再確認し、既存モデルで処理します。最長90秒です。"));
       StartJob(new LocalJob(model,task_,original_.toUtf8()));
     } else if(task_=="glossary"){
       const auto table=glossary_rules_->toPlainText();
@@ -540,7 +580,12 @@ class DraftDialog final : public QDialog {
           .arg(static_cast<qulonglong>(rules->size())));
       }
     } else if (IsLocalRule(task_)) {
-      ShowSuggestions(Suggestions(task_, original_));
+      const auto candidates=Suggestions(task_,original_);
+      if((task_=="quick-reply"||task_=="task-register")&&candidates.isEmpty()){
+        const bool register_task=task_=="task-register";
+        Invalidate();status_->setText(register_task?QStringLiteral("「課題：」から始めてください。重複・未知・空の項目、表計算式となり得る値は受け付けません。"):QStringLiteral("種類と必要なラベルを確認してください。重複、未知のラベル、未入力項目は補完しません。"));return;
+      }
+      ShowSuggestions(candidates);
     } else {
       Run(writer_, task_.toLatin1() + '\n' + original_.toUtf8());
     }
@@ -596,6 +641,11 @@ class DraftDialog final : public QDialog {
             QStringLiteral("候補を取得できませんでした。追加パックと入力内容を確認してください。"));
         return;
       }
+      if (task_ == "ollama-protected") {
+        ShowSuggestions({text});
+        if(Matches())status_->setText(QStringLiteral("英数字は原文どおりに復元済みです。意味や事実を確認して反映してください。手動編集は自由です。"));
+        return;
+      }
       if (task_ == "bullets" && text.contains('\n')) {
         QStringList lines;
         for (auto line : text.split('\n', Qt::SkipEmptyParts)) {
@@ -649,9 +699,9 @@ class DraftDialog final : public QDialog {
     const QStringList eligible={QStringLiteral("fix"),QStringLiteral("request"),
       QStringLiteral("compact"),QStringLiteral("proof"),QStringLiteral("grammar"),
       QStringLiteral("polish"),QStringLiteral("polite"),QStringLiteral("honor"),
-      QStringLiteral("mail"),QStringLiteral("casual"),QStringLiteral("short"),QStringLiteral("glossary"),
-      QStringLiteral("ollama-proof"),QStringLiteral("ollama-polite"),QStringLiteral("ollama-short")};
-    if(!eligible.contains(task_))return;
+      QStringLiteral("mail"),QStringLiteral("casual"),QStringLiteral("short"),QStringLiteral("glossary")};
+    const auto* local_task=FindOllamaTask(task_.toStdString());
+    if(!eligible.contains(task_)&&!(local_task&&local_task->reviewable))return;
     auto plan=SelectableDraftChangesFrom(a,b,diff);
     if(!plan){
       diff_summary_->setText(diff_summary_->text()+QStringLiteral(" / 個別採用は変更が広い・多い場合は利用できません。"));
@@ -688,7 +738,7 @@ class DraftDialog final : public QDialog {
     UpdateReviewSelection();
   }
   void ApplyReview() {
-    if(!review_plan_||!Matches()||task_=="draft-audit"||job_||microphone_.recording())return;
+    if(!review_plan_||!Matches()||task_=="draft-audit"||task_=="task-register"||job_||microphone_.recording())return;
     const auto before=original_.toUtf8();
     const auto after=target_->toPlainText().toUtf8();
     std::vector<bool> checked;
@@ -712,7 +762,7 @@ class DraftDialog final : public QDialog {
   }
 
   void RefreshDifference() {
-    const bool visible=task_!="draft-audit" && diff_toggle_->isChecked() && Matches() &&
+    const bool visible=task_!="draft-audit" && task_!="task-register" && diff_toggle_->isChecked() && Matches() &&
                        SafePreview(task_,target_->toPlainText());
     diff_view_->setVisible(visible);
     diff_summary_->setVisible(visible);
@@ -791,6 +841,18 @@ class DraftDialog final : public QDialog {
           QStringLiteral("この処理で提案できる変更はありません。"));
       return;
     }
+    if(task_=="task-register"){
+      if(candidates.size()!=2){Invalidate();return;}
+      variations_->addItem(QStringLiteral("Excel用TSV"),candidates.at(0));
+      variations_->addItem(QStringLiteral("チャット共有文"),candidates.at(1));
+      variations_->show();
+      target_->setReadOnly(true);
+      target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);
+      diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("必要な形式を選び、コピーしてください。原文は変更されません。Excelに貼る際は先に対象セルを文字列形式へ。"));
+      return;
+    }
     if(task_=="draft-audit"){
       target_->setReadOnly(true);
       target_->setPlainText(candidates.front());
@@ -800,8 +862,8 @@ class DraftDialog final : public QDialog {
       return;
     }
     if (candidates.size() > 1) {
-      if (task_=="request") {
-        const QStringList tones={QStringLiteral("標準"),QStringLiteral("やわらかめ"),QStringLiteral("より丁寧")};
+      if (task_=="request" || task_=="quick-reply") {
+        const QStringList tones={QStringLiteral("標準"),QStringLiteral("やわらかめ"),task_=="quick-reply"?QStringLiteral("簡潔"):QStringLiteral("より丁寧")};
         for (qsizetype i=0;i<candidates.size();++i) {
           const QString label=candidates.size()==3 ? tones.at(i)
             : QStringLiteral("候補 %1").arg(i+1);
@@ -824,7 +886,7 @@ class DraftDialog final : public QDialog {
 
   void Apply() {
     const auto replacement = target_->toPlainText();
-    if (task_=="draft-audit" || job_ || microphone_.recording() || !Matches() ||
+    if (task_=="draft-audit" || task_=="task-register" || job_ || microphone_.recording() || !Matches() ||
         !SafePreview(task_, replacement))
       return;
     auto cursor = source_->textCursor();
@@ -881,6 +943,9 @@ class DraftDialog final : public QDialog {
   const Addon speech_ = InstalledAddon(true);
   QPlainTextEdit* source_ = nullptr;
   QPlainTextEdit* target_ = nullptr;
+  QWidget* reply_panel_=nullptr;
+  QComboBox* reply_template_=nullptr;
+  QPushButton* reply_fill_=nullptr;
   QWidget* ollama_panel_=nullptr;
   QComboBox* ollama_models_=nullptr;
   QPushButton* ollama_discover_=nullptr;

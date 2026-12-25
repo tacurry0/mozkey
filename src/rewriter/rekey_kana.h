@@ -141,7 +141,10 @@ struct NativeParticleUnit {
   std::string_view reading,surface,content_key,content_value;
   bool noun_left=false,noun_right=false,particle_left=false,particle_right=false;
   bool predicate_left=false,predicate_right=false;
+  bool confirmed_action=false;  // exact unique system verbal noun witness
 };
+std::optional<PersonalSuffixMatch> RepairNativeRepeatedAction(
+    std::span<const NativeParticleUnit> units);
 std::optional<PersonalSuffixMatch> RepairNativeDuplicateParticle(
     std::span<const NativeParticleUnit> units);
 bool PoliteContext(std::string_view previous);

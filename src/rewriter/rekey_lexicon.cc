@@ -477,6 +477,162 @@ std::span<const Term> FindTermPrefixes(std::string_view reading) {
   return {first, last};
 }
 
+
+std::vector<EmbeddedITMatch> FindEmbeddedIT(
+    std::span<const EmbeddedITUnit> units) {
+  if (units.empty() || units.size() > 16) return {};
+  size_t total_bytes = 0;
+  for (const auto& u : units) {
+    if (u.key.empty() || u.key.size() > 96 || u.value.empty() ||
+        u.value.size() > 256) return {};
+    total_bytes += u.key.size();
+    if (total_bytes > 384) return {};
+  }
+  std::vector<EmbeddedITMatch> proposals;
+  auto find = [](std::string_view key) -> const Term* {
+    // Very short readings such as なす are deliberately not embedded.
+    // Restrict to catalog-derived IT spellings with actual Latin letters.
+    if (key.size() < 12 || key.size() > 96) return nullptr;
+    const auto terms = FindTerms(key);
+    if (terms.empty()) return nullptr;
+    const Term* chosen = nullptr;
+    for (const auto& t : terms) {
+      if (t.domain != kIT ||
+          t.text.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") ==
+              std::string_view::npos) return nullptr;
+      if (chosen && chosen->text != t.text) return nullptr;
+      chosen = &t;
+    }
+    return chosen;
+  };
+  auto native_suffix = [](const EmbeddedITUnit& u) -> std::string_view {
+    if (u.content_key.empty() || u.content_value.empty() ||
+        !u.key.starts_with(u.content_key) || !u.value.starts_with(u.content_value))
+      return {};
+    const auto key_suffix = u.key.substr(u.content_key.size());
+    const auto value_suffix = u.value.substr(u.content_value.size());
+    if (key_suffix != value_suffix) return {};
+    for (std::string_view particle :
+         {"を","に","が","で","へ","の","は","も","と","から","まで","では","には","にも"}) {
+      if (key_suffix == particle) return key_suffix;
+    }
+    return {};
+  };
+  for (size_t first = 0; first < units.size(); ++first) {
+    std::string key, native;
+    std::optional<EmbeddedITMatch> best;
+    for (size_t end = first; end < units.size() && end < first + 4; ++end) {
+      const auto& u = units[end];
+      if (!u.eligible) break;
+      key += u.key; native += u.value;
+      if (key.size() > 96 || native.size() > 256) break;
+      const size_t count = end - first + 1;
+      auto offer = [&](std::string_view bare, std::string_view suffix) {
+        const Term* term = find(bare);
+        if (!term) return;
+        // Whole native composition remains on the established exact path,
+        // except for an explicitly witnessed attached particle.
+        if (first == 0 && count == units.size() && suffix.empty()) return;
+        std::string value(term->text); value += suffix;
+        EmbeddedITMatch match{first, count, key, value,
+                              std::string(bare), std::string(term->text)};
+        // Even an already-correct longer term reserves its span; never
+        // offer a smaller overlapping term underneath the correct surface.
+        if (!best || count > best->count ||
+            (count == best->count && bare.size() > best->content_key.size()))
+          best = std::move(match);
+      };
+      offer(key, {});
+      const auto suffix = native_suffix(u);
+      if (!suffix.empty()) offer(std::string_view(key).substr(0,key.size()-suffix.size()),suffix);
+    }
+    if (best) proposals.push_back(std::move(*best));
+  }
+  // Resolve overlaps by retaining the longest complete term. An overlap
+  // between equal spans beginning at different boundaries is ambiguous.
+  std::vector<EmbeddedITMatch> answer;
+  for (size_t i = 0; i < proposals.size(); ++i) {
+    const auto& a = proposals[i];
+    bool keep = true;
+    for (size_t j = 0; j < proposals.size(); ++j) {
+      if (i == j) continue;
+      const auto& b = proposals[j];
+      if (a.first >= b.first + b.count || b.first >= a.first + a.count) continue;
+      if (b.content_key.size() >= a.content_key.size()) { keep = false; break; }
+    }
+    if (!keep) continue;
+    std::string native;
+    for (size_t k = a.first; k < a.first + a.count; ++k) native += units[k].value;
+    if (a.value == native) continue;
+    if (answer.size() == 3) break;
+    answer.push_back(a);
+  }
+  return answer;
+}
+
+
+std::vector<const Term*> FindITPrefixCandidates(std::string_view suffix) {
+  std::vector<const Term*> out;
+  for(const auto& term:FindTermPrefixes(suffix)) {
+    if(term.domain!=kIT||term.text.find_first_of(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")==std::string_view::npos)continue;
+    bool ambiguous=false;
+    for(const auto& exact:FindTerms(term.key))
+      if(exact.domain!=kIT||exact.text!=term.text)ambiguous=true;
+    if(ambiguous)continue;
+    out.push_back(&term);
+  }
+  std::stable_sort(out.begin(),out.end(),[](auto a,auto b){
+    return a->key.size()<b->key.size();
+  });
+  std::vector<const Term*> result;
+  for(auto* t:out){
+    if(std::any_of(result.begin(),result.end(),[&](auto* v){return v->text==t->text;}))continue;
+    result.push_back(t);
+    if(result.size()==3)break;
+  }
+  return result;
+}
+
+std::vector<EmbeddedITPrediction> FindEmbeddedITPredictions(
+    std::span<const EmbeddedITUnit> units) {
+  if(units.size()<2||units.size()>8)return {};
+  std::string key,value;
+  std::vector<size_t> keys,values;
+  for(const auto& u:units){
+    if(!u.eligible||u.key.empty()||u.value.empty())return {};
+    keys.push_back(key.size());values.push_back(value.size());
+    key+=u.key;value+=u.value;
+    if(key.size()>192||value.size()>240)return {};
+  }
+  auto boundary=[](const EmbeddedITUnit& u) {
+    for(std::string_view p:{"を","に","が","で","へ","の","は","も","と"}){
+      if(u.key==p&&u.value==p)return true;
+      if(!u.content_key.empty()&&!u.content_value.empty()&&
+         u.key.starts_with(u.content_key)&&u.value.starts_with(u.content_value)&&
+         u.key.substr(u.content_key.size())==p&&u.value.substr(u.content_value.size())==p)
+        return true;
+    }
+    return false;
+  };
+  // Choose the longest strictly matching final suffix whose start follows
+  // an actual native case-particle boundary, never a guessed kana position.
+  for(size_t i=1;i<units.size();++i){
+    if(units.size()-i>3||!boundary(units[i-1]))continue;
+    auto terms=FindITPrefixCandidates(std::string_view(key).substr(keys[i]));
+    if(terms.empty())continue;
+    std::vector<EmbeddedITPrediction> out;
+    for(const auto* t:terms){
+      std::string reading=key.substr(0,keys[i]);reading+=t->key;
+      std::string surface=value.substr(0,values[i]);surface+=t->text;
+      if(reading.size()<=240&&surface.size()<=240)
+        out.push_back({std::move(reading),std::move(surface)});
+    }
+    return out;
+  }
+  return {};
+}
+
 const Term* FindTerm(uint16_t id) {
   for (const auto& term : kTerms) {
     if (id == term.id) return &term;

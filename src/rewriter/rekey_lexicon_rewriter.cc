@@ -104,6 +104,73 @@ RawTechnicalCandidate RawTechnicalSpelling(const ConversionRequest& request) {
   return {fixed, true};
 }
 
+
+bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
+                   std::string_view reading) {
+  const size_t count = segments->conversion_segments_size();
+  if (count == 0 || count > 16 || reading.size() > 384) return false;
+  std::vector<rekey::EmbeddedITUnit> units;
+  units.reserve(count);
+  size_t offset = 0;
+  for (const auto& segment : segments->conversion_segments()) {
+    if (segment.key().empty() || segment.candidates_size() == 0 ||
+        segment.segment_type() != Segment::FREE ||
+        offset > reading.size() ||
+        !reading.substr(offset).starts_with(std::string_view(segment.key().data(),segment.key().size()))) return false;
+    offset += segment.key().size();
+    const auto& native = segment.candidate(0);
+    bool eligible = native.effective_converted_segment_count() == 1 &&
+        native.key == segment.key() &&
+        !(native.attributes & (Attribute::USER_DICTIONARY |
+            Attribute::COMMAND_CANDIDATE | Attribute::PARTIALLY_KEY_CONSUMED |
+            Attribute::NO_MODIFICATION));
+    // An explicit personal dictionary or command choice anywhere inside
+    // this span takes precedence; never hide it behind a technical guess.
+    for (const auto& c : segment.candidates())
+      if (c->attributes & (Attribute::USER_DICTIONARY |
+                           Attribute::COMMAND_CANDIDATE)) eligible = false;
+    units.push_back({std::string_view(segment.key().data(),segment.key().size()),native.value,native.content_key,
+                     native.content_value,eligible});
+  }
+  if (offset != reading.size()) return false;
+  // Copy all proposals before inserting any candidate (avoid dangling
+  // string_view references to candidate storage).
+  const auto matches = rekey::FindEmbeddedIT(units);
+  bool changed = false;
+  for (const auto& match : matches) {
+    auto* segment = segments->mutable_conversion_segment(match.first);
+    bool exists = false;
+    size_t position = request.request().rekey_app_style() == 4 ||
+                              request.request().rekey_app_style() == 5 ? 1 : 2;
+    for (size_t i = 0; i < segment->candidates_size(); ++i) {
+      const auto& c = segment->candidate(i);
+      if (c.value == match.value &&
+          c.effective_converted_segment_count() == match.count) exists = true;
+      if (c.attributes & Attribute::NO_MODIFICATION) position = std::max(position,i+1);
+    }
+    if (exists) continue;
+    const auto lid = segment->candidate(0).lid;
+    const auto rid = segments->conversion_segment(match.first + match.count - 1).candidate(0).rid;
+    const auto cost = segment->candidate(0).cost;
+    auto* added = segment->insert_candidate(static_cast<int>(
+        std::min(position,segment->candidates_size())));
+    if (!added) continue;
+    added->key = match.key;
+    added->content_key = match.content_key;
+    added->value = match.value;
+    added->content_value = match.content_value;
+    added->converted_segment_count = static_cast<uint32_t>(match.count);
+    added->lid = lid;
+    added->rid = rid;
+    added->cost = cost;
+    added->description = "Rekey IT（文中）";
+    added->attributes |= kTermAttributes;
+    added->ranking_constraints |= RankingConstraint::NO_TOP;
+    changed = true;
+  }
+  return changed;
+}
+
 struct Match {
   const rekey::Term* term = nullptr;
   size_t position = 0;
@@ -136,7 +203,8 @@ bool RekeyLexiconRewriter::Rewrite(const ConversionRequest& request,
   const auto technical = terms.empty() ? RawTechnicalSpelling(request)
                                       : RawTechnicalCandidate{};
   const auto raw_technical = technical.spelling;
-  if (terms.empty() && raw_technical.empty()) return false;
+  if (terms.empty() && raw_technical.empty())
+    return AddEmbeddedIT(request, segments, reading);
 
   // Match the entire typed key, not a prefix, surname or substring. Never
   // merge the original segments. Consume their span only upon selection.

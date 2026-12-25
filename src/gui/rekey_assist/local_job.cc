@@ -13,6 +13,7 @@
 #include <optional>
 #include <algorithm>
 #include "gui/rekey_assist/draft_diff.h"
+#include "gui/rekey_assist/draft.h"
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <utility>
@@ -221,14 +222,21 @@ void LocalJob::RunOllama() {
     error_=QStringLiteral("選んだモデルが現在のローカル一覧にありません。文章は送信していません。");
     data_.fill(0);return;
   }
-  QString instruction;
-  if(task_=="ollama-proof")instruction=QStringLiteral("日本語の誤字、脱字、文法を修正してください。");
-  else if(task_=="ollama-polite")instruction=QStringLiteral("意味を保って自然な丁寧な日本語にしてください。");
-  else if(task_=="ollama-short")instruction=QStringLiteral("意味を保って簡潔な自然な日本語にしてください。");
-  else {data_.fill(0);return;}
-  instruction+=QStringLiteral("固有名詞や事実、否定や時制は保持し、説明・見出し・推論・引用符を追加せず、修正した本文だけを返してください。");
-  const auto text=QString::fromUtf8(data_);
-  if(text.toUtf8()!=data_){data_.fill(0);return;}
+  const auto spec=OllamaInstruction(task_.toStdString());
+  if(spec.empty()){data_.fill(0);return;}
+  const auto instruction=QString::fromUtf8(spec.data(),static_cast<qsizetype>(spec.size()));
+  const auto original=QString::fromUtf8(data_);
+  // Defense in depth: the worker enforces the same task-specific guard
+  // even when invoked independently of the dialog.
+  if(original.toUtf8()!=data_||!SafeRuleSelection(task_,original)){data_.fill(0);return;}
+  std::optional<OllamaProtectedDraft> protected_plan;
+  QString text=original;
+  if(task_=="ollama-protected"){
+    protected_plan=MaskOllamaValues(std::string_view(data_.constData(),data_.size()));
+    if(!protected_plan){data_.fill(0);return;}
+    text=QString::fromUtf8(protected_plan->masked.data(),static_cast<qsizetype>(protected_plan->masked.size()));
+    if(!SafeSelection(text)){data_.fill(0);return;}
+  }
   QByteArray body=QJsonDocument(QJsonObject{
     {"model",model_},{"stream",false},{"think",false},
     {"options",QJsonObject{{"num_ctx",4096},{"num_predict",512},{"temperature",0.1}}},
@@ -252,7 +260,21 @@ void LocalJob::RunOllama() {
      !message.value("content").isString()||message.contains("tool_calls"))return;
   const auto content=message.value("content").toString().trimmed();
   // Only returned content, never message.thinking, is displayed.
-  if(!content.isEmpty()&&content.toUtf8().size()<=16384)result_=content;
+  if(protected_plan){
+    // The candidate must be complete and retain every marker; the model
+    // never receives the mapping. The strict text gate also rejects any
+    // invented digits outside the ASCII/fullwidth token parser.
+    const auto bytes=content.toUtf8();
+    if(!SafeSelection(content)){
+      error_=QStringLiteral("保護した項目または入力条件を維持できない候補は破棄しました。");return;
+    }
+    const auto restored=RestoreOllamaValues(*protected_plan,std::string_view(bytes.constData(),bytes.size()));
+    if(!restored){
+      error_=QStringLiteral("英数字の保護マーカーが変更されたため、候補を破棄しました。原文は変更していません。");return;
+    }
+    const auto candidate=QString::fromUtf8(restored->data(),static_cast<qsizetype>(restored->size()));
+    if(SafePreview(task_,candidate))result_=candidate;
+  }else if(!content.isEmpty()&&content.toUtf8().size()<=16384)result_=content;
 #else
   error_=QStringLiteral("Ollama連携はWindows用です。");
   data_.fill(0);

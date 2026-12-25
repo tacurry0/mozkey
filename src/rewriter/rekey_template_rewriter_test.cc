@@ -494,6 +494,55 @@ TEST(RekeyTemplateRewriterTest, InnerClauseUsesFinalDictionaryPredicate) {
   check("ふぁいるを","ファイルを","おくり","送り","ま",{});
 }
 
+
+TEST(RekeyTemplateRewriterTest, PredictsITInsideExactNativeSentence) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;cfg.set_rekey_correction_level(4);
+  cfg.set_use_dictionary_suggest(true);cfg.set_enable_rekey_lexicon(true);
+  for(bool punctuated:{false,true}) {
+    const std::string prefix_key=punctuated?"かくにんしました、":"せっていを";
+    const std::string prefix_value=punctuated?"確認しました、":"設定を";
+    const std::string final_key="ふぉーてぃげ",final_value="フォーティゲ";
+    const std::string key=prefix_key+final_key,value=prefix_value+final_value;
+    auto setup=[&](Segments* segments,bool valid) {
+      AddSegment(segments,key);auto* top=segments->mutable_conversion_segment(0)->mutable_candidate(0);
+      top->value=top->content_value=value;
+      if(!punctuated){
+        const auto a=converter::EncodeLengths(prefix_key.size(),prefix_value.size(),
+            valid?prefix_key.size()-3:prefix_key.size(),
+            valid?prefix_value.size()-3:prefix_value.size());
+        const auto b=converter::EncodeLengths(final_key.size(),final_value.size(),final_key.size(),final_value.size());
+        ASSERT_TRUE(a&&b);top->inner_segment_boundary={*a,*b};
+      }
+    };
+    Segments segments;setup(&segments,true);
+    commands::Context context;commands::Request style;
+    auto run=[&](Segments* s){
+      return rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg)
+        .SetContext(context).SetRequest(style).SetKey(key)
+        .SetRequestType(ConversionRequest::SUGGESTION).Build(),s);
+    };
+    context.set_is_private_input(true);EXPECT_FALSE(run(&segments));
+    context.set_is_private_input(false);
+    cfg.set_enable_rekey_lexicon(false);EXPECT_FALSE(run(&segments));
+    cfg.set_enable_rekey_lexicon(true);
+    if(!punctuated){Segments not_boundary;setup(&not_boundary,false);EXPECT_FALSE(run(&not_boundary));}
+    ASSERT_TRUE(run(&segments));
+    const auto& seg=segments.conversion_segment(0);
+    EXPECT_EQ(seg.candidate(0).value,value);
+    bool found=false;
+    for(size_t i=1;i<seg.candidates_size();++i){
+      const auto& c=seg.candidate(i);
+      found|=c.value==prefix_value+"FortiGate";
+      EXPECT_EQ(c.key,key);
+      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+    }
+    EXPECT_TRUE(found);
+    EXPECT_LE(seg.candidates_size(),4);
+    EXPECT_FALSE(run(&segments));
+  }
+}
 TEST(RekeyTemplateRewriterTest, PunctuatedLastClauseKeepsExactNativePrefix) {
   testing::MockDataManager data;
   const dictionary::PosMatcher pos(data.GetPosMatcherData());

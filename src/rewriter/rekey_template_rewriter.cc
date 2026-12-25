@@ -275,6 +275,42 @@ void OfferNativeInnerPredicate(const ConversionRequest& request,
       lexical_key,lexical_value,tail,witness->profile,evidence,picks,suffix_key_at!=0);
 }
 
+// The candidate's own inner segment metadata is the only source of the
+// exact typed prefix. No lookbehind into committed application text.
+void OfferNativeITPrefix(const ConversionRequest& request,
+    const converter::Candidate& native,rekey_tools::InlinePhraseCollector* picks) {
+  if(!picks||native.inner_segment_boundary.size()<2||native.inner_segment_boundary.size()>8||
+     native.key!=request.key())return;
+  constexpr uint32_t unsafe=converter::Attribute::USER_DICTIONARY|
+      converter::Attribute::NO_MODIFICATION|converter::Attribute::COMMAND_CANDIDATE|
+      converter::Attribute::PARTIALLY_KEY_CONSUMED|converter::Attribute::NUMBER|
+      converter::Attribute::NO_LEARNING|converter::Attribute::DISABLE_RESCORING;
+  if((native.attributes&unsafe)||!native.proper_noun_spans.empty()||
+     !Util::IsValidUtf8(native.value))return;
+  for(ConstChar32Iterator it(native.value);!it.Done();it.Next()){
+    const auto script=Util::GetScriptType(it.Get());
+    if(script!=Util::HIRAGANA&&script!=Util::KATAKANA&&script!=Util::KANJI)return;
+  }
+  size_t ka=0,va=0;
+  std::vector<rekey::EmbeddedITUnit> units;
+  for(const auto encoded:native.inner_segment_boundary){
+    const auto len=converter::DecodeLengths(encoded);
+    if(!len.key_len||!len.value_len||len.content_key_len>len.key_len||
+       len.content_value_len>len.value_len||ka+len.key_len>native.key.size()||
+       va+len.value_len>native.value.size())return;
+    std::string_view key(native.key.data()+ka,len.key_len),value(native.value.data()+va,len.value_len);
+    auto ck=key.substr(0,len.content_key_len),cv=value.substr(0,len.content_value_len);
+    if(!Util::IsValidUtf8(key)||!Util::IsValidUtf8(value)||
+       (!ck.empty()&&!Util::IsValidUtf8(ck))||(!cv.empty()&&!Util::IsValidUtf8(cv)))return;
+    if((ck.empty()||cv.empty())&&key!=value)return;
+    units.push_back({key,value,ck,cv,true});
+    ka+=len.key_len;va+=len.value_len;
+  }
+  if(ka!=native.key.size()||va!=native.value.size())return;
+  for(const auto& prediction:rekey::FindEmbeddedITPredictions(units))
+    picks->Offer(prediction.reading,prediction.value);
+}
+
 // Only the current fully resolved reading is replaced, and only when
 // the user picks a visible non-top candidate. Not a zero-query prediction.
 bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
@@ -344,6 +380,10 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
        !pos->IsUniqueNoun(native.lid)&&!pos->IsUniqueNoun(native.rid)&&
        pos->IsFunctional(native.rid))
       OfferNativeInnerPredicate(request,native,*pos,dictionary,&picks,*suffix_key_at,*suffix_value_at);
+    if(request.config().enable_rekey_lexicon()&&picks.values().size()<3)
+      for(const auto* term:rekey::FindITPrefixCandidates(suffix))
+        if(!HasValue(*segment,prefix+std::string(term->text)))
+          picks.Offer(term->key,term->text);
     for(const auto& completion:picks.values())
       if(prefix.size()+completion.size()<=240)predictions.push_back(prefix+completion);
   }else{
@@ -427,6 +467,9 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
       if (picks.values().size() > before || picks.values().size() == 3) break;
     }
   }
+  if(request.config().enable_rekey_lexicon()&&request.request().rekey_app_style()!=2&&
+     picks.values().size()<3&&(!pos||(!pos->IsUniqueNoun(native.lid)&&!pos->IsUniqueNoun(native.rid))))
+    OfferNativeITPrefix(request,native,&picks);
   // Re-use the real IT/business catalog for prefix suggestions, rather than
   // waiting until the full reading and Space. Never learn from this path.
   if (request.config().enable_rekey_lexicon() &&

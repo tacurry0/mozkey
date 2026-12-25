@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "protocol/rekey_app_profile.h"
 
@@ -51,6 +52,27 @@ PersonalRawTechnicalMatch FindPersonalRawTechnicalTypo(
 std::span<const Term> FindTerms(std::string_view reading);
 // Range of strict, longer catalog readings with the typed prefix.
 std::span<const Term> FindTermPrefixes(std::string_view reading);
+// Secondary exact IT candidates inside a multi-segment Japanese conversion.
+// Offsets refer only to existing conversion segments. Native suffixes are
+// retained only when key/value/content boundaries explicitly prove them.
+struct EmbeddedITUnit {
+  std::string_view key, value, content_key, content_value;
+  bool eligible = false;
+};
+struct EmbeddedITMatch {
+  size_t first = 0, count = 0;
+  std::string key, value, content_key, content_value;
+};
+std::vector<EmbeddedITMatch> FindEmbeddedIT(
+    std::span<const EmbeddedITUnit> units);
+// Prefix completion in an exact, uncommitted native context. All candidates
+// are strictly longer than the typed suffix; only fixed IT catalog entries.
+std::vector<const Term*> FindITPrefixCandidates(std::string_view suffix);
+struct EmbeddedITPrediction {std::string reading,value;};
+std::vector<EmbeddedITPrediction> FindEmbeddedITPredictions(
+    std::span<const EmbeddedITUnit> units);
+
+
 const Term* FindTerm(uint16_t id);
 std::string_view TermLabel(Domain domain);
 // Returns a desired insertion index; existing protected results take priority.
