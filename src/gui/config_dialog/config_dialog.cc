@@ -42,6 +42,7 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -146,6 +147,12 @@
 // clang-format off
 #include <shellapi.h>
 #include <windows.h>
+#include <tlhelp32.h>
+#include <winver.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "version.lib")
+#pragma comment(lib, "advapi32.lib")
+#endif
 #include <QGuiApplication>
 // clang-format on
 
@@ -325,7 +332,125 @@ namespace gui {
 namespace {
 #ifdef _WIN32
 void NotifyDisplayAttributeUpdate();
+
+QString DiagnosticPath(const QString& path) {
+  return QDir::cleanPath(QDir::fromNativeSeparators(path));
+}
+bool DiagnosticSamePath(const QString& a,const QString& b) {
+  return !a.isEmpty()&&!b.isEmpty()&&DiagnosticPath(a).compare(DiagnosticPath(b),Qt::CaseInsensitive)==0;
+}
+QString DiagnosticFileVersion(const QString& path) {
+  // Only inspect a local fixed-drive executable or exact sibling of the
+  // running config tool. Never open remote or arbitrary registry targets.
+  const QString native=QDir::toNativeSeparators(path);
+  if(native.size()<3||native[1]!=QChar(':')||native[2]!=QChar('\\')||
+     GetDriveTypeW(reinterpret_cast<LPCWSTR>(native.left(3).utf16()))!=DRIVE_FIXED)return {};
+  DWORD ignored=0;
+  const auto wide=native.toStdWString();
+  const DWORD bytes=GetFileVersionInfoSizeW(wide.c_str(),&ignored);
+  if(!bytes||bytes>1048576)return {};
+  std::vector<BYTE> data(bytes);
+  if(!GetFileVersionInfoW(wide.c_str(),0,bytes,data.data()))return {};
+  void* raw=nullptr;UINT size=0;
+  if(!VerQueryValueW(data.data(),L"\\",&raw,&size)||size<sizeof(VS_FIXEDFILEINFO)||!raw)return {};
+  const auto* info=static_cast<const VS_FIXEDFILEINFO*>(raw);
+  if(info->dwSignature!=0xfeef04bd)return {};
+  return QStringLiteral("%1.%2.%3.%4").arg(HIWORD(info->dwFileVersionMS)).arg(LOWORD(info->dwFileVersionMS))
+      .arg(HIWORD(info->dwFileVersionLS)).arg(LOWORD(info->dwFileVersionLS));
+}
+struct DiagnosticRegistration { QString path,status; };
+DiagnosticRegistration DiagnosticReadTip(bool bits64) {
+  constexpr wchar_t key[]=L"CLSID\\{A7B6E142-5F83-4A9D-B721-0F8E4C6D239A}\\InprocServer32";
+  std::vector<wchar_t> value(4096);
+  DWORD bytes=static_cast<DWORD>(value.size()*sizeof(wchar_t));
+  DWORD type=0;
+  const DWORD flags=RRF_RT_REG_SZ|RRF_RT_REG_EXPAND_SZ|
+    (bits64?RRF_SUBKEY_WOW6464KEY:RRF_SUBKEY_WOW6432KEY);
+  const LSTATUS status=RegGetValueW(HKEY_CLASSES_ROOT,key,nullptr,flags,&type,value.data(),&bytes);
+  if(status==ERROR_FILE_NOT_FOUND||status==ERROR_PATH_NOT_FOUND)
+    return {{},QStringLiteral("未登録")};
+  if(status!=ERROR_SUCCESS||bytes<sizeof(wchar_t)||bytes>value.size()*sizeof(wchar_t))
+    return {{},QStringLiteral("確認不可（%1）").arg(static_cast<long>(status))};
+  const auto end=std::find(value.begin(),value.end(),L'\0');
+  if(end==value.begin()||end==value.end()||static_cast<size_t>(end-value.begin()+1)*sizeof(wchar_t)!=bytes)
+    return {{},QStringLiteral("登録値の形式不明")};
+  return {QString::fromWCharArray(value.data(),static_cast<int>(end-value.begin())),QStringLiteral("登録あり")};
+}
+QString DiagnosticWindowsState() {
+  QStringList lines;
+  HKEY profile=nullptr;
+  constexpr wchar_t profile_key[]=L"SOFTWARE\\Microsoft\\CTF\\TIP\\{A7B6E142-5F83-4A9D-B721-0F8E4C6D239A}\\LanguageProfile\\0x00000411\\{DA4C7E19-8B25-4F63-A9D0-5E217BC846F2}";
+  const LSTATUS profile_status=RegOpenKeyExW(HKEY_LOCAL_MACHINE,profile_key,0,KEY_READ|KEY_WOW64_64KEY,&profile);
+  if(profile_status==ERROR_SUCCESS)RegCloseKey(profile);
+  lines<<QStringLiteral("日本語TSF言語プロファイル: %1").arg(
+    profile_status==ERROR_SUCCESS?QStringLiteral("登録あり"):
+    (profile_status==ERROR_FILE_NOT_FOUND||profile_status==ERROR_PATH_NOT_FOUND)?QStringLiteral("未登録"):
+    QStringLiteral("確認不可（%1）").arg(static_cast<long>(profile_status)));
+  const QString gui=QCoreApplication::applicationFilePath();
+  const QString dir=QCoreApplication::applicationDirPath();
+  const QString gui_version=DiagnosticFileVersion(gui);
+  lines<<QStringLiteral("設定ツール: %1").arg(gui)
+       <<QStringLiteral("設定ツール ファイル版: %1").arg(gui_version.isEmpty()?QStringLiteral("確認不可"):gui_version);
+  for(bool bits64:{false,true}){
+    const auto tip=DiagnosticReadTip(bits64);
+    lines<<QStringLiteral("TSF %1bit: %2").arg(bits64?64:32).arg(tip.status);
+    if(tip.path.isEmpty())continue;
+    lines<<QStringLiteral("  登録先: %1").arg(tip.path);
+    const QString expected=QDir(dir).filePath(bits64?QStringLiteral("mozc_tip64.dll"):QStringLiteral("mozc_tip32.dll"));
+    if(!DiagnosticSamePath(tip.path,expected)){
+      lines<<QStringLiteral("  設定ツールと登録先が異なる（対象ファイルは開いていません）");continue;
+    }
+    const QString version=DiagnosticFileVersion(expected);
+    lines<<QStringLiteral("  ファイル版: %1").arg(version.isEmpty()?QStringLiteral("確認不可"):version);
+    if(!gui_version.isEmpty()&&!version.isEmpty())
+      lines<<QStringLiteral("  版: %1").arg(version==gui_version?QStringLiteral("設定ツールと一致"):QStringLiteral("設定ツールと不一致"));
+  }
+  DWORD session=0;
+  const bool session_known=ProcessIdToSessionId(GetCurrentProcessId(),&session)!=FALSE;
+  const HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
+  if(!session_known||snap==INVALID_HANDLE_VALUE){
+    if(snap!=INVALID_HANDLE_VALUE)CloseHandle(snap);
+    lines<<QStringLiteral("Rekey サーバー: 確認不可");
+    return lines.join(QChar('\n'));
+  }
+  PROCESSENTRY32W entry{};entry.dwSize=sizeof(entry);
+  bool enumerated=Process32FirstW(snap,&entry)!=FALSE;
+  bool found=false,unknown=false;
+  if(enumerated)do {
+    if(QString::fromWCharArray(entry.szExeFile).compare(QStringLiteral("rekey_server.exe"),Qt::CaseInsensitive)!=0)continue;
+    DWORD owner=0;
+    if(!ProcessIdToSessionId(entry.th32ProcessID,&owner)){unknown=true;continue;}
+    if(owner!=session)continue;
+    found=true;
+    const HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,entry.th32ProcessID);
+    if(!process){lines<<QStringLiteral("Rekey サーバー: 実行中（パス確認不可）");continue;}
+    std::vector<wchar_t> path(4096);DWORD size=static_cast<DWORD>(path.size());
+    const bool ok=QueryFullProcessImageNameW(process,0,path.data(),&size)!=FALSE;
+    CloseHandle(process);
+    if(!ok){lines<<QStringLiteral("Rekey サーバー: 実行中（パス確認不可）");continue;}
+    const QString image=QString::fromWCharArray(path.data(),static_cast<int>(size));
+    lines<<QStringLiteral("Rekey サーバー実行中: %1").arg(image);
+    const QString expected=QDir(dir).filePath(QStringLiteral("rekey_server.exe"));
+    if(!DiagnosticSamePath(image,expected)){
+      lines<<QStringLiteral("  設定ツールと実行先が異なる（対象ファイルは開いていません）");continue;
+    }
+    const QString version=DiagnosticFileVersion(expected);
+    lines<<QStringLiteral("  ディスク上のファイル版: %1").arg(version.isEmpty()?QStringLiteral("確認不可"):version);
+    if(!gui_version.isEmpty()&&!version.isEmpty())
+      lines<<QStringLiteral("  版: %1").arg(version==gui_version?QStringLiteral("設定ツールと一致"):QStringLiteral("設定ツールと不一致"));
+  }while(Process32NextW(snap,&entry));
+  if(enumerated&&GetLastError()!=ERROR_NO_MORE_FILES)unknown=true;
+  CloseHandle(snap);
+  if(!found)lines<<QStringLiteral("Rekey サーバー: %1").arg(!enumerated||unknown?QStringLiteral("確認不可"):QStringLiteral("現在のセッションに見つかりません"));
+  return lines.join(QChar('\n'));
+}
 #endif  // _WIN32
+QString DiagnosticConfig(const config::Config& cfg) {
+  auto state=[](bool on){return on?QStringLiteral("ON"):QStringLiteral("OFF");};
+  const QString level=cfg.has_rekey_correction_level()?QString::number(cfg.rekey_correction_level()):QStringLiteral("未指定（旧設定を優先）");
+  return QStringLiteral("AI補正: %1（最強=4） / もしかして変換: %2 / ライブ変換: %3\nシークレット: %4 / プレゼンテーション: %5")
+      .arg(level,state(cfg.use_spelling_correction()),state(cfg.use_live_conversion()),state(cfg.incognito_mode()),state(cfg.presentation_mode()));
+}
 }  // namespace
 
 ConfigDialog::ConfigDialog()
@@ -902,6 +1027,37 @@ ConfigDialog::ConfigDialog()
   actions.tools = [this](int page) { OpenRekeyTools(rekeyPhrasesEdit, page); };
   actions.export_theme = [this] { ExportRekeyTheme(); };
   actions.import_theme = [this] { ImportRekeyTheme(); };
+  actions.diagnostics = [this] {
+    QStringList rows;
+    rows<<QStringLiteral("Rekey %1 入力・登録状態（読み取り専用）").arg(QString::fromStdString(Version::GetMozkeyReleaseVersion()));
+    rows<<QStringLiteral("設定の読み込み／適用時点:");
+    rows<<(server_config_snapshot_?DiagnosticConfig(*server_config_snapshot_):QStringLiteral("サーバー設定の読み込みに失敗／未確認"));
+    // Inspect only these visible controls; do not serialize pending
+    // dictionaries, personal rules or any phrase bodies for diagnostics.
+    config::Config pending;
+    if(const auto level=rekey_settings_->Correction())pending.set_rekey_correction_level(*level);
+    pending.set_use_live_conversion(liveConversionCheckBox->isChecked());
+    pending.set_use_spelling_correction(spellingCorrectionCheckBox->isChecked());
+    pending.set_incognito_mode(incognitoModeCheckBox->isChecked());
+    pending.set_presentation_mode(presentationModeCheckBox->isChecked());
+    rows<<QStringLiteral("現在の設定画面（未適用の変更を含む）:")<<DiagnosticConfig(pending);
+#ifdef _WIN32
+    rows<<DiagnosticWindowsState();
+#else
+    rows<<QStringLiteral("WindowsのTSF登録はこの環境では確認できません。");
+#endif
+    rows<<QStringLiteral("注意: 登録先とディスク上のファイル版を確認した結果です。現在の入力先アプリが読み込んだDLLや、未確定表示が実際に補正されたかは確認していません。")
+        <<QStringLiteral("文章・入力内容・辞書内容は取得しません。設定保存、プロセス再起動、通信も行いません。");
+    QDialog diag(this);diag.setWindowTitle(QStringLiteral("入力・登録状態"));diag.resize(680,480);
+    auto* layout=new QVBoxLayout(&diag);
+    auto* report=new QPlainTextEdit(rows.join(QChar('\n')),&diag);report->setReadOnly(true);report->setObjectName("rekeyDiagnosticReport");
+    report->setInputMethodHints(Qt::ImhNoPredictiveText|Qt::ImhSensitiveData);layout->addWidget(report);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Close,&diag);
+    auto* copy=buttons->addButton(QStringLiteral("表示結果をコピー"),QDialogButtonBox::ActionRole);
+    connect(copy,&QPushButton::clicked,&diag,[report]{QApplication::clipboard()->setText(report->toPlainText());});
+    connect(buttons,&QDialogButtonBox::rejected,&diag,&QDialog::reject);layout->addWidget(buttons);
+    diag.exec();
+  };
   rekey_settings_ = new RekeySettings(
       this, configDialogTabWidget, configDialogTabLayout, rekey_lexicon_,
       QString::fromStdString(Version::GetMozcVersion()), actions);

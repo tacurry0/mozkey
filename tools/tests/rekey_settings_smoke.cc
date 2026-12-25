@@ -119,10 +119,12 @@ int main(int argc, char** argv) {
   ui.configDialogButtonBox->button(QDialogButtonBox::Ok)->setDefault(true);
   QSignalSpy saved(ui.configDialogButtonBox, &QDialogButtonBox::accepted);
   int assistant = 0;
+  int diagnostics = 0;
   int tools = -1;
   int changes = 0;
   RekeySettingsActions actions;
   actions.assistant = [&] { ++assistant; };
+  actions.diagnostics = [&] { ++diagnostics; };
   actions.tools = [&](int page) { tools = page; };
   actions.changed = [&] { ++changes; };
   actions.import_theme = actions.export_theme = [] {};
@@ -149,6 +151,11 @@ int main(int argc, char** argv) {
   assert(!ui.basicTab->isAncestorOf(ui.keymapGroup));
   assert(!panel->Correction());
   shot("home");
+  auto* diagnostic=panel->findChild<QPushButton*>("rekeyInputDiagnostics");
+  assert(diagnostic&&diagnostic->isEnabled()&&diagnostics==0);
+  diagnostic->click();
+  assert(diagnostics==1);  // only the explicit button fires the callback.
+  assert(saved.count()==0);
   QTest::keyClick(&dialog, Qt::Key_F, Qt::ControlModifier);
   assert(search->hasFocus());
   search->setText(QStringLiteral("Zenz"));

@@ -44,7 +44,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"台帳の照合 csv tsv 参照 ルックアップ vlookup xlookup join 両方向 差分 reconciliation"},
   {4,"cidr分割 ip ipv4 ipv6 ネットワーク サブネット subnet split"},
   {3,"クロス集計 csv tsv ピボット pivot 部署 状態 集計"},
-  {2,"期間集計 作業時間 開始 終了 ログ 所要時間 duration interval"},
+  {2,"期間集計 作業時間 開始 終了 ログ 所要時間 バックアップ 重複 空白 同時実行 coverage gap duration interval"},
   {2,"ログ分類 エラー 警告 重大 メッセージ 分類 集計 log severity error warn"},
   {2,"ログ時系列 時間差 複数 統合 突合 timeline merge utc jst log"},
   {3,"列加工 csv tsv 文字連結 分割 置換 区切り文字 columns transform concatenate"},
@@ -56,6 +56,10 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"json 表変換 api レスポンス 配列 オブジェクト tsv json table records"},
   {3,"相対パス照合 復元 サンプル 共有 名称 差分 容量 バイト sha256 hash bytes path compare restore relative"},
   {3,"最新行抽出 端末 台帳 最終更新 最終接続 重複 最新 日時 最大 latest dedup"},
+  {3,"日付点検 台帳 最終接続 更新日 未更新 経過日数 期限 超過 期日 date age expiry overdue stale"},
+  {3,"台帳検査 必須 空欄 重複 複合キー 形式 ip mac 日付 sha256 許可値 選択肢 表記ゆれ csv tsv validation audit"},
+  {2,"開始終了照合 開始 終了 ログ イベント 時刻 所要時間 バックアップ ジョブ 対応 event pairing start end duration"},
+  {2,"時系列件数集計 時間帯 日別 月別 時刻 ログ 件数 発生 傾向 time bucket histogram hourly daily monthly"},
 };
 inline std::string NavigationFold(std::string_view text) {
   std::string result;
@@ -368,6 +372,84 @@ inline void OfferPredicateContinuations(std::string_view typed,
     OfferDependentPoliteConnector(typed,native,tail,heads,collector);
     if(collector->values().size()>before)return;
   }
+  // Intent/desire follows a dictionary-witnessed independent verb
+  // continuative stem. Require the user to have typed the distinguishing
+  // たい/たく/たかっ, never guess intent from ambiguous bare た.
+  if(polite_stem){
+    struct Intention{std::string_view typed,reading,display;};
+    constexpr Intention intentions[]={
+      {"たい","です","です。"},{"たい","とおもいます","と思います。"},
+      {"たい","のですが","のですが、"},
+      {"たいと","おもいます","思います。"},{"たいと","かんがえています","考えています。"},
+      {"たいの","ですが","ですが、"},{"たいの","で","で、"},
+      {"たいので","すが","すが、"},
+      {"たいで","す","す。"},{"たいで","すか","すか。"},
+      {"たいとおもいま","す","す。"},
+      {"たく","ないです","ないです。"},{"たく","ありません","ありません。"},
+      {"たくな","いです","いです。"},{"たくな","かったです","かったです。"},
+      {"たくない","です","です。"},{"たくない","ので","ので、"},
+      {"たくないの","で","で、"},
+      {"たくなかっ","たです","たです。"},{"たくなかっ","たのですが","たのですが、"},
+      {"たかっ","たです","たです。"},{"たかっ","たのですが","たのですが、"},
+      {"たかった","です","です。"},{"たかった","のですが","のですが、"},
+      {"たかったの","ですが","ですが、"},{"たかったの","で","で、"},
+    };
+    for(const auto& i:intentions){
+      if(tail!=i.typed)continue;
+      std::string key(typed);key+=i.reading;
+      std::string value(native);value+=i.display;
+      collector->Offer(key,value);
+    }
+  }
+  // Negative dependency, permission and obligation are different meanings.
+  // Require an independent dictionary irrealis verb and a distinguishing
+  // typed grammatical prefix; never decide the user's intention from
+  // a bare stem or change an already typed negative into an affirmative.
+  if(negative_stem){
+    constexpr std::string_view negative_heads[]={"ない","なかった"};
+    OfferDependentPoliteConnector(typed,native,tail,negative_heads,collector);
+    struct NegativeContinuation{std::string_view typed,reading,display;};
+    constexpr NegativeContinuation negative_continuations[]={
+      {"ないの","ですが","ですが、"},
+      {"ないので","すが","すが、"},
+      {"ないのです","が","が、"},
+      {"なかったの","ですが","ですが、"},
+      {"なかったので","すが","すが、"},
+      {"なかったのです","が","が、"},
+      {"ないた","め","め、"},{"なかったた","め","め、"},
+      {"ないばあ","い","い、"},{"なかったばあ","い","い、"},
+      {"ないほうが","よいです","よいです。"},
+      {"ないほうが","よいでしょうか","よいでしょうか。"},
+      {"ないほうがよ","いです","いです。"},
+      {"ないほうがよ","いでしょうか","いでしょうか。"},
+      {"なければな","りません","りません。"},
+      {"なければなり","ません","ません。"},
+      {"なければなりま","せん","せん。"},
+      {"なくてはいけ","ません","ません。"},
+      {"なくても","よいです","よいです。"},
+      {"なくても","かまいません","かまいません。"},
+      {"なくてもよ","いです","いです。"},
+      {"なくてもよ","いでしょうか","いでしょうか。"},
+      {"なくてもかま","いません","いません。"},
+      {"ないようにし","ます","ます。"},
+      {"ないようにし","てください","てください。"},
+      {"ないようにし","ています","ています。"},
+      {"ないようにしてい","ます","ます。"},
+      {"ないようにしてい","ました","ました。"},
+      {"ないようにしていま","す","す。"},
+      {"ないようにおねがい","します","します。"},
+      {"ないでおい","てください","てください。"},
+      {"ないでおい","ていただけますか","ていただけますか。"},
+      {"ないままに","しておきます","しておきます。"},
+      {"ないままに","しないでください","しないでください。"}
+    };
+    for(const auto& e:negative_continuations){
+      if(tail!=e.typed)continue;
+      std::string key(typed);key+=e.reading;
+      std::string value(native);value+=e.display;
+      collector->Offer(key,value);
+    }
+  }
   struct Ending {std::string_view typed,suffix;bool negative;};
   constexpr Ending endings[]={
     {"ま","す",false},{"ま","した",false},{"ま","せん",false},
@@ -449,6 +531,70 @@ inline std::optional<bool> StemConnectorVoicing(
   return voiced;
 }
 
+// Productive completions of auxiliary chains after the independently
+// witnessed te/de connector. This composes grammar, not dictionary words:
+// the user has already typed the auxiliary stem and a partial ending.
+// Keep the already converted lexical prefix and the exact auxiliary in
+// kana; these are alternate suggestions, never auto-correction.
+inline void OfferTeAuxiliaryChains(std::string_view typed,std::string_view native,
+    std::string_view ending,InlinePhraseCollector* collector) {
+  if(!collector)return;
+  const auto add=[&](std::string_view suffix,std::string_view punctuation){
+    std::string reading(typed);reading+=suffix;
+    std::string value(native);value+=suffix;value+=punctuation;
+    collector->Offer(reading,value);
+  };
+  struct Aux {std::string_view polite,negative;};
+  constexpr Aux auxiliaries[]={
+    {"い","い"},{"おり","おら"},{"あり","あら"},{"おき","おか"},
+    {"み","み"},{"しまい","しまわ"},{"いただき","いただか"},
+    {"もらい","もらわ"},{"くださり","くださら"},{"いき","いか"},{"き","こ"}
+  };
+  constexpr std::string_view polite_heads[]={"ます","ました","ません","ませんでした"};
+  constexpr std::string_view negative_heads[]={"ない","なかった"};
+  struct Ending {std::string_view typed,suffix;};
+  constexpr Ending polite_endings[]={
+    {"ま","す"},{"ま","した"},{"ま","せん"},{"まし","た"},{"まし","ょうか"},
+    {"ませ","ん"},{"ませ","んでした"},{"ませ","んか"},{"ませんで","した"}
+  };
+  constexpr Ending negative_endings[]={
+    {"な","いです"},{"な","かったです"},{"なかっ","たです"},
+    {"なかっ","たでしょうか"},{"ないでくださ","い"},
+    {"なければなりま","せん"},{"なくてはいけま","せん"}
+  };
+  for(const auto& aux:auxiliaries){
+    if(ending.starts_with(aux.polite)){
+      const auto tail=ending.substr(aux.polite.size());
+      const size_t before=collector->values().size();
+      OfferDependentPoliteConnector(typed,native,tail,polite_heads,collector);
+      if(collector->values().size()>before)return;
+      for(const auto& e:polite_endings)if(tail==e.typed)add(e.suffix,"。");
+      if(collector->values().size()>before)return;
+    }
+    if(ending.starts_with(aux.negative)){
+      const auto tail=ending.substr(aux.negative.size());
+      const size_t before=collector->values().size();
+      OfferDependentPoliteConnector(typed,native,tail,negative_heads,collector);
+      if(collector->values().size()>before)return;
+      for(const auto& e:negative_endings)if(tail==e.typed)add(e.suffix,"。");
+      if(collector->values().size()>before)return;
+    }
+  }
+  // Distinguishing prefixes of permission, prohibition, attempt and
+  // request. Completed questions/commands do not get another suggestion.
+  constexpr Ending explicit_ends[]={
+    {"もよ","いです"},{"もよ","いでしょうか"},{"もかま","いません"},
+    {"はいけ","ません"},{"はいけま","せん"},
+    {"よろ","しいでしょうか"},{"よろし","いでしょうか"},
+    {"みてくださ","い"},{"みていただけま","すか"},{"みていただけま","せんか"},
+    {"しま","います"},{"しま","いました"},{"しまわないようにし","ます"},
+    {"いただい","てありがとうございます"},{"いただい","てもよいでしょうか"},
+    {"いただいてありがと","うございます"},
+    {"おいたほうがよ","いです"},{"おいたほうがよ","いでしょうか"}
+  };
+  for(const auto& e:explicit_ends)if(ending==e.typed)add(e.suffix,"。");
+}
+
 // Productive te-form requests/continuations using actual independent verb
 // POS and the fully preserved typed connector. Never turn a noun/adjective
 // into a verb, fix the typed connector or invent a result, person or object.
@@ -482,12 +628,15 @@ inline void OfferTeContinuations(std::string_view typed,
     {"もらえ","ますか"},{"もらえ","ませんか"},
     {"ほし","いです"},
   };
+  const size_t before=collector->values().size();
   for(const auto& e:endings){
     if(e.typed!=ending)continue;
     std::string key(typed);key+=e.suffix;
     std::string value(native);value+=e.suffix;value+="。";
     collector->Offer(key,value);
   }
+  // Keep the stable ordering and results of all existing exact endings.
+  if(collector->values().size()==before)OfferTeAuxiliaryChains(typed,native,ending,collector);
 }
 
 // Continue witnessed terminal, past and hypothetical clauses. A completed
@@ -529,6 +678,29 @@ inline void OfferClauseContinuations(std::string_view typed,
     {Family::kVerbOnly,"ことがで","きます","きます。"},
     {Family::kVerbOnly,"ようにしてくださ","い","い。"},
     {Family::kVerbOnly,"ようにおねがい","します","します。"},
+    // Explicitly started planning/decision constructions with a full
+    // independent terminal verb. Do not offer them after nouns/adjectives,
+    // or a bare terminal verb: the plan belongs to the user.
+    {Family::kVerbOnly,"つも","りです","りです。"},
+    {Family::kVerbOnly,"つも","りでした","りでした。"},
+    {Family::kVerbOnly,"つもり","です","です。"},
+    {Family::kVerbOnly,"つもり","でした","でした。"},
+    {Family::kVerbOnly,"つもりで","す","す。"},
+    {Family::kVerbOnly,"つもりで","した","した。"},
+    {Family::kVerbOnly,"ことにし","ます","ます。"},
+    {Family::kVerbOnly,"ことにし","ました","ました。"},
+    {Family::kVerbOnly,"ことにしま","す","す。"},
+    {Family::kVerbOnly,"ことにしま","した","した。"},
+    {Family::kVerbOnly,"ことにな","りました","りました。"},
+    {Family::kVerbOnly,"ことにな","ります","ります。"},
+    {Family::kVerbOnly,"ことになりま","した","した。"},
+    {Family::kVerbOnly,"ことになりま","す","す。"},
+    {Family::kVerbOnly,"ようにしてい","ます","ます。"},
+    {Family::kVerbOnly,"ようにしてい","ました","ました。"},
+    {Family::kVerbOnly,"ようにしてい","ません","ません。"},
+    {Family::kVerbOnly,"ようにしていま","す","す。"},
+    {Family::kVerbOnly,"ようにしていま","した","した。"},
+    {Family::kVerbOnly,"ようにしておりま","す","す。"},
     {Family::kPast,"の","で","で、"},
     {Family::kPast,"の","ですが","ですが、"},
     {Family::kPast,"の","かどうか","かどうか"},
@@ -3651,7 +3823,11 @@ inline TablePivotResult PivotTable(std::string_view input,const TablePivotOption
 // durations. No clock/timezone inference or double count of overlap in union.
 struct IntervalBatchResult {
   std::string text,error,total_ms,union_ms;
+  std::string coverage,window_ms,covered_ms,uncovered_ms,overlap_ms,longest_gap_ms;
+  std::string window_clock,covered_clock,uncovered_clock,overlap_clock,longest_gap_clock;
   size_t valid=0,invalid=0,escaped=0;
+  size_t in_window=0,outside=0,clipped=0,zero=0,peak=0,gaps=0;
+  bool window_enabled=false;
 };
 inline std::optional<int64_t> IntervalEndpoint(std::string_view raw,int zone) {
   while(!raw.empty()&&(raw.front()==' '||raw.front()=='\r'))raw.remove_prefix(1);
@@ -3698,6 +3874,94 @@ inline std::optional<int64_t> LatestCalendarDate(std::string_view s) {
   if(!day.ok())return {};
   return std::chrono::sys_days(day).time_since_epoch().count();
 }
+// Calendar-day review of a pasted ledger. An explicit reference date and
+// threshold are used for every row. Never turn missing/bad/future last-seen
+// dates into a fictitious age or an OK result. In due-date mode a future
+// date is expected; only the supplied deadline is evaluated.
+struct DateReviewOptions {
+  bool csv=false,header=true,deadline=false,timestamp=false;
+  std::string reference;
+  size_t date_col=2;
+  int threshold=100;
+};
+struct DateReviewResult {
+  std::string all,action,unknown,error;
+  size_t input_rows=0,action_rows=0,ok=0,missing=0,invalid=0,
+    future=0,overdue=0,today=0,soon=0,stale=0,error_row=0;
+  bool formula_like=false;
+};
+inline std::optional<int64_t> ReviewDateDay(std::string_view raw,bool timestamp) {
+  if(!timestamp)return LatestCalendarDate(raw);
+  const auto ns=IntervalEndpoint(raw,1);
+  if(!ns)return {};
+  // Floor to JST calendar date, including negative Unix time; avoid adding
+  // directly to a potentially near-limit nanosecond timestamp.
+  constexpr int64_t day=86400000000000LL,offset=32400000000000LL;
+  int64_t whole=*ns/day;
+  int64_t rem=*ns%day+offset;
+  if(rem<0)--whole;
+  else if(rem>=day)++whole;
+  return whole;
+}
+inline DateReviewResult ReviewTableDates(std::string_view input,const DateReviewOptions& o) {
+  DateReviewResult r;
+  auto fail=[&](std::string error,size_t row=0){r.all.clear();r.action.clear();r.unknown.clear();r.error=std::move(error);r.error_row=row;return r;};
+  const auto ref=LatestCalendarDate(o.reference);
+  if(!ref||o.threshold<1||o.threshold>365000)return fail("reference");
+  const auto parsed=ParseTable(input,o.csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& table=parsed.rows;
+  size_t first=o.header?1:0,width=table.front().size();
+  r.input_rows=table.size()-first;
+  if(!r.input_rows)return fail("empty");
+  if(o.date_col<1||o.date_col>width)return fail("column");
+  for(size_t i=0;i<table.size();++i)if(table[i].size()!=width)return fail("rectangle",i+1);
+  auto append=[&](std::string& dst,const TableRow& row){
+    if(!dst.empty())dst+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)dst+='\t';
+      const auto& field=row[j];
+      const auto k=field.find_first_not_of(" \t\r\n");
+      // Preserve literal cells (including formulas) rather than rewriting
+      // values. The UI warns that spreadsheet paste should use text cells.
+      r.formula_like|=k!=std::string::npos&&std::string_view("=+-@").find(field[k])!=std::string_view::npos;
+      const bool quote=field.find_first_of("\t\r\n\"")!=std::string::npos;
+      if(quote)dst+='"';for(char c:field){if(c=='"')dst+='"';dst+=c;}if(quote)dst+='"';
+      if(dst.size()>524288)return false;
+    }
+    return true;
+  };
+  TableRow header={"原表の行","基準日",o.deadline?"期限までの日数":"経過日数","判定"};
+  if(o.header)header.insert(header.end(),table[0].begin(),table[0].end());
+  else for(size_t j=0;j<width;++j)header.push_back("列"+std::to_string(j+1));
+  if(!append(r.all,header))return fail("limit");
+  for(size_t i=first;i<table.size();++i){
+    const auto& raw=table[i][o.date_col-1];
+    std::string count,label;bool attention=false,uncertain=false;
+    if(raw.find_first_not_of(" \t\r\n")==std::string::npos){label="日付空欄";++r.missing;uncertain=true;}
+    else if(const auto date=ReviewDateDay(raw,o.timestamp)){
+      const int64_t diff=o.deadline?*date-*ref:*ref-*date;
+      if(!o.deadline&&diff<0){label="未来日・要確認";++r.future;uncertain=true;}
+      else {
+        count=std::to_string(diff);
+        if(o.deadline){
+          if(diff<0){label="期限超過";++r.overdue;attention=true;}
+          else if(diff==0){label="本日期限";++r.today;attention=true;}
+          else if(diff<=o.threshold){label="期限間近";++r.soon;attention=true;}
+          else {label="期限内";++r.ok;}
+        }else if(diff>=o.threshold){label="基準日数以上";++r.stale;attention=true;}
+        else {label="基準未満";++r.ok;}
+      }
+    }else {label="日付不正";++r.invalid;uncertain=true;}
+    TableRow audit={std::to_string(i+1),o.reference,std::move(count),std::move(label)};
+    audit.insert(audit.end(),table[i].begin(),table[i].end());
+    if(!append(r.all,audit))return fail("limit");
+    if(attention){if(r.action.empty()&&!append(r.action,header))return fail("limit");if(!append(r.action,audit))return fail("limit");++r.action_rows;}
+    if(uncertain){if(r.unknown.empty()&&!append(r.unknown,header))return fail("limit");if(!append(r.unknown,audit))return fail("limit");}
+  }
+  return r;
+}
+
 inline LatestRowsResult SelectLatestRows(std::string_view input,const LatestRowsOptions& o) {
   LatestRowsResult r;
   auto fail=[&](std::string error,size_t row=0){r.text.clear();r.audit.clear();r.error=std::move(error);r.error_row=row;return r;};
@@ -3784,9 +4048,18 @@ inline std::string IntervalClock(int64_t nanos) {
   }
   return out;
 }
-inline IntervalBatchResult IntervalBatch(std::string_view text,int zone) {
+// The optional investigation window is explicit, half-open [start,end).
+// Uncovered is absence of pasted interval evidence, never an outage finding.
+inline IntervalBatchResult IntervalBatch(std::string_view text,int zone,
+    std::string_view window_start={},std::string_view window_end={}) {
   IntervalBatchResult r;
   if(zone<0||zone>2||text.size()>262144){r.error="limit";return r;}
+  std::optional<int64_t> low,high;
+  if(!window_start.empty()||!window_end.empty()){
+    low=IntervalEndpoint(window_start,zone);high=IntervalEndpoint(window_end,zone);
+    if(!low||!high||*low>=*high){r.error="window";return r;}
+    r.window_enabled=true;
+  }
   std::vector<std::pair<int64_t,int64_t>> spans;
   GroupDecimal total;size_t line=0;
   std::string output="入力行\t状態\t開始(JST)\t終了(JST)\t所要時間(ms)\t所要時間(H:MM:SS)\tラベル";
@@ -3841,6 +4114,42 @@ inline IntervalBatchResult IntervalBatch(std::string_view text,int zone) {
     }
     union_total+=merged.second-merged.first;
     r.total_ms=GroupFormat(total);r.union_ms=TimestampDeltaMillis(union_total);
+  }
+  if(r.window_enabled){
+    std::map<int64_t,int> edges;
+    edges[*low]=0;edges[*high]=0;
+    for(const auto& [a,b]:spans){
+      if(a==b){++r.zero;continue;}
+      const int64_t left=std::max(a,*low),right=std::min(b,*high);
+      if(left>=right){++r.outside;continue;}
+      ++r.in_window;
+      if(left!=a||right!=b)++r.clipped;
+      ++edges[left];--edges[right];
+    }
+    int active=0;int64_t previous=*low,covered=0,uncovered=0,overlap=0,longest_gap=0;
+    r.coverage="区分\t開始(JST)\t終了(JST)\t区間(ms)\t区間(H:MM:SS)\t入力区間本数";
+    for(const auto& [at,delta]:edges){
+      if(at!=*high&&delta==0)continue; // equal end/start is not a gap
+      if(at>previous){
+        const int64_t duration=at-previous;
+        if(active==0){uncovered+=duration;longest_gap=std::max(longest_gap,duration);++r.gaps;}
+        else{covered+=duration;if(active>1)overlap+=duration;}
+        r.peak=std::max(r.peak,static_cast<size_t>(active));
+        r.coverage+="\n"+std::string(active==0?"入力上記録なし":active==1?"1区間":"重複区間")+"\t"+
+          FormatTimestamp(previous).jst+"\t"+FormatTimestamp(at).jst+"\t"+
+          TimestampDeltaMillis(duration)+"\t"+IntervalClock(duration)+"\t"+std::to_string(active);
+        if(r.coverage.size()>524288){r={};r.error="limit";return r;}
+      }
+      active+=delta;previous=at;
+    }
+    r.window_ms=TimestampDeltaMillis(*high-*low);
+    r.covered_ms=TimestampDeltaMillis(covered);
+    r.uncovered_ms=TimestampDeltaMillis(uncovered);
+    r.overlap_ms=TimestampDeltaMillis(overlap);
+    r.longest_gap_ms=TimestampDeltaMillis(longest_gap);
+    r.window_clock=IntervalClock(*high-*low);
+    r.covered_clock=IntervalClock(covered);r.uncovered_clock=IntervalClock(uncovered);
+    r.overlap_clock=IntervalClock(overlap);r.longest_gap_clock=IntervalClock(longest_gap);
   }
   r.text=std::move(output);return r;
 }
@@ -4495,6 +4804,399 @@ inline std::optional<Parsed> Parse(std::string_view token) {
   return std::nullopt;
 }
 }  // namespace address_extract
+// Explicit schema inspection of a pasted ledger. Results preserve every
+// original field, including IDs and whitespace. No source writes, network,
+// guessed headings or inference that an address/device is actually online.
+struct LedgerAuditOptions {
+  bool csv=false,header=true,ignore_ascii_case=false,trim_ascii_spaces=false;
+  std::string required_columns,unique_columns,format_rules;
+  bool canonical_address_keys=false;
+  std::string allowed_values_tsv;
+};
+struct LedgerAuditResult {
+  std::string all,issues,passed,error;
+  size_t input_rows=0,issue_rows=0,ok_rows=0,missing_cells=0,
+      missing_key_rows=0,duplicate_keys=0,duplicate_rows=0,
+      invalid_cells=0,blank_type_cells=0,error_row=0;
+  size_t invalid_key_rows=0,disallowed_cells=0,blank_allowed_cells=0;
+  bool formula_like=false;
+};
+inline bool LedgerBlank(std::string_view value) {
+  while(!value.empty()){
+    if(value.starts_with("\xe3\x80\x80"))value.remove_prefix(3);
+    else if(std::string_view(" \t\r\n").find(value.front())!=std::string_view::npos)value.remove_prefix(1);
+    else return false;
+  }
+  return true;
+}
+inline std::string_view LedgerTrimAscii(std::string_view value) {
+  while(value.starts_with(" "))value.remove_prefix(1);
+  while(value.ends_with(" "))value.remove_suffix(1);
+  return value;
+}
+inline bool LedgerFormatValid(std::string_view value,std::string_view type) {
+  using namespace address_extract;
+  if(value.empty())return false;
+  if(type=="ipv4")return IPv4(value).has_value();
+  if(type=="ipv6")return value.find('%')==value.npos&&IPv6(value).has_value();
+  if(type=="mac")return Mac(value).has_value()||
+      (value.size()==12&&std::all_of(value.begin(),value.end(),[](char c){return Hex(c)>=0;}));
+  if(type=="date")return LatestCalendarDate(value).has_value();
+  if(type=="datetime"){
+    if(value.find_first_of("\r\n\t")==value.npos&&LedgerTrimAscii(value)==value)
+      return IntervalEndpoint(value,0).has_value();
+    return false;
+  }
+  if(type=="digits")return std::all_of(value.begin(),value.end(),[](char c){return Digit(c);});
+  if(type=="sha256")return value.size()==64&&std::all_of(value.begin(),value.end(),[](char c){return Hex(c)>=0;});
+  return false;
+}
+inline std::optional<std::map<size_t,std::string>> LedgerRules(std::string_view spec,size_t width) {
+  std::map<size_t,std::string> out;
+  if(LedgerBlank(spec))return out;
+  if(spec.size()>2048)return std::nullopt;
+  while(true){
+    const auto comma=spec.find_first_of(",\n");const auto item=LedgerTrimAscii(spec.substr(0,comma));
+    const auto colon=item.find(':');
+    if(colon==item.npos||item.find(':',colon+1)!=item.npos)return std::nullopt;
+    const auto col=LookupColumns(LedgerTrimAscii(item.substr(0,colon)),width,1);
+    const auto type=PathAsciiFold(LedgerTrimAscii(item.substr(colon+1)),true);
+    if(!col||out.size()>=32||out.contains(col->front())||
+       (type!="ipv4"&&type!="ipv6"&&type!="mac"&&type!="date"&&type!="datetime"&&type!="digits"&&type!="sha256"))return std::nullopt;
+    out.emplace(col->front(),type);
+    if(comma==spec.npos)break;
+    spec.remove_prefix(comma+1);
+    if(spec.empty())return std::nullopt;
+  }
+  return out;
+}
+// Equivalent network address spellings are opt-in and limited to columns
+// explicitly declared as IP or MAC. Never normalize arbitrary text or IDs.
+inline std::optional<std::string> LedgerAddressKey(std::string_view value,std::string_view type) {
+  using namespace address_extract;
+  if(type=="ipv4"){auto v=IPv4(value);return v?std::optional<std::string>(IPv4Text(*v)):std::nullopt;}
+  if(type=="ipv6"){if(value.find('%')!=value.npos)return std::nullopt;return IPv6(value);}
+  if(type=="mac"){
+    if(value.size()==12&&LedgerFormatValid(value,type)){
+      std::string out;for(char c:value){if(!out.empty()&&out.size()%3==2)out+=':';out+="0123456789ABCDEF"[Hex(c)];}
+      return out;
+    }
+    return Mac(value);
+  }
+  return std::string(value);
+}
+// One record per allowed value: column number TAB exact value. Quoted TSV
+// values may contain separators and newlines. Empty cells are optional;
+// required-column rules separately control missing values.
+inline std::optional<std::map<size_t,std::set<std::string>>> LedgerAllowedValues(
+    std::string_view spec,size_t width) {
+  std::map<size_t,std::set<std::string>> result;
+  if(LedgerBlank(spec))return result;
+  if(spec.size()>65536)return std::nullopt;
+  const auto p=ParseTable(spec,'\t');
+  if(!p.error.empty()||p.rows.size()>1024)return std::nullopt;
+  for(const auto& row:p.rows){
+    if(row.size()!=2||LedgerBlank(row[1]))return std::nullopt;
+    const auto col=LookupColumns(row[0],width,1);
+    if(!col||result.size()>64)return std::nullopt;
+    result[col->front()].insert(row[1]);
+    if(result.size()>64)return std::nullopt;
+  }
+  return result;
+}
+inline LedgerAuditResult AuditLedger(std::string_view input,const LedgerAuditOptions& o) {
+  LedgerAuditResult r;
+  auto fail=[&](std::string e,size_t row=0){r={};r.error=std::move(e);r.error_row=row;return r;};
+  const auto parsed=ParseTable(input,o.csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& rows=parsed.rows;const size_t width=rows.front().size(),first=o.header?1:0;
+  if(rows.size()<=first)return fail("empty");
+  for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
+  auto columns=[&](const std::string& value,size_t limit)->std::optional<std::vector<size_t>>{
+    if(LedgerBlank(value))return std::vector<size_t>{};
+    return LookupColumns(value,width,limit);
+  };
+  const auto req=columns(o.required_columns,64),unique=columns(o.unique_columns,8);
+  const auto types=LedgerRules(o.format_rules,width);
+  const auto allowed=LedgerAllowedValues(o.allowed_values_tsv,width);
+  if(!req||!unique)return fail("columns");
+  if(!types)return fail("rules");
+  if(!allowed)return fail("allowed");
+  if(req->empty()&&unique->empty()&&types->empty()&&allowed->empty())return fail("no_checks");
+  if(width+3>256||rows.size()>4096)return fail("limit");
+  r.input_rows=rows.size()-first;
+  std::vector<std::vector<std::string>> problems(rows.size());
+  std::map<TableRow,std::vector<size_t>> keys;
+  auto col_text=[](size_t c){return "第"+std::to_string(c+1)+"列";};
+  for(size_t i=first;i<rows.size();++i){
+    const auto& row=rows[i];auto& issue=problems[i];
+    for(size_t c:*req)if(LedgerBlank(row[c])){
+      issue.push_back("必須空欄:"+col_text(c));++r.missing_cells;
+    }
+    if(!unique->empty()){
+      TableRow key;bool blank_key=false,invalid_key=false;
+      for(size_t c:*unique){
+        if(LedgerBlank(row[c])){issue.push_back("キー空欄:"+col_text(c));blank_key=true;continue;}
+        std::string_view value=row[c];
+        if(o.trim_ascii_spaces)value=LedgerTrimAscii(value);
+        const auto type=types->find(c);
+        if(o.canonical_address_keys&&type!=types->end()&&
+           (type->second=="ipv4"||type->second=="ipv6"||type->second=="mac")){
+          auto canonical=LedgerAddressKey(value,type->second);
+          if(!canonical){issue.push_back("キー形式不正:"+col_text(c));invalid_key=true;continue;}
+          key.push_back(std::move(*canonical));
+        }else key.push_back(PathAsciiFold(value,o.ignore_ascii_case));
+      }
+      if(blank_key)++r.missing_key_rows;
+      if(invalid_key)++r.invalid_key_rows;
+      if(!blank_key&&!invalid_key)keys[std::move(key)].push_back(i);
+    }
+    for(const auto& [c,type]:*types){
+      if(LedgerBlank(row[c])){++r.blank_type_cells;continue;}
+      if(!LedgerFormatValid(row[c],type)){
+        issue.push_back("形式不正:"+col_text(c)+"("+type+")");++r.invalid_cells;
+      }
+    }
+    for(const auto& [c,values]:*allowed){
+      if(LedgerBlank(row[c])){++r.blank_allowed_cells;continue;}
+      if(!values.contains(row[c])){issue.push_back("許可値外:"+col_text(c));++r.disallowed_cells;}
+    }
+  }
+  for(const auto& [key,which]:keys)if(which.size()>1){
+    ++r.duplicate_keys;r.duplicate_rows+=which.size();
+    const auto issue="キー重複("+std::to_string(which.size())+"行)";
+    for(size_t i:which)problems[i].push_back(issue);
+  }
+  constexpr size_t kLimit=1048576;
+  auto append=[&](std::string& target,const TableRow& row){
+    if(!target.empty())target+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)target+='\t';
+      const auto& value=row[j];const auto q=value.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=value.npos&&std::string_view("=+-@").find(value[q])!=value.npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      if(quote)target+='"';
+      for(char c:value){if(c=='"')target+='"';target+=c;if(target.size()>kLimit)return false;}
+      if(quote)target+='"';
+      if(target.size()>kLimit)return false;
+    }return true;
+  };
+  TableRow heading={"原表レコード","判定","確認内容"};
+  if(o.header)heading.insert(heading.end(),rows.front().begin(),rows.front().end());
+  else for(size_t c=0;c<width;++c)heading.push_back(col_text(c));
+  if(!append(r.all,heading)||!append(r.issues,heading)||!append(r.passed,heading))return fail("limit");
+  for(size_t i=first;i<rows.size();++i){
+    const auto& issue=problems[i];std::string reason;
+    for(const auto& msg:issue){if(!reason.empty())reason+=" / ";reason+=msg;}
+    bool ok=issue.empty();if(ok)++r.ok_rows;else ++r.issue_rows;
+    TableRow row={std::to_string(i+1),ok?"指定項目内OK":"要確認",std::move(reason)};
+    row.insert(row.end(),rows[i].begin(),rows[i].end());
+    if(!append(r.all,row)||!append(ok?r.passed:r.issues,row))return fail("limit");
+  }
+  return r;
+}
+
+// Pair explicitly identified start/finish event rows. Never invent a
+// missing endpoint, infer success, or guess which overlapping job ended.
+struct EventPairOptions {
+  bool csv=false,header=true;
+  std::string key_columns="1",start_value="開始",end_value="終了";
+  size_t time_column=2,event_column=3;
+  int zone=1;
+};
+struct EventPairResult {
+  std::string pairs,audit,error,total_ms;
+  size_t input_rows=0,groups=0,paired=0,start_missing=0,end_missing=0,
+      missing_key=0,ignored=0,invalid_time=0,held_groups=0,held_rows=0,error_row=0;
+  bool formula_like=false;
+};
+inline EventPairResult PairEvents(std::string_view input,const EventPairOptions& o) {
+  EventPairResult r;
+  auto fail=[&](std::string why,size_t row=0){r={};r.error=std::move(why);r.error_row=row;return r;};
+  if(input.size()>262144||o.zone<0||o.zone>2)return fail("limit");
+  const auto parsed=ParseTable(input,o.csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& rows=parsed.rows;
+  const size_t width=rows.front().size(),first=o.header?1:0;
+  if(rows.size()<=first)return fail("empty");
+  if(rows.size()>2048||width+4>256)return fail("limit");
+  for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
+  const auto keys=LookupColumns(o.key_columns,width,8);
+  if(!keys||o.time_column<1||o.time_column>width||o.event_column<1||o.event_column>width||
+     o.time_column==o.event_column||
+     std::find(keys->begin(),keys->end(),o.time_column-1)!=keys->end()||
+     std::find(keys->begin(),keys->end(),o.event_column-1)!=keys->end())return fail("columns");
+  if(LedgerBlank(o.start_value)||LedgerBlank(o.end_value)||o.start_value==o.end_value||
+     o.start_value.size()>128||o.end_value.size()>128)return fail("events");
+  enum class State {kIgnored,kMissingKey,kBadTime,kHeld,kStartMissing,kEndMissing,kStart,kEnd};
+  struct Event {size_t row;bool start;std::optional<int64_t> epoch;};
+  struct Pair {size_t start,end;int64_t begin,finish;TableRow key;};
+  std::map<TableRow,std::vector<Event>> groups;
+  std::vector<State> status(rows.size(),State::kIgnored);
+  std::vector<size_t> partner(rows.size(),0);
+  std::vector<std::string> reasons(rows.size());
+  std::vector<Pair> pairs;
+  r.input_rows=rows.size()-first;
+  for(size_t i=first;i<rows.size();++i){
+    const auto& row=rows[i];const auto& event=row[o.event_column-1];
+    if(event!=o.start_value&&event!=o.end_value){++r.ignored;continue;}
+    TableRow key;
+    for(auto col:*keys){if(LedgerBlank(row[col]))break;key.push_back(row[col]);}
+    if(key.size()!=keys->size()){status[i]=State::kMissingKey;++r.missing_key;continue;}
+    auto time=IntervalEndpoint(row[o.time_column-1],o.zone);
+    if(!time){status[i]=State::kBadTime;++r.invalid_time;}
+    groups[std::move(key)].push_back({i,event==o.start_value,time});
+  }
+  r.groups=groups.size();
+  GroupDecimal total;
+  for(auto& [key,events]:groups){
+    std::string reason;
+    if(std::any_of(events.begin(),events.end(),[](auto& e){return !e.epoch;}))reason="同一キーに時刻不正";
+    if(reason.empty()){
+      std::sort(events.begin(),events.end(),[](auto& a,auto& b){return *a.epoch<*b.epoch;});
+      for(size_t j=1;j<events.size();++j)
+        if(events[j].epoch==events[j-1].epoch){reason="同時刻の開始・終了あり";break;}
+      for(size_t j=1;reason.empty()&&j<events.size();++j){
+        if(events[j].start==events[j-1].start){reason="開始または終了が連続";break;}
+        const auto a=*events[j-1].epoch,b=*events[j].epoch;
+        if(events[j-1].start&&a<0&&b>INT64_MAX+a){reason="期間が上限外";break;}
+      }
+    }
+    if(!reason.empty()){
+      ++r.held_groups;r.held_rows+=events.size();
+      for(auto& e:events){if(e.epoch)status[e.row]=State::kHeld;reasons[e.row]=reason;}
+      continue;
+    }
+    // With alternating records, an unmatched leading end and unmatched
+    // trailing start may be outside the supplied log window. No guess.
+    for(size_t j=0;j<events.size();++j){
+      auto& e=events[j];
+      if(!e.start){status[e.row]=State::kStartMissing;++r.start_missing;continue;}
+      if(j+1==events.size()){status[e.row]=State::kEndMissing;++r.end_missing;continue;}
+      auto& end=events[++j];status[e.row]=State::kStart;status[end.row]=State::kEnd;
+      partner[e.row]=end.row+1;partner[end.row]=e.row+1;
+      pairs.push_back({e.row,end.row,*e.epoch,*end.epoch,key});
+      total=GroupAdd(std::move(total),GroupDecimal{false,std::to_string(*end.epoch-*e.epoch)});
+    }
+  }
+  // Pairs appear chronologically independent of pasted row order; the
+  // audit is exactly in original record order with partner record numbers.
+  std::sort(pairs.begin(),pairs.end(),[](const Pair& a,const Pair& b){return a.begin!=b.begin?a.begin<b.begin:a.start<b.start;});
+  r.paired=pairs.size();r.total_ms=GroupFormat(total);
+  auto append=[&](std::string& target,const TableRow& row){
+    if(!target.empty())target+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)target+='\t';const auto& value=row[j];
+      const auto q=value.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=value.npos&&std::string_view("=+-@").find(value[q])!=value.npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      if(quote)target+='"';
+      for(char c:value){if(c=='"')target+='"';target+=c;if(target.size()>1048576)return false;}
+      if(quote)target+='"';if(target.size()>1048576)return false;
+    }return true;
+  };
+  TableRow pair_head={"開始レコード","終了レコード","開始原文","終了原文","開始(JST)","終了(JST)","所要時間(ms)","所要時間(H:MM:SS)"};
+  for(auto col:*keys)pair_head.push_back(o.header?rows[0][col]:"第"+std::to_string(col+1)+"列");
+  if(!append(r.pairs,pair_head))return fail("limit");
+  for(const auto& p:pairs){
+    const auto duration=p.finish-p.begin;
+    TableRow row={std::to_string(p.start+1),std::to_string(p.end+1),rows[p.start][o.time_column-1],rows[p.end][o.time_column-1],
+      FormatTimestamp(p.begin).jst,FormatTimestamp(p.finish).jst,TimestampDeltaMillis(duration),IntervalClock(duration)};
+    row.insert(row.end(),p.key.begin(),p.key.end());
+    if(!append(r.pairs,row))return fail("limit");
+  }
+  TableRow audit_head={"原表レコード","判定","対応レコード","補足"};
+  if(o.header)audit_head.insert(audit_head.end(),rows[0].begin(),rows[0].end());
+  else for(size_t c=0;c<width;++c)audit_head.push_back("第"+std::to_string(c+1)+"列");
+  if(!append(r.audit,audit_head))return fail("limit");
+  const char* labels[]={"対象外","キー空欄","時刻不正","保留","開始未取得","終了未取得","開始照合","終了照合"};
+  for(size_t i=first;i<rows.size();++i){
+    TableRow row={std::to_string(i+1),labels[static_cast<int>(status[i])],partner[i]?std::to_string(partner[i]):"",reasons[i]};
+    row.insert(row.end(),rows[i].begin(),rows[i].end());
+    if(!append(r.audit,row))return fail("limit");
+  }
+  return r;
+}
+
+// Count supplied timestamped rows in explicit JST calendar buckets. No
+// assumption of observation coverage, duplicate suppression or downtime.
+struct TimeBucketOptions {
+  bool csv=false,header=true;
+  size_t time_column=1;
+  std::string group_columns;
+  int zone=1,granularity=0; // hour, day, month
+};
+struct TimeBucketResult {
+  std::string counts,audit,error;
+  size_t input_rows=0,valid_rows=0,invalid_time=0,missing_group=0,buckets=0,error_row=0;
+  bool formula_like=false;
+};
+inline TimeBucketResult CountTimeBuckets(std::string_view input,const TimeBucketOptions& o) {
+  TimeBucketResult r;
+  auto fail=[&](std::string error,size_t row=0){r={};r.error=std::move(error);r.error_row=row;return r;};
+  if(input.size()>262144||o.zone<0||o.zone>2||o.granularity<0||o.granularity>2)return fail("limit");
+  const auto parsed=ParseTable(input,o.csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& rows=parsed.rows;const size_t width=rows.front().size(),first=o.header?1:0;
+  if(rows.size()<=first)return fail("empty");
+  if(rows.size()>2048||width+3>256)return fail("limit");
+  for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
+  const auto keys=LedgerBlank(o.group_columns)?std::optional<std::vector<size_t>>(std::vector<size_t>{}):LookupColumns(o.group_columns,width,8);
+  if(!keys||o.time_column<1||o.time_column>width||
+     std::find(keys->begin(),keys->end(),o.time_column-1)!=keys->end())return fail("columns");
+  struct Bin { size_t count=0;int64_t first=0,last=0; };
+  std::map<TableRow,Bin> bins;
+  std::vector<std::string> status(rows.size()),bucket(rows.size());
+  r.input_rows=rows.size()-first;
+  for(size_t i=first;i<rows.size();++i){
+    const auto& row=rows[i];
+    auto ts=IntervalEndpoint(row[o.time_column-1],o.zone);
+    TableRow key;bool missing=false;
+    for(auto col:*keys){if(LedgerBlank(row[col]))missing=true;key.push_back(row[col]);}
+    if(!ts){++r.invalid_time;status[i]="時刻不正";continue;}
+    if(missing){++r.missing_group;status[i]="分類空欄";continue;}
+    const auto local=FormatTimestamp(*ts).jst;
+    if(local.size()<19)return fail("time");
+    bucket[i]=local.substr(0,o.granularity==0?13:o.granularity==1?10:7);
+    if(o.granularity==0)bucket[i]+=":00";
+    key.insert(key.begin(),bucket[i]);auto& bin=bins[key];
+    if(bin.count==0){bin.first=*ts;bin.last=*ts;}
+    else {bin.first=std::min(bin.first,*ts);bin.last=std::max(bin.last,*ts);}
+    ++bin.count;++r.valid_rows;status[i]="集計済み";
+  }
+  r.buckets=bins.size();
+  auto append=[&](std::string& target,const TableRow& row){
+    if(!target.empty())target+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)target+='\t';const auto& value=row[j];
+      const auto q=value.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=value.npos&&std::string_view("=+-@").find(value[q])!=value.npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      if(quote)target+='\"';
+      for(char c:value){if(c=='\"')target+='\"';target+=c;if(target.size()>1048576)return false;}
+      if(quote)target+='\"';if(target.size()>1048576)return false;
+    }return true;
+  };
+  TableRow head={"期間(JST)","記録件数","最初の記録(JST)","最後の記録(JST)"};
+  for(auto col:*keys)head.push_back(o.header?rows[0][col]:"第"+std::to_string(col+1)+"列");
+  if(!append(r.counts,head))return fail("limit");
+  for(const auto& [key,b]:bins){
+    TableRow row={key[0],std::to_string(b.count),FormatTimestamp(b.first).jst,FormatTimestamp(b.last).jst};
+    row.insert(row.end(),key.begin()+1,key.end());
+    if(!append(r.counts,row))return fail("limit");
+  }
+  TableRow audit_head={"原表レコード","判定","期間(JST)"};
+  if(o.header)audit_head.insert(audit_head.end(),rows[0].begin(),rows[0].end());
+  else for(size_t c=0;c<width;++c)audit_head.push_back("第"+std::to_string(c+1)+"列");
+  if(!append(r.audit,audit_head))return fail("limit");
+  for(size_t i=first;i<rows.size();++i){
+    TableRow row={std::to_string(i+1),status[i],bucket[i]};
+    row.insert(row.end(),rows[i].begin(),rows[i].end());
+    if(!append(r.audit,row))return fail("limit");
+  }
+  return r;
+}
+
 inline AddressExtractResult ExtractAddresses(std::string_view text) {
   using namespace address_extract;
   constexpr size_t kInputLimit=256*1024,kUniqueLimit=4096;

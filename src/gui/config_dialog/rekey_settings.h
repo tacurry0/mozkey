@@ -27,6 +27,7 @@ struct RekeySettingsActions {
   std::function<void()> export_theme;
   std::function<void()> import_theme;
   std::function<void()> changed;
+  std::function<void()> diagnostics;
 };
 
 class RekeySettings final : public QWidget {

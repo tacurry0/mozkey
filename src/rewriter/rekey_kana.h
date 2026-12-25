@@ -140,6 +140,12 @@ struct NativeClauseUnit {
 struct NativeClauseRepair { size_t start; std::string value; };
 std::optional<NativeClauseRepair> RepairInternalNativeClause(
     std::span<const NativeClauseUnit> units);
+// Explicit user-enabled unit-scope corrections may apply to complete native
+// units on either side of verified Japanese punctuation. No rule spans a
+// mark, no committed text is inspected, and no cross-clause live preview.
+std::optional<NativeClauseRepair> RepairPersonalNativeClauses(
+    std::span<const NativeClauseUnit> units,
+    std::span<const PersonalReadingRule> rules,bool* blocked=nullptr);
 // An exact duplicated case particle with independent native noun and
 // predicate witnesses. Both particles must be explicit native boundaries,
 // whether standalone or attached to a lexical segment.

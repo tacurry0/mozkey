@@ -292,6 +292,19 @@ TEST(RekeyTemplateRewriterTest, NativePredicateContentContinuation) {
   };
   check("おくりま","送りま","おくり","送り",pos.GetRekeyDesireVerbStemId(),
       {"送ります。","送りました。","送りません。"});
+  check("おくりたい","送りたい","おくり","送り",pos.GetRekeyDesireVerbStemId(),
+      {"送りたいです。","送りたいと思います。","送りたいのですが、"});
+  check("おくりたいと","送りたいと","おくり","送り",pos.GetRekeyDesireVerbStemId(),
+      {"送りたいと思います。","送りたいと考えています。"});
+  check("おくりたくな","送りたくな","おくり","送り",pos.GetRekeyDesireVerbStemId(),
+      {"送りたくないです。","送りたくなかったです。"});
+  check("おくりた","送りた","おくり","送り",pos.GetRekeyDesireVerbStemId(),{});
+  check("おくりたい","送りたい","おくり","送り",pos.GetGeneralNounId(),{});
+  check("しらべるつも","調べるつも","しらべる","調べる",pos.GetRekeyTerminalVerbId(),
+      {"調べるつもりです。","調べるつもりでした。"});
+  check("しらべることになりま","調べることになりま","しらべる","調べる",pos.GetRekeyTerminalVerbId(),
+      {"調べることになりました。","調べることになります。"});
+  check("むずかしいつも","難しいつも","むずかしい","難しい",pos.GetRekeyTerminalAdjectiveId(),{});
   check("おくりますの","送りますの","おくり","送り",pos.GetRekeyDesireVerbStemId(),
       {"送りますので、"});
   check("おくりませんでしたけ","送りませんでしたけ","おくり","送り",pos.GetRekeyDesireVerbStemId(),
@@ -305,6 +318,19 @@ TEST(RekeyTemplateRewriterTest, NativePredicateContentContinuation) {
       {"難しいですので、"});
   check("おくらな","送らな","おくら","送ら",pos.GetRekeyNegativeVerbStemId(),
       {"送らないです。","送らなかったです。","送らないでください。"});
+  check("おくらないの","送らないの","おくら","送ら",pos.GetRekeyNegativeVerbStemId(),
+      {"送らないので、","送らないのですが、"});
+  check("おくらなかったた","送らなかったた","おくら","送ら",pos.GetRekeyNegativeVerbStemId(),
+      {"送らなかったため、"});
+  check("おくらなくても","送らなくても","おくら","送ら",pos.GetRekeyNegativeVerbStemId(),
+      {"送らなくてもよいです。","送らなくてもかまいません。"});
+  check("おくらなければなりま","送らなければなりま","おくら","送ら",pos.GetRekeyNegativeVerbStemId(),
+      {"送らなければなりません。"});
+  check("おくらないようにし","送らないようにし","おくら","送ら",pos.GetRekeyNegativeVerbStemId(),
+      {"送らないようにします。","送らないようにしてください。","送らないようにしています。"});
+  check("おくらないの","送らないの","おくら","送ら",pos.GetGeneralNounId(),{});
+  check("おくらない","送らない","おくら","送ら",pos.GetRekeyNegativeVerbStemId(),{});
+  check("おくらないか","送らないか","おくら","送ら",pos.GetRekeyNegativeVerbStemId(),{});
   check("おくりま","送りま","おくり","送り",pos.GetGeneralNounId(),{});
   check("おくりま","送りま","おくりま","送りま",pos.GetRekeyDesireVerbStemId(),{});
   check("たいしょうで","対象で","たいしょう","対象",pos.GetRekeyCopulaNominalId(),
@@ -334,6 +360,21 @@ TEST(RekeyTemplateRewriterTest, NativePredicateContentContinuation) {
   check("よんでくださ","読んでくださ","よん","読ん",kMockGodanTaStem,
       {"読んでください。"});
   check("よんてくださ","読んてくださ","よん","読ん",kMockGodanTaStem,{});
+  check("おくっておきましたの","送っておきましたの","おくっ","送っ",kMockGodanTaStem,
+      {"送っておきましたので、"});
+  check("よんでみませ","読んでみませ","よん","読ん",kMockGodanTaStem,
+      {"読んでみません。","読んでみませんでした。","読んでみませんか。"});
+  check("おくっていただきましたけれ","送っていただきましたけれ","おくっ","送っ",kMockGodanTaStem,
+      {"送っていただきましたけれど、","送っていただきましたけれども、"});
+  check("よんでしまわな","読んでしまわな","よん","読ん",kMockGodanTaStem,
+      {"読んでしまわないです。","読んでしまわなかったです。"});
+  check("おくってもよ","送ってもよ","おくっ","送っ",kMockGodanTaStem,
+      {"送ってもよいです。","送ってもよいでしょうか。"});
+  check("おくっておきましたの","送っておきましたの","おくっ","送っ",pos.GetGeneralNounId(),{});
+  check("よんてみませ","読んてみませ","よん","読ん",kMockGodanTaStem,{});
+  check("おくっておきましたので","送っておきましたので","おくっ","送っ",kMockGodanTaStem,{});
+  check("おくっておきましたか","送っておきましたか","おくっ","送っ",kMockGodanTaStem,{});
+
   check("おくって","送って","おくっ","送っ",pos.GetRekeyCopulaNominalId(),{});
   check("おくったの","送ったの","おくっ","送っ",kMockGodanTaStem,
       {"送ったので、","送ったのですが、","送ったのかどうか"});
@@ -481,6 +522,12 @@ TEST(RekeyTemplateRewriterTest, InnerClauseUsesFinalDictionaryPredicate) {
     }
   };
   check("ふぁいるを","ファイルを","おくり","送り","ま",{"す。","した。","せん。"});
+  check("ふぁいるを","ファイルを","おくり","送り","たいと",{"思います。","考えています。"});
+  check("ふぁいるを","ファイルを","おくり","送り","たくないの",{"で、"});
+  check("ふぁいるを","ファイルを","おくり","送り","た",{});
+  check("げんいんを","原因を","しらべる","調べる","つも",{"りです。","りでした。"});
+  check("げんいんを","原因を","しらべる","調べる","ことにしま",{"す。","した。"});
+  check("げんいんを","原因を","しらべる","調べる","ことにしま",{},false,true);
   check("ふぁいるを","ファイルを","おくら","送ら","な",{"いです。","かったです。","いでください。"});
   check("こんかいは","今回は","たいしょう","対象","で",{"す。","しょうか。","した。"});
   check("げんいんを","原因を","しらべる","調べる","の",{"で、","ですが、","かどうか"});
@@ -1138,6 +1185,36 @@ TEST(RekeyTableToolsTest, RecoveredQueryFilterProjectionExactSort) {
   o.columns="1,1";EXPECT_EQ(QueryTable("ID,N\nA,1",o).error,"columns");
 }
 
+TEST(RekeyDateReviewTest, CalendarBoundaryStatusAndExactRowAudit) {
+  using namespace rekey_tools;
+  DateReviewOptions o;o.reference="2026/12/25";
+  auto r=ReviewTableDates("ID\t日付\t備考\n001\t2026/09/16\t0001\n002\t2026/09/17\tA\n003\t2026/12/26\tB\n004\t\tC\n005\t2026/02/29\tD",o);
+  EXPECT_TRUE(r.error.empty());
+  EXPECT_EQ(r.action_rows,1);EXPECT_EQ(r.ok,1);EXPECT_EQ(r.future,1);
+  EXPECT_EQ(r.invalid,1);EXPECT_EQ(r.missing,1);
+  EXPECT_NE(r.action.find("100\t基準日数以上\t001\t2026/09/16\t0001"),std::string::npos);
+  EXPECT_NE(r.unknown.find("未来日・要確認\t003"),std::string::npos);
+  EXPECT_EQ(ParseTable(r.all,'\t').rows.size(),6);
+  o.deadline=true;o.threshold=7;
+  r=ReviewTableDates("ID\t期日\nA\t2026/12/24\nB\t2026/12/25\nC\t2027/01/01\nD\t2027/01/02",o);
+  EXPECT_EQ(r.overdue,1);EXPECT_EQ(r.today,1);EXPECT_EQ(r.soon,1);EXPECT_EQ(r.ok,1);
+  EXPECT_EQ(r.action_rows,3);EXPECT_TRUE(r.unknown.empty());
+  o.timestamp=true;o.deadline=false;o.threshold=1;
+  r=ReviewTableDates("ID\t日時\nA\t2026-12-24T15:00:00Z\nB\t2026-12-24T14:59:59Z",o);
+  EXPECT_EQ(r.ok,1);EXPECT_EQ(r.stale,1);
+  EXPECT_EQ(ReviewDateDay("1969-12-31T14:59:59Z",true),LatestCalendarDate("1969/12/31"));
+  EXPECT_EQ(ReviewDateDay("1969-12-31T15:00:00Z",true),LatestCalendarDate("1970/01/01"));
+  EXPECT_EQ(ReviewTableDates("ID\t日時\nA",o).error,"rectangle");
+  EXPECT_EQ(FindToolNavigation(3,"日付点検 stale"),(std::vector<int>{31}));
+  // Archived export is judged as of the chosen reference, not today's date.
+  o.reference="2026/12/01";o.threshold=100;
+  const auto archived=ReviewTableDates("ID\t最終接続\n001\t2026-09-15T15:30:00Z",o);
+  EXPECT_EQ(archived.ok,1);EXPECT_NE(archived.all.find("2026/12/01\t76"),std::string::npos);
+  o.reference="2026/12/25";
+  const auto current=ReviewTableDates("ID\t最終接続\n001\t2026-09-15T15:30:00Z",o);
+  EXPECT_EQ(current.stale,1);EXPECT_NE(current.action.find("2026/12/25\t100"),std::string::npos);
+}
+
 TEST(RekeyLatestRowsTest, WithholdsUncertainGroupsAndPreservesOriginalCells) {
   using namespace rekey_tools;
   LatestRowsOptions o;
@@ -1241,7 +1318,7 @@ TEST(RekeyToolsTest, UnpivotRetainsExactValuesAndOriginalCoordinates) {
 
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
-  EXPECT_EQ(FindToolNavigation(-1,"").size(),31);
+  EXPECT_EQ(FindToolNavigation(-1,"").size(),34);
   EXPECT_EQ(FindToolNavigation(3,"最新行抽出 latest"),(std::vector<int>{30}));
   EXPECT_EQ(FindToolNavigation(3,"path compare"),(std::vector<int>{29}));
   EXPECT_EQ(FindToolNavigation(3,"json records"),(std::vector<int>{28}));
@@ -1433,6 +1510,101 @@ TEST(RekeyToolsTest, IntervalBatchTracksElapsedAndUnionSeparately) {
   EXPECT_EQ(r.total_ms,"500");EXPECT_EQ(r.union_ms,"500");
   EXPECT_EQ(IntervalBatch("2026-12-24 00:00:00\t2026-12-25 00:00:00",0).invalid,1);
   EXPECT_EQ(IntervalBatch("unixms:1\tunixms:0",0).invalid,1);
+}
+TEST(RekeyToolsTest, LedgerAuditPreservesRowsAndFlagsEveryDuplicate) {
+  using namespace rekey_tools;
+  LedgerAuditOptions o;o.required_columns="1,3";
+  o.unique_columns="1,2";o.format_rules="3:ipv4,4:date,5:digits";
+  const std::string input="ID\t部署\tIP\t日付\t管理番号\n"
+      "001\tA\t192.0.2.1\t2024/2/29\t0008\n"
+      "001\tA\t192.0.2.256\t2026/2/29\t0008\n"
+      "1\tA\t192.0.2.1\t2026/12/25\t0001\n"
+      "\tA\t　\t\t=1+1";
+  const auto r=AuditLedger(input,o);
+  EXPECT_TRUE(r.error.empty());EXPECT_EQ(r.input_rows,4);EXPECT_EQ(r.issue_rows,3);
+  EXPECT_EQ(r.ok_rows,1);EXPECT_EQ(r.missing_cells,2);EXPECT_EQ(r.missing_key_rows,1);
+  EXPECT_EQ(r.duplicate_keys,1);EXPECT_EQ(r.duplicate_rows,2);
+  EXPECT_EQ(r.invalid_cells,3);EXPECT_EQ(r.blank_type_cells,2);EXPECT_TRUE(r.formula_like);
+  EXPECT_NE(r.issues.find("キー重複(2行)"),std::string::npos);
+  EXPECT_NE(r.issues.find("形式不正:第3列(ipv4)"),std::string::npos);
+  EXPECT_NE(r.passed.find("1\tA\t192.0.2.1"),std::string::npos);
+  EXPECT_EQ(AuditLedger("A\tB\nx",o).error,"rectangle");
+  o.format_rules="3:ipv4,3:date";
+  EXPECT_EQ(AuditLedger(input,o).error,"rules");
+  o.format_rules.clear();o.required_columns.clear();o.unique_columns.clear();
+  EXPECT_EQ(AuditLedger(input,o).error,"no_checks");
+  EXPECT_TRUE(LedgerFormatValid("aabbccddeeff","mac"));
+  EXPECT_FALSE(LedgerFormatValid("fe80::1%adapter","ipv6"));
+  EXPECT_FALSE(LedgerFormatValid("2026-12-25T10:00:00","datetime"));
+  EXPECT_TRUE(LedgerFormatValid("2026-12-25T10:00:00+09:00","datetime"));
+  EXPECT_EQ(FindToolNavigation(3,"台帳検査 validation"),(std::vector<int>{32}));
+}
+TEST(RekeyToolsTest, LedgerAuditMatchesExplicitAddressAliasesAndAllowedValues) {
+  using namespace rekey_tools;
+  LedgerAuditOptions o;o.unique_columns="1,2";o.format_rules="2:mac";
+  o.canonical_address_keys=true;o.allowed_values_tsv="3\t情シス\n3\t総務";
+  const std::string input="ID\tMAC\t部署\n"
+      "001\taa:bb:cc:dd:ee:ff\t情シス\n001\tAABB.CCDD.EEFF\t営業\n"
+      "1\tAABBCCDDEEFF\t総務\n001\tbad\t\n001\tbad\t総務";
+  const auto r=AuditLedger(input,o);
+  EXPECT_TRUE(r.error.empty());EXPECT_EQ(r.duplicate_keys,1);EXPECT_EQ(r.duplicate_rows,2);
+  EXPECT_EQ(r.invalid_key_rows,2);EXPECT_EQ(r.invalid_cells,2);
+  EXPECT_EQ(r.disallowed_cells,1);EXPECT_EQ(r.blank_allowed_cells,1);
+  EXPECT_EQ(r.ok_rows,1);EXPECT_NE(r.passed.find("1\tAABBCCDDEEFF"),std::string::npos);
+  EXPECT_NE(r.issues.find("001\tAABB.CCDD.EEFF\t営業"),std::string::npos);
+  o.unique_columns="2";o.format_rules="2:ipv6";
+  const auto v=AuditLedger("ID\tIP\t部署\n001\t::ffff:192.0.2.1\t情シス\n002\t0:0:0:0:0:ffff:c000:201\t総務",o);
+  EXPECT_EQ(v.duplicate_rows,2);
+  o.canonical_address_keys=false;
+  EXPECT_EQ(AuditLedger("ID\tIP\t部署\n001\t::ffff:192.0.2.1\t情シス\n002\t0:0:0:0:0:ffff:c000:201\t総務",o).duplicate_rows,0);
+  o.allowed_values_tsv="4\ta";EXPECT_EQ(AuditLedger(input,o).error,"allowed");
+}
+TEST(RekeyToolsTest, EventPairPreservesRowsAndWithholdsAmbiguity) {
+  using namespace rekey_tools;
+  EventPairOptions o;o.key_columns="1,4";o.start_value="開始";o.end_value="終了";
+  const std::string input="ID\t時刻\tイベント\t拠点\n"
+      "001\tunixms:3000\t終了\tA\n001\tunixms:1000\t開始\tA\n"
+      "001\tunixms:5000\t開始\tA\n1\tunixms:0\t終了\tA\n"
+      "002\tunixms:1\t開始\tB\n002\tunixms:2\t開始\tB\n002\tunixms:3\t終了\tB\n"
+      "003\tinvalid\t開始\tC\n003\tunixms:5\t終了\tC\n"
+      "004\tunixms:5\t開始\tC\n004\tunixms:5\t終了\tC\n"
+      "005\tinvalid\tINFO\tA\n\tunixms:5\t開始\tA";
+  const auto r=PairEvents(input,o);
+  EXPECT_TRUE(r.error.empty());EXPECT_EQ(r.paired,1);EXPECT_EQ(r.total_ms,"2000");
+  EXPECT_EQ(r.start_missing,1);EXPECT_EQ(r.end_missing,1);
+  EXPECT_EQ(r.held_groups,3);EXPECT_EQ(r.held_rows,7);EXPECT_EQ(r.invalid_time,1);
+  EXPECT_EQ(r.ignored,1);EXPECT_EQ(r.missing_key,1);
+  EXPECT_NE(r.pairs.find("3\t2\tunixms:1000\tunixms:3000"),std::string::npos);
+  EXPECT_NE(r.audit.find("2\t終了照合\t3"),std::string::npos);
+  EXPECT_NE(r.audit.find("3\t開始照合\t2"),std::string::npos);
+  EXPECT_NE(r.audit.find("同時刻の開始・終了あり"),std::string::npos);
+  EXPECT_NE(r.audit.find("同一キーに時刻不正"),std::string::npos);
+  EXPECT_EQ(FindToolNavigation(2,"開始終了照合 pairing"),(std::vector<int>{33}));
+  o.key_columns="1";o.zone=0;
+  EXPECT_EQ(PairEvents("ID\t時刻\tイベント\n001\t2026-12-25 10:00:00\t開始\n001\tunix:0\t終了",o).held_groups,1);
+  o.zone=1;o.event_column=2;EXPECT_EQ(PairEvents(input,o).error,"columns");
+}
+TEST(RekeyToolsTest, IntervalWindowShowsEvidenceNotOutages) {
+  using namespace rekey_tools;
+  auto r=IntervalBatch("unixms:0\tunixms:4\n"
+                       "unixms:3\tunixms:6\n"
+                       "unixms:6\tunixms:7\n"
+                       "unixms:9\tunixms:12\n"
+                       "unixms:8\tunixms:8\n"
+                       "unixms:12\tunixms:13\n"
+                       "bad\tunixms:8",0,"unixms:1","unixms:10");
+  EXPECT_TRUE(r.window_enabled);
+  EXPECT_EQ(r.valid,6);EXPECT_EQ(r.invalid,1);
+  EXPECT_EQ(r.covered_ms,"7");EXPECT_EQ(r.uncovered_ms,"2");
+  EXPECT_EQ(r.overlap_ms,"1");EXPECT_EQ(r.window_ms,"9");
+  EXPECT_EQ(r.gaps,1);EXPECT_EQ(r.longest_gap_ms,"2");
+  EXPECT_EQ(r.peak,2);EXPECT_EQ(r.in_window,4);EXPECT_EQ(r.clipped,2);
+  EXPECT_EQ(r.outside,1);EXPECT_EQ(r.zero,1);
+  EXPECT_NE(r.coverage.find("入力上記録なし"),std::string::npos);
+  EXPECT_EQ(IntervalBatch("bad\tbad",0,"unixms:0","unixms:10").uncovered_ms,"10");
+  EXPECT_EQ(IntervalBatch("unixms:0\tunixms:1",0,"unixms:1","unixms:1").error,"window");
+  EXPECT_EQ(IntervalBatch("unixms:0\tunixms:1",0,"unixms:0","").error,"window");
+  EXPECT_EQ(FindToolNavigation(2,"期間集計 coverage"),(std::vector<int>{19}));
 }
 TEST(RekeyToolsTest, PivotTablePreservesGroupsAndMissingValues) {
   using namespace rekey_tools;

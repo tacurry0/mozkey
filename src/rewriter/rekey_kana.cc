@@ -1359,6 +1359,8 @@ constexpr View kNominalConnectorHeads[]={"です","でした","でございま�
     "じゃありません","じゃありませんでした","ではないです",
     "ではなかったです","じゃないです","じゃなかったです"};
 constexpr View kAdjectiveConnectorHeads[]={"です"};
+constexpr View kNegativeConnectorHeads[]={"ない","なかった"};
+constexpr View kDesireConnectorHeads[]={"たい","たかった","たくない","たくなかった"};
 constexpr View kDependentConnectors[]={"ので","から","けれど","けれども","けど","けども","が","し"};
 constexpr View kProtectedPoliteTails[]={"か","ね","よ","よね","でしょう","でしょうか","でしょうね"};
 struct DependentRepair {
@@ -1367,13 +1369,14 @@ struct DependentRepair {
   bool preview=false;
 };
 DependentRepair RepairPoliteConnector(View typed,View native_tail,
-                                  std::span<const View> heads) {
+                                  std::span<const View> heads,
+                                  bool plain=false) {
   DependentRepair result;
   if(!IsKana(typed)||typed!=native_tail)return result;
   View head;
   for(View candidate:heads)
     if(typed.starts_with(candidate)&&candidate.size()>head.size())head=candidate;
-  if(head.empty())return result;
+  if(head.empty()&&!plain)return result;
   const View tail=typed.substr(head.size());
   if(tail.empty()){result.protected_tail=true;return result;}
   for(const auto list:{std::span<const View>(kDependentConnectors),
@@ -1412,7 +1415,7 @@ DependentRepair RepairPoliteConnector(View typed,View native_tail,
       choice.Offer(2,std::string(head)+std::string(suffix),true);
   }
   if(choice.ambiguous){result.protected_tail=true;return result;}
-  if(!choice.surface.empty()){result.value=std::move(choice.surface);result.preview=choice.ConfidentPreview();}
+  if(!choice.surface.empty()){result.value=std::move(choice.surface);result.preview=!plain&&choice.ConfidentPreview();}
   return result;
 }
 }  // namespace
@@ -1511,6 +1514,11 @@ std::optional<std::string> RepairNativeAnchoredAuxiliary(
 
 std::optional<std::string> RepairNativeNegativeAuxiliary(
     View typed, View native_tail, bool* reversible_preview) {
+  const auto dependent=RepairPoliteConnector(typed,native_tail,kNegativeConnectorHeads);
+  if(dependent.protected_tail||dependent.value){
+    if(reversible_preview)*reversible_preview=dependent.preview;
+    return dependent.value;
+  }
   constexpr View endings[]={
     "ない","ないで","なくて","なくても","なかった","なかったら",
     "なければ","ないと","ないように","ないでください","ないでくださいませ",
@@ -1522,6 +1530,11 @@ std::optional<std::string> RepairNativeNegativeAuxiliary(
 
 std::optional<std::string> RepairNativeDesireAuxiliary(
     View typed, View native_tail, bool* reversible_preview) {
+  const auto dependent=RepairPoliteConnector(typed,native_tail,kDesireConnectorHeads);
+  if(dependent.protected_tail||dependent.value){
+    if(reversible_preview)*reversible_preview=dependent.preview;
+    return dependent.value;
+  }
   constexpr View endings[]={
     "たい","たかった","たくない","たくなかった","たくて","たければ",
     "たいです","たかったです","たくないです","たくなかったです",
@@ -1624,6 +1637,14 @@ std::optional<std::string> RepairNativeJudgementClause(
       return dependent.value;
     }
   }
+  // A dictionary-form verb/adjective can take the bare connector.
+  // This branch has no independently typed inflection, so all repairs
+  // remain explicit candidates (never a live automatic overlay).
+  const auto plain=RepairPoliteConnector(typed,native_tail,{},true);
+  if(plain.protected_tail||plain.value){
+    if(reversible_preview)*reversible_preview=false;
+    return plain.value;
+  }
   constexpr View adjective_endings[]={
     "です","ですか","ですね","ですよね","でしょう","でしょうか",
     "でしょうね","ですので","ですけれど","ですが","ですから",
@@ -1663,6 +1684,13 @@ bool NativePastBoundary(const NativeTeUnit& current,const NativeTeUnit* before,
 
 std::optional<std::string> RepairNativePastClause(
     View typed,View native_tail,bool* reversible_preview) {
+  // The complete native past/aspect expression is already witnessed.
+  // Only an exact malformed connector can be offered, explicitly.
+  const auto plain=RepairPoliteConnector(typed,native_tail,{},true);
+  if(plain.protected_tail||plain.value){
+    if(reversible_preview)*reversible_preview=false;
+    return plain.value;
+  }
   constexpr View past_endings[]={
     "ことがあります","ことがありました","ことはありません",
     "ことはありませんでした","こともあります","こともありました",
@@ -1715,6 +1743,13 @@ bool NativeAspectBoundary(const NativeTeUnit& current,bool left_aux,bool right_a
 
 std::optional<std::string> RepairNativeAspectClause(
     View typed,View native_tail,bool* reversible_preview) {
+  // The complete native past/aspect expression is already witnessed.
+  // Only an exact malformed connector can be offered, explicitly.
+  const auto plain=RepairPoliteConnector(typed,native_tail,{},true);
+  if(plain.protected_tail||plain.value){
+    if(reversible_preview)*reversible_preview=false;
+    return plain.value;
+  }
   constexpr View aspect_endings[]={
     "ことがあります","ことがありました","ことはありません",
     "ことはありませんでした","こともあります","こともありました",
@@ -2046,6 +2081,60 @@ std::optional<std::string> RepairRepeatedCompletedAuxiliary(
   // and only the complete polite request ください is eligible here.
   if((flags&kClauseHonorific)&&exact_double("ください"))return "ください";
   return std::nullopt;
+}
+
+std::optional<NativeClauseRepair> RepairPersonalNativeClauses(
+    std::span<const NativeClauseUnit> units,
+    std::span<const PersonalReadingRule> rules,bool* blocked) {
+  if(blocked)*blocked=false;
+  if(units.size()<2||units.size()>8||rules.empty()||rules.size()>300||
+     std::none_of(rules.begin(),rules.end(),[](const auto& r){return r.allow_segments;}))return std::nullopt;
+  auto reject=[&]()->std::optional<NativeClauseRepair>{if(blocked)*blocked=true;return std::nullopt;};
+  bool mark_seen=false;size_t combined=0;
+  for(const auto& unit:units){
+    combined+=unit.reading.size();
+    if(combined>144||unit.reading.empty()||unit.surface.empty())return std::nullopt;
+    if(unit.mark){
+      if(unit.reading!=unit.surface||
+         (unit.reading!="、"&&unit.reading!="。"&&unit.reading!="！"&&unit.reading!="？"))return std::nullopt;
+      mark_seen=true;
+    }else if(!IsKana(unit.reading))return std::nullopt;
+  }
+  if(!mark_seen)return std::nullopt;
+  size_t first=units.size();
+  std::string output;
+  for(size_t i=0;i<units.size();){
+    // Marks are barriers, not characters to strip. After the first repair,
+    // every untouched lexical surface and punctuation mark is copied exactly.
+    size_t clause_end=i;
+    while(clause_end<units.size()&&!units[clause_end].mark)++clause_end;
+    bool found=false;
+    for(size_t end=clause_end;end>i;--end){
+      std::string key;
+      for(size_t j=i;j<end;++j)key.append(units[j].reading);
+      const auto candidate=std::find_if(rules.begin(),rules.end(),[&](const auto& rule){
+        return rule.allow_segments&&rule.typed==key;
+      });
+      if(candidate==rules.end())continue;
+      // Check the full rule list, not a filtered one: a conflicting exact
+      // key (even one with a different scope) must not silently win.
+      const auto repaired=PersonalReading(key,rules);
+      if(!repaired)return reject();
+      std::string old;
+      for(size_t j=i;j<end;++j)old.append(units[j].surface);
+      if(repaired->value==old){
+        if(first!=units.size())output.append(old);
+        i=end;found=true;break;
+      }
+      if(first==units.size())first=i;
+      output.append(repaired->value);
+      i=end;found=true;break;
+    }
+    if(!found){if(first!=units.size())output.append(units[i].surface);++i;}
+    if(output.size()>192)return reject();
+  }
+  if(first==units.size())return std::nullopt;
+  return NativeClauseRepair{first,std::move(output)};
 }
 
 std::optional<NativeClauseRepair> RepairInternalNativeClause(

@@ -380,6 +380,13 @@ RekeySettings::RekeySettings(QDialog* dialog, QTabWidget* tabs,
   about->addWidget(Heading(QStringLiteral("Rekey")));
   about->addWidget(Note(QStringLiteral("日本語入力ソフトウェア　/　ビルド %1").arg(build)));
   about->addSpacing(10);
+  auto* diagnostic = Action(QStringLiteral("入力・登録状態を確認…"),
+      actions.diagnostics ? actions.diagnostics : std::function<void()>{[] {}});
+  diagnostic->setObjectName("rekeyInputDiagnostics");
+  diagnostic->setEnabled(static_cast<bool>(actions.diagnostics));
+  about->addWidget(diagnostic);
+  about->addWidget(Note(QStringLiteral("補正が動作しない場合、設定値・WindowsのIME登録・現在のRekeyサーバーを読み取り専用で確認できます。入力した文章は収集しません。")));
+  about->addSpacing(10);
   about->addWidget(Heading(QStringLiteral("アップデートを手動で確認")));
   about->addWidget(Note(QStringLiteral(
       "自動で通信しません。下のアドレスをコピーして、ブラウザーでリリースノートと既知の問題を確認してください。")));
@@ -416,7 +423,7 @@ RekeySettings::RekeySettings(QDialog* dialog, QTabWidget* tabs,
   page("privacyTab", QStringLiteral("プライバシー"), QStringLiteral("シークレット プレゼンテーション"));
   page("rekeyTransfer", QStringLiteral("テーマの移行"), QStringLiteral("保存 バックアップ 読み込み インポート エクスポート"));
   page("miscTab", QStringLiteral("システム"), QStringLiteral("既定 IME 管理者 スタートアップ"));
-  page("rekeyAbout", QStringLiteral("Rekey について"), QStringLiteral("アップデート バージョン 更新 GitHub"));
+  page("rekeyAbout", QStringLiteral("Rekey について"), QStringLiteral("アップデート バージョン 更新 GitHub 入力診断 補正 登録 状態"));
   sidebar_->setFixedWidth(std::max(176, rail_->sizeHintForColumn(0) + 38));
   home->addWidget(Heading(QStringLiteral("よく使う設定")));
   const auto shortcut = [this, home](const QString& label, const QString& hint,

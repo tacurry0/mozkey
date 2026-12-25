@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -639,6 +640,10 @@ class Tools final : public QDialog {
     BuildJsonTable(page(QStringLiteral("JSON表変換")));
     BuildRelativePathCompare(page(QStringLiteral("相対パス照合")));
     BuildLatestRows(page(QStringLiteral("最新行抽出")));
+    BuildDateReview(page(QStringLiteral("日付点検")));
+    BuildLedgerAudit(page(QStringLiteral("台帳検査")));
+    BuildEventPair(page(QStringLiteral("開始終了照合")));
+    BuildTimeBuckets(page(QStringLiteral("時系列件数集計")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -1031,6 +1036,252 @@ class Tools final : public QDialog {
     connect(order,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
     v->addWidget(status);v->addWidget(Hint(QStringLiteral("キーは元の文字列で完全一致。日付と日時は別方式です。同順位や不明のあるグループは全行保留し、空欄キーも別記。元データの変更・保存・通信は行いません。")));v->addStretch();
   }
+  void BuildDateReview(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("端末の最終接続日・更新日などから基準日までの経過日数を計算し、100日以上などの一覧を抽出できます。期日モードでは期限超過・本日期限・期限間近を分けます。")));
+    auto* format=new QComboBox;format->setObjectName("rekeyDateReviewFormat");
+    format->addItems({QStringLiteral("TSV（タブ区切り）"),QStringLiteral("CSV")});v->addWidget(format);
+    auto* header=new QCheckBox(QStringLiteral("先頭行は列名"));header->setChecked(true);v->addWidget(header);
+    auto* input=new QPlainTextEdit;input->setObjectName("rekeyDateReviewSource");
+    input->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    input->setPlaceholderText(QStringLiteral("端末ID\t最終接続日\n001\t2026/12/25\n002\t2026/09/01"));
+    input->setLineWrapMode(QPlainTextEdit::NoWrap);input->setMinimumHeight(100);v->addWidget(input,1);
+    auto* form=new QFormLayout;
+    auto* column=new QSpinBox;column->setObjectName("rekeyDateReviewColumn");column->setRange(1,256);column->setValue(2);
+    form->addRow(QStringLiteral("日付・日時の列"),column);
+    auto* reference=new QLineEdit(QDateTime::currentDateTime().date().toString("yyyy/MM/dd"));
+    reference->setObjectName("rekeyDateReviewReference");reference->setPlaceholderText("YYYY/MM/DD");
+    reference->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    form->addRow(QStringLiteral("基準日"),reference);
+    auto* mode=new QComboBox;mode->setObjectName("rekeyDateReviewMode");
+    mode->addItems({QStringLiteral("最終更新・接続日からの経過"),QStringLiteral("期限までの日数")});form->addRow(QStringLiteral("点検方法"),mode);
+    auto* kind=new QComboBox;kind->setObjectName("rekeyDateReviewKind");
+    kind->addItems({QStringLiteral("日付（YYYY/MM/DD）"),QStringLiteral("日時（JSTの日付に換算）")});form->addRow(QStringLiteral("入力形式"),kind);
+    auto* threshold=new QSpinBox;threshold->setObjectName("rekeyDateReviewThreshold");threshold->setRange(1,365000);threshold->setValue(100);
+    auto* threshold_label=new QLabel(QStringLiteral("経過の基準日数（以上）"));form->addRow(threshold_label,threshold);
+    v->addLayout(form);
+    auto* status=Hint(QString());status->setObjectName("rekeyDateReviewStatus");
+    auto* view=new QComboBox;view->setObjectName("rekeyDateReviewView");
+    view->addItems({QStringLiteral("全行（判定付き）"),QStringLiteral("基準以上・期限対応対象"),QStringLiteral("日付不明・要確認")});v->addWidget(view);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyDateReviewOutput");output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(110);
+    auto result=std::make_shared<rekey_tools::DateReviewResult>();
+    auto show=[=]{
+      const auto& text=view->currentIndex()==1?result->action:view->currentIndex()==2?result->unknown:result->all;
+      output->setPlainText(QString::fromUtf8(text.data(),text.size()));
+    };
+    auto* run=Action(v,QStringLiteral("日付を点検する"),[=]{
+      rekey_tools::DateReviewOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();
+      o.date_col=static_cast<size_t>(column->value());o.reference=reference->text().toUtf8().toStdString();
+      o.threshold=threshold->value();o.deadline=mode->currentIndex()==1;o.timestamp=kind->currentIndex()==1;
+      *result=rekey_tools::ReviewTableDates(input->toPlainText().toUtf8().toStdString(),o);
+      const auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!result->error.empty()){
+        status->setText(result->error=="rectangle"?QStringLiteral("%1行目の列数が一致しません。").arg(n(result->error_row)):
+          result->error=="reference"?QStringLiteral("実在する基準日と基準日数を指定してください。"):
+          result->error=="column"?QStringLiteral("実在する日付列を指定してください。"):
+          QStringLiteral("入力の形式・件数・容量を確認してください。"));
+      }else{
+        QString summary=QStringLiteral("入力 %1行 / 対応対象 %2行 / 基準内 %3行").arg(n(result->input_rows)).arg(n(result->action_rows)).arg(n(result->ok));
+        if(o.deadline)summary+=QStringLiteral("\n期限超過 %1 / 本日期限 %2 / 期限間近 %3").arg(n(result->overdue)).arg(n(result->today)).arg(n(result->soon));
+        summary+=QStringLiteral("\n空欄 %1 / 不正 %2 / 未来日・要確認 %3").arg(n(result->missing)).arg(n(result->invalid)).arg(n(result->future));
+        if(result->formula_like)summary+=QStringLiteral("\nExcelでは貼り付け先を文字列形式に設定してください。");
+        status->setText(summary);
+      }
+      show();
+    });run->setObjectName("rekeyDateReviewRun");v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeyDateReviewCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    connect(input,&QPlainTextEdit::textChanged,this,clear);
+    connect(reference,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    for(auto* box:{format,kind})connect(box,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    connect(mode,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int i){
+      threshold_label->setText(i==1?QStringLiteral("期限間近の日数（以下）"):QStringLiteral("経過の基準日数（以上）"));
+      threshold->setValue(i==1?7:100);clear();
+    });
+    for(auto* spin:{column,threshold})connect(spin,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    v->addWidget(status);
+    v->addWidget(Hint(QStringLiteral("日付は実在する暦日を厳密に判定。日時は明示された時刻帯を尊重し、時刻帯なしはJST扱い。未来の最終接続日、空欄、不正日付は要確認。過去のCSVを再点検するときは当時の基準日を指定してください（出力にも記載）。接続・更新日時の判定のみで、OS更新適用の確認ではありません。元データの変更・保存・通信は行いません。")));v->addStretch();
+  }
+  void BuildLedgerAudit(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("端末一覧・資産台帳などを貼り付け、必須項目、複合キーの重複、指定した形式の不正を同時に確認します。列は左から1、2、3…です。")));
+    auto* format=new QComboBox;format->setObjectName("rekeyLedgerFormat");
+    format->addItems({QStringLiteral("タブ区切り"),QStringLiteral("CSV")});v->addWidget(format);
+    auto* header=new QCheckBox(QStringLiteral("先頭レコードは見出し"));header->setObjectName("rekeyLedgerHeader");header->setChecked(true);v->addWidget(header);
+    auto* input=new QPlainTextEdit;input->setObjectName("rekeyLedgerSource");
+    input->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    input->setPlaceholderText(QStringLiteral("端末ID\tIPアドレス\t最終接続日\t部署\n001\t192.0.2.1\t2026/12/25\t情シス"));
+    input->setLineWrapMode(QPlainTextEdit::NoWrap);input->setMinimumHeight(110);v->addWidget(input,1);
+    auto* form=new QFormLayout;
+    auto* required=new QLineEdit;required->setObjectName("rekeyLedgerRequired");required->setPlaceholderText(QStringLiteral("例：1,2,4（空欄なら検査しない）"));
+    auto* keys=new QLineEdit;keys->setObjectName("rekeyLedgerKeys");keys->setPlaceholderText(QStringLiteral("例：1 または 1,4（複合キー）"));
+    auto* rules=new QLineEdit;rules->setObjectName("rekeyLedgerRules");rules->setPlaceholderText(QStringLiteral("例：2:ipv4,3:date"));
+    for(auto* edit:{required,keys,rules}){edit->setMaxLength(2048);edit->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);}
+    form->addRow(QStringLiteral("必須列"),required);form->addRow(QStringLiteral("一意キー列"),keys);form->addRow(QStringLiteral("形式の指定"),rules);v->addLayout(form);
+    auto* rulebar=new QHBoxLayout;auto* column=new QSpinBox;column->setRange(1,256);column->setValue(2);column->setAccessibleName(QStringLiteral("形式検査を追加する列"));
+    auto* type=new QComboBox;type->setAccessibleName(QStringLiteral("追加形式"));
+    for(const auto& pair:std::initializer_list<std::pair<const char*,const char*>>{
+        {"IPv4","ipv4"},{"IPv6（ゾーンなし）","ipv6"},{"MAC","mac"},{"日付","date"},
+        {"日時（時差明記）","datetime"},{"半角数字列","digits"},{"SHA-256","sha256"}})
+      type->addItem(QString::fromUtf8(pair.first),QString::fromLatin1(pair.second));
+    rulebar->addWidget(column);rulebar->addWidget(type,1);
+    auto* add=new QPushButton(QStringLiteral("形式を追加"));rulebar->addWidget(add);v->addLayout(rulebar);
+    connect(add,&QPushButton::clicked,this,[=]{
+      const auto next=QString::number(column->value())+":"+type->currentData().toString();
+      rules->setText(rules->text().isEmpty()?next:rules->text()+","+next);
+    });
+    auto* fold=new QCheckBox(QStringLiteral("一意キーのみ英字の大文字・小文字を区別しない"));
+    fold->setObjectName("rekeyLedgerFold");v->addWidget(fold);
+    auto* trim=new QCheckBox(QStringLiteral("一意キーのみ前後の半角スペースを無視"));
+    trim->setObjectName("rekeyLedgerTrim");v->addWidget(trim);
+    auto* canonical=new QCheckBox(QStringLiteral("IP・MACを一意キーにした場合、等価な表記を同じ値として照合"));
+    canonical->setObjectName("rekeyLedgerCanonical");v->addWidget(canonical);
+    auto* allowed=new QPlainTextEdit;allowed->setObjectName("rekeyLedgerAllowed");
+    allowed->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    allowed->setPlaceholderText(QStringLiteral("許可値（任意・見出しなし）：列番号\t値\n4\t情シス\n4\t総務"));
+    allowed->setMaximumHeight(86);v->addWidget(allowed);
+    auto* status=Hint(QString());status->setObjectName("rekeyLedgerStatus");status->setTextFormat(Qt::PlainText);
+    auto* view=new QComboBox;view->setObjectName("rekeyLedgerView");
+    view->addItems({QStringLiteral("要確認のレコードのみ"),QStringLiteral("全レコードと判定"),QStringLiteral("指定項目内OKのみ")});v->addWidget(view);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyLedgerOutput");output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
+    auto result=std::make_shared<rekey_tools::LedgerAuditResult>();
+    auto show=[=]{
+      const auto& text=view->currentIndex()==1?result->all:view->currentIndex()==2?result->passed:result->issues;
+      output->setPlainText(QString::fromUtf8(text.data(),text.size()));
+    };
+    auto* run=Action(v,QStringLiteral("台帳を検査する"),[=]{
+      rekey_tools::LedgerAuditOptions o;
+      o.csv=format->currentIndex()==1;o.header=header->isChecked();o.ignore_ascii_case=fold->isChecked();o.trim_ascii_spaces=trim->isChecked();
+      o.required_columns=required->text().toUtf8().toStdString();o.unique_columns=keys->text().toUtf8().toStdString();o.format_rules=rules->text().toUtf8().toStdString();
+      o.canonical_address_keys=canonical->isChecked();o.allowed_values_tsv=allowed->toPlainText().toUtf8().toStdString();
+      *result=rekey_tools::AuditLedger(input->toPlainText().toUtf8().toStdString(),o);
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!result->error.empty()){
+        status->setText(result->error=="rectangle"?QStringLiteral("%1番目のレコードの列数が一致しません。").arg(n(result->error_row)):
+          result->error=="columns"?QStringLiteral("必須・キー列は、存在する重複しない列番号を指定してください。"):
+          result->error=="rules"?QStringLiteral("形式は列番号:形式（例 2:ipv4）。同じ列に複数形式は設定できません。"):
+          result->error=="allowed"?QStringLiteral("許可値は列番号と値をタブで区切り、1レコードに1つ指定してください。"):
+          result->error=="no_checks"?QStringLiteral("必須・一意キー・形式・許可値のいずれかを指定してください。"):
+          QStringLiteral("入力の形式・件数・容量を確認してください。"));
+      }else{
+        QString summary=QStringLiteral("入力 %1行 / 要確認 %2行 / 指定項目内OK %3行").arg(n(result->input_rows)).arg(n(result->issue_rows)).arg(n(result->ok_rows));
+        summary+=QStringLiteral("\n必須空欄 %1セル / キー空欄 %2行 / 重複 %3キー・%4行 / 形式不正 %5セル / 形式未検査の空欄 %6セル")
+          .arg(n(result->missing_cells)).arg(n(result->missing_key_rows)).arg(n(result->duplicate_keys)).arg(n(result->duplicate_rows)).arg(n(result->invalid_cells)).arg(n(result->blank_type_cells));
+        summary+=QStringLiteral("\nIP/MACキー形式不正 %1行 / 許可値外 %2セル / 許可値未検査の空欄 %3セル")
+          .arg(n(result->invalid_key_rows)).arg(n(result->disallowed_cells)).arg(n(result->blank_allowed_cells));
+        if(result->formula_like)summary+=QStringLiteral("\nExcelでは貼り付け先を文字列形式に設定してください。");
+        status->setText(summary);
+      }
+      show();
+    });run->setObjectName("rekeyLedgerRun");v->addWidget(output,1);v->addWidget(status);
+    auto* copy=Action(v,QStringLiteral("表示内容をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeyLedgerCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    connect(input,&QPlainTextEdit::textChanged,this,clear);
+    for(auto* edit:{required,keys,rules})connect(edit,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    connect(allowed,&QPlainTextEdit::textChanged,this,clear);
+    for(auto* check:{header,fold,trim,canonical})connect(check,&QCheckBox::toggled,this,[=](bool){clear();});
+    connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    v->addWidget(Hint(QStringLiteral("一意キーは複合キーの組み合わせで照合。空欄・重複は別判定し重複全行を残します。形式は空欄を除く文字列の検査（必須指定で空欄も検査）。先頭0は保持。等価表記オプションは形式を指定済みのIP/MACキーのみ。許可値は入力どおり完全一致、空欄は必須指定で検査。日付は実在する暦日、IP/MAC/SHA-256は表記のみを確認します。接続・実ファイル・端末の状態は検証しません。元データの変更・保存・通信なし。")));v->addStretch();
+  }
+
+  void BuildEventPair(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("開始と終了が別行になったログを、同一ジョブID等のキーごとに時刻順で照合し、実際の対になった記録の所要時間を集計します。")));
+    auto* format=new QComboBox;format->setObjectName("rekeyEventPairFormat");
+    format->addItems({QStringLiteral("タブ区切り"),QStringLiteral("CSV")});
+    auto* zone=new QComboBox;zone->setObjectName("rekeyEventPairZone");
+    zone->addItems({QStringLiteral("時差指定必須"),QStringLiteral("時差なしはJST"),QStringLiteral("時差なしはUTC")});zone->setCurrentIndex(1);
+    v->addWidget(format);v->addWidget(zone);
+    auto* header=new QCheckBox(QStringLiteral("先頭レコードは見出し"));header->setObjectName("rekeyEventPairHeader");header->setChecked(true);v->addWidget(header);
+    auto* input=new QPlainTextEdit;input->setObjectName("rekeyEventPairSource");
+    input->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    input->setPlaceholderText(QStringLiteral("ジョブID\t時刻\tイベント\n001\t2026-12-25 09:00:00\t開始\n001\t2026-12-25 10:30:00\t終了"));
+    input->setLineWrapMode(QPlainTextEdit::NoWrap);input->setMinimumHeight(110);v->addWidget(input,1);
+    auto* form=new QFormLayout;
+    auto* keys=new QLineEdit("1");keys->setObjectName("rekeyEventPairKeys");keys->setPlaceholderText(QStringLiteral("例：1 または 1,4"));
+    auto* time=new QSpinBox;time->setObjectName("rekeyEventPairTime");time->setRange(1,256);time->setValue(2);
+    auto* event=new QSpinBox;event->setObjectName("rekeyEventPairEvent");event->setRange(1,256);event->setValue(3);
+    auto* begin=new QLineEdit(QStringLiteral("開始"));begin->setObjectName("rekeyEventPairBegin");
+    auto* end=new QLineEdit(QStringLiteral("終了"));end->setObjectName("rekeyEventPairEnd");
+    for(auto* q:{keys,begin,end}){q->setMaxLength(128);q->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);}
+    form->addRow(QStringLiteral("照合キー列（左から1、2…）"),keys);
+    form->addRow(QStringLiteral("時刻列"),time);form->addRow(QStringLiteral("イベント列"),event);
+    form->addRow(QStringLiteral("開始の値（完全一致）"),begin);form->addRow(QStringLiteral("終了の値（完全一致）"),end);v->addLayout(form);
+    auto* status=Hint(QString());status->setObjectName("rekeyEventPairStatus");status->setTextFormat(Qt::PlainText);
+    auto* view=new QComboBox;view->setObjectName("rekeyEventPairView");view->addItems({QStringLiteral("照合済みの期間"),QStringLiteral("全レコードの確認表")});v->addWidget(view);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyEventPairOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
+    auto result=std::make_shared<rekey_tools::EventPairResult>();
+    auto show=[=]{const auto& text=view->currentIndex()==0?result->pairs:result->audit;output->setPlainText(QString::fromUtf8(text.data(),text.size()));};
+    auto* run=Action(v,QStringLiteral("開始・終了を照合"),[=]{
+      rekey_tools::EventPairOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();o.zone=zone->currentIndex();
+      o.key_columns=keys->text().toUtf8().toStdString();o.time_column=time->value();o.event_column=event->value();
+      o.start_value=begin->text().toUtf8().toStdString();o.end_value=end->text().toUtf8().toStdString();
+      *result=rekey_tools::PairEvents(input->toPlainText().toUtf8().toStdString(),o);
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!result->error.empty()){
+        status->setText(result->error=="rectangle"?QStringLiteral("%1番目のレコードの列数が不一致。").arg(n(result->error_row)):
+          result->error=="columns"?QStringLiteral("キー・時刻・イベントは存在する別々の列を指定してください。"):
+          result->error=="events"?QStringLiteral("開始・終了の値は別々の空欄でない文字列を指定してください。"):
+          QStringLiteral("入力形式・件数・容量を確認してください。"));
+      }else{
+        QString summary=QStringLiteral("入力 %1行 / %2キー / 照合済み %3組 / 所要時間の合計 %4 ms")
+          .arg(n(result->input_rows)).arg(n(result->groups)).arg(n(result->paired)).arg(QString::fromStdString(result->total_ms));
+        summary+=QStringLiteral("\n開始未取得 %1行 / 終了未取得 %2行 / キー空欄 %3行 / 時刻不正 %4行 / 保留 %5キー・%6行 / 対象外 %7行")
+          .arg(n(result->start_missing)).arg(n(result->end_missing)).arg(n(result->missing_key)).arg(n(result->invalid_time))
+          .arg(n(result->held_groups)).arg(n(result->held_rows)).arg(n(result->ignored));
+        if(result->formula_like)summary+=QStringLiteral("\nExcelの貼り付け先は文字列形式にしてください。");
+        status->setText(summary);
+      }show();
+    });run->setObjectName("rekeyEventPairRun");v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示内容をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeyEventPairCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    connect(input,&QPlainTextEdit::textChanged,this,clear);
+    for(auto* edit:{keys,begin,end})connect(edit,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    for(auto* spin:{time,event})connect(spin,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    for(auto* q:{format,zone})connect(q,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    v->addWidget(Hint(QStringLiteral("同一キーに時刻不正・同時刻・開始や終了の連続があればそのキーは保留。開始/終了の値は完全一致、その他は対象外。期間の合計は重複時間を含みます。ログ上の組み合わせのみで、成功や停止・障害は判断しません。元データの変更・保存・通信は行いません。")));v->addStretch();
+  }
+
+  void BuildTimeBuckets(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("ログや端末台帳の時刻をJSTに揃え、時間帯・日別・月別に記録件数を集計します。部署、端末、イベントなど複数の分類列も指定できます。")));
+    auto* format=new QComboBox;format->setObjectName("rekeyBucketFormat");format->addItems({QStringLiteral("タブ区切り"),QStringLiteral("CSV")});v->addWidget(format);
+    auto* zone=new QComboBox;zone->setObjectName("rekeyBucketZone");zone->addItems({QStringLiteral("時差指定必須"),QStringLiteral("時差なしはJST"),QStringLiteral("時差なしはUTC")});zone->setCurrentIndex(1);v->addWidget(zone);
+    auto* grain=new QComboBox;grain->setObjectName("rekeyBucketGrain");grain->addItems({QStringLiteral("1時間ごと"),QStringLiteral("日別"),QStringLiteral("月別")});v->addWidget(grain);
+    auto* header=new QCheckBox(QStringLiteral("先頭レコードは見出し"));header->setObjectName("rekeyBucketHeader");header->setChecked(true);v->addWidget(header);
+    auto* input=new QPlainTextEdit;input->setObjectName("rekeyBucketSource");input->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    input->setPlaceholderText(QStringLiteral("時刻\t端末\tイベント\n2026-12-25 09:00:00\tPC001\t接続\n2026-12-25 09:30:00\tPC001\t切断"));input->setLineWrapMode(QPlainTextEdit::NoWrap);input->setMinimumHeight(110);v->addWidget(input,1);
+    auto* form=new QFormLayout;auto* time=new QSpinBox;time->setObjectName("rekeyBucketTime");time->setRange(1,256);time->setValue(1);
+    auto* groups=new QLineEdit;groups->setObjectName("rekeyBucketGroups");groups->setPlaceholderText(QStringLiteral("空欄＝全体、例：2,3"));groups->setMaxLength(128);groups->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    form->addRow(QStringLiteral("時刻列（左から1、2…）"),time);form->addRow(QStringLiteral("分類列（任意）"),groups);v->addLayout(form);
+    auto* view=new QComboBox;view->setObjectName("rekeyBucketView");view->addItems({QStringLiteral("期間別集計"),QStringLiteral("全レコードの確認表")});v->addWidget(view);
+    auto* status=Hint(QString());status->setObjectName("rekeyBucketStatus");
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyBucketOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
+    auto result=std::make_shared<rekey_tools::TimeBucketResult>();
+    auto show=[=]{const auto& t=view->currentIndex()==0?result->counts:result->audit;output->setPlainText(QString::fromUtf8(t.data(),t.size()));};
+    auto* run=Action(v,QStringLiteral("時系列の件数を集計"),[=]{
+      rekey_tools::TimeBucketOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();o.zone=zone->currentIndex();o.granularity=grain->currentIndex();o.time_column=time->value();o.group_columns=groups->text().toUtf8().toStdString();
+      *result=rekey_tools::CountTimeBuckets(input->toPlainText().toUtf8().toStdString(),o);
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!result->error.empty())status->setText(result->error=="rectangle"?QStringLiteral("%1番目のレコードの列数が不一致。").arg(n(result->error_row)):result->error=="columns"?QStringLiteral("時刻列・分類列に異なる実在列を指定してください。"):QStringLiteral("入力形式・件数・容量を確認してください。"));
+      else {QString msg=QStringLiteral("入力 %1行 / 集計済み %2行 / 期間・分類 %3組\n時刻不正 %4行 / 分類空欄 %5行").arg(n(result->input_rows)).arg(n(result->valid_rows)).arg(n(result->buckets)).arg(n(result->invalid_time)).arg(n(result->missing_group));if(result->formula_like)msg+=QStringLiteral("\nExcelの貼り付け先は文字列形式にしてください。");status->setText(msg);}show();
+    });run->setObjectName("rekeyBucketRun");v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示内容をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyBucketCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};output->clear();status->clear();};connect(input,&QPlainTextEdit::textChanged,this,clear);connect(groups,&QLineEdit::textChanged,this,[=](const QString&){clear();});connect(time,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    for(auto* q:{format,zone,grain})connect(q,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    v->addWidget(Hint(QStringLiteral("入力された記録の件数のみを集計します。同じ時刻・内容の行も個別の記録として数えます。未記録の時間帯は0件と断定せず出力しません。稼働率や障害の有無は判断しません。元データの変更・保存・通信なし。")));v->addStretch();
+  }
+
   void BuildRelativePathCompare(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral("異なる共有フォルダ等の選定サンプルについて、相対パス名を照合キーにします。絶対パスや元の行番号は一致条件に含めず、容量・提示ハッシュも任意で比較できます。")));
     auto fields=[v](const char* base_id,const char* source_id,const QString& title){
@@ -1530,7 +1781,7 @@ class Tools final : public QDialog {
   void BuildPersonalTypos(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
         "自分がよく間違える読みを登録します。通常は読み全体が一致した場合のみ。「末尾」「変換単位」を選ぶと、登録した読み全体が実際の変換の区切りと一致する場合にも利用できます。"
-        "最強＋ライブ変換では、1文字の誤りに限り未確定表示も補正します。確定や文章の書き換えは自動で行いません。")));
+        "最強＋ライブ変換では、1文字の誤りに限り未確定表示も補正します。句読点を含む入力では「変換単位」の登録済みルールを候補として提示し、句読点をまたがず、候補を選んだときだけ適用します。確定や文章の書き換えは自動で行いません。")));
     auto* form = new QFormLayout;
     v->addLayout(form);
     auto* typed = new QLineEdit;
@@ -2388,25 +2639,63 @@ class Tools final : public QDialog {
     auto* input=new QPlainTextEdit;input->setObjectName("rekeyIntervalSource");input->setAccessibleName(QStringLiteral("開始・終了時刻の一覧"));
     input->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);input->setLineWrapMode(QPlainTextEdit::NoWrap);
     input->setPlaceholderText(QStringLiteral("2026-12-24 22:00:00+09:00\t2026-12-25 00:10:00+09:00\tバックアップ"));input->setMinimumHeight(110);v->addWidget(input,1);
+    auto* window=new QCheckBox(QStringLiteral("確認対象の期間を指定して空白・重複を表示"));
+    window->setObjectName("rekeyIntervalWindow");v->addWidget(window);
+    auto* limits=new QWidget;auto* fields=new QHBoxLayout(limits);fields->setContentsMargins(0,0,0,0);
+    auto* from=new QLineEdit;from->setObjectName("rekeyIntervalFrom");from->setAccessibleName(QStringLiteral("確認対象の開始時刻"));
+    auto* until=new QLineEdit;until->setObjectName("rekeyIntervalUntil");until->setAccessibleName(QStringLiteral("確認対象の終了時刻"));
+    from->setPlaceholderText(QStringLiteral("開始 YYYY-MM-DD HH:MM:SS"));until->setPlaceholderText(QStringLiteral("終了 YYYY-MM-DD HH:MM:SS"));
+    for(auto* edit:{from,until}){edit->setMaxLength(95);edit->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);fields->addWidget(edit);}
+    limits->hide();v->addWidget(limits);
+    auto* view=new QComboBox;view->setObjectName("rekeyIntervalView");view->setAccessibleName(QStringLiteral("期間の表示内容"));
+    view->addItems({QStringLiteral("元入力行と所要時間"),QStringLiteral("確認対象内の時系列・空白・重複")});
+    view->hide();v->addWidget(view);
+    auto result=std::make_shared<rekey_tools::IntervalBatchResult>();
     auto* status=Hint(QString());status->setObjectName("rekeyIntervalStatus");status->setTextFormat(Qt::PlainText);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyIntervalOutput");output->setAccessibleName(QStringLiteral("期間集計結果"));
     output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(130);
+    auto show_view=[=]{
+      const auto& text=window->isChecked()&&view->currentIndex()==1?result->coverage:result->text;
+      output->setPlainText(QString::fromUtf8(text.data(),text.size()));
+    };
     auto* run=Action(v,QStringLiteral("所要時間を一括計算"),[=]{
-      const auto bytes=input->toPlainText().toUtf8();const auto r=rekey_tools::IntervalBatch(std::string_view(bytes.constData(),bytes.size()),zone->currentIndex());
-      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
-      if(!r.error.empty()){status->setText(QStringLiteral("入力の形式・上限（1000行、256KiB）を確認してください。"));return;}
+      const auto bytes=input->toPlainText().toUtf8();
+      const auto a=from->text().toUtf8(),b=until->text().toUtf8();
+      if(window->isChecked()&&(a.trimmed().isEmpty()||b.trimmed().isEmpty())){
+        *result={};output->clear();status->setText(QStringLiteral("確認対象の開始・終了時刻を両方指定してください。"));return;
+      }
+      *result=window->isChecked()?rekey_tools::IntervalBatch(std::string_view(bytes.constData(),bytes.size()),zone->currentIndex(),
+        std::string_view(a.constData(),a.size()),std::string_view(b.constData(),b.size())):
+        rekey_tools::IntervalBatch(std::string_view(bytes.constData(),bytes.size()),zone->currentIndex());
+      const auto& r=*result;
+      if(!r.error.empty()){output->clear();status->setText(r.error=="window"?QStringLiteral("確認対象の時刻または順序が不正です。"):QStringLiteral("入力の形式・上限（1000行、256KiB）を確認してください。"));return;}
+      show_view();
       QString msg=QStringLiteral("有効 %1 / 不正・逆順 %2").arg(qulonglong(r.valid)).arg(qulonglong(r.invalid));
       if(r.valid)msg+=QStringLiteral("\n所要時間の合計 %1ms / 重複を除いた実時間 %2ms").arg(QString::fromUtf8(r.total_ms.data(),r.total_ms.size()),QString::fromUtf8(r.union_ms.data(),r.union_ms.size()));
+      if(r.window_enabled){
+        const auto q=[](const std::string& x){return QString::fromUtf8(x.data(),x.size());};
+        msg+=QStringLiteral("\n対象期間 %1ms / 記録区間 %2ms / 入力上記録なし %3ms / 重複区間 %4ms")
+          .arg(q(r.window_ms),q(r.covered_ms),q(r.uncovered_ms),q(r.overlap_ms));
+        msg+=QStringLiteral("\n時:分:秒  対象 %1 / 記録 %2 / 記録なし %3 / 重複 %4（最長記録なし %5）")
+          .arg(q(r.window_clock),q(r.covered_clock),q(r.uncovered_clock),q(r.overlap_clock),q(r.longest_gap_clock));
+        msg+=QStringLiteral("\n記録なし区間 %1件（最長 %2ms）/ 最大同時入力区間 %3本 / 対象内 %4件（境界調整 %5件）/ 対象外 %6件 / 0秒 %7件")
+          .arg(qulonglong(r.gaps)).arg(q(r.longest_gap_ms)).arg(qulonglong(r.peak)).arg(qulonglong(r.in_window))
+          .arg(qulonglong(r.clipped)).arg(qulonglong(r.outside)).arg(qulonglong(r.zero));
+        if(r.invalid)msg+=QStringLiteral("\n不正行を除いた入力上の集計です。記録なしは停止や障害を意味しません。");
+      }
       if(r.escaped)msg+=QStringLiteral(" / 数式防止ラベル %1").arg(qulonglong(r.escaped));
       status->setText(msg);
     });run->setObjectName("rekeyIntervalRun");v->addWidget(status);v->addWidget(output,1);
     auto* copy=Action(v,QStringLiteral("結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
     copy->setObjectName("rekeyIntervalCopy");copy->setEnabled(false);
     connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
-    auto clear=[=]{output->clear();status->clear();};
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    connect(window,&QCheckBox::toggled,this,[=](bool on){clear();limits->setVisible(on);view->setVisible(on);view->setCurrentIndex(on?1:0);});
+    connect(from,&QLineEdit::textChanged,this,clear);connect(until,&QLineEdit::textChanged,this,clear);
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show_view();});
     connect(input,&QPlainTextEdit::textChanged,this,clear);
     connect(zone,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
-    v->addWidget(Hint(QStringLiteral("明示された時差は優先します。逆順・欠損を推測で埋めず、集計から除外します。時計の同期は確認しません。入力・結果は保存・通信しません。")));v->addStretch();
+    v->addWidget(Hint(QStringLiteral("明示された時差は優先します。逆順・欠損を推測で埋めず、集計から除外します。確認対象は開始を含み終了を含まない範囲です。記録なし＝停止・障害ではありません。同一入力の重複も区間本数に含まれます。時計の同期は確認しません。入力・結果は保存・通信しません。")));v->addStretch();
   }
 
   void BuildLogClassify(QVBoxLayout* v) {

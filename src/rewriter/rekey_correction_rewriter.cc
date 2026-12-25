@@ -204,13 +204,28 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   // punctuated composition in maximum explicit conversion, preserving
   // all unrelated native text and declining multiple possible repairs.
   if(aggressive){
-    bool internal_mark=false;
+    bool internal_mark=false,has_mark=false;
+    // Do not allocate or examine a personal rule catalog for each ordinary
+    // composition. Only a witnessed punctuation unit can open this path.
+    for(size_t i=0;i<=full_last;++i){
+      const auto& part=segments->conversion_segment(i);
+      if(part.key()=="、"||part.key()=="。"||part.key()=="！"||part.key()=="？")
+        has_mark|=TerminalMark(part,pos_,true);
+    }
+    std::vector<rekey::PersonalReadingRule> clause_rules;
+    if(has_mark&&request.config().rekey_typo_rules_size()<=300){
+      for(const auto& rule:request.config().rekey_typo_rules()){
+        clause_rules.push_back({rule.typed(),rule.corrected(),rule.surface(),rule.allow_suffix(),rule.allow_segments()});
+      }
+    }
+    const bool personal_clause=std::any_of(clause_rules.begin(),clause_rules.end(),
+        [](const auto& rule){return rule.allow_segments;});
     for(size_t i=1;i<full_last;++i){
       if(!TerminalMark(segments->conversion_segment(i),pos_,true))continue;
       for(size_t j=i+1;j<=full_last;++j)
         if(!TerminalMark(segments->conversion_segment(j),pos_,true))internal_mark=true;
     }
-    if(internal_mark){
+    if(internal_mark||(personal_clause&&has_mark)){
       std::array<rekey::NativeClauseUnit,8> units{};
       std::array<rekey::NativeTeUnit,8> native{};
       std::array<size_t,8> offsets{};
@@ -274,28 +289,36 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
         units[i].boundary_after=flags;
       }
       if(all!=request.key())return false;
-      auto repair=rekey::RepairInternalNativeClause(
-          std::span<const rekey::NativeClauseUnit>(units.data(),full_last+1));
-      if(!repair)return false;
-      Segment* target=segments->mutable_conversion_segment(repair->start);
-      const size_t span=full_last-repair->start+1;
-      for(size_t i=0;i<target->candidates_size();++i){
-        const auto& old=target->candidate(i);
-        if(old.value==repair->value&&old.effective_converted_segment_count()==span)return false;
+      const auto clause_units=std::span<const rekey::NativeClauseUnit>(units.data(),full_last+1);
+      bool blocked=false;
+      auto repair=rekey::RepairPersonalNativeClauses(clause_units,clause_rules,&blocked);
+      const bool personal_repair=repair.has_value();
+      if(blocked)return false;
+      if(!repair&&internal_mark)repair=rekey::RepairInternalNativeClause(clause_units);
+      if(!repair&&internal_mark)return false;
+      if(repair){
+        Segment* target=segments->mutable_conversion_segment(repair->start);
+        const size_t span=full_last-repair->start+1;
+        for(size_t i=0;i<target->candidates_size();++i){
+          const auto& old=target->candidate(i);
+          if(old.value==repair->value&&old.effective_converted_segment_count()==span)return false;
+        }
+        const auto lid=target->candidate(0).lid,rid=target->candidate(0).rid;
+        const int cost=target->candidate(0).cost;
+        auto* candidate=target->insert_candidate(1);
+        if(!candidate)return false;
+        candidate->lid=lid;candidate->rid=rid;candidate->cost=cost;
+        candidate->key=all.substr(offsets[repair->start]);candidate->content_key=candidate->key;
+        candidate->converted_segment_count=static_cast<uint32_t>(span);
+        candidate->value=std::move(repair->value);candidate->content_value=candidate->value;
+        candidate->category=converter::Candidate::OTHER;
+        candidate->ranking_constraints|=converter::RankingConstraint::NO_TOP;
+        candidate->attributes|=Attribute::NO_LEARNING|Attribute::NO_VARIANTS_EXPANSION|Attribute::NO_EXTRA_DESCRIPTION;
+        candidate->description=personal_repair?"Rekey 個人補正":"Rekey 読み補正";
+        return true;
       }
-      const auto lid=target->candidate(0).lid,rid=target->candidate(0).rid;
-      const int cost=target->candidate(0).cost;
-      auto* candidate=target->insert_candidate(1);
-      if(!candidate)return false;
-      candidate->lid=lid;candidate->rid=rid;candidate->cost=cost;
-      candidate->key=all.substr(offsets[repair->start]);candidate->content_key=candidate->key;
-      candidate->converted_segment_count=static_cast<uint32_t>(span);
-      candidate->value=std::move(repair->value);candidate->content_value=candidate->value;
-      candidate->category=converter::Candidate::OTHER;
-      candidate->ranking_constraints|=converter::RankingConstraint::NO_TOP;
-      candidate->attributes|=Attribute::NO_LEARNING|Attribute::NO_VARIANTS_EXPANSION|Attribute::NO_EXTRA_DESCRIPTION;
-      candidate->description="Rekey 読み補正";
-      return true;
+      // No scoped personal match on terminal punctuation: keep the
+      // existing native grammatical suffix path and its preview rules.
     }
   }
   size_t last=full_last;

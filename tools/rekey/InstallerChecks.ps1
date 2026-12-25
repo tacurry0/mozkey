@@ -55,6 +55,7 @@ function Get-InstallerPlan([string]$Scenario) {
         'UpgradeFrom0608' { 'i Previous0608'; 'i Candidate'; 'reject Previous0608'; 'x Candidate' }
         'UpgradeFrom0612' { 'i Previous0612'; 'i Candidate'; 'reject Previous0612'; 'x Candidate' }
         'UpgradeFrom0619' { 'i Previous0619'; 'i Candidate'; 'reject Previous0619'; 'x Candidate' }
+        'UpgradeFrom0627' { 'i Previous0627'; 'i Candidate'; 'reject Previous0627'; 'x Candidate' }
         'RemoveRekey' { 'i Peer'; 'i Candidate'; 'x Candidate'; 'x Peer' }
         'RemoveMozkey' { 'i Candidate'; 'i Peer'; 'x Peer'; 'x Candidate' }
         default { throw "Unexpected scenario: $Scenario" }
@@ -103,6 +104,7 @@ function Get-HistoryKey([string]$Scenario) {
         'UpgradeFrom0608' { 'Previous0608' }
         'UpgradeFrom0612' { 'Previous0612' }
         'UpgradeFrom0619' { 'Previous0619' }
+        'UpgradeFrom0627' { 'Previous0627' }
         'RemoveRekey' { 'Peer' }
         'RemoveMozkey' { 'Peer' }
         default { throw "Unexpected history scenario: $Scenario" }
@@ -112,7 +114,7 @@ function Get-HistoryKey([string]$Scenario) {
 # Same-version rebuilds share the inclusive WiX upgrade boundary and cannot
 # establish that old binaries are rejected. Never use one as an update.
 function Assert-UpgradeLineage($Pins, [string]$Version, [string]$ProductCode, [string]$UpgradeCode) {
-    foreach ($key in 'First', 'Previous051', 'Previous052', 'Previous053', 'Previous054', 'Previous055', 'Previous057', 'Previous058', 'Previous059', 'Previous0510', 'Previous0511', 'Previous0512', 'Previous0513', 'Previous0514', 'Previous0515', 'Previous0516', 'Previous0517', 'Previous0518', 'Previous0519', 'Previous0520', 'Previous0521', 'Previous0522', 'Previous0523', 'Previous0524', 'Previous0525', 'Previous0526', 'Previous0531', 'Previous0539', 'Previous0544', 'Previous0550', 'Previous0556', 'Previous0560', 'Previous0565', 'Previous0569', 'Previous0583', 'Previous0591', 'Previous0601', 'Previous0608', 'Previous0612', 'Previous0619') {
+    foreach ($key in 'First', 'Previous051', 'Previous052', 'Previous053', 'Previous054', 'Previous055', 'Previous057', 'Previous058', 'Previous059', 'Previous0510', 'Previous0511', 'Previous0512', 'Previous0513', 'Previous0514', 'Previous0515', 'Previous0516', 'Previous0517', 'Previous0518', 'Previous0519', 'Previous0520', 'Previous0521', 'Previous0522', 'Previous0523', 'Previous0524', 'Previous0525', 'Previous0526', 'Previous0531', 'Previous0539', 'Previous0544', 'Previous0550', 'Previous0556', 'Previous0560', 'Previous0565', 'Previous0569', 'Previous0583', 'Previous0591', 'Previous0601', 'Previous0608', 'Previous0612', 'Previous0619', 'Previous0627') {
         $pin = $Pins.$key
         if (!$pin -or $pin.name -cne 'Rekey' -or $UpgradeCode -ine $pin.upgrade -or
             $ProductCode -ieq $pin.product -or [version]$Version -le [version]$pin.version) {

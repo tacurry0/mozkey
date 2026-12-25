@@ -217,6 +217,51 @@ TEST_F(RekeyCorrectionTest, RegisteredNativeUnitsKeepUnchangedText) {
   EXPECT_FALSE(Run("しりょうをかくんにしてくたさい"));
 }
 
+TEST_F(RekeyCorrectionTest, RegisteredUnitsAcrossPunctuationRemainExplicit) {
+  config_.set_rekey_correction_level(4);
+  auto* rule=config_.add_rekey_typo_rules();
+  rule->set_typed("かくんに");rule->set_corrected("かくにん");
+  rule->set_surface("確認");rule->set_allow_segments(true);
+  auto* second=config_.add_rekey_typo_rules();
+  second->set_typed("くたさい");second->set_corrected("ください");second->set_allow_segments(true);
+  const auto build=[&](const char* mark){
+    segments_.Clear();Add("しりょうを","資料を");
+    Add("かくん","かくん");Add("に","に");
+    Add(mark,mark);Add("くたさい","くたさい");Add("。","。");
+  };
+  for(const char* mark:{"、","。","！","？"}){
+    build(mark);
+    const std::string reading=std::string("しりょうをかくんに")+mark+"くたさい。";
+    ASSERT_TRUE(Run(reading));
+    const auto& candidate=segments_.conversion_segment(1).candidate(1);
+    EXPECT_EQ(candidate.value,std::string("確認")+mark+"ください。");
+    EXPECT_EQ(candidate.key,std::string("かくんに")+mark+"くたさい。");
+    EXPECT_EQ(candidate.effective_converted_segment_count(),5);
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料を");
+    EXPECT_TRUE(candidate.ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(candidate.attributes&converter::Attribute::NO_LEARNING);
+    EXPECT_FALSE(candidate.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  }
+  segments_.Clear();Add("かくんに","かくんに");Add("。","。");
+  ASSERT_TRUE(Run("かくんに。"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(1).value,"確認。");
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(1).effective_converted_segment_count(),2);
+  segments_.Clear();Add("かくん","かくん");Add("、","、");Add("に","に");
+  EXPECT_FALSE(Run("かくん、に"));
+  build("、");context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("しりょうをかくんに、くたさい。"));context_.Clear();
+  build("、");segments_.mutable_conversion_segment(4)->mutable_candidate(0)->attributes|=converter::Attribute::NO_MODIFICATION;
+  EXPECT_FALSE(Run("しりょうをかくんに、くたさい。"));
+  build("、");config_.set_rekey_correction_level(3);
+  EXPECT_FALSE(Run("しりょうをかくんに、くたさい。"));
+  config_.set_rekey_correction_level(4);build("、");options_.request_type=RequestType::PREDICTION;
+  EXPECT_FALSE(Run("しりょうをかくんに、くたさい。"));
+  options_.request_type=RequestType::CONVERSION;
+  auto* duplicate=config_.add_rekey_typo_rules();duplicate->set_typed("かくんに");
+  duplicate->set_corrected("かくにん");
+  build("、");EXPECT_FALSE(Run("しりょうをかくんに、くたさい。"));
+}
+
 TEST_F(RekeyCorrectionTest, RegisteredNativeUnitNeedsBoundariesAndProtectedContext) {
   auto* a=config_.add_rekey_typo_rules();
   a->set_typed("ぬぬめれ");
@@ -1084,6 +1129,40 @@ TEST_F(RekeyCorrectionTest, NativePoliteDependentClauseKeepsTenseNegationAndVerb
   EXPECT_FALSE(Run("おくりますのて"));
 }
 
+TEST_F(RekeyCorrectionTest, NativeNegativeDesireAndPlainConnectorsPreserveMeaning) {
+  config_.set_rekey_correction_level(4);
+  struct Example {const char* key;const char* value;uint16_t pos;const char* typo;const char* corrected;bool preview;};
+  const Example cases[]={
+    {"おくら","送ら",pos_.GetRekeyNegativeVerbStemId(),"ないのて","ないので",true},
+    {"おくら","送ら",pos_.GetRekeyNegativeVerbStemId(),"なかったけれとも","なかったけれども",true},
+    {"おくり","送り",pos_.GetRekeyDesireVerbStemId(),"たいのて","たいので",true},
+    {"おくり","送り",pos_.GetRekeyDesireVerbStemId(),"たくないけと","たくないけど",true},
+    {"しらべる","調べる",pos_.GetRekeyTerminalVerbId(),"のて","ので",false},
+    {"むずかしい","難しい",pos_.GetRekeyTerminalAdjectiveId(),"けれと","けれど",false}
+  };
+  for(const auto& e:cases){
+    segments_.Clear();auto* stem=Add(e.key,e.value);stem->lid=stem->rid=e.pos;
+    stem->content_key=e.key;stem->content_value=e.value;Add(e.typo,e.typo);
+    ASSERT_TRUE(Run(std::string(e.key)+e.typo)) << e.typo;
+    const auto& c=segments_.conversion_segment(1).candidate(1);
+    EXPECT_EQ(c.value,e.corrected);EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_EQ(bool(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW),e.preview);
+    EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,e.value);
+  }
+  for(const char* ending:{"ないので","なかったけれど","ないの","ないか"}){
+    segments_.Clear();auto* stem=Add("おくら","送ら");stem->lid=stem->rid=pos_.GetRekeyNegativeVerbStemId();
+    Add(ending,ending);EXPECT_FALSE(Run(std::string("おくら")+ending));
+  }
+  segments_.Clear();auto* stem=Add("しらべる","調べる");stem->lid=stem->rid=pos_.GetGeneralNounId();
+  Add("のて","のて");EXPECT_FALSE(Run("しらべるのて"));
+  segments_.Clear();stem=Add("おくら","送ら");stem->lid=stem->rid=pos_.GetRekeyNegativeVerbStemId();
+  Add("ないのて","ないのて");Add("、","、");Add("かくにん","確認");
+  ASSERT_TRUE(Run("おくらないのて、かくにん"));
+  const auto& inner=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(inner.value,"ないので、確認");
+  EXPECT_FALSE(inner.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+}
 TEST_F(RekeyCorrectionTest, NativeHonorificArbitraryStemPreservesPrefix) {
   config_.set_rekey_correction_level(4);
   auto* stem=Add("およみ","お読み");
