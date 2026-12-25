@@ -163,7 +163,7 @@ Rewriter::Rewriter(const engine::Modules& modules) {
       data_manager.GetEmojiRewriterData()));
   AddRewriter(std::make_unique<CalculatorRewriter>());
 #if defined(_WIN32) && !defined(GOOGLE_JAPANESE_INPUT_BUILD)
-  AddRewriter(std::make_unique<RekeyTemplateRewriter>(pos_matcher));
+  AddRewriter(std::make_unique<RekeyTemplateRewriter>(pos_matcher,dictionary));
 #endif
   AddRewriter(make_unique_from_tuples<SymbolRewriter>(
       data_manager.GetSymbolRewriterData()));

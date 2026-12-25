@@ -17,7 +17,11 @@
 #include "composer/composer.h"
 #include "converter/attribute.h"
 #include "converter/candidate.h"
+#include "converter/inner_segment.h"
 #include "converter/segments.h"
+#include "dictionary/dictionary_interface.h"
+#include "dictionary/dictionary_token.h"
+#include "request/options.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
@@ -47,7 +51,9 @@ bool AllowsInlinePrediction(const ConversionRequest& request) {
          request.composer().GetInputFieldType() == commands::Context::NORMAL &&
          request.request().rekey_app_style() < 4 &&
          !request.options().used_in_predictor_realtime_conversion &&
-         rekey_tools::InlineReading(request.key());
+         (rekey_tools::InlineReading(request.key())||
+          (request.request().rekey_app_style()!=2&&
+           rekey_tools::PunctuatedInlineStart(request.key()).has_value()));
 }
 
 bool HasPhrase(const ConversionRequest& request, absl::string_view key) {
@@ -93,10 +99,187 @@ bool HasValue(const Segment& segment, absl::string_view value) {
   return false;
 }
 
+// Resolve ambiguous godan i-onbin from the actual local dictionary. Both
+// exact terminal forms are checked; if either lookup is truncated or both
+// match, keep the old conservative behavior. No fuzzy/key expansion, user
+// entries, proper names, suffix tokens or spelling corrections are evidence.
+enum class TerminalWitness { kAbsent, kExact, kUncertain };
+TerminalWitness ExactTerminalWitness(
+    const dictionary::DictionaryInterface& dictionary,
+    dictionary::PosMatcher pos, std::string_view reading,
+    std::string_view surface, ConversionOptions options) {
+  options.kana_modifier_insensitive_conversion = false;
+  options.enable_hyphenless_zipcode_alias = false;
+  size_t seen = 0;
+  bool matched = false;
+  bool uncertain = false;
+  dictionary::InlineCallback callback;
+  callback.OnToken([&](absl::string_view key, absl::string_view actual,
+                       const dictionary::Token& token) {
+    using CB = dictionary::DictionaryInterface::Callback;
+    if (++seen > 96) {
+      uncertain = true;
+      return CB::TRAVERSE_DONE;
+    }
+    if(key!=reading||actual!=reading||token.key!=reading||token.value!=surface)
+      return CB::TRAVERSE_CONTINUE;
+    if(token.attributes&dictionary::Token::USER_DICTIONARY){
+      uncertain=true;
+      return CB::TRAVERSE_DONE;
+    }
+    if(token.attributes==dictionary::Token::NONE&&
+       pos.IsRekeyTerminalVerb(token.lid)&&pos.IsRekeyTerminalVerb(token.rid)&&
+       !pos.IsUniqueNoun(token.lid)&&!pos.IsUniqueNoun(token.rid)){
+      matched=true;
+    }
+    return CB::TRAVERSE_CONTINUE;
+  });
+  dictionary.LookupExact(reading,options,&callback);
+  return uncertain ? TerminalWitness::kUncertain :
+      matched ? TerminalWitness::kExact : TerminalWitness::kAbsent;
+}
+
+rekey_tools::IStemVoicing ResolveIStemVoicing(
+    const dictionary::DictionaryInterface* dictionary,
+    dictionary::PosMatcher pos,const converter::Candidate& base,
+    std::string_view typed,ConversionOptions options) {
+  using Evidence = rekey_tools::IStemVoicing;
+  if(!dictionary||!pos.IsRekeyTeGenericTaStem(base.lid)||
+     !base.content_key.ends_with("い")||!base.content_value.ends_with("い")||
+     base.content_key.size()<6||base.content_value.size()<6||
+     !typed.starts_with(base.content_key)||
+     !base.value.starts_with(base.content_value))return Evidence::kUnknown;
+  auto tail=typed.substr(base.content_key.size());
+  if(std::string_view(base.value).substr(base.content_value.size())!=tail)
+    return Evidence::kUnknown;
+  if(!(tail.starts_with("て")||tail.starts_with("で")||
+       tail.starts_with("た")||tail.starts_with("だ")))return Evidence::kUnknown;
+  std::string reading=base.content_key.substr(0,base.content_key.size()-3);
+  std::string surface=base.content_value.substr(0,base.content_value.size()-3);
+  const auto plain=ExactTerminalWitness(*dictionary,pos,reading+"く",surface+"く",
+       options);
+  const auto voiced=ExactTerminalWitness(*dictionary,pos,reading+"ぐ",surface+"ぐ",
+       options);
+  if(plain==TerminalWitness::kExact&&voiced==TerminalWitness::kAbsent)
+    return Evidence::kUnvoiced;
+  if(voiced==TerminalWitness::kExact&&plain==TerminalWitness::kAbsent)
+    return Evidence::kVoiced;
+  return Evidence::kUnknown;
+}
+
+// Real-time prediction collapses several native clauses into one
+// Candidate. Its lid is only the first unit's POS, not the final lexical
+// predicate. Decode the exact native inner boundaries, and confirm the
+// last lexical word against the local dictionary instead of trusting lid.
+rekey_tools::PredicateProfile LexicalProfile(dictionary::PosMatcher pos,
+    uint16_t lid,std::string_view reading){
+  const bool polite=pos.IsRekeyDesireVerbStem(lid);
+  const bool te=pos.IsRekeyTeVerbStem(lid)||(polite&&reading.ends_with("し"));
+  return {polite,pos.IsRekeyNegativeVerbStem(lid),
+    pos.IsRekeyCopulaNominal(lid),pos.IsRekeyTerminalAdjective(lid),
+    te,pos.IsRekeyTeGenericTaStem(lid),pos.IsRekeyTerminalVerb(lid),
+    te||(pos.IsRekeyPastStem(lid)&&reading.ends_with("かっ")),
+    pos.IsRekeyConditionalStem(lid)};
+}
+
+struct InnerPredicateWitness {
+  rekey_tools::PredicateProfile profile;
+  uint16_t lid;
+};
+std::optional<InnerPredicateWitness> FindInnerPredicate(
+    const dictionary::DictionaryInterface& dictionary,
+    dictionary::PosMatcher pos,std::string_view reading,
+    std::string_view value,ConversionOptions options){
+  options.kana_modifier_insensitive_conversion=false;
+  options.enable_hyphenless_zipcode_alias=false;
+  std::optional<InnerPredicateWitness> witness;
+  bool ambiguous=false;
+  size_t seen=0;
+  dictionary::InlineCallback callback;
+  callback.OnToken([&](absl::string_view key,absl::string_view actual,
+                       const dictionary::Token& token){
+    using CB=dictionary::DictionaryInterface::Callback;
+    if(++seen>96){ambiguous=true;return CB::TRAVERSE_DONE;}
+    if(key!=reading||actual!=reading||token.key!=reading||token.value!=value)
+      return CB::TRAVERSE_CONTINUE;
+    if(token.attributes!=dictionary::Token::NONE||
+       token.lid!=token.rid||pos.IsUniqueNoun(token.lid)||pos.IsUniqueNoun(token.rid)){
+      ambiguous=true;return CB::TRAVERSE_DONE;
+    }
+    const auto profile=LexicalProfile(pos,token.lid,reading);
+    if(witness&&witness->profile!=profile){
+      ambiguous=true;return CB::TRAVERSE_DONE;
+    }
+    if(!witness)witness=InnerPredicateWitness{profile,token.lid};
+    return CB::TRAVERSE_CONTINUE;
+  });
+  dictionary.LookupExact(reading,options,&callback);
+  if(ambiguous||!witness||!witness->profile.Any())return std::nullopt;
+  return witness;
+}
+
+void OfferNativeInnerPredicate(const ConversionRequest& request,
+    const converter::Candidate& base,dictionary::PosMatcher pos,
+    const dictionary::DictionaryInterface* dictionary,
+    rekey_tools::InlinePhraseCollector* picks,
+    size_t suffix_key_at=0,size_t suffix_value_at=0){
+  if(!dictionary||!picks||base.inner_segment_boundary.size()<2||
+     base.inner_segment_boundary.size()>8||base.key!=request.key())return;
+  size_t key_at=0,value_at=0,key_prefix=0,value_prefix=0;
+  size_t content_key_size=0,content_value_size=0;
+  bool suffix_boundary=false;
+  // Validate lengths explicitly; InnerSegments' iterator deliberately
+  // clamps inconsistent encoded data. Do not accept partial boundaries.
+  for(const auto encoded:base.inner_segment_boundary){
+    const auto len=converter::DecodeLengths(encoded);
+    if(len.key_len==0||len.value_len==0||
+       len.content_key_len>len.key_len||
+       len.content_value_len>len.value_len||key_at+len.key_len>base.key.size()||
+       value_at+len.value_len>base.value.size())return;
+    const std::string_view key(base.key.data()+key_at,len.key_len);
+    const std::string_view value(base.value.data()+value_at,len.value_len);
+    const bool empty_content=len.content_key_len==0||len.content_value_len==0;
+    if(empty_content&&!(suffix_key_at!=0&&key_at<suffix_key_at&&
+       len.content_key_len==0&&len.content_value_len==0&&key==value&&
+       rekey_tools::InlineClauseMark(key)))return;
+    if(!Util::IsValidUtf8(key)||!Util::IsValidUtf8(value)||
+       (!empty_content&&!Util::IsValidUtf8(key.substr(0,len.content_key_len)))||
+       (!empty_content&&!Util::IsValidUtf8(value.substr(0,len.content_value_len))))return;
+    if(key_at==suffix_key_at&&value_at==suffix_value_at)suffix_boundary=true;
+    key_prefix=key_at;value_prefix=value_at;
+    content_key_size=len.content_key_len;content_value_size=len.content_value_len;
+    key_at+=len.key_len;value_at+=len.value_len;
+  }
+  if(key_at!=base.key.size()||value_at!=base.value.size()||
+     content_key_size<6||key_prefix==0||value_prefix==0||!suffix_boundary||
+     key_prefix<suffix_key_at||value_prefix<suffix_value_at)return;
+  const auto last_key=std::string_view(base.key).substr(key_prefix);
+  const auto last_value=std::string_view(base.value).substr(value_prefix);
+  const auto lexical_key=last_key.substr(0,content_key_size);
+  const auto lexical_value=last_value.substr(0,content_value_size);
+  const auto tail=last_key.substr(content_key_size);
+  if(tail.empty()||last_value.substr(content_value_size)!=tail||
+     Util::GetScriptType(lexical_key)!=Util::HIRAGANA)return;
+  const auto witness=FindInnerPredicate(*dictionary,pos,lexical_key,lexical_value,request.options());
+  if(!witness)return;
+  converter::Candidate final;
+  final.key=std::string(last_key);final.value=std::string(last_value);
+  final.content_key=std::string(lexical_key);final.content_value=std::string(lexical_value);
+  final.lid=witness->lid;
+  const auto evidence=ResolveIStemVoicing(dictionary,pos,final,last_key,request.options());
+  rekey_tools::OfferWitnessedInnerPredicate(
+      std::string_view(base.key).substr(suffix_key_at),
+      std::string_view(base.value).substr(suffix_value_at),
+      std::string_view(base.key).substr(suffix_key_at,key_prefix-suffix_key_at),
+      std::string_view(base.value).substr(suffix_value_at,value_prefix-suffix_value_at),
+      lexical_key,lexical_value,tail,witness->profile,evidence,picks,suffix_key_at!=0);
+}
+
 // Only the current fully resolved reading is replaced, and only when
 // the user picks a visible non-top candidate. Not a zero-query prediction.
 bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
-                          const std::optional<dictionary::PosMatcher>& pos) {
+                          const std::optional<dictionary::PosMatcher>& pos,
+                          const dictionary::DictionaryInterface* dictionary) {
   if (!AllowsInlinePrediction(request) || !segments || segments->resized() ||
       segments->conversion_segments_size() != 1) return false;
   const auto& composer = request.composer();
@@ -128,6 +311,42 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
   }
   if (prior_predictions >= kPredictionLimit) return false;
 
+  std::vector<std::string> predictions;
+  const auto suffix_key_at=rekey_tools::PunctuatedInlineStart(request.key());
+  if(suffix_key_at){
+    // Never reconstruct earlier clauses from a different candidate. The
+    // exact ordinary top must witness every delimiter and all native text.
+    constexpr uint32_t unsafe=blocked|converter::Attribute::NO_LEARNING|
+        converter::Attribute::DISABLE_RESCORING;
+    if(native.key!=request.key()||(native.attributes&unsafe)||
+       !Util::IsValidUtf8(native.value)||native.value.empty())return false;
+    for(ConstChar32Iterator it(native.value);!it.Done();it.Next()){
+      const auto cp=it.Get();
+      if(cp==0x3001||cp==0x3002||cp==0xff01||cp==0xff1f)continue;
+      const auto script=Util::GetScriptType(cp);
+      if(script!=Util::HIRAGANA&&script!=Util::KATAKANA&&script!=Util::KANJI)return false;
+    }
+    const auto suffix_value_at=rekey_tools::PunctuatedNativeStart(request.key(),native.value);
+    if(!suffix_value_at)return false;
+    const auto suffix=std::string_view(request.key()).substr(*suffix_key_at);
+    const auto value=std::string_view(native.value).substr(*suffix_value_at);
+    const std::string prefix=native.value.substr(0,*suffix_value_at);
+    rekey_tools::InlinePhraseCollector picks(suffix);
+    for(bool favorite:{true,false})
+      for(const auto& entry:request.config().rekey_phrases())
+        if(entry.favorite()==favorite&&Util::IsValidUtf8(entry.phrase())&&
+           !HasValue(*segment,prefix+entry.phrase()))picks.Offer(entry.reading(),entry.phrase());
+    for(const auto& seed:rekey_tools::kInlinePhrases)
+      if(!HasValue(*segment,prefix+std::string(seed.value)))picks.Offer(seed.key,seed.value);
+    const size_t before=picks.values().size();
+    rekey_tools::OfferSentenceContinuations(suffix,value,&picks);
+    if(picks.values().size()==before&&pos&&dictionary&&
+       !pos->IsUniqueNoun(native.lid)&&!pos->IsUniqueNoun(native.rid)&&
+       pos->IsFunctional(native.rid))
+      OfferNativeInnerPredicate(request,native,*pos,dictionary,&picks,*suffix_key_at,*suffix_value_at);
+    for(const auto& completion:picks.values())
+      if(prefix.size()+completion.size()<=240)predictions.push_back(prefix+completion);
+  }else{
   rekey_tools::InlinePhraseCollector picks(request.key());
   for (bool favorite : {true, false}) {
     for (const auto& entry : request.config().rekey_phrases()) {
@@ -172,7 +391,9 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
           if(key.size()<6||!Util::IsValidUtf8(key))return false;
           return Util::GetScriptType(key)==Util::HIRAGANA;
         };
-        if(valid_reading(base.content_key)){
+        if(base.inner_segment_boundary.size()>1){
+          OfferNativeInnerPredicate(request,base,*pos,dictionary,&picks);
+        }else if(valid_reading(base.content_key)){
           rekey_tools::OfferPredicateContinuations(
               request.key(),base.value,base.content_key,base.content_value,
               pos->IsRekeyDesireVerbStem(base.lid),pos->IsRekeyNegativeVerbStem(base.lid),&picks);
@@ -182,12 +403,14 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
                 pos->IsRekeyCopulaNominal(base.lid),
                 pos->IsRekeyTerminalAdjective(base.lid),&picks);
           }
+          auto evidence=rekey_tools::IStemVoicing::kUnknown;
           if(picks.values().size()==before){
+            evidence=ResolveIStemVoicing(dictionary,*pos,base,request.key(),request.options());
             rekey_tools::OfferTeContinuations(
                 request.key(),base.value,base.content_key,base.content_value,
                 pos->IsRekeyTeVerbStem(base.lid)||
                     (pos->IsRekeyDesireVerbStem(base.lid)&&base.content_key.ends_with("し")),
-                pos->IsRekeyTeGenericTaStem(base.lid),&picks);
+                pos->IsRekeyTeGenericTaStem(base.lid),&picks,evidence);
           }
           if(picks.values().size()==before){
             const bool compatible_past=pos->IsRekeyTeVerbStem(base.lid)||
@@ -197,7 +420,7 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
                 request.key(),base.value,base.content_key,base.content_value,
                 pos->IsRekeyTerminalVerb(base.lid),pos->IsRekeyTerminalAdjective(base.lid),
                 compatible_past,pos->IsRekeyTeGenericTaStem(base.lid),
-                pos->IsRekeyConditionalStem(base.lid),&picks);
+                pos->IsRekeyConditionalStem(base.lid),&picks,evidence);
           }
         }
       }
@@ -223,11 +446,13 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
       picks.Offer(term->key, term->text);
     }
   }
+    predictions=picks.values();
+  }
   const auto lid = native.lid;
   const auto rid = native.rid;
   const auto cost = native.cost;
   const size_t first_position = position;
-  for (const auto& value : picks.values()) {
+  for (const auto& value : predictions) {
     if (prior_predictions + position - first_position >= kPredictionLimit) break;
     if (HasValue(*segment, value)) continue;
     bool safe = true;
@@ -288,7 +513,7 @@ RekeyTemplateRewriter::CheckResizeSegmentsRequest(
 bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
                                     Segments* segments) const {
   if (request.request_type() != ConversionRequest::CONVERSION) {
-    return AddInlinePredictions(request, segments, pos_);
+    return AddInlinePredictions(request, segments, pos_, dictionary_);
   }
   if (!IsAllowed(request) || segments == nullptr ||
       segments->conversion_segments_size() != 1) return false;

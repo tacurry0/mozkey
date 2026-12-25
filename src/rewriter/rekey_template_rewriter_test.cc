@@ -9,9 +9,13 @@
 
 #include "converter/attribute.h"
 #include "converter/candidate.h"
+#include "converter/inner_segment.h"
 #include "converter/segments.h"
 #include "data_manager/testing/mock_data_manager.h"
+#include "dictionary/dictionary_interface.h"
+#include "dictionary/dictionary_token.h"
 #include "dictionary/pos_matcher.h"
+#include "request/options.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
@@ -335,6 +339,237 @@ TEST(RekeyTemplateRewriterTest, NativePredicateContentContinuation) {
   check("おくったの","送ったの","おくっ","送っ",pos.GetRekeyCopulaNominalId(),{});
   check("むずかしいことがで","難しいことがで","むずかしい","難しい",pos.GetRekeyTerminalAdjectiveId(),{});
 }
+// Deterministic dictionary interface fixture: real native POS matcher,
+// explicit source tokens, no fuzzy lookup or dependence on machine settings.
+class IStemDictionary final : public dictionary::DictionaryInterface {
+ public:
+  mutable int lookups=0;
+  mutable bool exact_options=true;
+  std::vector<dictionary::Token> tokens;
+  void LookupExact(absl::string_view key, const ConversionOptions& options,
+                   Callback* callback) const override {
+    ++lookups;
+    exact_options &= !options.kana_modifier_insensitive_conversion &&
+                     !options.enable_hyphenless_zipcode_alias;
+    for(const auto& token:tokens){
+      if(token.key!=key)continue;
+      if(callback->OnToken(key,key,token)==Callback::TRAVERSE_DONE)return;
+    }
+  }
+};
+TEST(RekeyTemplateRewriterTest, DictionaryProvenIStemVoicing) {
+  testing::MockDataManager data;
+  const dictionary::PosMatcher pos(data.GetPosMatcherData());
+  constexpr uint16_t stem=1023;
+  ASSERT_TRUE(pos.IsRekeyTeGenericTaStem(stem));
+  IStemDictionary dict;
+  const auto terminal=pos.GetRekeyTerminalVerbId();
+  dict.tokens.emplace_back("かく","書く",500,terminal,terminal,dictionary::Token::NONE);
+  dict.tokens.emplace_back("およぐ","泳ぐ",500,terminal,terminal,dictionary::Token::NONE);
+  RekeyTemplateRewriter rewriter(pos,dict);
+  config::Config cfg;
+  cfg.set_rekey_correction_level(4);
+  cfg.set_use_dictionary_suggest(true);
+  auto check=[&](const char* key,const char* native,const char* content_key,
+                 const char* content_value,const std::vector<std::string>& expected,
+                 bool private_input=false) {
+    Segments segments;
+    AddSegment(&segments,key);
+    auto* c=segments.mutable_conversion_segment(0)->mutable_candidate(0);
+    c->value=native;c->content_key=content_key;c->content_value=content_value;
+    c->lid=stem;c->rid=pos.GetFunctionalId();
+    commands::Context context;context.set_is_private_input(private_input);
+    const auto request=ConversionRequestBuilder().SetConfig(cfg).SetContext(context)
+        .SetRequestType(ConversionRequest::SUGGESTION).SetKey(key).Build();
+    rewriter.Rewrite(request,&segments);
+    auto& seg=segments.conversion_segment(0);
+    ASSERT_EQ(seg.candidates_size(),1+expected.size())<<key;
+    EXPECT_EQ(seg.candidate(0).value,native);
+    for(size_t i=0;i<expected.size();++i){
+      EXPECT_EQ(seg.candidate(i+1).value,expected[i]);
+      EXPECT_EQ(seg.candidate(i+1).key,key);
+      EXPECT_TRUE(seg.candidate(i+1).attributes & converter::Attribute::NO_LEARNING);
+      EXPECT_TRUE(seg.candidate(i+1).ranking_constraints & converter::RankingConstraint::NO_TOP);
+    }
+  };
+  check("かいてくださ","書いてくださ","かい","書い",{"書いてください。"});
+  check("およいでくださ","泳いでくださ","およい","泳い",{"泳いでください。"});
+  check("かいたの","書いたの","かい","書い",{"書いたので、","書いたのですが、","書いたのかどうか"});
+  check("およいだの","泳いだの","およい","泳い",{"泳いだので、","泳いだのですが、","泳いだのかどうか"});
+  check("かいでくださ","書いでくださ","かい","書い",{});
+  check("およいたの","泳いたの","およい","泳い",{});
+  check("かいてくださ","描いてくださ","かい","描い",{});  // wrong surface
+  const int prior=dict.lookups;
+  check("かいてくださ","書いてくださ","かい","書い",{},true);
+  EXPECT_EQ(dict.lookups,prior);  // private input does not touch dictionary
+  EXPECT_TRUE(dict.exact_options);
+  // Both terminals match the same lexical root: abstain.
+  dict.tokens.emplace_back("かぐ","書ぐ",500,terminal,terminal,dictionary::Token::NONE);
+  check("かいてくださ","書いてくださ","かい","書い",{});
+  dict.tokens.pop_back();
+  // A conflicting user entry is not unambiguous system evidence.
+  dict.tokens.emplace_back("かぐ","書ぐ",500,terminal,terminal,dictionary::Token::USER_DICTIONARY);
+  check("かいたの","書いたの","かい","書い",{});
+  dict.tokens.pop_back();
+  for(int i=0;i<97;++i)
+    dict.tokens.emplace_back("かぐ","家具",500,terminal,terminal,dictionary::Token::NONE);
+  check("かいてくださ","書いてくださ","かい","書い",{});
+}
+
+TEST(RekeyTemplateRewriterTest, InnerClauseUsesFinalDictionaryPredicate) {
+  testing::MockDataManager data;
+  const dictionary::PosMatcher pos(data.GetPosMatcherData());
+  IStemDictionary dict;
+  const auto polite=pos.GetRekeyDesireVerbStemId();
+  const auto negative=pos.GetRekeyNegativeVerbStemId();
+  const auto copula=pos.GetRekeyCopulaNominalId();
+  const auto terminal=pos.GetRekeyTerminalVerbId();
+  const auto generic=static_cast<uint16_t>(1023);
+  dict.tokens.emplace_back("おくり","送り",500,polite,polite,dictionary::Token::NONE);
+  dict.tokens.emplace_back("おくら","送ら",500,negative,negative,dictionary::Token::NONE);
+  dict.tokens.emplace_back("たいしょう","対象",500,copula,copula,dictionary::Token::NONE);
+  dict.tokens.emplace_back("しらべる","調べる",500,terminal,terminal,dictionary::Token::NONE);
+  dict.tokens.emplace_back("およい","泳い",500,generic,generic,dictionary::Token::NONE);
+  dict.tokens.emplace_back("およぐ","泳ぐ",500,terminal,terminal,dictionary::Token::NONE);
+  RekeyTemplateRewriter rewriter(pos,dict);
+  config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  auto check=[&](std::string prefix_key,std::string prefix_value,std::string stem_key,
+                 std::string stem_value,std::string tail,std::vector<std::string> expected,
+                 bool malformed=false,bool private_input=false){
+    const auto key=prefix_key+stem_key+tail;
+    const auto value=prefix_value+stem_value+tail;
+    Segments s;AddSegment(&s,key);
+    auto* top=s.mutable_conversion_segment(0)->mutable_candidate(0);
+    top->value=value;top->content_key=prefix_key+stem_key;
+    top->content_value=prefix_value+stem_value;
+    // Left-most POS is the leading noun, deliberately not the final verb.
+    top->lid=copula;top->rid=pos.GetFunctionalId();
+    const auto a=converter::EncodeLengths(prefix_key.size(),prefix_value.size(),
+        prefix_key.size(),prefix_value.size());
+    const auto b=converter::EncodeLengths(stem_key.size()+tail.size()-(malformed?3:0),
+        stem_value.size()+tail.size(),stem_key.size(),stem_value.size());
+    ASSERT_TRUE(a&&b);top->inner_segment_boundary={*a,*b};
+    commands::Context ctx;ctx.set_is_private_input(private_input);
+    const auto request=ConversionRequestBuilder().SetConfig(cfg).SetContext(ctx)
+        .SetRequestType(ConversionRequest::SUGGESTION).SetKey(key).Build();
+    rewriter.Rewrite(request,&s);
+    const auto& seg=s.conversion_segment(0);
+    ASSERT_EQ(seg.candidates_size(),1+expected.size())<<key;
+    EXPECT_EQ(seg.candidate(0).value,value);
+    EXPECT_EQ(seg.candidate(0).inner_segment_boundary.size(),2);
+    for(size_t i=0;i<expected.size();++i){
+      const auto& c=seg.candidate(i+1);
+      EXPECT_EQ(c.value,prefix_value+stem_value+tail+expected[i]);
+      EXPECT_EQ(c.key,key);
+      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+    }
+  };
+  check("ふぁいるを","ファイルを","おくり","送り","ま",{"す。","した。","せん。"});
+  check("ふぁいるを","ファイルを","おくら","送ら","な",{"いです。","かったです。","いでください。"});
+  check("こんかいは","今回は","たいしょう","対象","で",{"す。","しょうか。","した。"});
+  check("げんいんを","原因を","しらべる","調べる","の",{"で、","ですが、","かどうか"});
+  check("うみで","海で","およい","泳い","だの",{"で、","ですが、","かどうか"});
+  // Never reinterpret native first POS or a mismatched lexical value.
+  check("ふぁいるを","ファイルを","おくり","贈り","ま",{});
+  check("ふぁいるを","ファイルを","おくり","送り","ま",{},true);
+  const auto before=dict.lookups;
+  check("ふぁいるを","ファイルを","おくり","送り","ま",{},false,true);
+  EXPECT_EQ(dict.lookups,before);
+  dict.tokens.emplace_back("おくり","送り",500,copula,copula,dictionary::Token::NONE);
+  check("ふぁいるを","ファイルを","おくり","送り","ま",{});
+  dict.tokens.pop_back();
+  dict.tokens.emplace_back("おくり","送り",500,polite,polite,dictionary::Token::USER_DICTIONARY);
+  check("ふぁいるを","ファイルを","おくり","送り","ま",{});
+}
+
+TEST(RekeyTemplateRewriterTest, PunctuatedLastClauseKeepsExactNativePrefix) {
+  testing::MockDataManager data;
+  const dictionary::PosMatcher pos(data.GetPosMatcherData());
+  IStemDictionary dict;
+  const auto polite=pos.GetRekeyDesireVerbStemId();
+  dict.tokens.emplace_back("おくり","送り",500,polite,polite,dictionary::Token::NONE);
+  RekeyTemplateRewriter rewriter(pos,dict);
+  config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  for(const char* mark:{"、","。","！","？"}){
+    for(bool object:{false,true}){
+      const std::string prefix_key=std::string("かくにんしました")+mark;
+      const std::string prefix=std::string("確認しました")+mark;
+      const std::string middle_key=object?"ふぁいるを":"";
+      const std::string middle=object?"ファイルを":"";
+      const std::string key=prefix_key+middle_key+"おくりま";
+      const std::string value=prefix+middle+"送りま";
+      Segments segments;AddSegment(&segments,key);
+      auto* top=segments.mutable_conversion_segment(0)->mutable_candidate(0);
+      top->value=value;top->content_value=value;
+      top->lid=pos.GetRekeyCopulaNominalId();top->rid=pos.GetFunctionalId();
+      const auto a=converter::EncodeLengths(prefix_key.size(),prefix.size(),prefix_key.size(),prefix.size());
+      const auto b=converter::EncodeLengths(12,9,9,6); // おくりま / 送りま
+      ASSERT_TRUE(a&&b);
+      top->inner_segment_boundary={*a};
+      if(object){
+        const auto middle_len=converter::EncodeLengths(middle_key.size(),middle.size(),middle_key.size(),middle.size());
+        ASSERT_TRUE(middle_len);top->inner_segment_boundary.push_back(*middle_len);
+      }
+      top->inner_segment_boundary.push_back(*b);
+      commands::Context context;
+      commands::Request style;
+      const auto run=[&]{
+        return rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg)
+            .SetContext(context).SetRequest(style).SetKey(key)
+            .SetRequestType(ConversionRequest::SUGGESTION).Build(),&segments);
+      };
+      context.set_is_private_input(true);EXPECT_FALSE(run());
+      context.set_is_private_input(false);style.set_rekey_app_style(2);EXPECT_FALSE(run());
+      style.set_rekey_app_style(0);ASSERT_TRUE(run());
+      const auto& seg=segments.conversion_segment(0);
+      ASSERT_EQ(seg.candidates_size(),4);
+      EXPECT_EQ(seg.candidate(0).value,value);
+      const std::string expected[]={value+"す。",value+"した。",value+"せん。"};
+      for(size_t i=0;i<3;++i){
+        EXPECT_EQ(seg.candidate(i+1).value,expected[i]);
+        EXPECT_EQ(seg.candidate(i+1).key,key);
+        EXPECT_TRUE(seg.candidate(i+1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+        EXPECT_TRUE(seg.candidate(i+1).attributes&converter::Attribute::NO_LEARNING);
+      }
+      EXPECT_FALSE(run());
+    }
+  }
+  const std::string key="かくにん。せっていをへんこうしていま";
+  const std::string value="確認。設定を変更していま";
+  auto check=[&](std::string native,bool protected_top,bool expect){
+    Segments s;AddSegment(&s,key);
+    auto* top=s.mutable_conversion_segment(0)->mutable_candidate(0);
+    top->value=native;
+    if(protected_top)top->attributes|=converter::Attribute::USER_DICTIONARY;
+    auto req=ConversionRequestBuilder().SetConfig(cfg).SetKey(key)
+        .SetRequestType(ConversionRequest::SUGGESTION).Build();
+    EXPECT_EQ(rewriter.Rewrite(req,&s),expect);
+    auto& seg=s.conversion_segment(0);
+    ASSERT_EQ(seg.candidates_size(),expect?3:1);
+    if(expect){
+      EXPECT_EQ(seg.candidate(1).value,value+"す。");
+      EXPECT_EQ(seg.candidate(2).value,value+"した。");
+    }
+  };
+  check(value,false,true);
+  check("確認、設定を変更していま",false,false);
+  check("確認。設定。変更していま",false,false);
+  check(value,true,false);
+  // A malformed or absent final lexical boundary must not borrow the
+  // leading clause POS for a grammatical completion.
+  Segments s;const std::string k="かくにん。おくりま";AddSegment(&s,k);
+  auto* top=s.mutable_conversion_segment(0)->mutable_candidate(0);
+  top->value="確認。送りま";top->lid=polite;top->rid=pos.GetFunctionalId();
+  auto req=ConversionRequestBuilder().SetConfig(cfg).SetKey(k)
+      .SetRequestType(ConversionRequest::SUGGESTION).Build();
+  EXPECT_FALSE(rewriter.Rewrite(req,&s));
+  const auto a=converter::EncodeLengths(15,9,15,9);
+  const auto bad=converter::EncodeLengths(9,9,9,6);
+  ASSERT_TRUE(a&&bad);top->inner_segment_boundary={*a,*bad};
+  EXPECT_FALSE(rewriter.Rewrite(req,&s));
+}
+
 TEST(RekeyTemplateRewriterTest, ProductiveNegativeAndPoliteContinuations) {
   RekeyTemplateRewriter rewriter;
   config::Config cfg;
@@ -606,6 +841,40 @@ TEST(RekeyTemplateRewriterTest, BusinessDaysWithExplicitExceptions) {
   EXPECT_FALSE(BusinessDayOffset("2026/12/26",0).working);
 }
 
+TEST(RekeyTemplateRewriterTest, ExplicitMonthScheduleAndDateArithmetic) {
+  using namespace std::chrono;
+  using namespace rekey_tools;
+  const year_month_day today=year(2026)/12/25;
+  EXPECT_EQ(Calendar("今月末=",today),"2026年12月31日（木）");
+  EXPECT_EQ(Calendar("来月第2火曜日=",today),"2027年1月12日（火）");
+  EXPECT_EQ(Calendar("2027/01最終金曜日=",today),"2027年1月29日（金）");
+  EXPECT_EQ(Calendar("2027/01/31+1ヶ月=",today),"2027年2月28日（日）（月末調整）");
+  EXPECT_EQ(Calendar("2024/02/29+1年=",today),"2025年2月28日（金）（月末調整）");
+  EXPECT_EQ(Calendar("2027/01/12+2週間=",today),"2027年1月26日（火）");
+  EXPECT_EQ(Calendar("今日+1ヶ月=",today),"2027年1月25日（月）");
+  EXPECT_EQ(Calendar("来月第５月曜日＝",today),"");
+  for(const auto* bad:{"来月末","2027/02第5月曜日=","2027/00末=","9999/12/31+1ヶ月=",
+                       "0001/01/01-1週間=","2027/02/29+1年=","来月第2火曜日abc=",
+                       "2027/01/31+1201ヶ月="}){
+    EXPECT_TRUE(Calendar(bad,today).empty())<<bad;
+  }
+  RekeyTemplateRewriter rewriter;config::Config cfg;
+  cfg.set_use_calculator(false);cfg.set_use_date_conversion(true);
+  const auto request=ConversionRequestBuilder().SetConfig(cfg).Build();
+  Segments s;AddSegment(&s,"２０２７／０１第２火曜日＝");
+  ASSERT_TRUE(rewriter.Rewrite(request,&s));
+  EXPECT_EQ(s.conversion_segment(0).candidate(0).value,"２０２７／０１第２火曜日＝");
+  EXPECT_EQ(s.conversion_segment(0).candidate(1).value,"2027年1月12日（火）");
+  EXPECT_TRUE(s.conversion_segment(0).candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+  cfg.set_use_date_conversion(false);
+  Segments disabled;AddSegment(&disabled,"2027/01第2火曜日=");
+  EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(),&disabled));
+  cfg.set_use_date_conversion(true);
+  commands::Context priv;priv.set_is_private_input(true);
+  Segments private_s;AddSegment(&private_s,"2027/01第2火曜日=");
+  EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).SetContext(priv).Build(),&private_s));
+}
+
 TEST(RekeyTemplateRewriterTest, CalendarAndUnitsRejectIncompleteOrUnsafeInput) {
   using namespace std::chrono;
   using namespace rekey_tools;
@@ -864,6 +1133,7 @@ TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   EXPECT_EQ(FindToolNavigation(3,"path compare"),(std::vector<int>{29}));
   EXPECT_EQ(FindToolNavigation(3,"json records"),(std::vector<int>{28}));
   EXPECT_EQ(FindToolNavigation(3,"UNC path"),(std::vector<int>{27}));
+  EXPECT_EQ(FindToolNavigation(3,"容量 capacity"),(std::vector<int>{27}));
   EXPECT_EQ(FindToolNavigation(2,"営業日 deadline"),(std::vector<int>{26}));
   EXPECT_EQ(FindToolNavigation(4,"アドレス伏字 redact"),(std::vector<int>{25}));
   EXPECT_EQ(FindToolNavigation(4,"CIDR SPLIT"),(std::vector<int>{17}));
@@ -895,6 +1165,35 @@ TEST(RekeyToolsTest, SelectedRestoreRelativeNamesOnly){
   EXPECT_EQ(CompareRelativePaths(a,ba,"",bb,false,true).a_only,2);
 }
 
+TEST(RekeyToolsTest, RelativeSampleSizeAndReportedHashComparison){
+  using namespace rekey_tools;
+  const std::string hash(64,'a'),other(64,'b'),upper(64,'A');
+  const std::string a="C:\\A\\zero\t0\t"+hash+"\nC:\\A\\large\t18446744073709551615\t"+hash+
+      "\nC:\\A\\unknown\t\t\nC:\\A\\invalid\t18446744073709551616\txyz"+
+      "\nC:\\A\\dup\t5\t"+hash+"\nC:\\A\\dup\t5\t"+hash+
+      "\nC:\\A\\only\t1\t"+other+"\nC:\\A\\extra\t1\t"+hash+"\textra";
+  const std::string b="D:\\B\\zero\t00\t"+upper+"\nD:\\B\\large\t18446744073709551614\t"+hash+
+      "\nD:\\B\\unknown\t1\t"+other+"\nD:\\B\\invalid\t2\t"+hash+
+      "\nD:\\B\\dup\t5\t"+hash;
+  const auto r=CompareRelativePaths(a,R"(C:\A)",b,R"(D:\B)",false,false,true);
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.matched,4);EXPECT_EQ(r.a_only,1);EXPECT_EQ(r.duplicate_keys,1);EXPECT_EQ(r.excluded[0],1);
+  EXPECT_EQ(r.size_status,(std::array<size_t,4>{1,1,1,1}));
+  EXPECT_EQ(r.hash_status,(std::array<size_t,4>{2,0,1,1}));
+  const auto table=ParseTable(r.text,'\t');ASSERT_TRUE(table.error.empty());
+  ASSERT_EQ(table.rows[0].size(),16);EXPECT_EQ(table.rows[1][10],"0");
+  EXPECT_EQ(table.rows[1][11],"00");EXPECT_EQ(table.rows[1][12],"一致");
+  EXPECT_EQ(table.rows[1][15],"一致");
+  EXPECT_EQ(table.rows[2][10],"18446744073709551615");
+  EXPECT_EQ(table.rows[2][12],"不一致");EXPECT_EQ(table.rows[2][15],"一致");
+  EXPECT_TRUE(table.rows[2][9].find("矛盾")!=std::string::npos);
+  EXPECT_EQ(table.rows[3][12],"未確認");EXPECT_EQ(table.rows[3][15],"未確認");
+  EXPECT_EQ(table.rows[4][12],"不正");EXPECT_EQ(table.rows[4][15],"不正");
+  EXPECT_EQ(table.rows[5][12],"対象外");EXPECT_EQ(table.rows[5][15],"対象外");
+  EXPECT_FALSE(CompareRelativePaths(a,R"(C:\A)",b,R"(D:\B)",false,false).error.empty());
+  EXPECT_EQ(FindToolNavigation(3,"sha256 compare"),(std::vector<int>{29}));
+}
+
 TEST(RekeyToolsTest, JsonTableKeepsExactNumberLexemesAndNullTypes){
   using namespace rekey_tools;
   const auto r=JsonRecordsToTsv(R"([{"id":900719925474099312345,"n":1.20e+50,"name":"001","obj":{"a":true}},{"id":"0002","n":null,"name":""},{"name":"\uD83D\uDE00","n":"null"}])",true);
@@ -910,6 +1209,46 @@ TEST(RekeyToolsTest, JsonTableKeepsExactNumberLexemesAndNullTypes){
   EXPECT_EQ(table.rows[3][5],"😀");EXPECT_EQ(table.rows[3][4],"string");
   for(const auto* bad:{R"({"x":1,"\u0078":2})",R"({"x":01})",R"({"x":"\uD800"})",R"({"x":"\u0000"})",R"([{"x":1},])"})
     EXPECT_FALSE(JsonRecordsToTsv(bad,true).error.empty());
+}
+
+TEST(RekeyToolsTest, PathCapacityCountsExactKnownBytesAndExcludesDuplicates){
+  using namespace rekey_tools;
+  const std::string input=
+      "C:\\Data\\A\\one.zip\t18446744073709551615\n"
+      "C:\\Data\\A\\two.zip\t18446744073709551615\n"
+      "C:\\Data\\root\t0\n"
+      "C:\\Data\\A\\missing\n"
+      "C:\\Data\\A\\invalid\t-1\n"
+      "C:\\Data\\Dup\\same\t5\n"
+      "c:\\data\\dup\\SAME\t6\n"
+      "C:\\Database\\out\t10\n"
+      "C:\\Data\\folder\\\t10\n"
+      "C:\\Data\t3\n"
+      "C:\\Data\\A\\extra\t1\t2";
+  const auto r=InventoryPathCapacity(input,R"(C:\Data)",1,true,true);
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.unique,5);EXPECT_EQ(r.known,3);EXPECT_EQ(r.missing,1);
+  EXPECT_EQ(r.invalid_size,1);EXPECT_EQ(r.duplicate_rows,2);EXPECT_EQ(r.excluded,4);
+  EXPECT_EQ(r.groups,3);EXPECT_EQ(r.total_bytes,"36893488147419103230");
+  EXPECT_TRUE(r.formula_like);
+  const auto summary=ParseTable(r.summary,'\t');
+  const auto detail=ParseTable(r.detail,'\t');
+  ASSERT_TRUE(summary.error.empty());ASSERT_TRUE(detail.error.empty());
+  ASSERT_EQ(summary.rows.size(),5);ASSERT_EQ(detail.rows.size(),12);
+  EXPECT_EQ(summary.rows[1],(TableRow{".","","1","1","0","0","0"}));
+  EXPECT_EQ(summary.rows[3],(TableRow{"a","zip","2","2","0","0","36893488147419103230"}));
+  EXPECT_EQ(detail.rows[3][1],"容量確認");EXPECT_EQ(detail.rows[4][1],"容量未入力");
+  EXPECT_EQ(detail.rows[5][1],"容量不正");
+  EXPECT_EQ(detail.rows[6][1],"相対パス重複（全行除外）");
+  EXPECT_EQ(detail.rows[7][1],"相対パス重複（全行除外）");
+  EXPECT_EQ(detail.rows[9][1],"末尾区切り付き（集計対象外）");
+  EXPECT_EQ(detail.rows[11][6],"C:\\Data\\A\\extra\t1\t2");
+  const auto top=InventoryPathCapacity(input,R"(C:\Data)",0,false,true);
+  ASSERT_TRUE(top.error.empty());EXPECT_EQ(top.groups,1);
+  EXPECT_EQ(top.total_bytes,r.total_bytes);
+  EXPECT_EQ(InventoryPathCapacity(input,"",1,true,true).error,"base");
+  EXPECT_EQ(InventoryPathCapacity(input,R"(C:\Data)",9,true,true).error,"depth");
+  EXPECT_EQ(InventoryPathCapacity("C:\\Data\\A\t1\t\x01",R"(C:\Data)",1,true,true).error,"text");
 }
 
 TEST(RekeyToolsTest, WindowsPathInventoryRetainsSourceAndReportsLexicalMatch){

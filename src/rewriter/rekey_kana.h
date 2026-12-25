@@ -123,6 +123,8 @@ std::optional<PersonalSuffixMatch> PersonalReadingSegments(
 enum ClauseBoundary : uint32_t {
   kClauseTe=1u, kClausePolite=2u, kClauseNegative=4u, kClauseCopula=8u,
   kClauseTerminal=16u, kClauseAdjective=32u, kClauseDesire=64u,
+  kClausePast=128u, kClauseAspect=256u, kClauseConditional=512u,
+  kClauseHonorific=1024u,
 };
 struct NativeClauseUnit {
   std::string_view reading,surface;

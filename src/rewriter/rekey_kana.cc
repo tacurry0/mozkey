@@ -1814,13 +1814,23 @@ std::optional<NativeClauseRepair> RepairInternalNativeClause(
         return std::nullopt;
     }else if(!IsKana(unit.reading))return std::nullopt;
   }
+  // This helper is only for a genuinely punctuated composition with
+  // lexical material on both sides of a native delimiter.
+  bool internal=false,lexical_before=false,seen_mark=false;
+  for(const auto& unit:units){
+    if(unit.mark){seen_mark|=lexical_before;continue;}
+    internal|=seen_mark;lexical_before=true;
+  }
+  if(!internal)return std::nullopt;
   std::optional<NativeClauseRepair> answer;
   size_t clause_start=0;
-  for(size_t end=0;end<units.size();++end){
-    if(!units[end].mark)continue;
+  // Include the final complete clause, not just clauses before a marker.
+  // A terminal comma is not a completed sentence: leave it untouched.
+  for(size_t end=0;end<=units.size();++end){
+    if(end<units.size()&&!units[end].mark)continue;
     bool following=false;
     for(size_t j=end+1;j<units.size();++j)following|=!units[j].mark;
-    if(!following)break;
+    if(end<units.size()&&!following&&units[end].reading=="、")break;
     for(size_t start=clause_start+1;start<end;++start){
       const uint32_t flags=units[start-1].boundary_after;
       if(!flags)continue;
@@ -1839,6 +1849,7 @@ std::optional<NativeClauseRepair> RepairInternalNativeClause(
         else fix=std::move(value);
       };
       if(flags&kClauseTe)offer(RepairTeFormAuxiliary(typed,witness));
+      else if(flags&kClauseHonorific)offer(RepairNativeHonorificAuxiliary(typed,witness));
       else{
         if(flags&kClausePolite)offer(RepairNativePoliteAuxiliary(typed,witness));
         if(flags&kClauseNegative)offer(RepairNativeNegativeAuxiliary(typed,witness));
@@ -1847,6 +1858,9 @@ std::optional<NativeClauseRepair> RepairInternalNativeClause(
         if(flags&kClauseTerminal)offer(RepairNativeTerminalClause(typed,witness));
         if(flags&(kClauseTerminal|kClauseAdjective))
           offer(RepairNativeJudgementClause(typed,witness,flags&kClauseAdjective));
+        if(flags&kClausePast)offer(RepairNativePastClause(typed,witness));
+        if(flags&kClauseAspect)offer(RepairNativeAspectClause(typed,witness));
+        if(flags&kClauseConditional)offer(RepairNativeConditionalClause(typed,witness));
       }
       if(ambiguous)return std::nullopt;
       if(!fix)continue;

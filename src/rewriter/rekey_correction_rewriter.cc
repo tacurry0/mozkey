@@ -200,8 +200,9 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   const bool aggressive = !predict && policy.aggressive_candidates();
   const size_t full_last = segments->conversion_segments_size() - 1;
   // The earlier punctuation path only supports terminal marks. A separate
-  // self-contained branch handles one complete internal clause in maximum
-  // explicit conversion, keeping native following segments verbatim.
+  // self-contained branch handles one complete clause anywhere in a
+  // punctuated composition in maximum explicit conversion, preserving
+  // all unrelated native text and declining multiple possible repairs.
   if(aggressive){
     bool internal_mark=false;
     for(size_t i=1;i<full_last;++i){
@@ -244,6 +245,32 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
            rekey::NativeTerminalVerbBoundary(now))flags|=rekey::kClauseTerminal;
         if(rekey::NativeTerminalAdjectiveBoundary(now,pos_.IsRekeyTerminalAdjective(top.lid),
            pos_.IsRekeyTerminalAdjective(top.rid)))flags|=rekey::kClauseAdjective;
+        // Apply the same witnessed boundary families used by the ordinary
+        // suffix path, but never take a preceding witness across punctuation.
+        const auto* before_prior=i>1&&prior&&!units[i-2].mark?&native[i-2]:nullptr;
+        bool before_stem=false,prior_conditional_stem=false,split_prefix=false;
+        if(prior){
+          const auto& prev=segments->conversion_segment(i-1).candidate(0);
+          before_stem=pos_.IsRekeyPastStem(prev.lid)&&pos_.IsRekeyPastStem(prev.rid);
+          prior_conditional_stem=pos_.IsRekeyConditionalStem(prev.lid)&&
+                                 pos_.IsRekeyConditionalStem(prev.rid);
+          split_prefix=prior->key=="お"&&prior->value=="お"&&
+              pos_.IsWeakCompoundVerbPrefix(prev.lid)&&pos_.IsWeakCompoundVerbPrefix(prev.rid);
+        }
+        if(rekey::NativePastBoundary(now,prior,pos_.IsRekeyPastStem(top.lid),
+           pos_.IsRekeyPastMarker(top.lid),pos_.IsRekeyPastMarker(top.rid),before_stem))
+          flags|=rekey::kClausePast;
+        const bool prior_te=prior&&rekey::NativeTeFormBoundary(*prior,before_prior);
+        if(rekey::NativeAspectBoundary(now,pos_.IsRekeyAspectAuxiliary(top.lid),
+           pos_.IsRekeyAspectAuxiliary(top.rid),
+           pos_.IsRekeyPastStem(top.lid)&&pos_.IsWeakCompoundVerbSuffix(top.lid),
+           prior_te,before_stem&&prior&&prior->verb_left&&prior->verb_right))
+          flags|=rekey::kClauseAspect;
+        if(rekey::NativeConditionalBoundary(now,prior,pos_.IsRekeyConditionalStem(top.lid),
+           pos_.IsRekeyConditionalMarker(top.lid),pos_.IsRekeyConditionalMarker(top.rid),
+           prior_conditional_stem))flags|=rekey::kClauseConditional;
+        if(rekey::NativeHonorificVerbBoundary(now,pos_.IsWeakCompoundVerbPrefix(top.lid),
+           split_prefix))flags|=rekey::kClauseHonorific;
         units[i].boundary_after=flags;
       }
       if(all!=request.key())return false;

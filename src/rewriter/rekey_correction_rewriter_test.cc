@@ -1530,6 +1530,92 @@ TEST_F(RekeyCorrectionTest, InternalClausePreservesFollowingNativeTextExplicitly
   build("、");context_.set_is_private_input(true);
   EXPECT_FALSE(Run("よんでいたたけますか、かくにん"));
 }
+TEST_F(RekeyCorrectionTest, WholePunctuatedCompositionKeepsNativePredicateFamilies) {
+  config_.set_rekey_correction_level(4);
+  struct Example {
+    const char *head,*surface,*content_key,*content_value,*typed,*fixed;
+    uint16_t lid,rid;
+  };
+  const Example examples[]={
+    {"おくった","送った","おくっ","送っ","ことがありまました","ことがありました",
+     pos_.GetRekeyPastStemId(),pos_.GetRekeyPastMarkerId()},
+    {"おくっている","送っている","おくっ","送っ","かもしれまません","かもしれません",
+     pos_.GetRekeyPastStemId(),pos_.GetRekeyAspectAuxiliaryId()},
+    {"わかれば","分かれば","わかれ","分かれ","おしえていただけまますか","おしえていただけますか",
+     pos_.GetRekeyConditionalStemId(),pos_.GetRekeyConditionalMarkerId()},
+    {"およみ","お読み","およみ","お読み","いただけまませんか","いただけませんか",
+     pos_.GetWeakCompoundVerbPrefixId(),pos_.GetWeakCompoundVerbSuffixId()},
+  };
+  for(const auto& item:examples){
+    for(const char* mark:{"、","。","？","！"}){
+      for(bool final:{false,true}){
+        SCOPED_TRACE(item.head);
+        segments_.Clear();
+        std::string reading;
+        if(final){Add("かくにん","確認");Add(mark,mark);reading=std::string("かくにん")+mark;}
+        auto* head=Add(item.head,item.surface);
+        head->content_key=item.content_key;head->content_value=item.content_value;
+        head->lid=item.lid;head->rid=item.rid;
+        Add(item.typed,item.typed);
+        reading+=item.head;reading+=item.typed;
+        if(!final){Add(mark,mark);Add("かくにん","確認");reading+=mark;reading+="かくにん";}
+        else{Add("。","。");reading+="。";}
+        ASSERT_TRUE(Run(reading));
+        const size_t index=final?3:1;
+        const auto& corrected=segments_.conversion_segment(index).candidate(1);
+        const std::string suffix=final?"。":std::string(mark)+"確認";
+        EXPECT_EQ(corrected.value,std::string(item.fixed)+suffix);
+        EXPECT_EQ(corrected.effective_converted_segment_count(),final?2:3);
+        EXPECT_EQ(segments_.conversion_segment(index-1).candidate(0).value,item.surface);
+        EXPECT_TRUE(corrected.ranking_constraints&converter::RankingConstraint::NO_TOP);
+        EXPECT_FALSE(corrected.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+        EXPECT_TRUE(corrected.attributes&converter::Attribute::NO_LEARNING);
+        EXPECT_FALSE(Run(reading));
+      }
+    }
+  }
+  // Repeated repairs in different clauses abstain, including the final one
+  // without a punctuation mark. A nominal look-alike is not a conjugation.
+  segments_.Clear();
+  auto* past=Add("おくった","送った");
+  past->lid=pos_.GetRekeyPastStemId();past->rid=pos_.GetRekeyPastMarkerId();
+  Add("ことがありまました","ことがありまました");Add("。","。");
+  auto* cond=Add("わかれば","分かれば");
+  cond->lid=pos_.GetRekeyConditionalStemId();cond->rid=pos_.GetRekeyConditionalMarkerId();
+  Add("おしえていただけまますか","おしえていただけまますか");
+  EXPECT_FALSE(Run("おくったことがありまました。わかればおしえていただけまますか"));
+  segments_.Clear();
+  Add("かくにん","確認");Add("。","。");
+  cond=Add("わかれば","分かれば");
+  cond->lid=pos_.GetGeneralNounId();cond->rid=pos_.GetRekeyConditionalMarkerId();
+  Add("おしえていただけまますか","おしえていただけまますか");
+  EXPECT_FALSE(Run("かくにん。わかればおしえていただけまますか"));
+  // A split -ば must not inherit a conjugated stem across a delimiter.
+  segments_.Clear();
+  cond=Add("わかれ","分かれ");cond->lid=cond->rid=pos_.GetRekeyConditionalStemId();
+  Add("。","。");
+  auto* marker=Add("ば","ば");marker->lid=marker->rid=pos_.GetRekeyConditionalMarkerId();
+  Add("おしえていただけまますか","おしえていただけまますか");
+  EXPECT_FALSE(Run("わかれ。ばおしえていただけまますか"));
+  // A valid split marker in the same clause remains usable.
+  segments_.Clear();
+  Add("かくにん","確認");Add("。","。");
+  cond=Add("わかれ","分かれ");cond->lid=cond->rid=pos_.GetRekeyConditionalStemId();
+  marker=Add("ば","ば");marker->lid=marker->rid=pos_.GetRekeyConditionalMarkerId();
+  Add("おしえていただけまますか","おしえていただけまますか");
+  ASSERT_TRUE(Run("かくにん。わかればおしえていただけまますか"));
+  EXPECT_EQ(segments_.conversion_segment(4).candidate(1).value,"おしえていただけますか");
+  segments_.Clear();
+  Add("かくにん","確認");Add("。","。");
+  cond=Add("わかれば","分かれば");
+  cond->lid=pos_.GetRekeyConditionalStemId();cond->rid=pos_.GetRekeyConditionalMarkerId();
+  Add("おしえていただけまますか","おしえていただけまますか")->attributes|=converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run("かくにん。わかればおしえていただけまますか"));
+  segments_.mutable_conversion_segment(3)->mutable_candidate(0)->attributes=0;
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("かくにん。わかればおしえていただけまますか"));
+}
+
 TEST_F(RekeyCorrectionTest, NativeGrammarKeepsExactTerminalPunctuation) {
   config_.set_rekey_correction_level(4);
   const auto build=[&](absl::string_view mark) {

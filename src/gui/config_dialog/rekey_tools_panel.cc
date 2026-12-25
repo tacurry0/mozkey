@@ -912,7 +912,7 @@ class Tools final : public QDialog {
     v->addWidget(status);v->addWidget(Hint(QStringLiteral("分類は元の文字列で完全一致（空欄、先頭ゼロも保持）。数値は空欄以外を厳密に合計し、元の表は変更・保存・通信しません。")));v->addStretch();
   }
   void BuildRelativePathCompare(QVBoxLayout* v) {
-    v->addWidget(Hint(QStringLiteral("異なる共有フォルダ等の選定サンプルについて、各基準からの相対パス名だけを照合します。絶対パスや元の行番号は一致条件に含めません。")));
+    v->addWidget(Hint(QStringLiteral("異なる共有フォルダ等の選定サンプルについて、相対パス名を照合キーにします。絶対パスや元の行番号は一致条件に含めず、容量・提示ハッシュも任意で比較できます。")));
     auto fields=[v](const char* base_id,const char* source_id,const QString& title){
       auto* base=new QLineEdit;base->setObjectName(base_id);base->setPlaceholderText(title+QStringLiteral(" 基準フォルダ"));
       base->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);v->addWidget(base);
@@ -924,12 +924,14 @@ class Tools final : public QDialog {
     const auto b=fields("rekeyRelativeBaseB","rekeyRelativeSourceB",QStringLiteral("B"));
     auto* fold=new QCheckBox(QStringLiteral("半角英字の大小を無視"));fold->setObjectName("rekeyRelativeFold");v->addWidget(fold);
     auto* empty=new QCheckBox(QStringLiteral("空欄の一覧を意図した0件として比較"));empty->setObjectName("rekeyRelativeEmpty");v->addWidget(empty);
+    auto* metadata=new QCheckBox(QStringLiteral("バイト数と提示SHA-256も照合（タブ区切り）"));metadata->setObjectName("rekeyRelativeMetadata");v->addWidget(metadata);
+    v->addWidget(Hint(QStringLiteral("追加照合時は1行に絶対パス、バイト数、SHA-256をタブで区切ります。容量・ハッシュが不明なら空欄。入力値を比較するだけで、実ファイルの計測やハッシュ計算はしません。")));
     auto* status=Hint(QString());status->setObjectName("rekeyRelativeStatus");status->setTextFormat(Qt::PlainText);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyRelativeOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(110);
     auto* run=Action(v,QStringLiteral("相対パス名を照合"),[=]{
       output->clear();const auto r=rekey_tools::CompareRelativePaths(
         a.second->toPlainText().toUtf8().toStdString(),a.first->text().toUtf8().toStdString(),
-        b.second->toPlainText().toUtf8().toStdString(),b.first->text().toUtf8().toStdString(),fold->isChecked(),empty->isChecked());
+        b.second->toPlainText().toUtf8().toStdString(),b.first->text().toUtf8().toStdString(),fold->isChecked(),empty->isChecked(),metadata->isChecked());
       const auto n=[](size_t x){return static_cast<qulonglong>(x);};
       if(!r.error.empty()){
         status->setText(r.error=="baseA"||r.error=="baseB"?QStringLiteral("A/Bの絶対基準フォルダを確認してください。"):
@@ -939,6 +941,12 @@ class Tools final : public QDialog {
       output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
       QString msg=QStringLiteral("名称一致 %1 / A一覧のみ %2 / B一覧のみ %3 / 重複要確認 %4").arg(n(r.matched)).arg(n(r.a_only)).arg(n(r.b_only)).arg(n(r.duplicate_keys));
       msg+=QStringLiteral("\nA対象 %1・除外 %2 / B対象 %3・除外 %4").arg(n(r.eligible[0])).arg(n(r.excluded[0])).arg(n(r.eligible[1])).arg(n(r.excluded[1]));
+      if(metadata->isChecked()){
+        msg+=QStringLiteral("\n容量 一致 %1 / 不一致 %2 / 未確認 %3 / 不正 %4")
+          .arg(n(r.size_status[0])).arg(n(r.size_status[1])).arg(n(r.size_status[2])).arg(n(r.size_status[3]));
+        msg+=QStringLiteral("\n提示ハッシュ 一致 %1 / 不一致 %2 / 未確認 %3 / 不正 %4")
+          .arg(n(r.hash_status[0])).arg(n(r.hash_status[1])).arg(n(r.hash_status[2])).arg(n(r.hash_status[3]));
+      }
       if(!r.eligible[0]||!r.eligible[1])msg+=QStringLiteral("\n片側に有効な相対名称がありません。抽出対象を確認してください。");
       if(r.formula_like)msg+=QStringLiteral("\n表計算では貼り付け先を文字列形式に設定してください。");
       status->setText(msg);
@@ -949,9 +957,9 @@ class Tools final : public QDialog {
     auto clear=[=]{output->clear();status->clear();};
     for(auto* field:{a.first,b.first})connect(field,&QLineEdit::textChanged,this,[=](const QString&){clear();});
     for(auto* field:{a.second,b.second})connect(field,&QPlainTextEdit::textChanged,this,clear);
-    for(auto* option:{fold,empty})connect(option,&QCheckBox::toggled,this,[=](bool){clear();});
+    for(auto* option:{fold,empty,metadata})connect(option,&QCheckBox::toggled,this,[=](bool){clear();});
     v->addWidget(status);
-    v->addWidget(Hint(QStringLiteral("照合結果は入力された名前の比較のみです。ファイルの内容・復元の成否・権限・存在は未確認。基準自体、基準外、重複、構文不良を別表示。実ファイルの操作・保存・通信なし。")));
+    v->addWidget(Hint(QStringLiteral("照合結果は入力された名前と任意メタ情報の比較のみです。ファイルの実測内容・復元の成否・権限・存在は未確認。基準自体、基準外、重複、構文不良を別表示。実ファイルの操作・保存・通信なし。")));
   }
 
   void BuildJsonTable(QVBoxLayout* v) {
@@ -992,6 +1000,11 @@ class Tools final : public QDialog {
     base->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
     base->setAccessibleName(QStringLiteral("基準フォルダ（任意）"));base->setPlaceholderText(QStringLiteral("基準フォルダ（任意）"));v->addWidget(base);
     auto* fold=new QCheckBox(QStringLiteral("照合で半角英字の大小を無視する"));fold->setObjectName("rekeyPathFold");v->addWidget(fold);
+    auto* capacity=new QCheckBox(QStringLiteral("パス＋バイト数を容量集計"));capacity->setObjectName("rekeyPathCapacity");v->addWidget(capacity);
+    auto* group_row=new QHBoxLayout;
+    auto* depth=new QSpinBox;depth->setObjectName("rekeyPathCapacityDepth");depth->setRange(0,8);depth->setValue(1);
+    depth->setSpecialValueText(QStringLiteral("基準全体"));depth->setPrefix(QStringLiteral("親階層 "));depth->setEnabled(false);group_row->addWidget(depth);
+    auto* extensions=new QCheckBox(QStringLiteral("拡張子候補でも分ける"));extensions->setObjectName("rekeyPathCapacityExtension");extensions->setEnabled(false);group_row->addWidget(extensions);v->addLayout(group_row);
     auto* source=new QPlainTextEdit;source->setObjectName("rekeyPathSource");
     source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
     source->setAccessibleName(QStringLiteral("パス一覧"));source->setPlaceholderText(QStringLiteral("1行に1パス（引用符付きも可）"));
@@ -999,8 +1012,24 @@ class Tools final : public QDialog {
     auto* status=Hint(QString());status->setObjectName("rekeyPathStatus");status->setTextFormat(Qt::PlainText);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyPathOutput");output->setReadOnly(true);
     output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
+    auto* detail=new QPlainTextEdit;detail->setObjectName("rekeyPathCapacityDetail");detail->setReadOnly(true);
+    detail->setLineWrapMode(QPlainTextEdit::NoWrap);detail->setMinimumHeight(95);detail->setVisible(false);
     auto* run=Action(v,QStringLiteral("パスを一覧化する"),[=]{
-      output->clear();
+      output->clear();detail->clear();
+      if(capacity->isChecked()){
+        const auto res=rekey_tools::InventoryPathCapacity(source->toPlainText().toUtf8().toStdString(),base->text().toUtf8().toStdString(),depth->value(),extensions->isChecked(),fold->isChecked());
+        if(!res.error.empty()){
+          status->setText(res.error=="base"?QStringLiteral("容量集計には有効な基準フォルダが必要です。"):QStringLiteral("入力形式・文字・データ量を確認してください。最大4096行・256KiB。"));return;
+        }
+        output->setPlainText(QString::fromUtf8(res.summary.data(),res.summary.size()));
+        detail->setPlainText(QString::fromUtf8(res.detail.data(),res.detail.size()));
+        const auto n=[](size_t x){return static_cast<qulonglong>(x);};
+        QString message=QStringLiteral("一意対象 %1 / 容量確認 %2 / 未入力 %3 / 不正 %4 / 重複除外 %5 / その他除外 %6\n既知バイト合計 %7（実使用量ではありません）")
+            .arg(n(res.unique)).arg(n(res.known)).arg(n(res.missing)).arg(n(res.invalid_size))
+            .arg(n(res.duplicate_rows)).arg(n(res.excluded)).arg(QString::fromStdString(res.total_bytes));
+        if(res.formula_like)message+=QStringLiteral("\n式に見える値があります。文字列として貼り付けてください。");
+        status->setText(message);return;
+      }
       auto res=rekey_tools::InventoryWindowsPaths(source->toPlainText().toUtf8().toStdString(),base->text().toUtf8().toStdString(),fold->isChecked());
       if(!res.error.empty()){
         status->setText(res.error=="base"?QStringLiteral("基準フォルダの形式を確認してください。"):
@@ -1016,12 +1045,27 @@ class Tools final : public QDialog {
     auto* copy=Action(v,QStringLiteral("一覧をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
     copy->setObjectName("rekeyPathCopy");copy->setEnabled(false);
     connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
-    auto clear=[=]{output->clear();status->clear();};
+    v->addWidget(detail,1);
+    auto* copy_detail=Action(v,QStringLiteral("元行別の内訳をTSVでコピー"),[this,detail]{if(!detail->toPlainText().isEmpty())CopyText(detail->toPlainText());});
+    copy_detail->setObjectName("rekeyPathCapacityDetailCopy");copy_detail->setEnabled(false);copy_detail->setVisible(false);
+    connect(detail,&QPlainTextEdit::textChanged,copy_detail,[=]{copy_detail->setEnabled(!detail->toPlainText().isEmpty());});
+    auto clear=[=]{output->clear();detail->clear();status->clear();};
+    connect(capacity,&QCheckBox::toggled,this,[=](bool on){
+      depth->setEnabled(on);extensions->setEnabled(on);detail->setVisible(on);copy_detail->setVisible(on);
+      base->setPlaceholderText(on?QStringLiteral("基準フォルダ（必須）"):QStringLiteral("基準フォルダ（任意）"));
+      base->setAccessibleName(base->placeholderText());
+      run->setText(on?QStringLiteral("容量と件数を集計する"):QStringLiteral("パスを一覧化する"));
+      copy->setText(on?QStringLiteral("集計をTSVでコピー"):QStringLiteral("一覧をTSVでコピー"));
+      source->setPlaceholderText(on?QStringLiteral("1行にパス＋タブ＋バイト数（例：C:\\Data\\file.zip\t123456）"):QStringLiteral("1行に1パス（引用符付きも可）"));
+      clear();
+    });
+    connect(depth,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    connect(extensions,&QCheckBox::toggled,this,[=](bool){clear();});
     connect(source,&QPlainTextEdit::textChanged,this,clear);
     connect(base,&QLineEdit::textChanged,this,[=](const QString&){clear();});
     connect(fold,&QCheckBox::toggled,this,[=](bool){clear();});
     v->addWidget(status);
-    v->addWidget(Hint(QStringLiteral("パスの存在・ファイル種別・実際の同一性は確認しません。相対パス、..、デバイス名などは要確認。処理は文字列のみ、元ファイル・保存・通信への操作はありません。")));
+    v->addWidget(Hint(QStringLiteral("容量集計では指定された数値だけを合計し、相対パス重複は全行除外。0バイトと未入力を区別します。基準直下（階層0では全体）は「.」。パスの存在・ファイル種別・実使用量・実際の同一性は確認しません。元ファイル・保存・通信への操作はありません。")));
   }
 
   void BuildTableStack(QVBoxLayout* v) {
@@ -2460,6 +2504,12 @@ class Tools final : public QDialog {
     add("UNIX秒を時刻に変換", "unix:0");
     add("UNIXミリ秒を時刻に変換", "unixms:1");
     add("来週の金曜日", "来週金曜日");
+    add("来月の最終日", "来月末");
+    add("指定月の第2火曜日", "2027/01第2火曜日");
+    add("来月の最終金曜日", "来月最終金曜日");
+    add("翌月の同日（月末は最終日へ）", "2027/01/31+1ヶ月");
+    add("指定日から2週間後", "2027/01/12+2週間");
+    add("指定日から1年後（うるう日調整）", "2024/02/29+1年");
     add("10進数を16進数へ", "hex:255");
     add("16進数を2進数へ", "bin:0xA5");
     add("2進数を10進数へ", "dec:0b11111111");
@@ -2519,7 +2569,8 @@ class Tools final : public QDialog {
     v->addWidget(Hint(QStringLiteral(
         "IPv4の /31 はポイントツーポイントの2端点、/32 は1アドレスとして扱います。"
         "転送時間は一定速度の理論値です。実測の平均転送速度・件数は入力した容量や経過時間だけから計算します。容量比・差分は入力値の比較であり、圧縮方式や実際の通信状態は判定しません。"
-        "通信先へのアクセスは行いません。平日の計算は土日のみ除外し、祝日・会社休日は含めます。")));
+        "通信先へのアクセスは行いません。平日の計算は土日のみ除外し、祝日・会社休日は含めます。"
+        "月・年の加減算は対象月に同じ日がなければ月末へ調整します。存在しない第5曜日の指定は結果を出しません。")));
     v->addStretch();
   }
   void BuildPhrases(QVBoxLayout* v) {
