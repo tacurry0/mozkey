@@ -95,7 +95,8 @@ bool HasValue(const Segment& segment, absl::string_view value) {
 
 // Only the current fully resolved reading is replaced, and only when
 // the user picks a visible non-top candidate. Not a zero-query prediction.
-bool AddInlinePredictions(const ConversionRequest& request, Segments* segments) {
+bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
+                          const std::optional<dictionary::PosMatcher>& pos) {
   if (!AllowsInlinePrediction(request) || !segments || segments->resized() ||
       segments->conversion_segments_size() != 1) return false;
   const auto& composer = request.composer();
@@ -161,6 +162,22 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments) 
       if (!ordinary) continue;
       const size_t before = picks.values().size();
       rekey_tools::OfferSentenceContinuations(request.key(), base.value, &picks);
+      if(picks.values().size()==before&&pos&&
+         !pos->IsUniqueNoun(base.lid)&&!pos->IsUniqueNoun(base.rid)&&
+         pos->IsFunctional(base.rid)) {
+        // The entire native candidate begins at an independently conjugated
+        // lexical predicate. Content boundaries, not a guessed spelling,
+        // identify the exact already-converted stem.
+        auto valid_reading=[](absl::string_view key){
+          if(key.size()<6||!Util::IsValidUtf8(key))return false;
+          return Util::GetScriptType(key)==Util::HIRAGANA;
+        };
+        if(valid_reading(base.content_key)){
+          rekey_tools::OfferPredicateContinuations(
+              request.key(),base.value,base.content_key,base.content_value,
+              pos->IsRekeyDesireVerbStem(base.lid),pos->IsRekeyNegativeVerbStem(base.lid),&picks);
+        }
+      }
       if (picks.values().size() > before || picks.values().size() == 3) break;
     }
   }
@@ -248,7 +265,7 @@ RekeyTemplateRewriter::CheckResizeSegmentsRequest(
 bool RekeyTemplateRewriter::Rewrite(const ConversionRequest& request,
                                     Segments* segments) const {
   if (request.request_type() != ConversionRequest::CONVERSION) {
-    return AddInlinePredictions(request, segments);
+    return AddInlinePredictions(request, segments, pos_);
   }
   if (!IsAllowed(request) || segments == nullptr ||
       segments->conversion_segments_size() != 1) return false;

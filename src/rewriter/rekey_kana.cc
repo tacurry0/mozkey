@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace mozc::rekey {
 namespace {
@@ -1072,6 +1073,67 @@ std::optional<std::string_view> RepairRepeatedPotentialAuxiliary(View typed) {
   return std::nullopt;
 }
 
+std::optional<std::string> PreserveNativeGrammarSurfaces(
+    View typed,View proposed,std::span<const NativeReadingSegment> segments) {
+  if(!IsKana(typed)||segments.empty()||segments.size()>8||proposed.empty()||
+      proposed.size()>192)return std::nullopt;
+  struct Kept {size_t start;View key,surface;};
+  std::vector<Kept> kept;
+  size_t offset=0;
+  for(const auto& unit:segments){
+    if(!IsKana(unit.reading)||unit.surface.empty()||
+       typed.substr(offset,unit.reading.size())!=unit.reading)return std::nullopt;
+    if(unit.surface!=unit.reading){
+      // A native hiragana surface differing from its reading is not an
+      // unchanged lexical witness; it might be an intentional conversion.
+      if(IsKana(unit.surface))return std::nullopt;
+      kept.push_back({offset,unit.reading,unit.surface});
+    }
+    offset+=unit.reading.size();
+  }
+  if(offset!=typed.size()||kept.empty())return std::nullopt;
+  // Existing te-form rules sometimes return a conventional mixed surface.
+  // Recover its reading only from exact, unique native surface witnesses.
+  // Never guess a reading for a kanji that was not present in native text.
+  std::string corrected(proposed);
+  if(!IsKana(corrected)){
+    for(const auto& unit:kept){
+      const size_t at=corrected.find(unit.surface);
+      if(at==std::string::npos)continue;
+      if(corrected.find(unit.surface,at+unit.surface.size())!=std::string::npos)
+        return std::nullopt;
+      corrected.replace(at,unit.surface.size(),unit.key);
+    }
+    if(!IsKana(corrected))return std::nullopt;
+  }
+  if(corrected==typed)return std::nullopt;
+  size_t prefix=0,suffix=0;
+  while(prefix<std::min(typed.size(),corrected.size())&&
+        typed.substr(prefix,kKana)==View(corrected).substr(prefix,kKana))prefix+=kKana;
+  while(suffix+kKana<=typed.size()-prefix&&suffix+kKana<=corrected.size()-prefix&&
+        typed.substr(typed.size()-suffix-kKana,kKana)==
+            View(corrected).substr(corrected.size()-suffix-kKana,kKana))suffix+=kKana;
+  const size_t old_end=typed.size()-suffix;
+  struct Replacement {size_t start;View key,surface;};
+  std::vector<Replacement> replacements;
+  for(const auto& unit:kept){
+    const size_t end=unit.start+unit.key.size();
+    size_t new_at=unit.start;
+    if(end<=prefix){
+      // Entire unit precedes the real edit.
+    }else if(unit.start>=old_end){
+      new_at=corrected.size()-(typed.size()-unit.start);
+    }else return std::nullopt;
+    if(View(corrected).substr(new_at,unit.key.size())!=unit.key)return std::nullopt;
+    replacements.push_back({new_at,unit.key,unit.surface});
+  }
+  // Reverse order keeps previously verified offsets stable.
+  for(auto it=replacements.rbegin();it!=replacements.rend();++it)
+    corrected.replace(it->start,it->key.size(),it->surface);
+  if(corrected.size()>192)return std::nullopt;
+  return corrected;
+}
+
 bool NativeTeFormBoundary(const NativeTeUnit& current,
                           const NativeTeUnit* before) {
   constexpr View te="て", de="で";
@@ -1129,6 +1191,39 @@ bool FixedAuxiliaryDakutenEdit(View typed,View target) {
   }
   return false;
 }
+// A missing doubled consonant can remove a small っ, or leave a full
+// つ. Only a vetted fixed grammatical fragment with unchanged initial
+// two kana and final one qualifies. Preserve tense/negative suffix;
+// incomplete prefixes and alternate native kanji are rejected by callers.
+// Short forms are explicit-choice only, never a live rewrite.
+bool FixedAuxiliarySokuonEdit(View typed,View target) {
+  if(!IsKana(typed)||!IsKana(target)||target.size()<4*kKana||
+      (typed.size()!=target.size()&&typed.size()+kKana!=target.size())||
+      typed==target||!typed.starts_with(target.substr(0,2*kKana))||
+      !typed.ends_with(target.substr(target.size()-kKana)))return false;
+  constexpr std::pair<View,size_t> parts[]={
+    {"なかった",2},{"たかった",2},{"よかった",2},{"かったら",1},
+    {"かったです",1},{"おもって",2},{"おもった",2},{"なって",1},{"なった",1},
+    {"しまって",2},{"しまった",2},{"あった",1},{"いった",1},
+    {"おっしゃ",1},{"いらっしゃ",2},{"まって",1},{"まった",1},
+  };
+  for(const auto& [part,index]:parts){
+    size_t search=0;
+    while(true){
+      const size_t found=target.find(part,search);
+      if(found==View::npos)break;
+      const size_t pos=found+index*kKana;
+      search=found+kKana;
+      if(pos<2*kKana||pos+kKana>=target.size()||target.substr(pos,kKana)!="っ")continue;
+      if(typed.size()+kKana==target.size()&&typed.substr(0,pos)==target.substr(0,pos)&&
+         typed.substr(pos)==target.substr(pos+kKana))return true;
+      if(typed.size()==target.size()&&typed.substr(pos,kKana)=="つ"&&
+         typed.substr(0,pos)==target.substr(0,pos)&&typed.substr(pos+kKana)==target.substr(pos+kKana))return true;
+    }
+  }
+  return false;
+}
+
 // A second, independently repeated internal kana may coexist with a
 // missing dakuten in the same proven grammatical tail. Not general edit
 // distance: both original end anchors, one exact repeated kana, and a single
@@ -1227,7 +1322,7 @@ std::optional<std::string> RepairTeFormAuxiliary(
     }
     const bool dakuten=FixedAuxiliaryDakutenEdit(typed,tail);
     if(dakuten)cost=std::min(cost,2);
-    const bool compound=cost>2&&FixedAuxiliaryCompoundEdit(typed,tail);
+    const bool compound=cost>2&&(FixedAuxiliaryCompoundEdit(typed,tail)||FixedAuxiliarySokuonEdit(typed,tail));
     if(compound)cost=std::min(cost,4);
     if (cost<kNoMatch) {
       const bool eligible=surface==tail&&
@@ -1277,7 +1372,7 @@ std::optional<std::string> RepairNativePoliteAuxiliary(
         typed.ends_with(ending.substr(ending.size()-2*kKana))&&
         EditCost(typed,ending,false)<=2&&IsReversibleLiveReadingEdit(typed,ending);
     if(repeated||inside||FixedAuxiliaryDakutenEdit(typed,ending))repair.Offer(2,std::string(ending),true);
-    else if(FixedAuxiliaryCompoundEdit(typed,ending))repair.Offer(4,std::string(ending),false);
+    else if(FixedAuxiliaryCompoundEdit(typed,ending)||FixedAuxiliarySokuonEdit(typed,ending))repair.Offer(4,std::string(ending),false);
   }
   if(repair.ambiguous||repair.surface.empty())return std::nullopt;
   if(reversible_preview)*reversible_preview=repair.ConfidentPreview();
@@ -1330,7 +1425,7 @@ std::optional<std::string> RepairNativeAnchoredAuxiliary(
       // rewrite a minimal or incomplete ending during live input.
       const bool preview=(internal&&ending.size()>=4*kKana)||inside||dakuten;
       repair.Offer(2,std::string(ending),preview);
-    }else if(FixedAuxiliaryCompoundEdit(typed,ending)){
+    }else if(FixedAuxiliaryCompoundEdit(typed,ending)||FixedAuxiliarySokuonEdit(typed,ending)){
       repair.Offer(4,std::string(ending),false);
     }
   }
@@ -1638,6 +1733,134 @@ std::optional<std::string> RepairNativeHonorificAuxiliary(
     return std::nullopt;
   if(reversible_preview)*reversible_preview=preview;
   return repair;
+}
+
+// Only repair a finished internal clause; never treat a trailing comma
+// as proof that an unfinished request should be completed.
+// Native duplicate case particles are not arbitrary repeated kana. Require
+// exact surfaces/content and both POS-confirmed boundaries, with a noun to
+// the left and a native verbal predicate to the right. Never infer particles
+// from punctuation, names, numbers, or the spelling of an unknown token.
+std::optional<PersonalSuffixMatch> RepairNativeDuplicateParticle(
+    std::span<const NativeParticleUnit> units) {
+  if(units.size()<2||units.size()>8)return std::nullopt;
+  std::array<size_t,8> offsets{};size_t chars=0;
+  for(size_t i=0;i<units.size();++i){
+    const auto& unit=units[i];offsets[i]=chars;
+    if(!IsKana(unit.reading)||unit.surface.empty())return std::nullopt;
+    chars+=unit.reading.size();if(chars>144)return std::nullopt;
+  }
+  auto standalone=[](const NativeParticleUnit& u,View particle){
+    return u.particle_left&&u.particle_right&&u.reading==particle&&u.surface==particle;
+  };
+  auto lexical=[](const NativeParticleUnit& u){
+    return u.content_key==u.reading&&u.content_value==u.surface;
+  };
+  std::optional<PersonalSuffixMatch> answer;
+  constexpr View particles[]={"を","に","が","で","へ"};
+  for(size_t i=1;i<units.size();++i){
+    const auto& right=units[i];const auto& left=units[i-1];
+    for(View particle:particles){
+      size_t noun=i-1;
+      if(standalone(left,particle)){
+        if(i<2)continue;
+        noun=i-2;const auto& n=units[noun];
+        if(!n.noun_left||!n.noun_right||!lexical(n))continue;
+      }else{
+        if(!left.noun_left||!left.particle_right||
+           left.content_key.empty()||left.content_value.empty()||
+           left.reading!=std::string(left.content_key).append(particle)||
+           left.surface!=std::string(left.content_value).append(particle))continue;
+      }
+      bool detached=false;
+      if(standalone(right,particle)){
+        if(i+1>=units.size())continue;
+        const auto& next=units[i+1];
+        if(!next.predicate_left||!next.predicate_right||!lexical(next))continue;
+        detached=true;
+      }else{
+        if(!right.particle_left||!right.predicate_right||
+           right.content_key.empty()||right.content_value.empty()||
+           right.reading!=std::string(particle).append(right.content_key)||
+           right.surface!=std::string(particle).append(right.content_value))continue;
+      }
+      if(answer)return std::nullopt;  // two independent possible edits
+      std::string typed,corrected,output;
+      for(size_t j=noun;j<units.size();++j){
+        typed+=units[j].reading;
+        if(j==i){
+          if(!detached){corrected+=right.content_key;output+=right.content_value;}
+        }else{corrected+=units[j].reading;output+=units[j].surface;}
+      }
+      if(output.empty()||output.size()>192)return std::nullopt;
+      answer=PersonalSuffixMatch{offsets[noun],Suggestion{Kind::kReading,
+        std::move(output),false,IsReversibleLiveReadingEdit(typed,corrected)}};
+    }
+  }
+  return answer;
+}
+
+std::optional<NativeClauseRepair> RepairInternalNativeClause(
+    std::span<const NativeClauseUnit> units) {
+  if(units.size()<4||units.size()>8)return std::nullopt;
+  size_t combined=0;
+  for(const auto& unit:units){
+    if(unit.reading.empty()||unit.surface.empty())return std::nullopt;
+    combined+=unit.reading.size();
+    if(combined>144)return std::nullopt;
+    if(unit.mark){
+      if(unit.reading!=unit.surface||
+         (unit.reading!="、"&&unit.reading!="。"&&unit.reading!="！"&&unit.reading!="？"))
+        return std::nullopt;
+    }else if(!IsKana(unit.reading))return std::nullopt;
+  }
+  std::optional<NativeClauseRepair> answer;
+  size_t clause_start=0;
+  for(size_t end=0;end<units.size();++end){
+    if(!units[end].mark)continue;
+    bool following=false;
+    for(size_t j=end+1;j<units.size();++j)following|=!units[j].mark;
+    if(!following)break;
+    for(size_t start=clause_start+1;start<end;++start){
+      const uint32_t flags=units[start-1].boundary_after;
+      if(!flags)continue;
+      std::string typed,native;
+      std::array<NativeReadingSegment,8> parts{};
+      for(size_t j=start;j<end;++j){
+        typed+=units[j].reading;native+=units[j].surface;
+        parts[j-start]={units[j].reading,units[j].surface};
+      }
+      const bool mixed=native!=typed;
+      const View witness=mixed?View(typed):View(native);
+      std::optional<std::string> fix;bool ambiguous=false;
+      auto offer=[&](std::optional<std::string> value){
+        if(!value)return;
+        if(fix&&*fix!=*value)ambiguous=true;
+        else fix=std::move(value);
+      };
+      if(flags&kClauseTe)offer(RepairTeFormAuxiliary(typed,witness));
+      else{
+        if(flags&kClausePolite)offer(RepairNativePoliteAuxiliary(typed,witness));
+        if(flags&kClauseNegative)offer(RepairNativeNegativeAuxiliary(typed,witness));
+        if(flags&kClauseDesire)offer(RepairNativeDesireAuxiliary(typed,witness));
+        if(flags&kClauseCopula)offer(RepairNativeCopulaAuxiliary(typed,witness));
+        if(flags&kClauseTerminal)offer(RepairNativeTerminalClause(typed,witness));
+        if(flags&(kClauseTerminal|kClauseAdjective))
+          offer(RepairNativeJudgementClause(typed,witness,flags&kClauseAdjective));
+      }
+      if(ambiguous)return std::nullopt;
+      if(!fix)continue;
+      if(mixed)fix=PreserveNativeGrammarSurfaces(typed,*fix,
+          std::span<const NativeReadingSegment>(parts.data(),end-start));
+      if(!fix||*fix==native)continue;
+      if(answer)return std::nullopt;  // more than one independent scope
+      for(size_t j=end;j<units.size();++j)fix->append(units[j].surface);
+      if(fix->size()>192)return std::nullopt;
+      answer=NativeClauseRepair{start,std::move(*fix)};
+    }
+    clause_start=end+1;
+  }
+  return answer;
 }
 
 std::optional<Suggestion> Suggest(const Input& input,

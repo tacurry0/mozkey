@@ -1676,6 +1676,7 @@ mozc_cc_library(
         ":rekey_lexicon",
         ":rekey_tools",
         ":rewriter_interface",
+        "//dictionary:pos_matcher",
         "//base:config_file_stream",
         "//base:process_mutex",
         "//base:util",
@@ -1696,6 +1697,8 @@ mozc_cc_test(
     deps = [
         ":rekey_template_rewriter",
         ":rekey_tools",
+        "//dictionary:pos_matcher",
+        "//data_manager/testing:mock_data_manager",
         "//converter:attribute",
         "//converter:segments",
         "//protocol:commands_cc_proto",

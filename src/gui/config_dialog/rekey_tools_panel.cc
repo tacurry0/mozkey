@@ -571,6 +571,9 @@ class Tools final : public QDialog {
     BuildIntervalBatch(page(QStringLiteral("期間集計")));
     BuildLogClassify(page(QStringLiteral("ログ分類")));
     BuildLogTimeline(page(QStringLiteral("ログ時系列")));
+    BuildColumnTransform(page(QStringLiteral("列加工")));
+    BuildUnpivot(page(QStringLiteral("縦持ち変換")));
+    BuildTableStack(page(QStringLiteral("表の縦結合")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -903,6 +906,161 @@ class Tools final : public QDialog {
     connect(measure,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
     v->addWidget(status);v->addWidget(Hint(QStringLiteral("分類は元の文字列で完全一致（空欄、先頭ゼロも保持）。数値は空欄以外を厳密に合計し、元の表は変更・保存・通信しません。")));v->addStretch();
   }
+  void BuildTableStack(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("2つの端末一覧や月次レポートを列名で合わせ、Aの下にBを追加します。列順が違っても完全一致した見出しで対応します。")));
+    auto* input_a=new QPlainTextEdit;input_a->setObjectName("rekeyStackA");
+    auto* input_b=new QPlainTextEdit;input_b->setObjectName("rekeyStackB");
+    for(auto* item:{input_a,input_b}){
+      item->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+      item->setMinimumHeight(90);item->setLineWrapMode(QPlainTextEdit::NoWrap);
+    }
+    input_a->setAccessibleName(QStringLiteral("表 A"));input_b->setAccessibleName(QStringLiteral("表 B"));
+    input_a->setPlaceholderText(QStringLiteral("表 A（先頭行は列名）"));input_b->setPlaceholderText(QStringLiteral("表 B（先頭行は列名）"));
+    auto* bar=new QHBoxLayout;
+    auto* format_a=new QComboBox;format_a->setObjectName("rekeyStackFormatA");format_a->addItems({QStringLiteral("A: TSV"),QStringLiteral("A: CSV")});
+    auto* format_b=new QComboBox;format_b->setObjectName("rekeyStackFormatB");format_b->addItems({QStringLiteral("B: TSV"),QStringLiteral("B: CSV")});
+    auto* unite=new QCheckBox(QStringLiteral("片側にしかない列も残す"));unite->setObjectName("rekeyStackUnion");
+    bar->addWidget(format_a);bar->addWidget(format_b);bar->addWidget(unite);v->addLayout(bar);
+    v->addWidget(input_a,1);v->addWidget(input_b,1);
+    auto* status=Hint(QString());status->setObjectName("rekeyStackStatus");
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyStackOutput");output->setReadOnly(true);output->setMinimumHeight(100);output->setLineWrapMode(QPlainTextEdit::NoWrap);
+    auto* run=Action(v,QStringLiteral("列名で縦結合する"),[=]{
+      output->clear();
+      rekey_tools::TableStackOptions o;o.csv_a=format_a->currentIndex()==1;o.csv_b=format_b->currentIndex()==1;o.allow_union=unite->isChecked();
+      auto r=rekey_tools::StackTables(input_a->toPlainText().toUtf8().toStdString(),input_b->toPlainText().toUtf8().toStdString(),o);
+      auto names=[](const rekey_tools::TableRow& list){
+        QStringList labels;for(const auto& name:list)labels.append(QString::fromUtf8(name.data(),name.size()));
+        return labels.isEmpty()?QStringLiteral("なし"):labels.join(QStringLiteral(" / "));
+      };
+      QString diff=QStringLiteral("\nAのみの列：%1\nBのみの列：%2").arg(names(r.only_a),names(r.only_b));
+      if(!r.error.empty()){
+        QString msg=QStringLiteral("入力形式または結果の上限を確認してください。");
+        if(r.error=="schema")msg=QStringLiteral("列名の集合が異なります。「片側にしかない列も残す」を明示選択できます。")+diff;
+        else if(r.error=="header")msg=QStringLiteral("表 %1 の先頭行に空欄または重複した列名があります。").arg(QChar::fromLatin1(r.error_input));
+        else if(r.error=="rectangle")msg=QStringLiteral("表 %1 の%2レコード目の列数が異なります。").arg(QChar::fromLatin1(r.error_input)).arg(n(r.error_row));
+        else if(r.error=="empty")msg=QStringLiteral("両方の表にデータ行がありません。");
+        else if(r.error_input!='-')msg+=QStringLiteral(" 表 %1").arg(QChar::fromLatin1(r.error_input));
+        status->setText(msg);return;
+      }
+      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+      QString msg=QStringLiteral("A %1行 ＋ B %2行 / 存在しない列の補足空欄 %3セル").arg(n(r.rows_a)).arg(n(r.rows_b)).arg(n(r.missing_cells));
+      if(!r.only_a.empty()||!r.only_b.empty())msg+=diff;
+      if(r.formula_like)msg+=QStringLiteral("\n式に見える項目があります。貼り付け先を文字列に設定してください。");
+      status->setText(msg);
+    });run->setObjectName("rekeyStackRun");v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("結合結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setEnabled(false);copy->setObjectName("rekeyStackCopy");
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[=]{output->clear();status->clear();};
+    for(auto* item:{input_a,input_b})connect(item,&QPlainTextEdit::textChanged,this,clear);
+    for(auto* format:{format_a,format_b})connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    connect(unite,&QCheckBox::toggled,this,[=](bool){clear();});
+    v->addWidget(status);v->addWidget(Hint(QStringLiteral("列名は大小文字や空白を含め完全一致。重複行・先頭ゼロ・元セルを保持し、入力元・元レコード番号を追加します。列が存在しない場合の補足空欄と元の空欄は入力元・列一覧から区別できます。保存・通信・元表の変更なし。")));
+  }
+
+  void BuildUnpivot(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("端末一覧の曜日別・月別・項目別などの横長表を、キー・項目・値が1行ずつ並ぶ縦長表に変換します。元レコード番号と列番号で出典を残します。")));
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyUnpivotSource");source->setAccessibleName(QStringLiteral("変換する横持ち表"));
+    source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);source->setPlaceholderText(QStringLiteral("Excel等の表を貼り付け"));source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setMinimumHeight(110);v->addWidget(source,1);
+    auto* bar=new QHBoxLayout;
+    auto* format=new QComboBox;format->setObjectName("rekeyUnpivotFormat");format->addItems({QStringLiteral("TSV"),QStringLiteral("CSV")});bar->addWidget(format);
+    auto* header=new QCheckBox(QStringLiteral("先頭行は列名"));header->setObjectName("rekeyUnpivotHeader");header->setChecked(true);bar->addWidget(header);
+    auto* skip=new QCheckBox(QStringLiteral("空欄を除外する"));skip->setObjectName("rekeyUnpivotSkip");bar->addWidget(skip);v->addLayout(bar);
+    auto keyfield=[v](const char* label,const char* id,const char* value){
+      auto* row=new QHBoxLayout;row->addWidget(new QLabel(Str(label)));
+      auto* edit=new QLineEdit(Str(value));edit->setObjectName(id);edit->setAccessibleName(Str(label));row->addWidget(edit,1);v->addLayout(row);return edit;
+    };
+    auto* keys=keyfield("残すキー列（例 1,2）","rekeyUnpivotKeys","1");
+    auto* cols=keyfield("縦にする列（空欄は残り全列）","rekeyUnpivotColumns","");
+    auto* status=Hint(QString());status->setObjectName("rekeyUnpivotStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyUnpivotOutput");output->setAccessibleName(QStringLiteral("縦持ち変換の結果"));output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(100);
+    auto* run=Action(v,QStringLiteral("縦持ちに変換する"),[=]{
+      output->clear();rekey_tools::TableUnpivotOptions o;
+      o.csv=format->currentIndex()==1;o.header=header->isChecked();o.skip_empty=skip->isChecked();
+      o.id_columns=keys->text().toUtf8().toStdString();o.value_columns=cols->text().toUtf8().toStdString();
+      const auto bytes=source->toPlainText().toUtf8();const auto r=rekey_tools::UnpivotTable(std::string_view(bytes.constData(),bytes.size()),o);
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!r.error.empty()){
+        QString msg=QStringLiteral("列番号・表の形式を確認してください。");
+        if(r.error=="overlap")msg=QStringLiteral("キー列と縦にする列が重複しています。");
+        else if(r.error=="rectangle")msg=QStringLiteral("%1レコード目の列数が異なります。").arg(n(r.error_row));
+        else if(r.error=="columns")msg=QStringLiteral("縦にする列を1～64個指定してください。");
+        else if(r.error=="keys")msg=QStringLiteral("キー列は重複なしの1～16列、または空欄です。");
+        else if(r.error=="limit")msg=QStringLiteral("結果が大きすぎます。元の表または対象の列を絞ってください。");
+        status->setText(msg);return;
+      }
+      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+      QString msg=QStringLiteral("元 %1レコード × 対象 %2列 → %3行 / 除外空欄 %4").arg(n(r.input_rows)).arg(n(r.value_columns)).arg(n(r.rows)).arg(n(r.skipped));
+      if(r.formula_like)msg+=QStringLiteral("\n式に見える項目があります。貼り付け先を文字列に設定してください。");
+      status->setText(msg);
+    });run->setObjectName("rekeyUnpivotRun");v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("変換結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyUnpivotCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[=]{output->clear();status->clear();};
+    connect(source,&QPlainTextEdit::textChanged,this,clear);
+    for(auto* item:{keys,cols})connect(item,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    for(auto* item:{header,skip})connect(item,&QCheckBox::toggled,this,[=](bool){clear();});
+    connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    v->addWidget(status);v->addWidget(Hint(QStringLiteral("キーの重複、列名の重複、先頭ゼロ、空欄をそのまま保持します。元レコードは見出しを含む1始まりのレコード番号で、引用符内の改行は数えません。空欄除外は明示選択時のみ。元データの変更・保存・通信はしません。")));
+  }
+
+  void BuildColumnTransform(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("元の列を残したまま、列の結合・分割・文字列置換を行い、加工済みの列を右側に追加します。正規表現・数値化は行いません。")));
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyColumnSource");
+    source->setAccessibleName(QStringLiteral("加工する表"));source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    source->setPlaceholderText(QStringLiteral("Excel等の表を貼り付け"));source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setMinimumHeight(110);v->addWidget(source,1);
+    auto* bar=new QHBoxLayout;
+    auto* format=new QComboBox;format->setObjectName("rekeyColumnFormat");format->addItems({QStringLiteral("TSV"),QStringLiteral("CSV")});bar->addWidget(format);
+    auto* header=new QCheckBox(QStringLiteral("先頭行は列名"));header->setChecked(true);bar->addWidget(header);
+    auto* mode=new QComboBox;mode->setObjectName("rekeyColumnMode");mode->setAccessibleName(QStringLiteral("列加工の方法"));
+    mode->addItems({QStringLiteral("結合"),QStringLiteral("分割"),QStringLiteral("文字置換")});bar->addWidget(mode);v->addLayout(bar);
+    auto edit=[v](const char* name,const char* id,const char* value){
+      auto* row=new QHBoxLayout;row->addWidget(new QLabel(Str(name)));
+      auto* field=new QLineEdit(Str(value));field->setObjectName(id);field->setAccessibleName(Str(name));
+      field->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);row->addWidget(field,1);v->addLayout(row);return field;
+    };
+    auto* columns=edit("列番号（1,3など）","rekeyColumnNumbers","1,2");
+    auto* separator=edit("区切り・検索文字","rekeyColumnSeparator","-");
+    auto* replacement=edit("置換後の文字","rekeyColumnReplacement","");replacement->setEnabled(false);
+    auto* heading=edit("新しい列名","rekeyColumnHeading","加工");
+    auto* split_row=new QHBoxLayout;split_row->addWidget(new QLabel(QStringLiteral("分割後の列数")));
+    auto* parts=new QSpinBox;parts->setObjectName("rekeyColumnParts");parts->setRange(2,16);parts->setValue(2);parts->setEnabled(false);split_row->addWidget(parts);v->addLayout(split_row);
+    auto* status=Hint(QString());status->setObjectName("rekeyColumnStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyColumnOutput");output->setAccessibleName(QStringLiteral("加工済みの表"));output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(100);
+    auto* run=Action(v,QStringLiteral("列を加工する"),[=]{
+      output->clear();rekey_tools::ColumnTransformOptions o;
+      o.csv=format->currentIndex()==1;o.header=header->isChecked();o.mode=static_cast<rekey_tools::ColumnTransformMode>(mode->currentIndex());
+      o.columns=columns->text().toUtf8().toStdString();o.separator=separator->text().toUtf8().toStdString();o.replacement=replacement->text().toUtf8().toStdString();o.heading=heading->text().toUtf8().toStdString();o.parts=parts->value();
+      const auto bytes=source->toPlainText().toUtf8();const auto r=rekey_tools::TransformColumns(std::string_view(bytes.constData(),bytes.size()),o);
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!r.error.empty()){
+        QString msg=QStringLiteral("表の区切り、列番号、入力制限を確認してください。");
+        if(r.error=="split_overflow")msg=QStringLiteral("%1行目：指定列数を超える分割結果があります。列数を増やしてください。").arg(n(r.error_row));
+        else if(r.error=="parts")msg=QStringLiteral("分割は元の1列のみ指定してください。");
+        else if(r.error=="separator")msg=QStringLiteral("分割・置換には空でない検索文字が必要です。");
+        else if(r.error=="rectangle")msg=QStringLiteral("%1行目の列数が異なります。").arg(n(r.error_row));
+        status->setText(msg);return;
+      }
+      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+      QString msg=QStringLiteral("%1行・%2列（元のセルは保持）").arg(n(r.rows)).arg(n(r.cols));
+      if(r.padded)msg+=QStringLiteral(" / 不足分割の空欄 %1").arg(n(r.padded));
+      if(mode->currentIndex()==2)msg+=QStringLiteral(" / 変化した加工セル %1").arg(n(r.changed));
+      if(r.formula_like)msg+=QStringLiteral("\n式に見える項目があります。貼り付け先を文字列に設定してください。");
+      status->setText(msg);
+    });run->setObjectName("rekeyColumnRun");v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("加工結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeyColumnCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[=]{output->clear();status->clear();};
+    connect(source,&QPlainTextEdit::textChanged,this,clear);
+    for(auto* item:{columns,separator,replacement,heading})connect(item,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    connect(parts,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    connect(mode,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int i){parts->setEnabled(i==1);replacement->setEnabled(i==2);clear();});
+    v->addWidget(status);v->addWidget(Hint(QStringLiteral("結合は空欄も保持し、表示用ラベルに使います。台帳照合では連結せず元の列を複合キーに指定してください。分割は元に戻せるとは限りません。指定列数を超えると全体を停止、不足は空欄。置換は文字列の完全な部分一致。IDの先頭ゼロは保持しますが、Excelの貼り付け先は文字列形式を選択してください。入力と結果は保存・通信しません。")));
+  }
+
   void BuildTableLookup(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral("Aの端末一覧へBの資産台帳などから部署・管理情報を追加します。列追加ではAの全行を保持。両方向の差分ではAのみ・Bのみ・重複・空白キーをまとめて確認できます。")));
     struct Input {QPlainTextEdit* text;QComboBox* format;QLineEdit* keys;};

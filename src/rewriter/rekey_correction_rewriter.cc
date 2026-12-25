@@ -110,7 +110,7 @@ class MozcStems final : public rekey::StemDictionary {
 // lexical repair. Only exact unchanged Japanese terminal marks are admitted;
 // never inspect or alter surrounding text or punctuation inside a clause.
 bool TerminalMark(const Segment& segment,
-                  const dictionary::PosMatcher& pos) {
+                  const dictionary::PosMatcher& pos,bool allow_comma=false) {
   if(segment.segment_type()!=Segment::FREE||segment.candidates_size()==0)return false;
   const auto& top=segment.candidate(0);
   constexpr uint32_t protected_attrs=Attribute::USER_DICTIONARY|
@@ -121,7 +121,8 @@ bool TerminalMark(const Segment& segment,
       pos.IsUniqueNoun(top.lid)||pos.IsUniqueNoun(top.rid)||
       top.effective_converted_segment_count()!=1||top.key!=segment.key()||
       top.value!=segment.key())return false;
-  if(segment.key()!="。"&&segment.key()!="！"&&segment.key()!="？")return false;
+  if(segment.key()!="。"&&segment.key()!="！"&&segment.key()!="？"&&
+      !(allow_comma&&segment.key()=="、"))return false;
   for(size_t i=1;i<segment.candidates_size();++i)
     if(segment.candidate(i).attributes&(Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION))return false;
   return true;
@@ -198,6 +199,78 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   const auto policy = rekey::Policy(request.config());
   const bool aggressive = !predict && policy.aggressive_candidates();
   const size_t full_last = segments->conversion_segments_size() - 1;
+  // The earlier punctuation path only supports terminal marks. A separate
+  // self-contained branch handles one complete internal clause in maximum
+  // explicit conversion, keeping native following segments verbatim.
+  if(aggressive){
+    bool internal_mark=false;
+    for(size_t i=1;i<full_last;++i){
+      if(!TerminalMark(segments->conversion_segment(i),pos_,true))continue;
+      for(size_t j=i+1;j<=full_last;++j)
+        if(!TerminalMark(segments->conversion_segment(j),pos_,true))internal_mark=true;
+    }
+    if(internal_mark){
+      std::array<rekey::NativeClauseUnit,8> units{};
+      std::array<rekey::NativeTeUnit,8> native{};
+      std::array<size_t,8> offsets{};
+      std::string all;
+      for(size_t i=0;i<=full_last;++i){
+        const auto& part=segments->conversion_segment(i);
+        if(part.segment_type()!=Segment::FREE||part.candidates_size()==0||
+           part.key().empty()||part.candidate(0).key!=part.key())return false;
+        const auto& top=part.candidate(0);
+        const bool mark=TerminalMark(part,pos_,true);
+        if(!mark&&!SafeTop(top,pos_))return false;
+        for(size_t j=0;j<part.candidates_size();++j)
+          if(part.candidate(j).attributes&(Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION))return false;
+        offsets[i]=all.size();all.append(part.key());
+        units[i]={std::string_view(part.key().data(),part.key().size()),top.value,0,mark};
+        native[i]={units[i].reading,top.value,top.content_key,top.content_value,
+          pos_.IsWeakCompoundVerbSuffix(top.lid),pos_.IsWeakCompoundVerbSuffix(top.rid),
+          pos_.IsTeSuffix(top.lid),pos_.IsTeSuffix(top.rid),
+          pos_.IsVerbSuffix(top.lid),pos_.IsVerbSuffix(top.rid)};
+        if(mark)continue;
+        const auto& now=native[i];
+        const auto* prior=i>0&&!units[i-1].mark?&native[i-1]:nullptr;
+        uint32_t flags=0;
+        if(rekey::NativeTeFormBoundary(now,prior))flags|=rekey::kClauseTe;
+        const bool polite=rekey::NativePoliteVerbBoundary(now);
+        if(polite)flags|=rekey::kClausePolite;
+        if(pos_.IsRekeyNegativeVerbStem(top.lid)&&pos_.IsRekeyNegativeVerbStem(top.rid)&&
+           rekey::NativeNegativeVerbBoundary(now))flags|=rekey::kClauseNegative;
+        if(polite&&pos_.IsRekeyDesireVerbStem(top.lid)&&pos_.IsRekeyDesireVerbStem(top.rid))flags|=rekey::kClauseDesire;
+        if(rekey::NativeCopulaBoundary(now,pos_.IsRekeyCopulaNominal(top.lid),pos_.IsRekeyCopulaNominal(top.rid)))flags|=rekey::kClauseCopula;
+        if(pos_.IsRekeyTerminalVerb(top.lid)&&pos_.IsRekeyTerminalVerb(top.rid)&&
+           rekey::NativeTerminalVerbBoundary(now))flags|=rekey::kClauseTerminal;
+        if(rekey::NativeTerminalAdjectiveBoundary(now,pos_.IsRekeyTerminalAdjective(top.lid),
+           pos_.IsRekeyTerminalAdjective(top.rid)))flags|=rekey::kClauseAdjective;
+        units[i].boundary_after=flags;
+      }
+      if(all!=request.key())return false;
+      auto repair=rekey::RepairInternalNativeClause(
+          std::span<const rekey::NativeClauseUnit>(units.data(),full_last+1));
+      if(!repair)return false;
+      Segment* target=segments->mutable_conversion_segment(repair->start);
+      const size_t span=full_last-repair->start+1;
+      for(size_t i=0;i<target->candidates_size();++i){
+        const auto& old=target->candidate(i);
+        if(old.value==repair->value&&old.effective_converted_segment_count()==span)return false;
+      }
+      const auto lid=target->candidate(0).lid,rid=target->candidate(0).rid;
+      const int cost=target->candidate(0).cost;
+      auto* candidate=target->insert_candidate(1);
+      if(!candidate)return false;
+      candidate->lid=lid;candidate->rid=rid;candidate->cost=cost;
+      candidate->key=all.substr(offsets[repair->start]);candidate->content_key=candidate->key;
+      candidate->converted_segment_count=static_cast<uint32_t>(span);
+      candidate->value=std::move(repair->value);candidate->content_value=candidate->value;
+      candidate->category=converter::Candidate::OTHER;
+      candidate->ranking_constraints|=converter::RankingConstraint::NO_TOP;
+      candidate->attributes|=Attribute::NO_LEARNING|Attribute::NO_VARIANTS_EXPANSION|Attribute::NO_EXTRA_DESCRIPTION;
+      candidate->description="Rekey 読み補正";
+      return true;
+    }
+  }
   size_t last=full_last;
   std::string terminal_marks;
   if(aggressive){
@@ -333,6 +406,25 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   // Preserve the unchanged actual native verb and all preceding segments.
   bool native_te=false;
   size_t te_start=0,te_offset=0;
+  if(!suggestion&&aggressive&&exact_native_keys&&Util::GetScriptType(reading)==Util::HIRAGANA){
+    std::array<rekey::NativeParticleUnit,8> units{};
+    auto particle=[&](uint16_t id){return pos_.IsAdverbSegmentSuffix(id)||pos_.IsAcceptableParticleAtBeginOfSegment(id);};
+    auto predicate=[&](uint16_t id){return pos_.IsWeakCompoundVerbSuffix(id)||pos_.IsUnknown(id);};
+    for(size_t i=0;i<=last;++i){
+      const auto& part=segments->conversion_segment(i);const auto& top=part.candidate(0);
+      units[i]={std::string_view(part.key().data(),part.key().size()),top.value,top.content_key,top.content_value,
+          pos_.IsRekeyCopulaNominal(top.lid),pos_.IsRekeyCopulaNominal(top.rid),
+          particle(top.lid),particle(top.rid),predicate(top.lid),predicate(top.rid)};
+    }
+    auto match=rekey::RepairNativeDuplicateParticle(
+        std::span<const rekey::NativeParticleUnit>(units.data(),last+1));
+    if(match){
+      auto it=std::find(native_offsets.begin(),native_offsets.begin()+last+1,match->offset);
+      if(it==native_offsets.begin()+last+1)return false;
+      native_te=true;te_start=static_cast<size_t>(it-native_offsets.begin());te_offset=match->offset;
+      suggestion=std::move(match->suggestion);
+    }
+  }
   if (!suggestion && aggressive && exact_native_keys &&
       Util::GetScriptType(reading)==Util::HIRAGANA) {
     const auto native_unit=[&](size_t index) {
@@ -400,25 +492,47 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       const size_t offset=native_offsets[i];
       bool reversible_preview=false;
       const auto typed=std::string_view(reading).substr(offset);
+      const bool mixed_tail=tail!=typed;
+      // Candidate planning still uses only known fixed grammatical tails.
+      // Mixed surfaces are accepted later only when every transformed
+      // lexical unit is wholly outside the edit and copied verbatim.
+      const std::string_view grammar_witness=mixed_tail?typed:std::string_view(tail);
       std::optional<std::string> repaired;
-      if(te_boundary)repaired=rekey::RepairTeFormAuxiliary(typed,tail,&reversible_preview);
-      else if(honorific)repaired=rekey::RepairNativeHonorificAuxiliary(typed,tail,&reversible_preview);
+      if(te_boundary)repaired=rekey::RepairTeFormAuxiliary(typed,grammar_witness,&reversible_preview);
+      else if(honorific)repaired=rekey::RepairNativeHonorificAuxiliary(typed,grammar_witness,&reversible_preview);
       else {
-        if(polite_boundary)repaired=rekey::RepairNativePoliteAuxiliary(typed,tail,&reversible_preview);
-        if(!repaired&&negative_boundary)repaired=rekey::RepairNativeNegativeAuxiliary(typed,tail,&reversible_preview);
-        if(!repaired&&desire_boundary)repaired=rekey::RepairNativeDesireAuxiliary(typed,tail,&reversible_preview);
-        if(!repaired&&copula_boundary)repaired=rekey::RepairNativeCopulaAuxiliary(typed,tail,&reversible_preview);
-        if(!repaired&&terminal_boundary)repaired=rekey::RepairNativeTerminalClause(typed,tail,&reversible_preview);
+        if(polite_boundary)repaired=rekey::RepairNativePoliteAuxiliary(typed,grammar_witness,&reversible_preview);
+        if(!repaired&&negative_boundary)repaired=rekey::RepairNativeNegativeAuxiliary(typed,grammar_witness,&reversible_preview);
+        if(!repaired&&desire_boundary)repaired=rekey::RepairNativeDesireAuxiliary(typed,grammar_witness,&reversible_preview);
+        if(!repaired&&copula_boundary)repaired=rekey::RepairNativeCopulaAuxiliary(typed,grammar_witness,&reversible_preview);
+        if(!repaired&&terminal_boundary)repaired=rekey::RepairNativeTerminalClause(typed,grammar_witness,&reversible_preview);
         if(!repaired&&(terminal_boundary||adjective_boundary))
-          repaired=rekey::RepairNativeJudgementClause(typed,tail,adjective_boundary,&reversible_preview);
+          repaired=rekey::RepairNativeJudgementClause(typed,grammar_witness,adjective_boundary,&reversible_preview);
         if(!repaired&&past_boundary)
-          repaired=rekey::RepairNativePastClause(typed,tail,&reversible_preview);
+          repaired=rekey::RepairNativePastClause(typed,grammar_witness,&reversible_preview);
         if(!repaired&&aspect_boundary)
-          repaired=rekey::RepairNativeAspectClause(typed,tail,&reversible_preview);
+          repaired=rekey::RepairNativeAspectClause(typed,grammar_witness,&reversible_preview);
         if(!repaired&&conditional_boundary)
-          repaired=rekey::RepairNativeConditionalClause(typed,tail,&reversible_preview);
+          repaired=rekey::RepairNativeConditionalClause(typed,grammar_witness,&reversible_preview);
       }
       if (!repaired)continue;
+      if(mixed_tail){
+        std::array<rekey::NativeReadingSegment,8> units{};
+        for(size_t j=i;j<=last;++j){
+          const Segment& part=segments->conversion_segment(j);
+          units[j-i]={std::string_view(part.key().data(),part.key().size()),part.candidate(0).value};
+        }
+        // Existing preview conditions remain mandatory. When a canonical
+        // mixed form is returned, make it explicit-only; do not infer a
+        // reversible live edit from kanji spelling.
+        const bool preview_exact=reversible_preview&&
+          rekey::IsReversibleLiveReadingEdit(typed,*repaired);
+        auto preserved=rekey::PreserveNativeGrammarSurfaces(typed,*repaired,
+            std::span<const rekey::NativeReadingSegment>(units.data(),last-i+1));
+        if(!preserved)continue;
+        repaired=std::move(preserved);
+        reversible_preview=preview_exact;
+      }
       if (native_te)return false;
       native_te=true;te_start=i;te_offset=offset;
       suggestion=rekey::Suggestion{rekey::Kind::kReading,std::move(*repaired),

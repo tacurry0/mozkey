@@ -10,6 +10,8 @@
 #include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
+#include "data_manager/testing/mock_data_manager.h"
+#include "dictionary/pos_matcher.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
@@ -257,6 +259,36 @@ TEST(RekeyTemplateRewriterTest, NativeClauseContinuationKeepsInputAndTop) {
   EXPECT_FALSE(run(context));
 }
 
+TEST(RekeyTemplateRewriterTest, NativePredicateContentContinuation) {
+  mozc::testing::MockDataManager manager;
+  dictionary::PosMatcher pos(manager.GetPosMatcherData());
+  RekeyTemplateRewriter rewriter(pos);
+  config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  auto check=[&](const char* key,const char* value,const char* content_key,const char* content_value,
+                 uint16_t lid,const std::vector<std::string>& expected){
+    Segments s;AddSegment(&s,key);
+    auto* native=s.mutable_conversion_segment(0)->mutable_candidate(0);
+    native->value=value;native->content_key=content_key;native->content_value=content_value;
+    native->lid=lid;native->rid=pos.GetFunctionalId();
+    const auto req=ConversionRequestBuilder().SetConfig(cfg).SetKey(key)
+        .SetRequestType(ConversionRequest::SUGGESTION).Build();
+    EXPECT_EQ(rewriter.Rewrite(req,&s),!expected.empty());
+    const auto& part=s.conversion_segment(0);
+    EXPECT_EQ(part.candidate(0).value,value);
+    ASSERT_EQ(part.candidates_size(),expected.size()+1);
+    for(size_t i=0;i<expected.size();++i){
+      EXPECT_EQ(part.candidate(i+1).value,expected[i]);
+      EXPECT_TRUE(part.candidate(i+1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+    }
+    EXPECT_FALSE(rewriter.Rewrite(req,&s));
+  };
+  check("おくりま","送りま","おくり","送り",pos.GetRekeyDesireVerbStemId(),
+      {"送ります。","送りました。","送りません。"});
+  check("おくらな","送らな","おくら","送ら",pos.GetRekeyNegativeVerbStemId(),
+      {"送らないです。","送らなかったです。","送らないでください。"});
+  check("おくりま","送りま","おくり","送り",pos.GetGeneralNounId(),{});
+  check("おくりま","送りま","おくりま","送りま",pos.GetRekeyDesireVerbStemId(),{});
+}
 TEST(RekeyTemplateRewriterTest, ProductiveNegativeAndPoliteContinuations) {
   RekeyTemplateRewriter rewriter;
   config::Config cfg;
@@ -708,11 +740,66 @@ TEST(RekeyToolsTest, LedgerReconciliationDetectsBothDirectionsWithoutCoercingIds
   const auto l=LookupTable(a,b,o);EXPECT_EQ(l.rows,6);EXPECT_EQ(l.matched,2);EXPECT_EQ(l.not_found,2);
   EXPECT_EQ(l.ambiguous,1);EXPECT_EQ(l.blank,1);
 }
+TEST(RekeyToolsTest, ColumnTransformKeepsOriginalFieldsAndExactDelimiters) {
+  using namespace rekey_tools;
+  ColumnTransformOptions o;
+  auto r=TransformColumns("部署\tID\nA\t0001\nB\t",o);
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.text,"部署\tID\t加工\nA\t0001\tA-0001\nB\t\tB-");
+  o.mode=ColumnTransformMode::kSplit;o.columns="2";o.parts=3;
+  r=TransformColumns("部署\tID\nA\t01--03\nB\t00",o);
+  EXPECT_EQ(r.padded,2);EXPECT_TRUE(r.text.ends_with("B\t00\t00\t\t"));
+  o.parts=2;EXPECT_EQ(TransformColumns("部署\tID\nA\t01--03",o).error,"split_overflow");
+  o.mode=ColumnTransformMode::kReplace;o.replacement=".";o.columns="1,2";
+  r=TransformColumns("部署\tID\nA-B\t00-01",o);
+  EXPECT_EQ(r.changed,2);EXPECT_TRUE(r.text.ends_with("A-B\t00-01\tA.B\t00.01"));
+  EXPECT_EQ(FindToolNavigation(3,"列加工 transform"),(std::vector<int>{22}));
+}
+
+TEST(RekeyToolsTest, DisplayJoinDoesNotImplyCompositeKeyIdentity) {
+  using namespace rekey_tools;
+  ColumnTransformOptions o;
+  const auto joined=TransformColumns("部署\t端末ID\nA-B\t001\nA\tB-001",o);
+  ASSERT_TRUE(joined.error.empty());
+  EXPECT_EQ(joined.text,"部署\t端末ID\t加工\nA-B\t001\tA-B-001\nA\tB-001\tA-B-001");
+  TableLookupOptions lookup;lookup.keys_a="1,2";lookup.keys_b="1,2";
+  const auto r=ReconcileTable("部署\t端末ID\nA-B\t001\nA\tB-001",
+      "部署\t端末ID\nA-B\t001",lookup);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.shared,1);EXPECT_EQ(r.a_only,1);EXPECT_EQ(r.ambiguous,0);
+  o.separator="aa";
+  EXPECT_EQ(TransformColumns("左\t右\na\tb\n\tab",o).text,
+            "左\t右\t加工\na\tb\taaab\n\tab\taaab");
+}
+
+TEST(RekeyToolsTest, TableStackByExactHeaderAndExplicitUnion) {
+  using namespace rekey_tools;
+  TableStackOptions o;
+  auto r=StackTables("ID\t部署\n001\tA","部署\tID\nB\t002",o);
+  EXPECT_EQ(r.text,"入力元\t元レコード\tID\t部署\nA\t2\t001\tA\nB\t2\t002\tB");
+  EXPECT_EQ(r.rows_a,1);EXPECT_EQ(r.rows_b,1);EXPECT_EQ(r.missing_cells,0);
+  EXPECT_EQ(StackTables("ID\t部署\n001\tA","ID\t状態\n002\tOK",o).error,"schema");
+  o.allow_union=true;r=StackTables("ID\t部署\n001\tA","ID\t状態\n002\tOK",o);
+  EXPECT_EQ(r.text,"入力元\t元レコード\tID\t部署\t状態\nA\t2\t001\tA\t\nB\t2\t002\t\tOK");
+  EXPECT_EQ(r.missing_cells,2);EXPECT_EQ(r.only_a,TableRow{"部署"});EXPECT_EQ(r.only_b,TableRow{"状態"});
+  EXPECT_EQ(StackTables("ID\tID\n001\t2","ID\n002",o).error,"header");
+}
+TEST(RekeyToolsTest, UnpivotRetainsExactValuesAndOriginalCoordinates) {
+  using namespace rekey_tools;
+  TableUnpivotOptions o;
+  auto r=UnpivotTable("ID\t月\t月\n001\t有\t\n002\t0\t未",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.rows,4);
+  EXPECT_EQ(r.text,"キー列1:ID\t元レコード\t元列番号\t元列名\t値\n001\t2\t2\t月\t有\n001\t2\t3\t月\t\n002\t3\t2\t月\t0\n002\t3\t3\t月\t未");
+  o.skip_empty=true;r=UnpivotTable("ID\t月\t月\n001\t有\t\n002\t0\t未",o);
+  EXPECT_EQ(r.rows,3);EXPECT_EQ(r.skipped,1);
+  o.value_columns="1,2";EXPECT_EQ(UnpivotTable("ID\t月\n001\t0",o).error,"overlap");
+  EXPECT_EQ(FindToolNavigation(3,"逆ピボット unpivot"),(std::vector<int>{23}));
+}
+
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
-  EXPECT_EQ(FindToolNavigation(-1,"").size(),22);
+  EXPECT_EQ(FindToolNavigation(-1,"").size(),25);
   EXPECT_EQ(FindToolNavigation(4,"CIDR SPLIT"),(std::vector<int>{17}));
-  EXPECT_EQ(FindToolNavigation(3,"CSV　ピボット"),(std::vector<int>{18}));
+  EXPECT_EQ(FindToolNavigation(3,"CSV　ピボット"),(std::vector<int>{18,23}));
   EXPECT_EQ(FindToolNavigation(4,"CSV"),(std::vector<int>{}));
   EXPECT_EQ(FindToolNavigation(-1,"台帳 照合"),(std::vector<int>{16}));
   EXPECT_TRUE(FindToolNavigation(99,"").empty());

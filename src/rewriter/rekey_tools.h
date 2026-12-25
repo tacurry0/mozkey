@@ -46,6 +46,9 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {2,"期間集計 作業時間 開始 終了 ログ 所要時間 duration interval"},
   {2,"ログ分類 エラー 警告 重大 メッセージ 分類 集計 log severity error warn"},
   {2,"ログ時系列 時間差 複数 統合 突合 timeline merge utc jst log"},
+  {3,"列加工 csv tsv 文字連結 分割 置換 区切り文字 columns transform concatenate"},
+  {3,"縦持ち変換 逆ピボット csv tsv 横持ち 集計 unpivot melt normalize"},
+  {3,"表の縦結合 csv tsv 追記 列名 統合 append stack union"},
 };
 inline std::string NavigationFold(std::string_view text) {
   std::string result;
@@ -271,6 +274,38 @@ inline void OfferSentenceContinuations(std::string_view typed,
     std::string value(native);
     value += c.append_surface;
     collector->Offer(key, value);
+  }
+}
+
+// General native predicate completion. Unlike a substring catalog, require
+// the actual candidate's independent lexical content and exact unconverted
+// partial grammatical tail, plus the caller's native POS evidence.
+inline void OfferPredicateContinuations(std::string_view typed,
+    std::string_view native,std::string_view content_key,std::string_view content_value,
+    bool polite_stem,bool negative_stem,InlinePhraseCollector* collector) {
+  if(!collector||!InlineReading(typed)||native.empty()||native.size()>=216||
+     content_key.size()<6||content_value.empty()||!typed.starts_with(content_key)||
+     !native.starts_with(content_value))return;
+  const auto tail=typed.substr(content_key.size());
+  if(tail.empty()||native.substr(content_value.size())!=tail)return;
+  struct Ending {std::string_view typed,suffix;bool negative;};
+  constexpr Ending endings[]={
+    {"ま","す",false},{"ま","した",false},{"ま","せん",false},
+    {"ませ","ん",false},{"ませ","んでした",false},{"ませ","んか",false},
+    {"まし","た",false},{"まし","ょうか",false},
+    {"ましょ","う",false},{"ましょ","うか",false},
+    {"ませんで","した",false},
+    {"な","いです",true},{"な","かったです",true},{"な","いでください",true},
+    {"なかっ","たです",true},{"なかっ","たでしょうか",true},
+    {"ないでくださ","い",true},{"なけれ","ばなりません",true},
+    {"なくてはいけま","せん",true},{"ないようにしてくださ","い",true},
+  };
+  for(const auto& e:endings){
+    if(tail!=e.typed||!(e.negative?negative_stem:polite_stem))continue;
+    // A predicted continuation adds only what has not been typed.
+    std::string key(typed);key+=e.suffix;
+    std::string value(native);value+=e.suffix;value+="。";
+    collector->Offer(key,value);
   }
 }
 
@@ -1611,6 +1646,268 @@ inline std::optional<std::vector<size_t>> LookupColumns(
   }
   return result;
 }
+// Derive new columns without modifying a single original cell. No regex,
+// number coercion, or implicit trimming; blank components are not skipped.
+enum class ColumnTransformMode { kJoin, kSplit, kReplace };
+struct ColumnTransformOptions {
+  bool csv=false,header=true;
+  ColumnTransformMode mode=ColumnTransformMode::kJoin;
+  std::string columns="1,2",separator="-",replacement="",heading="加工";
+  size_t parts=2;
+};
+struct ColumnTransformResult {
+  std::string text,error;
+  size_t rows=0,cols=0,padded=0,changed=0,error_row=0;
+  bool formula_like=false;
+};
+inline ColumnTransformResult TransformColumns(std::string_view input,
+                                               const ColumnTransformOptions& o) {
+  constexpr size_t kMaxOutput=524288,kMaxCols=256;
+  auto fail=[](std::string why,size_t row=0){
+    ColumnTransformResult r;r.error=std::move(why);r.error_row=row;return r;
+  };
+  const auto parsed=ParseTable(input,o.csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& table=parsed.rows;
+  const size_t width=table.front().size(),first=o.header?1:0;
+  if(table.size()<=first)return fail("empty");
+  for(size_t i=0;i<table.size();++i)
+    if(table[i].size()!=width)return fail("rectangle",i+1);
+  const auto cols=LookupColumns(o.columns,width,16);
+  if(!cols)return fail("columns");
+  if(static_cast<int>(o.mode)<0||static_cast<int>(o.mode)>2)return fail("option");
+  if(o.heading.empty()||o.heading.size()>128||o.separator.size()>128||
+     o.replacement.size()>128||o.heading.find('\0')!=std::string::npos||
+     o.separator.find('\0')!=std::string::npos||
+     o.replacement.find('\0')!=std::string::npos)return fail("option");
+  if(o.mode!=ColumnTransformMode::kJoin&&o.separator.empty())return fail("separator");
+  if(o.mode==ColumnTransformMode::kSplit&&(cols->size()!=1||o.parts<2||o.parts>16))
+    return fail("parts");
+  const size_t extra=o.mode==ColumnTransformMode::kJoin?1:
+    o.mode==ColumnTransformMode::kSplit?o.parts:cols->size();
+  if(width+extra>kMaxCols)return fail("width");
+  ColumnTransformResult r;r.cols=width+extra;
+  auto append=[&](const TableRow& row){
+    if(!r.text.empty())r.text+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)r.text+='\t';
+      const auto& value=row[j];const auto q=value.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=value.npos&&std::string_view("=+-@").find(value[q])!=value.npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      if(quote)r.text+='"';
+      for(char c:value){if(c=='"')r.text+='"';r.text+=c;if(r.text.size()>kMaxOutput)return false;}
+      if(quote)r.text+='"';
+      if(r.text.size()>kMaxOutput)return false;
+    }
+    return true;
+  };
+  if(o.header){
+    TableRow h=table.front();
+    for(size_t j=0;j<extra;++j){
+      std::string name=o.heading;
+      if(extra>1)name+=" "+std::to_string(j+1);
+      h.push_back(std::move(name));
+    }
+    if(!append(h))return fail("limit");
+  }
+  for(size_t i=first;i<table.size();++i){
+    TableRow row=table[i];
+    if(o.mode==ColumnTransformMode::kJoin){
+      std::string joined;
+      for(size_t j=0;j<cols->size();++j){
+        if(j)joined+=o.separator;
+        joined+=row[(*cols)[j]];
+        if(joined.size()>kMaxOutput)return fail("limit",i+1);
+      }
+      row.push_back(std::move(joined));
+    }else if(o.mode==ColumnTransformMode::kSplit){
+      const auto& value=table[i][cols->front()];
+      size_t beginning=0,count=0;
+      while(true){
+        if(count==o.parts)return fail("split_overflow",i+1);
+        const size_t end=value.find(o.separator,beginning);
+        row.push_back(value.substr(beginning,end==value.npos?value.npos:end-beginning));
+        ++count;
+        if(end==value.npos)break;
+        beginning=end+o.separator.size();
+      }
+      if(count<o.parts){r.padded+=o.parts-count;row.resize(width+o.parts);}
+    }else{
+      for(size_t c:*cols){
+        const auto& value=table[i][c];std::string result;
+        size_t beginning=0;
+        while(true){
+          const size_t end=value.find(o.separator,beginning);
+          if(end==value.npos){result.append(value,beginning,value.npos);break;}
+          result.append(value,beginning,end-beginning);result+=o.replacement;
+          if(result.size()>kMaxOutput)return fail("limit",i+1);
+          beginning=end+o.separator.size();
+        }
+        if(result!=value)++r.changed;
+        row.push_back(std::move(result));
+      }
+    }
+    if(!append(row))return fail("limit",i+1);
+    ++r.rows;
+  }
+  return r;
+}
+
+// Melt wide reports (e.g. room / Mon / Tue / Wed) into an auditable
+// long table. Original row and column numbers distinguish even identical
+// labels or keys. This does not merge, deduplicate, or coerce any value.
+struct TableUnpivotOptions {
+  bool csv=false,header=true,skip_empty=false;
+  std::string id_columns="1",value_columns;
+};
+struct TableUnpivotResult {
+  std::string text,error;
+  size_t input_rows=0,rows=0,cols=0,skipped=0,value_columns=0,error_row=0;
+  bool formula_like=false;
+};
+inline TableUnpivotResult UnpivotTable(std::string_view input,const TableUnpivotOptions& o) {
+  constexpr size_t kMaxOutput=524288,kMaxRows=20000;
+  auto fail=[](std::string why,size_t row=0){
+    TableUnpivotResult r;r.error=std::move(why);r.error_row=row;return r;
+  };
+  auto parsed=ParseTable(input,o.csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& table=parsed.rows;const size_t first=o.header?1:0,width=table.front().size();
+  if(table.size()<=first)return fail("empty");
+  for(size_t i=0;i<table.size();++i)if(table[i].size()!=width)return fail("rectangle",i+1);
+  std::vector<size_t> ids,values;
+  if(!o.id_columns.empty()){
+    auto found=LookupColumns(o.id_columns,width,16);
+    if(!found)return fail("keys");
+    ids=std::move(*found);
+  }
+  if(!o.value_columns.empty()){
+    auto found=LookupColumns(o.value_columns,width,64);
+    if(!found)return fail("columns");
+    values=std::move(*found);
+  }else{
+    for(size_t c=0;c<width;++c)
+      if(std::find(ids.begin(),ids.end(),c)==ids.end())values.push_back(c);
+  }
+  if(values.empty()||values.size()>64)return fail("columns");
+  for(size_t c:values)
+    if(std::find(ids.begin(),ids.end(),c)!=ids.end())return fail("overlap");
+  TableUnpivotResult r;r.input_rows=table.size()-first;r.cols=ids.size()+4;r.value_columns=values.size();
+  auto append=[&](const TableRow& row){
+    if(!r.text.empty())r.text+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)r.text+='\t';
+      const auto& value=row[j];const auto q=value.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=value.npos&&std::string_view("=+-@").find(value[q])!=value.npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      if(quote)r.text+='"';
+      for(char c:value){if(c=='"')r.text+='"';r.text+=c;if(r.text.size()>kMaxOutput)return false;}
+      if(quote)r.text+='"';
+      if(r.text.size()>kMaxOutput)return false;
+    }
+    return true;
+  };
+  // Always label origin coordinates, including a headerless input. The
+  // source row is a data-record number (one-based, including header), not
+  // a physical text line when a quoted cell spans multiple lines.
+  TableRow header;
+  auto name=[&](size_t c){return o.header?table.front()[c]:"列"+std::to_string(c+1);};
+  for(size_t c:ids)header.push_back("キー列"+std::to_string(c+1)+":"+name(c));
+  header.insert(header.end(),{"元レコード","元列番号","元列名","値"});
+  if(!append(header))return fail("limit");
+  for(size_t i=first;i<table.size();++i){
+    for(size_t c:values){
+      if(o.skip_empty&&table[i][c].empty()){++r.skipped;continue;}
+      if(r.rows>=kMaxRows)return fail("limit",i+1);
+      TableRow row;
+      for(size_t key:ids)row.push_back(table[i][key]);
+      row.push_back(std::to_string(i+1));row.push_back(std::to_string(c+1));
+      row.push_back(name(c));row.push_back(table[i][c]);
+      if(!append(row))return fail("limit",i+1);
+      ++r.rows;
+    }
+  }
+  return r;
+}
+
+// Append two headered tables by exact column name, not column number.
+// No automatic deduplication, coercion, or matching by similar names.
+struct TableStackOptions { bool csv_a=false,csv_b=false,allow_union=false; };
+struct TableStackResult {
+  std::string text,error;
+  TableRow only_a,only_b;
+  size_t rows_a=0,rows_b=0,cols=0,error_row=0,missing_cells=0;
+  char error_input='-';
+  bool formula_like=false;
+};
+inline TableStackResult StackTables(std::string_view a,std::string_view b,
+                                    const TableStackOptions& o) {
+  constexpr size_t kMaxOutput=524288,kMaxCells=131072,kMaxCols=256;
+  auto fail=[](std::string why,char side='-',size_t row=0){
+    TableStackResult r;r.error=std::move(why);r.error_input=side;r.error_row=row;return r;
+  };
+  auto pa=ParseTable(a,o.csv_a?',':'\t'),pb=ParseTable(b,o.csv_b?',':'\t');
+  if(!pa.error.empty())return fail(pa.error,'A');
+  if(!pb.error.empty())return fail(pb.error,'B');
+  const auto& ra=pa.rows;const auto& rb=pb.rows;
+  for(const auto* rows:{&ra,&rb}){
+    const char side=rows==&ra?'A':'B';const auto& header=rows->front();
+    std::set<std::string> seen;
+    for(const auto& h:header)
+      if(h.find_first_not_of(" \t\r\n")==h.npos||!seen.insert(h).second)return fail("header",side,1);
+    for(size_t i=1;i<rows->size();++i)
+      if((*rows)[i].size()!=header.size())return fail("rectangle",side,i+1);
+  }
+  if(ra.size()==1&&rb.size()==1)return fail("empty");
+  TableStackResult r;r.rows_a=ra.size()-1;r.rows_b=rb.size()-1;
+  const auto& ha=ra.front();const auto& hb=rb.front();
+  TableRow columns=ha;
+  for(const auto& h:ha)if(std::find(hb.begin(),hb.end(),h)==hb.end())r.only_a.push_back(h);
+  for(const auto& h:hb)if(std::find(ha.begin(),ha.end(),h)==ha.end()){r.only_b.push_back(h);columns.push_back(h);}
+  if(!o.allow_union&&(!r.only_a.empty()||!r.only_b.empty())){
+    auto lost_a=std::move(r.only_a),lost_b=std::move(r.only_b);
+    r=fail("schema");r.only_a=std::move(lost_a);r.only_b=std::move(lost_b);return r;
+  }
+  r.cols=columns.size()+2;
+  if(r.cols>kMaxCols||(r.rows_a+r.rows_b+1)>kMaxCells/r.cols)return fail("limit");
+  auto unique_heading=[&](std::string base){
+    std::string heading=base;
+    for(size_t i=2;std::find(columns.begin(),columns.end(),heading)!=columns.end();++i)
+      heading=base+"_"+std::to_string(i);
+    return heading;
+  };
+  TableRow header={unique_heading("入力元"),unique_heading("元レコード")};
+  header.insert(header.end(),columns.begin(),columns.end());
+  auto append=[&](const TableRow& row){
+    if(!r.text.empty())r.text+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)r.text+='\t';
+      const auto& value=row[j];const auto q=value.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=value.npos&&std::string_view("=+-@").find(value[q])!=value.npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      if(quote)r.text+='"';
+      for(char c:value){if(c=='"')r.text+='"';r.text+=c;if(r.text.size()>kMaxOutput)return false;}
+      if(quote)r.text+='"';
+      if(r.text.size()>kMaxOutput)return false;
+    }return true;
+  };
+  if(!append(header))return fail("limit");
+  for(const auto* rows:{&ra,&rb}){
+    const char side=rows==&ra?'A':'B';const auto& names=rows->front();
+    std::vector<size_t> map;
+    for(const auto& h:columns)map.push_back(std::find(names.begin(),names.end(),h)-names.begin());
+    for(size_t i=1;i<rows->size();++i){
+      TableRow out={std::string(1,side),std::to_string(i+1)};
+      for(size_t c:map){
+        if(c==names.size()){out.emplace_back();++r.missing_cells;}
+        else out.push_back((*rows)[i][c]);
+      }
+      if(!append(out))return fail("limit",side,i+1);
+    }
+  }
+  return r;
+}
+
 inline TableLookupResult LookupTable(std::string_view a,std::string_view b,
                                      const TableLookupOptions& o) {
   TableLookupResult r;

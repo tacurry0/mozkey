@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "converter/segments.h"
+#include "dictionary/pos_matcher.h"
 #include "rewriter/rekey_stats.h"
 #include "rewriter/rewriter_interface.h"
 
@@ -13,6 +14,8 @@ namespace mozc {
 // Explicit, local-only phrase shortcuts. Never changes the top candidate.
 class RekeyTemplateRewriter final : public RewriterInterface {
  public:
+  RekeyTemplateRewriter() = default;
+  explicit RekeyTemplateRewriter(dictionary::PosMatcher pos) : pos_(pos) {}
   int capability(const ConversionRequest& request) const override;
   std::optional<ResizeSegmentsRequest> CheckResizeSegmentsRequest(
       const ConversionRequest& request,
@@ -23,6 +26,7 @@ class RekeyTemplateRewriter final : public RewriterInterface {
 
  private:
   friend class RekeyTemplateRewriterTestPeer;
+  std::optional<dictionary::PosMatcher> pos_;
   std::mutex stats_mutex_;
   std::mutex sync_mutex_;
   rekey_tools::Pending pending_;

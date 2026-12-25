@@ -107,9 +107,41 @@ struct NativeReadingSegment {
   std::string_view reading;
   std::string_view surface;
 };
+// Reapply fully unchanged native kanji/kana surfaces to a vetted repaired
+// grammatical reading. A segment that intersects an edit is never replaced
+// by guessed text. Native candidate safety/POS is verified by the caller.
+std::optional<std::string> PreserveNativeGrammarSurfaces(
+    std::string_view typed,std::string_view proposed,
+    std::span<const NativeReadingSegment> segments);
 std::optional<PersonalSuffixMatch> PersonalReadingSegments(
     std::string_view reading, std::span<const NativeReadingSegment> segments,
     std::span<const PersonalReadingRule> rules);
+// A separately converted Japanese punctuation mark can delimit a complete
+// internal clause. The caller proves every native segment and POS boundary.
+// The explicit candidate retains the entire original suffix, including
+// punctuation and untouched converted units; it is never a live preview.
+enum ClauseBoundary : uint32_t {
+  kClauseTe=1u, kClausePolite=2u, kClauseNegative=4u, kClauseCopula=8u,
+  kClauseTerminal=16u, kClauseAdjective=32u, kClauseDesire=64u,
+};
+struct NativeClauseUnit {
+  std::string_view reading,surface;
+  uint32_t boundary_after=0;
+  bool mark=false;
+};
+struct NativeClauseRepair { size_t start; std::string value; };
+std::optional<NativeClauseRepair> RepairInternalNativeClause(
+    std::span<const NativeClauseUnit> units);
+// An exact duplicated case particle with independent native noun and
+// predicate witnesses. Both particles must be explicit native boundaries,
+// whether standalone or attached to a lexical segment.
+struct NativeParticleUnit {
+  std::string_view reading,surface,content_key,content_value;
+  bool noun_left=false,noun_right=false,particle_left=false,particle_right=false;
+  bool predicate_left=false,predicate_right=false;
+};
+std::optional<PersonalSuffixMatch> RepairNativeDuplicateParticle(
+    std::span<const NativeParticleUnit> units);
 bool PoliteContext(std::string_view previous);
 // Correct exactly one repeated internal hiragana in a complete polite
 // potential auxiliary. Call only after verifying a grammatical native prefix.
