@@ -158,6 +158,96 @@ TEST(DraftTest, CompareDraftsIsExactAndBounded) {
   EXPECT_FALSE(CompareDrafts("\xff","valid"));
 }
 
+TEST(DraftTest, SelectiveReviewPreservesUnselectedTextExactly) {
+  const std::string source="FW 7.6.9を確認してくたさい。\n192.0.2.1を確認しました。\nありがとうござます。";
+  const std::string revised="FW 7.6.9を確認してください。\n192.0.2.1を確認しました。\nありがとうございます。";
+  const auto plan=SelectableDraftChanges(source,revised);
+  ASSERT_TRUE(plan);
+  ASSERT_EQ(plan->edits.size(),2);
+  EXPECT_EQ(plan->edits[0].original_line,1);
+  EXPECT_EQ(plan->edits[1].original_line,3);
+  EXPECT_EQ(ComposeSelectedDraft(*plan,source,revised,{true,false}),
+      "FW 7.6.9を確認してください。\n192.0.2.1を確認しました。\nありがとうござます。");
+  EXPECT_EQ(ComposeSelectedDraft(*plan,source,revised,{false,true}),
+      "FW 7.6.9を確認してくたさい。\n192.0.2.1を確認しました。\nありがとうございます。");
+  EXPECT_EQ(ComposeSelectedDraft(*plan,source,revised,{true,true}),revised);
+  EXPECT_EQ(ComposeSelectedDraft(*plan,source,revised,{false,false}),source);
+  EXPECT_FALSE(ComposeSelectedDraft(*plan,source+"追記",revised,{true,true}));
+  EXPECT_FALSE(ComposeSelectedDraft(*plan,source,revised+"追記",{true,true}));
+  EXPECT_FALSE(ComposeSelectedDraft(*plan,source,revised,{true}));
+  auto damaged=*plan;
+  damaged.edits.front().offset=source.size()+1;
+  EXPECT_FALSE(ComposeSelectedDraft(damaged,source,revised,{true,true}));
+  EXPECT_FALSE(SelectableDraftChanges(std::string(1500,'a'),std::string(1500,'b')));
+  EXPECT_FALSE(SelectableDraftChanges("\xff","a"));
+}
+
+TEST(DraftTest, SelectiveReviewGroupsSpellingAndExplicitLineChanges) {
+  auto plan=SelectableDraftChanges("aXあYb\n間の行\n消す\n末尾",
+                                   "aMあNb\n間の行\n末尾");
+  ASSERT_TRUE(plan);
+  ASSERT_EQ(plan->edits.size(),2);
+  EXPECT_EQ(ComposeSelectedDraft(*plan,plan->original,plan->revised,{true,false}),
+            "aMあNb\n間の行\n消す\n末尾");
+  EXPECT_EQ(ComposeSelectedDraft(*plan,plan->original,plan->revised,{false,true}),
+            "aXあYb\n間の行\n末尾");
+  std::string source,revised;
+  for(int i=0;i<129;++i){source+="x12345";revised+="y12345";}
+  EXPECT_FALSE(SelectableDraftChanges(source,revised));
+}
+
+TEST(DraftTest, SelectiveReviewWarnsAboutBundledValueChanges) {
+  const auto plan=SelectableDraftChanges("対象は12台にで確定します","対象は34台で確定します");
+  ASSERT_TRUE(plan);
+  ASSERT_EQ(plan->edits.size(),1);
+  EXPECT_TRUE(DraftReviewValueChanged(plan->edits.front()));
+  EXPECT_FALSE(DraftReviewValueChanged(DraftEditGroup{0,1,1,"確認してくたさい","確認してください"}));
+  EXPECT_TRUE(DraftReviewValueChanged(DraftEditGroup{0,1,1,"FW 7.6.9","FW 7.6.8"}));
+}
+TEST(DraftTest, ExplicitGlossaryReplacementDoesNotCascadeOrTouchIdentifiers) {
+  ASSERT_TRUE(IsLocalRule("glossary"));
+  EXPECT_TRUE(SafeRuleSelection("glossary",QStringLiteral("NAS\tNetwork Storage\nFW\tFirewall")));
+  EXPECT_TRUE(SafeRuleSelection("glossary",QStringLiteral("FW 7.6.9を確認しました。NASの状態。")));
+  EXPECT_FALSE(SafeRuleSelection("glossary",QStringLiteral("パスワード：1234")));
+  EXPECT_FALSE(SafeRuleSelection("glossary",QStringLiteral("https://example.invalidを確認")));
+  const auto rules=ParseDraftGlossary("ファイルサーバー\tファイルサーバ\r\nNAS\tNetwork Storage\nNAS製品\tNAS\nNetwork Storage\tNS");
+  ASSERT_TRUE(rules);
+  const auto result=ReplaceDraftGlossary("ファイルサーバーとNAS製品、NAS。NAS-01、myNAS、NAS_2、ＮＡＳ、Network Storage",*rules);
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->text,"ファイルサーバとNAS、Network Storage。NAS-01、myNAS、NAS_2、ＮＡＳ、NS");
+  EXPECT_EQ(result->counts,(std::vector<size_t>{1,1,1,1}));
+  EXPECT_EQ(result->total,4);
+  EXPECT_FALSE(ParseDraftGlossary("A\tB\nA\tC"));
+  EXPECT_FALSE(ParseDraftGlossary("A\t"));
+  EXPECT_FALSE(ParseDraftGlossary("　\tB"));
+  EXPECT_FALSE(ParseDraftGlossary("A\tB\tC"));
+  EXPECT_FALSE(ParseDraftGlossary("A\tA"));
+  EXPECT_FALSE(ParseDraftGlossary("A\t\xff"));
+  EXPECT_FALSE(ReplaceDraftGlossary(std::string(32769,'a'),*rules));
+}
+
+TEST(DraftTest, OllamaLocalOnlyGateRejectsCloudRemoteAndMalformedModels) {
+  const std::string digest(64,'a');
+  auto allow=[&](bool local,std::string_view name,std::string_view model,
+                 std::string_view remote="",std::string_view host="",std::string_view format="gguf",
+                 double size=1048576,std::string_view hash=""){
+    return ValidLocalModelRecord(local,name,model,remote,host,format,hash.empty()?digest:hash,size);
+  };
+  EXPECT_TRUE(allow(true,"qwen3.5:0.8b","qwen3.5:0.8b"));
+  EXPECT_TRUE(allow(true,"library/llm:Q4_K_M","library/llm:Q4_K_M"));
+  EXPECT_FALSE(allow(false,"qwen3:1b","qwen3:1b"));
+  EXPECT_FALSE(allow(true,"qwen3:cloud","qwen3:cloud"));
+  EXPECT_FALSE(allow(true,"qwen3:1b","qwen3:1b","remote"));
+  EXPECT_FALSE(allow(true,"qwen3:1b","qwen3:1b","","remote"));
+  EXPECT_FALSE(allow(true,"qwen3:1b","qwen3:latest"));
+  EXPECT_FALSE(allow(true,"qwen3:1b","qwen3:1b","","","safetensors"));
+  EXPECT_FALSE(allow(true,"qwen3:1b","qwen3:1b","","","gguf",1));
+  EXPECT_FALSE(allow(true,"qwen3:1b","qwen3:1b","","","gguf",1048576,"wrong"));
+  EXPECT_TRUE(SafeRuleSelection("ollama-proof",QStringLiteral("確認してくたさい。")));
+  EXPECT_FALSE(SafeRuleSelection("ollama-proof",QStringLiteral("認証コードは１２３４です。")));
+  EXPECT_FALSE(SafePreview("ollama-proof","English output"));
+  EXPECT_TRUE(SafePreview("ollama-proof",QStringLiteral("確認してください。")));
+}
 TEST(DraftTest, RejectMalformedAndWrongScripts) {
   EXPECT_FALSE(SafePreview("ja", "Not Japanese."));
   EXPECT_FALSE(SafePreview("en", "会議 is tomorrow."));

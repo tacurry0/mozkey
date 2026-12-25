@@ -19,7 +19,11 @@
 #include <QColor>
 #include <QTextDocument>
 #include <QTimer>
+#include <QTableWidget>
+#include <QHeaderView>
+#include <QAbstractItemView>
 #include <QVariant>
+#include <QSignalBlocker>
 #include <utility>
 
 #include "gui/rekey_assist/draft.h"
@@ -86,6 +90,7 @@ class DraftDialog final : public QDialog {
     add("work-report", "ラベル付きメモ→作業報告");
     add("meeting-notes", "ラベル付きメモ→議事録");
     add("draft-audit", "文章チェック（原文を変更しない）");
+    add("glossary", "用語・表記ゆれを一括修正");
     const bool writer = writer_.present();
     const bool speech = speech_.present();
     if (writer) {
@@ -106,6 +111,11 @@ class DraftDialog final : public QDialog {
       add("tw", "翻訳  /  臺灣華語（繁體）");
       add("ko", "翻訳  /  한국어");
     }
+#ifdef _WIN32
+    add("ollama-proof", "Ollama / 誤字・文法");
+    add("ollama-polite", "Ollama / 丁寧な文章");
+    add("ollama-short", "Ollama / 簡潔な文章");
+#endif
     bar->addWidget(action_, 1);
     preview_ = Button("assistPreview", "候補を作る");
     preview_->setShortcut(QKeySequence("Ctrl+Return"));
@@ -133,6 +143,42 @@ class DraftDialog final : public QDialog {
       });
     }
     root->addLayout(bar);
+    glossary_=new QWidget;
+    glossary_->setObjectName("assistGlossary");
+    auto* glossary_layout=new QVBoxLayout(glossary_);
+    glossary_layout->setContentsMargins(0,0,0,0);
+    auto* glossary_hint=new QLabel(QStringLiteral(
+      "置換前と置換後をタブ区切りで1行1組（64組まで）。Excelの2列も貼り付けられます。"
+      "大文字小文字を区別し、長い語を優先。同じ箇所を連鎖置換しません。"
+      "英数字の識別子の一部分は置換しません。"));
+    glossary_hint->setWordWrap(true);
+    glossary_layout->addWidget(glossary_hint);
+    glossary_rules_=new QPlainTextEdit;
+    glossary_rules_->setObjectName("assistGlossaryRules");
+    glossary_rules_->setAccessibleName(QStringLiteral("変更前・変更後のタブ区切り表"));
+    glossary_rules_->setPlaceholderText(QStringLiteral("ファイルサーバー\tファイルサーバ\nSynologyNAS\tSynology NAS"));
+    glossary_rules_->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    glossary_rules_->setMaximumHeight(110);
+    glossary_layout->addWidget(glossary_rules_);
+    glossary_->hide();
+    root->addWidget(glossary_);
+    ollama_panel_=new QWidget;
+    auto* ol=new QVBoxLayout(ollama_panel_);
+    ol->setContentsMargins(0,0,0,0);
+    auto* oh=new QLabel(QStringLiteral("既存のOllamaをPC内で使用します。クラウド無効とローカルGGUFを確認します。モデルの追加・起動は行いません。"));
+    oh->setWordWrap(true);
+    ol->addWidget(oh);
+    auto* ob=new QHBoxLayout;
+    ollama_models_=new QComboBox;
+    ollama_models_->setObjectName("assistOllamaModel");
+    ollama_models_->setAccessibleName(QStringLiteral("ローカルモデル"));
+    ob->addWidget(ollama_models_,1);
+    ollama_discover_=Button("assistOllamaDiscover","ローカルモデルを確認");
+    ob->addWidget(ollama_discover_);
+    ol->addLayout(ob);
+    ollama_panel_->hide();
+    root->addWidget(ollama_panel_);
+
     auto* panels = new QBoxLayout(width() < 650 ? QBoxLayout::TopToBottom
                                                 : QBoxLayout::LeftToRight);
     source_ =
@@ -179,6 +225,46 @@ class DraftDialog final : public QDialog {
     diff_view_->hide();
     root->addWidget(diff_view_);
     connect(diff_toggle_,&QPushButton::toggled,this,[this](bool){RefreshDifference();});
+    // Selective review operates only on the existing editable suggestion.
+    selective_=new QWidget;
+    selective_->setObjectName("assistSelectiveChanges");
+    auto* review_layout=new QVBoxLayout(selective_);
+    review_layout->setContentsMargins(0,0,0,0);
+    review_hint_=new QLabel(QStringLiteral(
+        "必要な変更だけにチェックを入れてください。近い編集は1件にまとまることがあります。英数字・記号の違いも確認し、必要なら候補を直接編集できます。"
+        "下書きは「下書きに反映」を押すまで変更されません。"));
+    review_hint_->setWordWrap(true);
+    review_layout->addWidget(review_hint_);
+    review_table_=new QTableWidget(0,3);
+    review_table_->setObjectName("assistSelectiveTable");
+    review_table_->setAccessibleName(QStringLiteral("変更ごとの採用選択"));
+    review_table_->setHorizontalHeaderLabels({QStringLiteral("採用 / 位置"),
+        QStringLiteral("原文"),QStringLiteral("候補")});
+    review_table_->verticalHeader()->hide();
+    review_table_->horizontalHeader()->setSectionResizeMode(0,QHeaderView::ResizeToContents);
+    review_table_->horizontalHeader()->setSectionResizeMode(1,QHeaderView::Stretch);
+    review_table_->horizontalHeader()->setSectionResizeMode(2,QHeaderView::Stretch);
+    review_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    review_table_->setSelectionMode(QAbstractItemView::SingleSelection);
+    review_table_->setWordWrap(true);
+    review_table_->setMaximumHeight(240);
+    review_layout->addWidget(review_table_);
+    auto* review_buttons=new QHBoxLayout;
+    review_all_=Button("assistSelectiveAll","全選択");
+    review_none_=Button("assistSelectiveNone","全解除");
+    review_apply_=Button("assistSelectiveApply","選択した変更を候補へ");
+    review_buttons->addWidget(review_all_);
+    review_buttons->addWidget(review_none_);
+    review_buttons->addStretch();
+    review_apply_->setEnabled(false);
+    review_buttons->addWidget(review_apply_);
+    review_layout->addLayout(review_buttons);
+    selective_->hide();
+    root->addWidget(selective_);
+    connect(review_all_,&QPushButton::clicked,this,[this]{CheckReview(true);});
+    connect(review_none_,&QPushButton::clicked,this,[this]{CheckReview(false);});
+    connect(review_apply_,&QPushButton::clicked,this,[this]{ApplyReview();});
+    connect(review_table_,&QTableWidget::itemChanged,this,[this](QTableWidgetItem*){UpdateReviewSelection();});
     auto* footer = new QHBoxLayout;
     cancel_ = Button("assistCancel", "中止");
     undo_ = Button("assistUndo", "元に戻す");
@@ -213,6 +299,9 @@ class DraftDialog final : public QDialog {
             [this] { Invalidate(); });
     connect(action_, &QComboBox::currentIndexChanged, this,
             [this] { Invalidate(); });
+    connect(glossary_rules_,&QPlainTextEdit::textChanged,this,[this]{Invalidate();});
+    connect(ollama_discover_,&QPushButton::clicked,this,[this]{DiscoverOllama();});
+    connect(ollama_models_,&QComboBox::currentIndexChanged,this,[this]{Invalidate();});
     connect(preview_, &QPushButton::clicked, this, [this] { Preview(); });
     connect(cancel_, &QPushButton::clicked, this, [this] {
       Invalidate();
@@ -301,9 +390,11 @@ class DraftDialog final : public QDialog {
     const bool recording = microphone_.recording();
     const bool free = !recording && !job_;
     recording_->setVisible(recording);
-    preview_->setEnabled(free);
+    preview_->setEnabled(free&&(!IsOllama()||ollama_models_->currentIndex()>=0));
+    ollama_discover_->setEnabled(free);
+    ollama_models_->setEnabled(free&&ollama_models_->count()>0);
     action_->setEnabled(free);
-    cancel_->setEnabled(!free && valid_);
+    cancel_->setEnabled(!free && (valid_||discovering_));
     if (mic_) {
       mic_->setEnabled(!job_);
       mic_->setText(recording ? "録音停止" : "録音開始");
@@ -311,7 +402,9 @@ class DraftDialog final : public QDialog {
     }
   }
 
+  bool IsOllama()const {return action_->currentData().toString().startsWith("ollama-");}
   void Invalidate() {
+    discovering_=false;
     valid_ = false;
     timer_.stop();
     microphone_.Stop(false);
@@ -333,6 +426,8 @@ class DraftDialog final : public QDialog {
     copy_->setEnabled(false);
     const auto selected = source_->textCursor().hasSelection();
     const bool audit=action_->currentData().toString()=="draft-audit";
+    glossary_->setVisible(action_->currentData().toString()=="glossary");
+    ollama_panel_->setVisible(IsOllama());
     if(auto* label=findChild<QLabel*>("assistTargetLabel"))
       label->setText(audit?QStringLiteral("確認結果 / 読み取り専用"):QStringLiteral("候補  /  編集できます"));
     target_->setAccessibleName(audit?QStringLiteral("確認結果"):QStringLiteral("候補"));
@@ -343,6 +438,10 @@ class DraftDialog final : public QDialog {
       status_->setText(
           QStringLiteral("選択部分、または下書き全体の依頼表現を整えます。"
                          "機器名・日時・数値・段落はそのままです。"));
+    } else if(action_->currentData().toString()=="glossary") {
+      status_->setText(QStringLiteral("用語表を貼り付け、候補を作成してください。原文の選択範囲だけが対象です。候補は個別採用できます。用語表は保存・通信しません。"));
+    } else if(IsOllama()) {
+      status_->setText(QStringLiteral("ローカルモデルを選び、候補を作成してください。原文は確認して反映するまで変更されません。"));
     } else if(audit) {
       status_->setText(QStringLiteral("対象範囲の括弧・連続する同一行・句読点・英数字の全角半角を確認します。原文は変更せず、内容の正しさを保証しません。"));
     } else if(action_->currentData().toString()=="work-report") {
@@ -396,7 +495,51 @@ class DraftDialog final : public QDialog {
           "ぎる入力は対象外です。"));
       return;
     }
-    if (IsLocalRule(task_)) {
+    if(task_.startsWith("ollama-")){
+      const auto model=ollama_models_->currentText();
+      if(model.isEmpty()){Invalidate();return;}
+      status_->setText(QStringLiteral("ローカル専用状態を再確認し、既存モデルで処理します。最長90秒です。"));
+      StartJob(new LocalJob(model,task_,original_.toUtf8()));
+    } else if(task_=="glossary"){
+      const auto table=glossary_rules_->toPlainText();
+      if(!SafeRuleSelection(task_,table)){
+        Invalidate();
+        status_->setText(QStringLiteral("用語表が入力条件を満たしません。機密情報やコード、URLを含めず、タブ区切りの2列で入力してください。"));
+        return;
+      }
+      const auto a=original_.toUtf8(),b=table.toUtf8();
+      const auto rules=ParseDraftGlossary(std::string_view(b.constData(),b.size()));
+      if(!rules){
+        Invalidate();
+        status_->setText(QStringLiteral("用語表が無効です。1行2列・空欄なし・変更前の重複なし・64組以内にしてください。"));
+        return;
+      }
+      const auto result=ReplaceDraftGlossary(std::string_view(a.constData(),a.size()),*rules);
+      if(!result){
+        Invalidate();
+        status_->setText(QStringLiteral("変換できませんでした。入力と出力の長さを確認してください。"));
+        return;
+      }
+      if(result->total==0){
+        Invalidate();
+        status_->setText(QStringLiteral("完全一致する置換対象がありません。下書きは変更していません。"));
+        return;
+      }
+      const auto candidate=QString::fromUtf8(result->text.data(),result->text.size());
+      if(!SafePreview(task_,candidate)){
+        Invalidate();
+        status_->setText(QStringLiteral("結果が処理上限または入力条件に合いません。下書きは変更していません。"));
+        return;
+      }
+      ShowSuggestions({candidate});
+      if(Matches()){
+        const auto unused=std::count(result->counts.begin(),result->counts.end(),0);
+        status_->setText(QStringLiteral("%1箇所の置換（%2 / %3組が一致）。候補を確認してから反映してください。")
+          .arg(static_cast<qulonglong>(result->total))
+          .arg(static_cast<qulonglong>(rules->size()-unused))
+          .arg(static_cast<qulonglong>(rules->size())));
+      }
+    } else if (IsLocalRule(task_)) {
       ShowSuggestions(Suggestions(task_, original_));
     } else {
       Run(writer_, task_.toLatin1() + '\n' + original_.toUtf8());
@@ -406,7 +549,39 @@ class DraftDialog final : public QDialog {
   void Run(const Addon& addon, QByteArray data) {
     status_->setText(
         QStringLiteral("追加パックを検証してPC内で処理します。最長90秒です。"));
-    job_ = new LocalJob(addon, std::move(data));
+    StartJob(new LocalJob(addon,std::move(data)));
+  }
+
+  void DiscoverOllama(){
+    if(job_||microphone_.recording()||!IsOllama()||!isActiveWindow())return;
+    Invalidate();
+    discovering_=true;
+    status_->setText(QStringLiteral("ローカルモデルを確認しています。文章は送信しません。"));
+    job_=new LocalJob(QString(),QString(),QByteArray());
+    Controls();
+    connect(job_,&QThread::finished,this,[this]{
+      auto* done=std::exchange(job_,nullptr);
+      const auto models=done->models();
+      const auto error=done->error();
+      done->deleteLater();
+      const bool active=discovering_&&IsOllama()&&isVisible()&&isActiveWindow();
+      discovering_=false;
+      if(active){
+        const auto old=ollama_models_->currentText();
+        const QSignalBlocker blocker(ollama_models_);
+        ollama_models_->clear();
+        if(error.isEmpty())ollama_models_->addItems(models);
+        const int index=ollama_models_->findText(old);
+        if(index>=0)ollama_models_->setCurrentIndex(index);
+        status_->setText(error.isEmpty()?QStringLiteral("ローカルモデルを選び、候補を作成してください。"):error);
+      }
+      Controls();
+    });
+    job_->start(QThread::LowPriority);
+  }
+
+  void StartJob(LocalJob* job){
+    job_=job;
     Controls();
     connect(job_, &QThread::finished, this, [this] {
       auto* done = std::exchange(job_, nullptr);
@@ -416,9 +591,9 @@ class DraftDialog final : public QDialog {
       auto text = done->result();
       if (!SafePreview(task_, text)) {
         Invalidate();
-        status_->setText(
-            QStringLiteral("候補を取得できませんでした。追加パックと入力内容を"
-                           "確認してください。"));
+        status_->setText(task_.startsWith("ollama-")?
+            (done->error().isEmpty()?QStringLiteral("ローカルモデルから有効な候補を取得できませんでした。"):done->error()):
+            QStringLiteral("候補を取得できませんでした。追加パックと入力内容を確認してください。"));
         return;
       }
       if (task_ == "bullets" && text.contains('\n')) {
@@ -443,6 +618,99 @@ class DraftDialog final : public QDialog {
     job_->start(QThread::LowPriority);
   }
 
+  void ClearReview() {
+    review_plan_.reset();
+    review_apply_->setEnabled(false);
+    review_table_->setRowCount(0);
+    selective_->hide();
+  }
+  void UpdateReviewSelection() {
+    bool any=false;
+    if(review_plan_&&Matches())for(int i=0;i<review_table_->rowCount();++i){
+      const auto* item=review_table_->item(i,0);
+      if(item&&item->checkState()==Qt::Checked){any=true;break;}
+    }
+    review_apply_->setEnabled(any);
+  }
+  void CheckReview(bool checked) {
+    if(!review_plan_||!Matches())return;
+    for(int i=0;i<review_table_->rowCount();++i)
+      review_table_->item(i,0)->setCheckState(checked?Qt::Checked:Qt::Unchecked);
+    UpdateReviewSelection();
+  }
+  void RefreshReview(const QByteArray& before,const QByteArray& after, const DraftDifference& diff) {
+    const std::string_view a(before.constData(),before.size()),b(after.constData(),after.size());
+    if(review_plan_&&review_plan_->original==a&&review_plan_->revised==b){
+      selective_->show();return; // e.g. full/context toggle; retain choices
+    }
+    ClearReview();
+    // Translations, transcription and structural rewrites are reviewed as a
+    // complete suggestion, not as a mixture of unrelated language fragments.
+    const QStringList eligible={QStringLiteral("fix"),QStringLiteral("request"),
+      QStringLiteral("compact"),QStringLiteral("proof"),QStringLiteral("grammar"),
+      QStringLiteral("polish"),QStringLiteral("polite"),QStringLiteral("honor"),
+      QStringLiteral("mail"),QStringLiteral("casual"),QStringLiteral("short"),QStringLiteral("glossary"),
+      QStringLiteral("ollama-proof"),QStringLiteral("ollama-polite"),QStringLiteral("ollama-short")};
+    if(!eligible.contains(task_))return;
+    auto plan=SelectableDraftChangesFrom(a,b,diff);
+    if(!plan){
+      diff_summary_->setText(diff_summary_->text()+QStringLiteral(" / 個別採用は変更が広い・多い場合は利用できません。"));
+      return;
+    }
+    if(plan->edits.empty())return;
+    review_plan_=std::move(*plan);
+    review_table_->setRowCount(static_cast<int>(review_plan_->edits.size()));
+    auto cell=[](const std::string& value){
+      const auto full=QString::fromUtf8(value.data(),value.size());
+      auto shown=full.size()>180?full.left(179)+QStringLiteral("…"):full;
+      shown.replace('\n',QStringLiteral("↵"));
+      auto* item=new QTableWidgetItem(shown.isEmpty()?QStringLiteral("（なし）"):shown);
+      item->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
+      item->setToolTip(QStringLiteral("<qt>%1</qt>").arg(full.toHtmlEscaped().replace('\n',QStringLiteral("<br>"))));
+      return item;
+    };
+    for(int i=0;i<review_table_->rowCount();++i){
+      const auto& edit=review_plan_->edits.at(i);
+      auto* pick=new QTableWidgetItem(QStringLiteral("%1  原%2 / 候%3行")
+         .arg(i+1).arg(static_cast<qulonglong>(edit.original_line))
+         .arg(static_cast<qulonglong>(edit.revised_line)));
+      pick->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable|Qt::ItemIsUserCheckable);
+      if(DraftReviewValueChanged(edit)){
+        pick->setText(pick->text()+QStringLiteral(" ※英数字等"));
+        pick->setToolTip(QStringLiteral("英数字・記号の違いがあります。内容を確認してください。"));
+      }
+      pick->setCheckState(Qt::Unchecked);
+      review_table_->setItem(i,0,pick);
+      review_table_->setItem(i,1,cell(edit.before));
+      review_table_->setItem(i,2,cell(edit.after));
+    }
+    selective_->show();
+    UpdateReviewSelection();
+  }
+  void ApplyReview() {
+    if(!review_plan_||!Matches()||task_=="draft-audit"||job_||microphone_.recording())return;
+    const auto before=original_.toUtf8();
+    const auto after=target_->toPlainText().toUtf8();
+    std::vector<bool> checked;
+    for(int i=0;i<review_table_->rowCount();++i)
+      checked.push_back(review_table_->item(i,0)->checkState()==Qt::Checked);
+    if(std::none_of(checked.begin(),checked.end(),[](bool yes){return yes;}))return;
+    const auto result=ComposeSelectedDraft(*review_plan_,
+        std::string_view(before.constData(),before.size()),
+        std::string_view(after.constData(),after.size()),checked);
+    if(!result)return;
+    const auto replacement=QString::fromUtf8(result->data(),result->size());
+    if(!SafePreview(task_,replacement)){
+      status_->setText(QStringLiteral("選択した結果は処理上限または入力条件に合いません。候補は変更していません。"));
+      return;
+    }
+    const auto count=std::count(checked.begin(),checked.end(),true);
+    const auto total=checked.size();
+    target_->setPlainText(replacement); // triggers a fresh diff + plan, source untouched
+    status_->setText(QStringLiteral("%1 / %2件の変更を候補に反映しました。下書きは変更していません。")
+        .arg(static_cast<qulonglong>(count)).arg(static_cast<qulonglong>(total)));
+  }
+
   void RefreshDifference() {
     const bool visible=task_!="draft-audit" && diff_toggle_->isChecked() && Matches() &&
                        SafePreview(task_,target_->toPlainText());
@@ -452,6 +720,7 @@ class DraftDialog final : public QDialog {
     if (!visible) {
       diff_view_->clear();
       diff_summary_->clear();
+      ClearReview();
       return;
     }
     const auto before=original_.toUtf8();
@@ -462,11 +731,13 @@ class DraftDialog final : public QDialog {
     diff_view_->clear();
     if (!diff) {
       diff_context_->setEnabled(false);
+      ClearReview();
       diff_summary_->setText(QStringLiteral("差分表示の上限を超えています。原文と候補を直接確認してください。"));
       return;
     }
     diff_context_->setEnabled(true);
     if(diff->removed==0&&diff->inserted==0) {
+      ClearReview();
       diff_summary_->setText(QStringLiteral("変更なし"));
       return;
     }
@@ -474,6 +745,7 @@ class DraftDialog final : public QDialog {
       .arg(static_cast<qulonglong>(diff->removed))
       .arg(static_cast<qulonglong>(diff->inserted))
       .arg(diff->coarse?QStringLiteral("（広い変更はまとめて表示）"):QString()));
+    RefreshReview(before,after,*diff);
     QTextCursor cursor(diff_view_->document());
     auto write_chunk=[&](const DraftChunk& chunk) {
       QTextCharFormat format;
@@ -609,6 +881,12 @@ class DraftDialog final : public QDialog {
   const Addon speech_ = InstalledAddon(true);
   QPlainTextEdit* source_ = nullptr;
   QPlainTextEdit* target_ = nullptr;
+  QWidget* ollama_panel_=nullptr;
+  QComboBox* ollama_models_=nullptr;
+  QPushButton* ollama_discover_=nullptr;
+  bool discovering_=false;
+  QWidget* glossary_ = nullptr;
+  QPlainTextEdit* glossary_rules_ = nullptr;
   QComboBox* action_ = nullptr;
   QComboBox* variations_ = nullptr;
   QPushButton* cancel_ = nullptr;
@@ -620,6 +898,11 @@ class DraftDialog final : public QDialog {
   QPushButton* diff_context_ = nullptr;
   QLabel* diff_summary_ = nullptr;
   QTextEdit* diff_view_ = nullptr;
+  QWidget* selective_ = nullptr;
+  QLabel* review_hint_ = nullptr;
+  QTableWidget* review_table_ = nullptr;
+  QPushButton *review_all_ = nullptr, *review_none_ = nullptr, *review_apply_ = nullptr;
+  std::optional<DraftSelectionPlan> review_plan_;
   QPushButton* mic_ = nullptr;
   QLabel* status_ = nullptr;
   QLabel* recording_ = nullptr;

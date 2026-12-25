@@ -17,6 +17,7 @@
 #include <utility>
 #include <string>
 #include <string_view>
+#include <span>
 #include <vector>
 
 namespace mozc::rekey_tools {
@@ -322,6 +323,33 @@ inline void OfferSentenceContinuations(std::string_view typed,
   }
 }
 
+// After a fully typed polite head (plain/past/negative or nominal copula),
+// predict a partly typed dependent connective, with a comma to continue the
+// next clause. Do not change the already converted lexical prefix or head.
+// A complete or ambiguous marker such as か (question) is not expanded.
+inline void OfferDependentPoliteConnector(
+    std::string_view typed,std::string_view native,std::string_view tail,
+    std::span<const std::string_view> heads,InlinePhraseCollector* collector) {
+  if(!collector)return;
+  std::string_view head;
+  for(auto h:heads)if(tail.starts_with(h)&&h.size()>head.size())head=h;
+  if(head.empty())return;
+  const auto partial=tail.substr(head.size());
+  if(partial.empty())return;
+  constexpr std::string_view suffixes[]={"ので","から","けれど","けれども","けど","けども","が","し"};
+  constexpr std::string_view protected_tails[]={"か","ね","よ","よね","でしょう","でしょうか","でしょうね"};
+  for(auto complete:suffixes)if(partial==complete)return;
+  for(auto protected_tail:protected_tails)
+    if(partial==protected_tail||protected_tail.starts_with(partial))return;
+  for(auto suffix:suffixes){
+    if(!suffix.starts_with(partial)||partial.size()>=suffix.size())continue;
+    const auto missing=suffix.substr(partial.size());
+    std::string key(typed);key+=missing;
+    std::string value(native);value+=missing;value+="、";
+    collector->Offer(key,value);
+  }
+}
+
 // General native predicate completion. Unlike a substring catalog, require
 // the actual candidate's independent lexical content and exact unconverted
 // partial grammatical tail, plus the caller's native POS evidence.
@@ -333,6 +361,12 @@ inline void OfferPredicateContinuations(std::string_view typed,
      !native.starts_with(content_value))return;
   const auto tail=typed.substr(content_key.size());
   if(tail.empty()||native.substr(content_value.size())!=tail)return;
+  if(polite_stem){
+    constexpr std::string_view heads[]={"ます","ました","ません","ませんでした"};
+    const size_t before=collector->values().size();
+    OfferDependentPoliteConnector(typed,native,tail,heads,collector);
+    if(collector->values().size()>before)return;
+  }
   struct Ending {std::string_view typed,suffix;bool negative;};
   constexpr Ending endings[]={
     {"ま","す",false},{"ま","した",false},{"ま","せん",false},
@@ -367,6 +401,14 @@ inline void OfferCopulaContinuations(std::string_view typed,
   if(adjective&&(!content_key.ends_with("い")||!content_value.ends_with("い")))return;
   const auto tail=typed.substr(content_key.size());
   if(tail.empty()||native.substr(content_value.size())!=tail)return;
+  constexpr std::string_view nominal_heads[]={"です","でした","でございます",
+    "でございました","ではありません","ではありませんでした","じゃありません",
+    "じゃありませんでした","ではないです","ではなかったです","じゃないです","じゃなかったです"};
+  constexpr std::string_view adjective_heads[]={"です"};
+  const size_t before=collector->values().size();
+  OfferDependentPoliteConnector(typed,native,tail,
+      nominal?std::span<const std::string_view>(nominal_heads):std::span<const std::string_view>(adjective_heads),collector);
+  if(collector->values().size()>before)return;
   struct Ending{std::string_view typed,suffix;bool nominal_only;};
   constexpr Ending endings[]={
     {"で","す",false},{"で","しょうか",false},{"で","した",true},

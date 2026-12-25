@@ -1048,6 +1048,42 @@ TEST_F(RekeyCorrectionTest, NativeVerbPoliteAuxiliaryKeepsLexicalHead) {
   EXPECT_FALSE(Run("おくりまません"));
 }
 
+TEST_F(RekeyCorrectionTest, NativePoliteDependentClauseKeepsTenseNegationAndVerb) {
+  config_.set_rekey_correction_level(4);
+  Add("しりょうを","資料を");
+  auto* stem=Add("おくり","送り");
+  stem->lid=stem->rid=pos_.GetWeakCompoundVerbSuffixId();
+  Add("ませんでした","ませんでした");
+  Add("のて","のて");
+  ASSERT_TRUE(Run("しりょうをおくりませんでしたのて"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料を");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(0).value,"送り");
+  const auto& tail=segments_.conversion_segment(2).candidate(1);
+  EXPECT_EQ(tail.value,"ませんでしたので");
+  EXPECT_EQ(tail.effective_converted_segment_count(),2);
+  EXPECT_TRUE(tail.ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(tail.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(tail.attributes&converter::Attribute::NO_LEARNING);
+  segments_.Clear();
+  stem=Add("おくり","送り");stem->lid=stem->rid=pos_.GetWeakCompoundVerbSuffixId();
+  Add("ましたのて","ましたのて");Add("、","、");Add("かくにん","確認");
+  ASSERT_TRUE(Run("おくりましたのて、かくにん"));
+  const auto& inner=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(inner.value,"ましたので、確認");
+  EXPECT_FALSE(inner.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_EQ(segments_.conversion_segment(3).candidate(0).value,"確認");
+  for(const char* ending:{"ますか","ますの","ましたので","ませんでしたけれど"}){
+    segments_.Clear();stem=Add("おくり","送り");
+    stem->lid=stem->rid=pos_.GetWeakCompoundVerbSuffixId();
+    Add(ending,ending);EXPECT_FALSE(Run(std::string("おくり")+ending));
+  }
+  segments_.Clear();stem=Add("おくり","送り");stem->lid=stem->rid=pos_.GetGeneralNounId();
+  Add("ますのて","ますのて");EXPECT_FALSE(Run("おくりますのて"));
+  segments_.Clear();stem=Add("おくり","送り");stem->lid=stem->rid=pos_.GetWeakCompoundVerbSuffixId();
+  Add("ますのて","ますのて");context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("おくりますのて"));
+}
+
 TEST_F(RekeyCorrectionTest, NativeHonorificArbitraryStemPreservesPrefix) {
   config_.set_rekey_correction_level(4);
   auto* stem=Add("およみ","お読み");

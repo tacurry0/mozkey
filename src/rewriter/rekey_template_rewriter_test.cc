@@ -288,6 +288,17 @@ TEST(RekeyTemplateRewriterTest, NativePredicateContentContinuation) {
   };
   check("おくりま","送りま","おくり","送り",pos.GetRekeyDesireVerbStemId(),
       {"送ります。","送りました。","送りません。"});
+  check("おくりますの","送りますの","おくり","送り",pos.GetRekeyDesireVerbStemId(),
+      {"送りますので、"});
+  check("おくりませんでしたけ","送りませんでしたけ","おくり","送り",pos.GetRekeyDesireVerbStemId(),
+      {"送りませんでしたけれど、","送りませんでしたけれども、","送りませんでしたけど、"});
+  check("おくりますか","送りますか","おくり","送り",pos.GetRekeyDesireVerbStemId(),{});
+  check("おくりますので","送りますので","おくり","送り",pos.GetRekeyDesireVerbStemId(),{});
+  check("おくりますの","送りますの","おくり","送り",pos.GetGeneralNounId(),{});
+  check("たいしょうではありませんの","対象ではありませんの","たいしょう","対象",pos.GetRekeyCopulaNominalId(),
+      {"対象ではありませんので、"});
+  check("むずかしいですの","難しいですの","むずかしい","難しい",pos.GetRekeyTerminalAdjectiveId(),
+      {"難しいですので、"});
   check("おくらな","送らな","おくら","送ら",pos.GetRekeyNegativeVerbStemId(),
       {"送らないです。","送らなかったです。","送らないでください。"});
   check("おくりま","送りま","おくり","送り",pos.GetGeneralNounId(),{});

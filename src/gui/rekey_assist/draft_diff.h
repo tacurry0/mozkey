@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+#include <utility>
 
 namespace mozc::gui::assist {
 enum class DraftChange { kSame, kRemoved, kInserted };
@@ -155,6 +157,221 @@ inline DraftReviewContext ChangedDraftContext(const DraftDifference& diff) {
   }
   out.omitted_after=rows.size()-last;
   return out;
+}
+// Select contiguous edit groups atomically. The user is choosing changes
+// to an editable preview, never applying an operation to the application.
+// Unselected edits copy the exact original bytes. Refuse stale plan input,
+// coarse alignments, and too many groups; the ordinary diff stays available.
+struct DraftEditGroup {
+  size_t offset=0;
+  size_t original_line=1;
+  size_t revised_line=1;
+  std::string before;
+  std::string after;
+};
+struct DraftSelectionPlan {
+  std::string original;
+  std::string revised;
+  std::vector<DraftEditGroup> edits;
+};
+inline std::optional<DraftSelectionPlan> SelectableDraftChangesFrom(
+    std::string_view original,std::string_view revised,const DraftDifference& diff) {
+  if(diff.coarse)return std::nullopt;
+  DraftSelectionPlan plan{std::string(original),std::string(revised),{}};
+  size_t original_at=0,original_line=1,revised_line=1;
+  std::optional<DraftEditGroup> pending;
+  auto flush=[&](){
+    if(pending){plan.edits.push_back(std::move(*pending));pending.reset();}
+  };
+  auto nl=[](const std::string& s){return static_cast<size_t>(std::count(s.begin(),s.end(),'\n'));};
+  for(size_t i=0;i<diff.chunks.size();++i){
+    const auto& c=diff.chunks[i];
+    if(c.change==DraftChange::kSame){
+      // Adjacent spelling components separated by up to two unchanged
+      // glyphs belong to one reviewable change, not competing fragments.
+      const auto glyphs=DraftGlyphs(c.text);
+      const bool join=pending&&i+1<diff.chunks.size()&&glyphs&&
+          glyphs->size()<=2&&c.text.find('\n')==std::string::npos;
+      if(join){pending->before+=c.text;pending->after+=c.text;}
+      else flush();
+      original_at+=c.text.size();original_line+=nl(c.text);revised_line+=nl(c.text);
+    }else{
+      if(!pending)pending=DraftEditGroup{original_at,original_line,revised_line,{},{}};
+      if(c.change==DraftChange::kRemoved){
+        pending->before+=c.text;original_at+=c.text.size();original_line+=nl(c.text);
+      }else{
+        pending->after+=c.text;revised_line+=nl(c.text);
+      }
+    }
+    if(plan.edits.size()>128)return std::nullopt;
+  }
+  flush();
+  if(plan.edits.size()>128||original_at!=original.size())return std::nullopt;
+  return plan;
+}
+inline std::optional<DraftSelectionPlan> SelectableDraftChanges(
+    std::string_view original,std::string_view revised) {
+  const auto diff=CompareDrafts(original,revised);
+  return diff?SelectableDraftChangesFrom(original,revised,*diff):std::nullopt;
+}
+inline std::optional<std::string> ComposeSelectedDraft(
+    const DraftSelectionPlan& plan,std::string_view original,
+    std::string_view revised,const std::vector<bool>& checked) {
+  if(original!=plan.original||revised!=plan.revised||
+     checked.size()!=plan.edits.size()||checked.size()>128)return std::nullopt;
+  std::string result,all;
+  size_t cursor=0;
+  for(size_t i=0;i<plan.edits.size();++i){
+    const auto& edit=plan.edits[i];
+    if(edit.offset<cursor||edit.offset>original.size()||
+       edit.before.size()>original.size()-edit.offset||
+       original.substr(edit.offset,edit.before.size())!=edit.before)
+      return std::nullopt;
+    const auto same=original.substr(cursor,edit.offset-cursor);
+    result+=same;all+=same;
+    result+=checked[i]?edit.after:edit.before;
+    all+=edit.after;
+    cursor=edit.offset+edit.before.size();
+  }
+  result+=original.substr(cursor);all+=original.substr(cursor);
+  if(all!=revised||!DraftGlyphs(result))return std::nullopt;
+  return result;
+}
+// Explicit, simultaneous terminology replacements. No fuzzy matching,
+// normalization, learning, inferred replacements or cascade to generated text.
+struct DraftGlossaryRule {
+  std::string from;
+  std::string to;
+};
+struct DraftGlossaryResult {
+  std::string text;
+  std::vector<size_t> counts;
+  size_t total=0;
+};
+inline bool DraftGlossaryField(std::string_view text) {
+  if(text.empty()||text.size()>256)return false;
+  const auto glyphs=DraftGlyphs(text);
+  return glyphs&&std::any_of(glyphs->begin(),glyphs->end(),[](std::string_view g){return g!=" "&&g!="　";})&&
+      std::none_of(text.begin(),text.end(),[](unsigned char c){return c<32||c==127;});
+}
+inline std::optional<std::vector<DraftGlossaryRule>> ParseDraftGlossary(std::string_view rules) {
+  if(rules.size()>16384||!DraftGlyphs(rules))return std::nullopt;
+  std::vector<DraftGlossaryRule> result;
+  while(!rules.empty()) {
+    const size_t split=rules.find('\n');
+    auto row=rules.substr(0,split);
+    if(row.ends_with('\r'))row.remove_suffix(1); // copied CRLF table
+    if(!row.empty()){
+      const size_t tab=row.find('\t');
+      if(tab==row.npos||row.find('\t',tab+1)!=row.npos)return std::nullopt;
+      auto from=row.substr(0,tab),to=row.substr(tab+1);
+      if(!DraftGlossaryField(from)||!DraftGlossaryField(to)||from==to||result.size()>=64||
+         std::any_of(result.begin(),result.end(),[&](const auto& r){return r.from==from;}))
+        return std::nullopt;
+      result.push_back({std::string(from),std::string(to)});
+    }
+    if(split==rules.npos)break;
+    rules.remove_prefix(split+1);
+  }
+  return result.empty()?std::nullopt:std::optional(std::move(result));
+}
+// ASCII/fullwidth identifier boundaries. Periods, hyphens, colons, slashes,
+// underscores and + join identifiers; do not replace NAS inside NAS-01 or
+// DNS inside myDNS. Boundary punctuation adjacent to ordinary Japanese is fine.
+inline bool DraftIdentifierGlyph(std::string_view glyph) {
+  if(glyph.empty())return false;
+  uint32_t cp=static_cast<unsigned char>(glyph.front());
+  if(glyph.size()>1) {
+    cp &= (1u<<(7-glyph.size()))-1u;
+    for(size_t i=1;i<glyph.size();++i)cp=(cp<<6)|(static_cast<unsigned char>(glyph[i])&63);
+  }
+  return (cp>='A'&&cp<='Z')||(cp>='a'&&cp<='z')||(cp>='0'&&cp<='9')||
+      (cp>=0xff21&&cp<=0xff3a)||(cp>=0xff41&&cp<=0xff5a)||(cp>=0xff10&&cp<=0xff19)||
+      (cp<128&&std::string_view("._-/:+@").find(static_cast<char>(cp))!=std::string_view::npos)||
+      cp==0xff0e||cp==0xff3f||cp==0xff0d||cp==0xff0f||cp==0xff1a||cp==0xff0b||cp==0xff20;
+}
+// A review cue only: a changed ASCII/fullwidth identifier/number sequence
+// is visible to the user. This does not judge factual correctness.
+inline std::vector<std::string> DraftReviewValueTokens(std::string_view text) {
+  const auto glyphs=DraftGlyphs(text);
+  std::vector<std::string> tokens;
+  if(!glyphs)return tokens;
+  bool previous=false;
+  for(auto glyph:*glyphs) {
+    if(DraftIdentifierGlyph(glyph)){
+      if(!previous)tokens.emplace_back();
+      tokens.back().append(glyph);previous=true;
+    }else previous=false;
+  }
+  return tokens;
+}
+inline bool DraftReviewValueChanged(const DraftEditGroup& edit) {
+  return DraftReviewValueTokens(edit.before)!=DraftReviewValueTokens(edit.after);
+}
+inline std::optional<DraftGlossaryResult> ReplaceDraftGlossary(
+    std::string_view source,const std::vector<DraftGlossaryRule>& rules) {
+  const auto glyphs=DraftGlyphs(source);
+  if(!glyphs||source.empty()||source.size()>32768||rules.empty()||rules.size()>64)return std::nullopt;
+  struct Candidate {size_t index;size_t glyph_count;bool left;bool right;};
+  std::vector<Candidate> order;
+  for(size_t i=0;i<rules.size();++i){
+    const auto& r=rules[i];if(!DraftGlossaryField(r.from)||!DraftGlossaryField(r.to)||r.from==r.to)return std::nullopt;
+    for(size_t j=0;j<i;++j)if(rules[j].from==r.from)return std::nullopt;
+    const auto key=DraftGlyphs(r.from);
+    order.push_back({i,key->size(),DraftIdentifierGlyph(key->front()),DraftIdentifierGlyph(key->back())});
+  }
+  std::stable_sort(order.begin(),order.end(),[&](auto a,auto b){return rules[a.index].from.size()>rules[b.index].from.size();});
+  DraftGlossaryResult out;out.counts.resize(rules.size(),0);
+  size_t byte=0;
+  for(size_t i=0;i<glyphs->size();) {
+    const Candidate* matched=nullptr;
+    for(const auto& c:order){
+      const auto& rule=rules[c.index];
+      if(i+c.glyph_count>glyphs->size()||!source.substr(byte).starts_with(rule.from))continue;
+      const size_t end=i+c.glyph_count;
+      if(c.left&&i>0&&DraftIdentifierGlyph((*glyphs)[i-1]))continue;
+      if(c.right&&end<glyphs->size()&&DraftIdentifierGlyph((*glyphs)[end]))continue;
+      matched=&c;break;
+    }
+    if(matched){
+      const auto& rule=rules[matched->index];
+      out.text+=rule.to;byte+=rule.from.size();i+=matched->glyph_count;
+      ++out.counts[matched->index];++out.total;
+    }else{
+      out.text+=(*glyphs)[i];byte+=(*glyphs)[i].size();++i;
+    }
+    if(out.text.size()>65536)return std::nullopt;
+  }
+  if(byte!=source.size()||!DraftGlyphs(out.text))return std::nullopt;
+  return out;
+}
+// Explicit local Ollama integration: a daemon can proxy cloud models even
+// on loopback. Require its cloud-disabled status and an exact installed
+// local GGUF record before any draft is sent. No fuzzy model substitution.
+inline bool ValidLocalModelName(std::string_view name) {
+  if(name.empty()||name.size()>128||name.find("..")!=name.npos||
+     name.front()=='/'||name.back()=='/'||name.find("//")!=name.npos||
+     name.find("://")!=name.npos)return false;
+  std::string lower;
+  for(unsigned char c:name){
+    if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||
+         c=='-'||c=='_'||c=='.'||c=='/'||c==':'))return false;
+    lower.push_back(c>='A'&&c<='Z'?static_cast<char>(c+32):static_cast<char>(c));
+  }
+  if(lower.find("cloud")!=lower.npos)return false;
+  const auto colon=name.find(':');
+  return colon!=name.npos&&colon>0&&colon+1<name.size()&&name.find(':',colon+1)==name.npos&&
+      name.find('/',colon+1)==name.npos;
+}
+inline bool ValidLocalModelRecord(bool cloud_disabled,std::string_view name,
+    std::string_view model,std::string_view remote_model,std::string_view remote_host,
+    std::string_view format,std::string_view digest,double size) {
+  if(!cloud_disabled||!ValidLocalModelName(name)||name!=model||
+     !remote_model.empty()||!remote_host.empty()||format!="gguf"||
+     !std::isfinite(size)||size<1024*1024||digest.size()!=64)return false;
+  return std::all_of(digest.begin(),digest.end(),[](unsigned char c){
+    return (c>='0'&&c<='9')||(c>='a'&&c<='f');
+  });
 }
 } // namespace mozc::gui::assist
 #endif

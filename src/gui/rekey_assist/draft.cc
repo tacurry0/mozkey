@@ -25,13 +25,13 @@ bool Plain(const QString& text) {
 // These deterministic rules can work with ordinary prose containing version
 // numbers, dates and device identifiers. The model path remains under
 // SafeSelection. Refuse secrets, URLs and code/path fragments.
-bool SafeBusinessProse(const QString& text) {
+bool SafeBusinessProse(const QString& text,bool require_kana=true) {
   static const QRegularExpression kana(QStringLiteral("[ぁ-ゖァ-ヺ]"));
   static const QRegularExpression blocked(QStringLiteral(
       R"([@＠\x{005c}<>$\x{0060}{}]|https?://|file:|www\.|(?:^|\s)/[A-Za-z]|\b(?:password|passwd|token|secret|powershell|curl|sudo|cmd|ssh|bash|apikey|bearer)\b|パスワード|暗証番号|認証コード|秘密鍵|合言葉|APIキー|トークン)"),
       QRegularExpression::CaseInsensitiveOption);
   return text.size()<=12000 && text.toUtf8().size()<=32768 && Plain(text) &&
-         text.contains(kana) &&
+         (!require_kana || text.contains(kana)) &&
          !text.normalized(QString::NormalizationForm_KC).contains(blocked);
 }
 QStringList ProtectedBusinessTokens(const QString& text) {
@@ -79,7 +79,7 @@ bool SafePreview(const QString& task, const QString& result) {
   // A script match is not a translation quality judgment.
   if (task == "ko") return result.contains(hangul) && !result.contains(kana);
   if (task == "tw") return result.contains(han) && !result.contains(kana);
-  if (task == "ja") return result.contains(kana);
+  if (task == "ja" || task.startsWith("ollama-")) return result.contains(kana);
   if (task == "en")
     return result.contains(latin) && !result.contains(kana) &&
            !result.contains(han) && !result.contains(hangul);
@@ -90,10 +90,13 @@ bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
          task == "checklist" || task == "unique-lines" || task == "tidy-lines" ||
-         task == "work-report" || task == "meeting-notes" || task == "draft-audit";
+         task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary";
 }
 
 bool SafeRuleSelection(const QString& task, const QString& text) {
+  // Explicit user-supplied glossary rules also support ASCII-only business
+  // terms. Keep the existing business secret/URL/code refusal.
+  if(task=="glossary")return SafeBusinessProse(text,false);
   // These four operations only rearrange explicit draft lines in memory.
   // No model invocation, inference, history or automatic clipboard reading.
   // Keep the existing stricter selection gate for all other tasks.

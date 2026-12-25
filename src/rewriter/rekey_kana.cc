@@ -1348,8 +1348,82 @@ bool NativePoliteVerbBoundary(const NativeTeUnit& unit) {
   return std::find(std::begin(stems),std::end(stems),last)!=std::end(stems);
 }
 
+namespace {
+// Productive dependent clauses after a fully typed polite inflection.
+// Do not change the verb/copy head, negation, tense or modality. Only the
+// connective itself is eligible; complete and unfinished valid endings
+// remain protected. The caller has already witnessed the native lexical POS.
+constexpr View kPoliteConnectorHeads[]={"ます","ました","ません","ませんでした"};
+constexpr View kNominalConnectorHeads[]={"です","でした","でございます",
+    "でございました","ではありません","ではありませんでした",
+    "じゃありません","じゃありませんでした","ではないです",
+    "ではなかったです","じゃないです","じゃなかったです"};
+constexpr View kAdjectiveConnectorHeads[]={"です"};
+constexpr View kDependentConnectors[]={"ので","から","けれど","けれども","けど","けども","が","し"};
+constexpr View kProtectedPoliteTails[]={"か","ね","よ","よね","でしょう","でしょうか","でしょうね"};
+struct DependentRepair {
+  bool protected_tail=false;
+  std::optional<std::string> value;
+  bool preview=false;
+};
+DependentRepair RepairPoliteConnector(View typed,View native_tail,
+                                  std::span<const View> heads) {
+  DependentRepair result;
+  if(!IsKana(typed)||typed!=native_tail)return result;
+  View head;
+  for(View candidate:heads)
+    if(typed.starts_with(candidate)&&candidate.size()>head.size())head=candidate;
+  if(head.empty())return result;
+  const View tail=typed.substr(head.size());
+  if(tail.empty()){result.protected_tail=true;return result;}
+  for(const auto list:{std::span<const View>(kDependentConnectors),
+                      std::span<const View>(kProtectedPoliteTails)})
+    for(View suffix:list)
+      if(tail==suffix||suffix.starts_with(tail)){
+        result.protected_tail=true;return result;
+      }
+  Choice choice;
+  for(View suffix:kDependentConnectors){
+    if(suffix.size()<2*kKana)continue;
+    bool repeated=false,swap=false,missing=false,dakuten=false;
+    // Never remove a trailing repeated marker. Leave the original final
+    // connector spelling intact for a physical repeat or internal omission.
+    if(tail.size()==suffix.size()+kKana)
+      for(size_t i=0;i+kKana<suffix.size();i+=kKana)
+        repeated|=tail==std::string(suffix.substr(0,i+kKana))+
+            std::string(suffix.substr(i,kKana))+std::string(suffix.substr(i+kKana));
+    if(tail.size()+kKana==suffix.size())
+      for(size_t i=kKana;i+kKana<suffix.size();i+=kKana)
+        missing|=tail==std::string(suffix.substr(0,i))+std::string(suffix.substr(i+kKana));
+    if(tail.size()==suffix.size())
+      for(size_t i=0;i+kKana<suffix.size();i+=kKana){
+        if(suffix.substr(i,kKana)==suffix.substr(i+kKana,kKana))continue;
+        swap|=tail==std::string(suffix.substr(0,i))+std::string(suffix.substr(i+kKana,kKana))+
+            std::string(suffix.substr(i,kKana))+std::string(suffix.substr(i+2*kKana));
+      }
+    // The independently witnessed connective is one of these exact
+    // grammatical dakuten errors (not arbitrary voicing or substitution).
+    dakuten=(suffix=="ので"&&tail=="のて")||
+            (suffix=="けれど"&&tail=="けれと")||
+            (suffix=="けれども"&&tail=="けれとも")||
+            (suffix=="けど"&&tail=="けと")||
+            (suffix=="けども"&&tail=="けとも");
+    if(repeated||swap||missing||dakuten)
+      choice.Offer(2,std::string(head)+std::string(suffix),true);
+  }
+  if(choice.ambiguous){result.protected_tail=true;return result;}
+  if(!choice.surface.empty()){result.value=std::move(choice.surface);result.preview=choice.ConfidentPreview();}
+  return result;
+}
+}  // namespace
+
 std::optional<std::string> RepairNativePoliteAuxiliary(
     View typed, View native_tail, bool* reversible_preview) {
+  const auto dependent=RepairPoliteConnector(typed,native_tail,kPoliteConnectorHeads);
+  if(dependent.protected_tail||dependent.value){
+    if(reversible_preview)*reversible_preview=dependent.preview;
+    return dependent.value;
+  }
   if(reversible_preview)*reversible_preview=false;
   if(!IsKana(typed)||typed!=native_tail||typed.size()<3*kKana)return std::nullopt;
   constexpr View endings[]={"ます","ました","ません","ませんでした","ましょう",
@@ -1470,6 +1544,11 @@ bool NativeCopulaBoundary(const NativeTeUnit& unit, bool nominal_left,
 
 std::optional<std::string> RepairNativeCopulaAuxiliary(
     View typed, View native_tail, bool* reversible_preview) {
+  const auto dependent=RepairPoliteConnector(typed,native_tail,kNominalConnectorHeads);
+  if(dependent.protected_tail||dependent.value){
+    if(reversible_preview)*reversible_preview=dependent.preview;
+    return dependent.value;
+  }
   constexpr View endings[]={
     "です","でした","ですか","でしたか","ですね","ですよね",
     "でしょう","でしょうか","でしょうね","でございます",
@@ -1538,6 +1617,13 @@ constexpr View kJudgementEndings[]={
 
 std::optional<std::string> RepairNativeJudgementClause(
     View typed, View native_tail, bool adjective, bool* reversible_preview) {
+  if(adjective){
+    const auto dependent=RepairPoliteConnector(typed,native_tail,kAdjectiveConnectorHeads);
+    if(dependent.protected_tail||dependent.value){
+      if(reversible_preview)*reversible_preview=dependent.preview;
+      return dependent.value;
+    }
+  }
   constexpr View adjective_endings[]={
     "です","ですか","ですね","ですよね","でしょう","でしょうか",
     "でしょうね","ですので","ですけれど","ですが","ですから",

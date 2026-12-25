@@ -7,6 +7,12 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <optional>
+#include <algorithm>
+#include "gui/rekey_assist/draft_diff.h"
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <utility>
@@ -92,7 +98,169 @@ bool Addon::present() const {
 LocalJob::LocalJob(Addon addon, QByteArray data)
     : addon_(std::move(addon)), data_(std::move(data)) {}
 
+#ifdef _WIN32
+namespace {
+// Use Windows' installed System32 curl directly, not a shell or PATH lookup.
+// -q disables user curl config. No proxies, redirects, arbitrary URLs or
+// model downloads. JSON is stdin, never an argument or a temporary file.
+std::optional<QByteArray> OllamaHttp(const QString& path,const QByteArray* body,
+                                     int limit,QThread& owner,const QElapsedTimer& timer) {
+  if(path!="/api/status"&&path!="/api/tags"&&path!="/api/chat")return std::nullopt;
+  if((path=="/api/chat")!=(body!=nullptr))return std::nullopt;
+  const int remaining=90000-static_cast<int>(timer.elapsed());
+  if(remaining<=0||owner.isInterruptionRequested())return std::nullopt;
+  wchar_t system_dir[MAX_PATH]={};
+  const UINT length=GetSystemDirectoryW(system_dir,MAX_PATH);
+  if(!length||length>=MAX_PATH)return std::nullopt;
+  const QString system=QDir::fromNativeSeparators(QString::fromWCharArray(system_dir));
+  const QString executable=system+"/curl.exe";
+  if(!Regular(system,true)||!Regular(executable))return std::nullopt;
+  QProcess child;
+  child.setStandardErrorFile(QProcess::nullDevice());
+  QProcessEnvironment env;
+  env.insert("PATH",system);
+  env.insert("SystemRoot",QFileInfo(system).absolutePath());
+  child.setProcessEnvironment(env);
+  child.setWorkingDirectory(system);
+  child.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+    args->flags|=CREATE_NO_WINDOW|BELOW_NORMAL_PRIORITY_CLASS;
+  });
+  QStringList args={"-q","--silent","--fail","--noproxy","*","--proxy","",
+      "--proto","=http","--max-redirs","0","--connect-timeout","2",
+      "--max-time",QString::number(std::max(1,(remaining+999)/1000)),
+      "--max-filesize",QString::number(limit),"--write-out","\n%{http_code}"};
+  if(body)args<<QStringLiteral("--header")<<QStringLiteral("Content-Type: application/json; charset=utf-8")
+      <<QStringLiteral("--data-binary")<<QStringLiteral("@-");
+  args<<QStringLiteral("http://127.0.0.1:11434")+path;
+  child.start(executable,args);
+  if(!child.waitForStarted(2000)||owner.isInterruptionRequested()||
+      (body&&child.write(*body)!=body->size())){
+    child.kill();child.waitForFinished(1000);return std::nullopt;
+  }
+  child.closeWriteChannel();
+  QByteArray response;
+  while(child.state()!=QProcess::NotRunning){
+    if(owner.isInterruptionRequested()||timer.elapsed()>=90000){
+      child.kill();child.waitForFinished(1000);response.fill(0);return std::nullopt;
+    }
+    child.waitForReadyRead(30);
+    response+=child.readAllStandardOutput();
+    if(response.size()>limit+4){child.kill();child.waitForFinished(1000);response.fill(0);return std::nullopt;}
+  }
+  response+=child.readAllStandardOutput();
+  if(owner.isInterruptionRequested()||child.exitStatus()!=QProcess::NormalExit||
+     child.exitCode()!=0||response.size()>limit+4||!response.endsWith("\n200")){
+    response.fill(0);return std::nullopt;
+  }
+  response.chop(4);
+  return response;
+}
+std::optional<QJsonObject> JsonObject(const std::optional<QByteArray>& bytes){
+  if(!bytes)return std::nullopt;
+  QJsonParseError error;
+  const auto doc=QJsonDocument::fromJson(*bytes,&error);
+  if(error.error!=QJsonParseError::NoError||!doc.isObject())return std::nullopt;
+  return doc.object();
+}
+bool CloudDisabled(const std::optional<QJsonObject>& data) {
+  if(!data||!data->value("cloud").isObject())return false;
+  const auto v=data->value("cloud").toObject().value("disabled");
+  return v.isBool()&&v.toBool();
+}
+QStringList LocalModels(const std::optional<QJsonObject>& data) {
+  QStringList result;
+  if(!data||!data->value("models").isArray())return result;
+  const auto models=data->value("models").toArray();
+  if(models.size()>512)return {};
+  auto str=[](const QJsonValue& v){return v.toString().toUtf8();};
+  for(const auto row:models){
+    if(!row.isObject())continue;
+    const auto o=row.toObject();
+    // A malformed non-string field is not proof that the model is local.
+    bool valid=true;
+    for(const auto* field:{"remote_model","remote_host"})
+      if(o.contains(field)&&!o.value(field).isString())valid=false;
+    if(!valid||!o.value("size").isDouble())continue;
+    const auto name=str(o.value("name")),model=str(o.value("model"));
+    const auto remote=str(o.value("remote_model")),host=str(o.value("remote_host"));
+    const auto format=str(o.value("details").toObject().value("format"));
+    const auto digest=str(o.value("digest"));
+    if(ValidLocalModelRecord(true,name.toStdString(),model.toStdString(),
+        remote.toStdString(),host.toStdString(),format.toStdString(),
+        digest.toStdString(),o.value("size").toDouble())){
+      const auto value=QString::fromUtf8(name);
+      if(!result.contains(value))result<<value;
+    }
+  }
+  result.sort();return result;
+}
+}  // namespace
+#endif
+
+LocalJob::LocalJob(QString model,QString task,QByteArray data)
+    : addon_{QString(),false},ollama_(true),model_(std::move(model)),
+      task_(std::move(task)),data_(std::move(data)) {}
+
+void LocalJob::RunOllama() {
+#ifdef _WIN32
+  QElapsedTimer timer;timer.start();
+  // No draft is sent until every preflight gate succeeds. Status is an
+  // experimental Ollama endpoint: older versions fail closed.
+  if(!CloudDisabled(JsonObject(OllamaHttp("/api/status",nullptr,65536,*this,timer)))){
+    error_=QStringLiteral("Ollamaのクラウド無効状態を確認できません。OLLAMA_NO_CLOUD=1で再起動し、対応版のローカルサーバーを起動してください。文章は送信していません。");
+    data_.fill(0);return;
+  }
+  models_=LocalModels(JsonObject(OllamaHttp("/api/tags",nullptr,1048576,*this,timer)));
+  if(model_.isEmpty()){
+    if(models_.isEmpty())error_=QStringLiteral("確認できるGGUFのローカルモデルがありません。モデルの一覧を確認してください。");
+    return;
+  }
+  const auto name=model_.toUtf8();
+  if(!ValidLocalModelName(name.toStdString())||!models_.contains(model_)||
+     isInterruptionRequested()||data_.isEmpty()||data_.size()>4096){
+    error_=QStringLiteral("選んだモデルが現在のローカル一覧にありません。文章は送信していません。");
+    data_.fill(0);return;
+  }
+  QString instruction;
+  if(task_=="ollama-proof")instruction=QStringLiteral("日本語の誤字、脱字、文法を修正してください。");
+  else if(task_=="ollama-polite")instruction=QStringLiteral("意味を保って自然な丁寧な日本語にしてください。");
+  else if(task_=="ollama-short")instruction=QStringLiteral("意味を保って簡潔な自然な日本語にしてください。");
+  else {data_.fill(0);return;}
+  instruction+=QStringLiteral("固有名詞や事実、否定や時制は保持し、説明・見出し・推論・引用符を追加せず、修正した本文だけを返してください。");
+  const auto text=QString::fromUtf8(data_);
+  if(text.toUtf8()!=data_){data_.fill(0);return;}
+  QByteArray body=QJsonDocument(QJsonObject{
+    {"model",model_},{"stream",false},{"think",false},
+    {"options",QJsonObject{{"num_ctx",4096},{"num_predict",512},{"temperature",0.1}}},
+    {"messages",QJsonArray{QJsonObject{{"role","system"},{"content",instruction}},
+                            QJsonObject{{"role","user"},{"content",text}}}}
+  }).toJson(QJsonDocument::Compact);
+  data_.fill(0);
+  // Recheck immediately before POST, even after local model discovery.
+  if(!CloudDisabled(JsonObject(OllamaHttp("/api/status",nullptr,65536,*this,timer)))){
+    body.fill(0);error_=QStringLiteral("ローカル専用状態が変わったため、文章は送信していません。");return;
+  }
+  const auto reply=JsonObject(OllamaHttp("/api/chat",&body,65536,*this,timer));
+  body.fill(0);
+  if(!reply||reply->value("model").toString()!=model_||
+     !reply->value("done").isBool()||!reply->value("done").toBool()||
+     reply->value("done_reason").toString()!="stop"||isInterruptionRequested()){
+    error_=QStringLiteral("ローカルモデルの応答が完了しませんでした。途中の文章は候補にしません。");return;
+  }
+  const auto message=reply->value("message").toObject();
+  if(message.value("role").toString()!="assistant"||
+     !message.value("content").isString()||message.contains("tool_calls"))return;
+  const auto content=message.value("content").toString().trimmed();
+  // Only returned content, never message.thinking, is displayed.
+  if(!content.isEmpty()&&content.toUtf8().size()<=16384)result_=content;
+#else
+  error_=QStringLiteral("Ollama連携はWindows用です。");
+  data_.fill(0);
+#endif
+}
+
 void LocalJob::run() {
+  if(ollama_){RunOllama();return;}
   QElapsedTimer timer;
   timer.start();
   if (!addon_.present()) return;
