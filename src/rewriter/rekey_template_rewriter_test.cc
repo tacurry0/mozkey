@@ -656,6 +656,18 @@ TEST(RekeyWorkEstimateTest, RecoveredExactRemainingAndPeriodicCycle) {
   EXPECT_EQ(WorkCeilProduct(1000000000000000000ULL,3600,1000000000000000000ULL),3600);
   EXPECT_FALSE(WorkCeilProduct(18446744073709551615ULL,18446744073709551615ULL,1));
 }
+TEST(RekeyTableToolsTest, QueryMultipleConditionsExactDecimalAndOr) {
+  using namespace rekey_tools;
+  TableQueryOptions o;o.conditions={{QueryConditionMode::kEqual,2,"未適用"},
+      {QueryConditionMode::kDecimalGe,3,"9007199254740993.01"}};
+  const std::string table="ID\t状態\t数値\n0001\t未適用\t9007199254740993.01\n0002\t未適用\t9007199254740993.001\n0003\t済\t9007199254740994\n0004\t済\t";
+  EXPECT_EQ(QueryTable(table,o).rows,1);o.any_condition=true;
+  EXPECT_EQ(QueryTable(table,o).rows,3);
+  auto invalid=QueryTable(table+"\n0005\t済\t1e3",o);
+  EXPECT_EQ(invalid.error,"condition_number");EXPECT_EQ(invalid.error_row,6);
+  EXPECT_EQ(invalid.error_condition,2);EXPECT_TRUE(invalid.text.empty());
+  o.conditions[1].term="";EXPECT_EQ(QueryTable(table,o).error,"condition_term");
+}
 TEST(RekeyTableToolsTest, RecoveredQueryFilterProjectionExactSort) {
   using namespace rekey_tools;
   TableQueryOptions o;o.csv=true;o.columns="3,1";o.filter=QueryFilter::kEqual;o.filter_col=3;o.term="未適用";o.sort=QuerySort::kDecimalAsc;o.sort_col=2;
@@ -681,9 +693,24 @@ TEST(RekeyTableToolsTest, GroupExactTotalsAndBlanks) {
   o.keys="1,1";EXPECT_EQ(GroupTable("A,B\nx,y",o).error,"keys");
 }
 
+TEST(RekeyToolsTest, LedgerReconciliationDetectsBothDirectionsWithoutCoercingIds) {
+  using namespace rekey_tools;
+  const auto a="端末ID\t備考\n0007\ta\n007\tb\n0011\tc\n0007\td\n1234567890123456\te\n\tblank";
+  const auto b="端末ID\t備考\n0007\ta\n0009\tb\n0011\tc\n0011\td\n1234567890123457\te\n\tblank";
+  TableLookupOptions o;
+  const auto r=ReconcileTable(a,b,o);
+  EXPECT_EQ(r.a_rows,6);EXPECT_EQ(r.b_rows,6);EXPECT_EQ(r.a_only,2);EXPECT_EQ(r.b_only,2);
+  EXPECT_EQ(r.shared,0);EXPECT_EQ(r.ambiguous,2);EXPECT_EQ(r.blank_a,1);EXPECT_EQ(r.blank_b,1);
+  EXPECT_NE(r.text.find("重複キー・要確認\t0007\t2\t1\t2,5\t2"),std::string::npos);
+  EXPECT_NE(r.text.find("Aのみ\t1234567890123456"),std::string::npos);
+  EXPECT_NE(r.text.find("Bのみ\t1234567890123457"),std::string::npos);
+  EXPECT_EQ(ReconcileTable("ID","ID\nx",o).b_only,1);
+  const auto l=LookupTable(a,b,o);EXPECT_EQ(l.rows,6);EXPECT_EQ(l.matched,2);EXPECT_EQ(l.not_found,2);
+  EXPECT_EQ(l.ambiguous,1);EXPECT_EQ(l.blank,1);
+}
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
-  EXPECT_EQ(FindToolNavigation(-1,"").size(),19);
+  EXPECT_EQ(FindToolNavigation(-1,"").size(),22);
   EXPECT_EQ(FindToolNavigation(4,"CIDR SPLIT"),(std::vector<int>{17}));
   EXPECT_EQ(FindToolNavigation(3,"CSV　ピボット"),(std::vector<int>{18}));
   EXPECT_EQ(FindToolNavigation(4,"CSV"),(std::vector<int>{}));
@@ -691,6 +718,43 @@ TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   EXPECT_TRUE(FindToolNavigation(99,"").empty());
 }
 
+TEST(RekeyToolsTest, MergeLogTimelineRespectsExplicitZonesAndUntimedLines) {
+  using namespace rekey_tools;
+  const auto r=MergeLogTimeline("2026-12-25 09:00:01 INFO 起動\n時刻なし",
+      "2026-12-25T00:00:00Z WARN 開始",1,0);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.timed[0],1);EXPECT_EQ(r.timed[1],1);
+  EXPECT_EQ(r.unknown[0],1);EXPECT_LT(r.text.find("B\t1"),r.text.find("A\t1"));
+  EXPECT_NE(r.text.find("1000\t情報"),std::string::npos);
+  EXPECT_TRUE(r.text.ends_with("時刻なし"));
+  EXPECT_EQ(MergeLogTimeline("2026-12-25 09:00:01 INFO 起動","",0,0).timed[0],0);
+  EXPECT_EQ(FindToolNavigation(2,"timeline merge"),(std::vector<int>{21}));
+}
+TEST(RekeyToolsTest, LogClassifyRetainsExplicitSeverityAndOriginalLineNumbers) {
+  using namespace rekey_tools;
+  const auto r=ClassifyLog("2026-12-24 22:00:00 [ERROR] 接続失敗\nINFO: errorとは別\n2026-12-24T22:01:00+09:00 ERROR 接続失敗\n  at trace\n警告: =1+1\nERROR_CODE ignored");
+  EXPECT_EQ(r.counts[1],2);EXPECT_EQ(r.counts[2],1);EXPECT_EQ(r.counts[3],1);
+  EXPECT_EQ(r.counts[6],2);EXPECT_EQ(r.unique,5);
+  EXPECT_NE(r.groups.find("エラー\t2\t1\t3\t2026-12-24 22:00:00\t2026-12-24T22:01:00+09:00\t接続失敗"),std::string::npos);
+  EXPECT_NE(r.details.find("警告\t\t'=1+1"),std::string::npos);
+  const auto filtered=ClassifyLog("ERROR fail\nINFO fine\nERROR fail",1);
+  EXPECT_EQ(filtered.counts[3],1);EXPECT_EQ(filtered.unique,1);
+  EXPECT_EQ(filtered.details.find("fine"),std::string::npos);
+  EXPECT_EQ(ParseLogRow("[ERROR]x",1).level,kLogUnknown);
+  EXPECT_EQ(ParseLogRow("2026-02-30 22:00:00 ERROR bad",1).level,kLogUnknown);
+  EXPECT_EQ(ClassifyLog(std::string("ERROR x\0",8)).error,"control");
+  EXPECT_EQ(FindToolNavigation(2,"log severity"),(std::vector<int>{20}));
+}
+TEST(RekeyToolsTest, IntervalBatchTracksElapsedAndUnionSeparately) {
+  using namespace rekey_tools;
+  auto r=IntervalBatch("unixms:1000\tunixms:3000\tA\nunixms:2000\tunixms:4000\tB\nunixms:9000\tunixms:1000",0);
+  EXPECT_EQ(r.valid,2);EXPECT_EQ(r.invalid,1);
+  EXPECT_EQ(r.total_ms,"4000");EXPECT_EQ(r.union_ms,"3000");
+  EXPECT_NE(r.text.find("2000\t0:00:02\tA"),std::string::npos);
+  r=IntervalBatch("2026/12/24 23:59:59.5\t2026-12-25 00:00:00+09:00",1);
+  EXPECT_EQ(r.total_ms,"500");EXPECT_EQ(r.union_ms,"500");
+  EXPECT_EQ(IntervalBatch("2026-12-24 00:00:00\t2026-12-25 00:00:00",0).invalid,1);
+  EXPECT_EQ(IntervalBatch("unixms:1\tunixms:0",0).invalid,1);
+}
 TEST(RekeyToolsTest, PivotTablePreservesGroupsAndMissingValues) {
   using namespace rekey_tools;
   TablePivotOptions o;o.csv=true;
@@ -704,6 +768,22 @@ TEST(RekeyToolsTest, PivotTablePreservesGroupsAndMissingValues) {
   o.column_col=1;EXPECT_EQ(PivotTable("A,B,C\nx,y,1",o).error,"columns");
 }
 
+
+TEST(RekeyToolsTest, CompoundKeyDiffPreservesScopeAndOriginalKeys) {
+  using namespace rekey_tools;
+  KeyedTableOptions o;
+  o.keys_a="1,2";o.keys_b="3,1";
+  const auto a="site\tid\tstatus\n東\t001\t未適用\n西\t001\t適用\n西\t002\tx\n西\t002\ty\n\t003\t未確認";
+  const auto b="id\tstatus\tsite\n001\t適用\t東\n001\t適用\t西\n002\tz\t西";
+  const auto r=CompareKeyedTables(a,b,o);
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.changed_keys,1);EXPECT_EQ(r.unchanged,1);
+  EXPECT_EQ(r.outputs[0],"Aキー1\tAキー2\tBキー1\tBキー2\t列名\tA（基準）\tB（比較先）\n東\t001\t東\t001\tstatus\t未適用\t適用");
+  EXPECT_EQ(r.outputs[3],"キー1\tキー2\tA件数\tB件数\n西\t002\t2\t1");
+  EXPECT_EQ(r.outputs[4],"側\t元の行番号\nA\t6");
+  o.keys_a="1,1";EXPECT_EQ(CompareKeyedTables(a,b,o).error,"keys");
+  EXPECT_EQ(FindToolNavigation(3,"台帳差分 複合キー"),(std::vector<int>{7}));
+}
 
 TEST(RekeyListCompareTest, ExactDiffAndExplicitNormalization) {
   using rekey_tools::CompareLists;

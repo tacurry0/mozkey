@@ -153,6 +153,35 @@ bool NativeTerminalVerbBoundary(const NativeTeUnit& unit);
 std::optional<std::string> RepairNativeTerminalClause(
     std::string_view typed,std::string_view native_tail,
     bool* reversible_preview=nullptr);
+// Independent i-adjective dictionary form, proven by both native POS ends.
+bool NativeTerminalAdjectiveBoundary(const NativeTeUnit& unit, bool adjective_left,
+                                     bool adjective_right);
+// Preserve the lexical verb/adjective, modality, tense, and negation while
+// repairing one witnessed kana edit in a complete judgement/uncertainty clause.
+std::optional<std::string> RepairNativeJudgementClause(
+    std::string_view typed, std::string_view native_tail, bool adjective,
+    bool* reversible_preview=nullptr);
+// A past form may be one native merged segment or two exact segments
+// (independent lexical stem + terminal past auxiliary ta/da).
+bool NativePastBoundary(const NativeTeUnit& current,const NativeTeUnit* before,
+                        bool left_stem,bool left_marker,bool right_marker,
+                        bool before_stem);
+std::optional<std::string> RepairNativePastClause(
+    std::string_view typed,std::string_view native_tail,
+    bool* reversible_preview=nullptr);
+// Non-independent terminal auxiliary tied to either an unchanged te/de
+// phrase or an independent lexical stem. No inference from spelling alone.
+bool NativeAspectBoundary(const NativeTeUnit& current,bool left_aux,bool right_aux,
+                          bool left_stem,bool previous_te,bool previous_stem);
+std::optional<std::string> RepairNativeAspectClause(
+    std::string_view typed,std::string_view native_tail,
+    bool* reversible_preview=nullptr);
+// Unchanged conditional predicate and actual ba marker, merged or split.
+bool NativeConditionalBoundary(const NativeTeUnit& current,const NativeTeUnit* before,
+    bool left_stem,bool left_marker,bool right_marker,bool before_stem);
+std::optional<std::string> RepairNativeConditionalClause(
+    std::string_view typed,std::string_view native_tail,
+    bool* reversible_preview=nullptr);
 // Actual native お-prefix plus independent conjugated verb witness.
 bool NativeHonorificVerbBoundary(const NativeTeUnit& current,
                                  bool merged_prefix, bool split_prefix);

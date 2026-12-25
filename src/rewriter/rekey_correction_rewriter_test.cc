@@ -1212,6 +1212,236 @@ TEST_F(RekeyCorrectionTest, NativeTerminalClauseKeepsOriginalVerbAndMeaning) {
   EXPECT_FALSE(Run("おくるようにしていただけまませんか"));
 }
 
+TEST_F(RekeyCorrectionTest, NativeJudgementPreservesOriginalPredicateAndUncertainty) {
+  config_.set_rekey_correction_level(4);
+  auto* stem=Add("むずかしい","難しい");
+  stem->lid=stem->rid=pos_.GetRekeyTerminalAdjectiveId();
+  Add("かもしれ","かもしれ");Add("まません","まません");
+  ASSERT_TRUE(Run("むずかしいかもしれまません"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"難しい");
+  const auto& tail=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(tail.value,"かもしれません");
+  EXPECT_EQ(tail.effective_converted_segment_count(),2);
+  EXPECT_TRUE(tail.ranking_constraints & converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(tail.attributes & converter::Attribute::NO_LEARNING);
+  segments_.Clear();
+  stem=Add("おくる","送る");stem->lid=stem->rid=pos_.GetRekeyTerminalVerbId();
+  Add("とはおもいまませんでした","とはおもいまませんでした");
+  ASSERT_TRUE(Run("おくるとはおもいまませんでした"));
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"とはおもいませんでした");
+  segments_.Clear();
+  stem=Add("むずかしい","難しい");stem->lid=stem->rid=pos_.GetRekeyTerminalAdjectiveId();
+  Add("でです","でです");
+  ASSERT_TRUE(Run("むずかしいでです"));
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"です");
+  EXPECT_FALSE(segments_.conversion_segment(1).candidate(1).ranking_constraints &
+               converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  segments_.Clear();
+  stem=Add("むずかしい","難しい");stem->lid=pos_.GetRekeyTerminalAdjectiveId();stem->rid=pos_.GetGeneralNounId();
+  Add("かもしれまません","かもしれまません");
+  EXPECT_FALSE(Run("むずかしいかもしれまません"));
+  segments_.Clear();
+  stem=Add("むずかしい","難しい");stem->lid=stem->rid=pos_.GetRekeyTerminalAdjectiveId();
+  Add("かもしれません","かもしれません");
+  EXPECT_FALSE(Run("むずかしいかもしれません"));
+  segments_.Clear();
+  stem=Add("むずかしい","難しい");stem->lid=stem->rid=pos_.GetRekeyTerminalAdjectiveId();
+  Add("かもしれまません","かもしれまません");
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("むずかしいかもしれまません"));
+}
+
+TEST_F(RekeyCorrectionTest, NativePastClauseKeepsPastTenseAndOriginalPredicate) {
+  config_.set_rekey_correction_level(4);
+  auto* stem=Add("おくった","送った");
+  stem->lid=pos_.GetRekeyPastStemId();stem->rid=pos_.GetRekeyPastMarkerId();
+  stem->content_key="おくっ";stem->content_value="送っ";
+  Add("かもしれ","かもしれ");Add("まません","まません");
+  ASSERT_TRUE(Run("おくったかもしれまません"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"送った");
+  const auto& tail=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(tail.value,"かもしれません");
+  EXPECT_EQ(tail.effective_converted_segment_count(),2);
+  EXPECT_TRUE(tail.ranking_constraints & converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(tail.attributes & converter::Attribute::NO_LEARNING);
+  segments_.Clear();
+  stem=Add("よん","読ん");stem->lid=stem->rid=pos_.GetRekeyPastStemId();
+  auto* past=Add("だ","だ");past->lid=past->rid=pos_.GetRekeyPastMarkerId();
+  Add("ことがありまました","ことがありまました");
+  ASSERT_TRUE(Run("よんだことがありまました"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"読ん");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(0).value,"だ");
+  EXPECT_EQ(segments_.conversion_segment(2).candidate(1).value,"ことがありました");
+  segments_.Clear();
+  stem=Add("よん","読ん");stem->lid=stem->rid=pos_.GetGeneralNounId();
+  past=Add("だ","だ");past->lid=past->rid=pos_.GetRekeyPastMarkerId();
+  Add("ことがありまました","ことがありまました");
+  EXPECT_FALSE(Run("よんだことがありまました"));
+  segments_.Clear();
+  stem=Add("おくった","送った");stem->lid=pos_.GetRekeyPastStemId();stem->rid=pos_.GetRekeyPastMarkerId();
+  Add("かもしれません","かもしれません");
+  EXPECT_FALSE(Run("おくったかもしれません"));
+  segments_.Clear();
+  stem=Add("おくった","送った");stem->lid=pos_.GetRekeyPastStemId();stem->rid=pos_.GetRekeyPastMarkerId();
+  Add("かもしれまません","かもしれまません");
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("おくったかもしれまません"));
+}
+
+TEST_F(RekeyCorrectionTest, NativeAspectKeepsContinuousAndBenefactiveMeaning) {
+  config_.set_rekey_correction_level(4);
+  auto* stem=Add("おくっている","送っている");
+  stem->lid=pos_.GetRekeyPastStemId();stem->rid=pos_.GetRekeyAspectAuxiliaryId();
+  stem->content_key="おくっ";stem->content_value="送っ";
+  Add("かもしれ","かもしれ");Add("まません","まません");
+  ASSERT_TRUE(Run("おくっているかもしれまません"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"送っている");
+  const auto& tail=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(tail.value,"かもしれません");
+  EXPECT_EQ(tail.effective_converted_segment_count(),2);
+  EXPECT_TRUE(tail.ranking_constraints & converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(tail.attributes & converter::Attribute::NO_LEARNING);
+  segments_.Clear();
+  stem=Add("よんで","読んで");stem->lid=pos_.GetWeakCompoundVerbSuffixId();stem->rid=pos_.GetVerbSuffixId();
+  stem->content_key="よん";stem->content_value="読ん";
+  auto* aux=Add("いただく","頂く");aux->lid=aux->rid=pos_.GetRekeyAspectAuxiliaryId();
+  Add("とはおもいまませんでした","とはおもいまませんでした");
+  ASSERT_TRUE(Run("よんでいただくとはおもいまませんでした"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"読んで");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(0).value,"頂く");
+  EXPECT_EQ(segments_.conversion_segment(2).candidate(1).value,"とはおもいませんでした");
+  segments_.Clear();
+  stem=Add("おくっている","送っている");stem->lid=pos_.GetGeneralNounId();stem->rid=pos_.GetRekeyAspectAuxiliaryId();
+  Add("かもしれまません","かもしれまません");
+  EXPECT_FALSE(Run("おくっているかもしれまません"));
+  segments_.Clear();
+  stem=Add("おくっている","送っている");stem->lid=pos_.GetRekeyPastStemId();stem->rid=pos_.GetRekeyAspectAuxiliaryId();
+  Add("かもしれません","かもしれません");
+  EXPECT_FALSE(Run("おくっているかもしれません"));
+  segments_.Clear();
+  stem=Add("おくっている","送っている");stem->lid=pos_.GetRekeyPastStemId();stem->rid=pos_.GetRekeyAspectAuxiliaryId();
+  Add("かもしれまません","かもしれまません");
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("おくっているかもしれまません"));
+}
+
+TEST_F(RekeyCorrectionTest, NativeConditionalKeepsPredicateAndBaMarker) {
+  config_.set_rekey_correction_level(4);
+  auto* head=Add("わかれば","分かれば");
+  head->lid=pos_.GetRekeyConditionalStemId();head->rid=pos_.GetRekeyConditionalMarkerId();
+  head->content_key="わかれ";head->content_value="分かれ";
+  Add("おしえていただけまますか","おしえていただけまますか");
+  ASSERT_TRUE(Run("わかればおしえていただけまますか"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"分かれば");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"おしえていただけますか");
+  segments_.Clear();
+  head=Add("たかけれ","高けれ");
+  head->lid=head->rid=pos_.GetRekeyConditionalStemId();
+  auto* marker=Add("ば","ば");marker->lid=marker->rid=pos_.GetRekeyConditionalMarkerId();
+  Add("ごれんらくいただけまますか","ごれんらくいただけまますか");
+  ASSERT_TRUE(Run("たかければごれんらくいただけまますか"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"高けれ");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(0).value,"ば");
+  EXPECT_EQ(segments_.conversion_segment(2).candidate(1).value,"ごれんらくいただけますか");
+  segments_.Clear();
+  head=Add("わかれば","分かれば");head->lid=pos_.GetGeneralNounId();head->rid=pos_.GetRekeyConditionalMarkerId();
+  Add("おしえていただけまますか","おしえていただけまますか");
+  EXPECT_FALSE(Run("わかればおしえていただけまますか"));
+  segments_.Clear();
+  head=Add("わかれば","分かれば");head->lid=pos_.GetRekeyConditionalStemId();head->rid=pos_.GetRekeyConditionalMarkerId();
+  Add("おしえていただけますか","おしえていただけますか");
+  EXPECT_FALSE(Run("わかればおしえていただけますか"));
+  segments_.Clear();
+  head=Add("わかれば","分かれば");head->lid=pos_.GetRekeyConditionalStemId();head->rid=pos_.GetRekeyConditionalMarkerId();
+  Add("おしえていただけまますか","おしえていただけまますか");
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("わかればおしえていただけまますか"));
+}
+
+TEST_F(RekeyCorrectionTest, NativeAuxiliaryMissingDakutenPreservesLexicalHead) {
+  config_.set_rekey_correction_level(4);
+  auto* head=Add("よんで","読んで");head->lid=pos_.GetWeakCompoundVerbSuffixId();head->rid=pos_.GetVerbSuffixId();
+  head->content_key="よん";head->content_value="読ん";
+  Add("いたたけますか","いたたけますか");
+  ASSERT_TRUE(Run("よんでいたたけますか"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"読んで");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"いただけますか");
+  EXPECT_TRUE(segments_.conversion_segment(1).candidate(1).ranking_constraints & converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  segments_.Clear();
+  head=Add("わかれば","分かれば");head->lid=pos_.GetRekeyConditionalStemId();head->rid=pos_.GetRekeyConditionalMarkerId();
+  Add("おしえていたたけますか","おしえていたたけますか");
+  ASSERT_TRUE(Run("わかればおしえていたたけますか"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"分かれば");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"おしえていただけますか");
+  segments_.Clear();
+  head=Add("よんで","読んで");head->lid=pos_.GetWeakCompoundVerbSuffixId();head->rid=pos_.GetVerbSuffixId();
+  head->content_key="よん";head->content_value="読ん";
+  Add("いただけますか","いただけますか");
+  EXPECT_FALSE(Run("よんでいただけますか"));
+  segments_.Clear();
+  head=Add("よんで","読んで");head->lid=pos_.GetWeakCompoundVerbSuffixId();head->rid=pos_.GetVerbSuffixId();
+  head->content_key="よん";head->content_value="読ん";
+  Add("いたたけますか","いたたけますか");
+  context_.set_is_private_input(true);EXPECT_FALSE(Run("よんでいたたけますか"));
+}
+TEST_F(RekeyCorrectionTest, NativeGrammarKeepsExactTerminalPunctuation) {
+  config_.set_rekey_correction_level(4);
+  const auto build=[&](absl::string_view mark) {
+    segments_.Clear();
+    auto* head=Add("よんで","読んで");
+    head->lid=pos_.GetWeakCompoundVerbSuffixId();head->rid=pos_.GetVerbSuffixId();
+    head->content_key="よん";head->content_value="読ん";
+    Add("いたたけますか","いたたけますか");
+    Add(mark,mark);
+  };
+  for(const auto* mark:{"。","！","？"}){
+    build(mark);
+    const std::string reading=std::string("よんでいたたけますか")+mark;
+    ASSERT_TRUE(Run(reading));
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"読んで");
+    const auto& fixed=segments_.conversion_segment(1).candidate(1);
+    EXPECT_EQ(fixed.key,std::string("いたたけますか")+mark);
+    EXPECT_EQ(fixed.value,std::string("いただけますか")+mark);
+    EXPECT_EQ(fixed.effective_converted_segment_count(),2);
+    EXPECT_TRUE(fixed.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    EXPECT_EQ(segments_.conversion_segment(2).candidate(0).value,mark);
+  }
+  build("？");Add("！","！");
+  ASSERT_TRUE(Run("よんでいたたけますか？！"));
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"いただけますか？！");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).effective_converted_segment_count(),3);
+  build("、");EXPECT_FALSE(Run("よんでいたたけますか、"));
+  build("。");segments_.mutable_conversion_segment(2)->mutable_candidate(0)->value="！";
+  EXPECT_FALSE(Run("よんでいたたけますか。"));
+  build("。");segments_.mutable_conversion_segment(2)->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run("よんでいたたけますか。"));
+  build("。");context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("よんでいたたけますか。"));
+}
+TEST_F(RekeyCorrectionTest, TwoIndependentAuxiliaryTyposRequireExplicitChoice) {
+  config_.set_rekey_correction_level(4);
+  auto* head=Add("よんで","読んで");
+  head->lid=pos_.GetWeakCompoundVerbSuffixId();head->rid=pos_.GetVerbSuffixId();
+  head->content_key="よん";head->content_value="読ん";
+  Add("いたたけまますか","いたたけまますか");
+  ASSERT_TRUE(Run("よんでいたたけまますか"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"読んで");
+  const auto& repaired=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(repaired.value,"いただけますか");
+  EXPECT_FALSE(repaired.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(repaired.ranking_constraints&converter::RankingConstraint::NO_TOP);
+  segments_.Clear();
+  head=Add("よんで","読んで");head->lid=pos_.GetWeakCompoundVerbSuffixId();head->rid=pos_.GetVerbSuffixId();
+  head->content_key="よん";head->content_value="読ん";
+  Add("いたたたけますか","いたたたけますか");
+  EXPECT_FALSE(Run("よんでいたたたけますか"));
+  segments_.Clear();
+  head=Add("よんで","読んで");head->lid=pos_.GetWeakCompoundVerbSuffixId();head->rid=pos_.GetVerbSuffixId();
+  head->content_key="よん";head->content_value="読ん";
+  Add("いたたけまますか","いたたけまますか");
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("よんでいたたけまますか"));
+}
 TEST(RekeyStemTest, AmbiguousNamesAndUsersBlockCorrections) {
   rekey::StemRanker rank;
   EXPECT_TRUE(rank.Consider("確認", 2000, true, false, false));

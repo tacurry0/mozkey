@@ -58,6 +58,9 @@ jobs:
         shell: pwsh
         run: ./tools/dictionary/prepare_daily_dictionary.ps1
 
+      - name: Punctuation gate source validation
+        run: python -B tools/rekey/test_punctuation_matrix.py
+
       - name: Download verified dependencies
         working-directory: src
         run: python build_tools/update_deps.py
@@ -121,6 +124,20 @@ jobs:
           --probe src/bazel-bin/session/rekey_session_probe.exe
           --dataset src/bazel-bin/data_manager/oss/mozc.data
           --scope-xml src/bazel-testlogs/win32/tip/tip_surrounding_text_test/test.xml
+
+      - name: Verify punctuation SEND_KEY modes (Windows component, not desktop TSF)
+        run: >-
+          python -B tools/rekey/check_punctuation_matrix.py
+          --probe src/bazel-bin/session/rekey_session_probe.exe
+          --dataset src/bazel-bin/data_manager/oss/mozc.data
+
+      - name: Verify native terminal punctuation preview
+        working-directory: src
+        run: >-
+          bazelisk test --config oss_windows --config release_build
+          --cache_test_results=no --test_output=errors
+          --test_filter=EngineConverterTest.RekeyGrammarLivePreviewPreservesExactTerminalMark
+          //engine:engine_converter_test
 
       - name: Run Rekey feature and privacy tests
         working-directory: src
@@ -236,12 +253,12 @@ jobs:
           - scenario: UpgradeFrom0515
             run: '51349195792'
             artifact: '17678022451'
-          - scenario: UpgradeFrom0560
-            run: '51647745782'
-            artifact: '17798752703'
           - scenario: UpgradeFrom0565
             run: '51673590998'
             artifact: '17808384277'
+          - scenario: UpgradeFrom0569
+            run: '51687666796'
+            artifact: '17815445043'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -339,6 +356,8 @@ jobs:
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-9d3d02c6690e.msi'
           } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0565') {
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e24f91007c40.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0569') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-8995d590bdd5.msi'
           } else {
             Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
           }

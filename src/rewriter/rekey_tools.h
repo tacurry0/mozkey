@@ -31,18 +31,21 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {2,"計算 変換 電卓 日付 容量 時間 calculator"},
   {3,"表データ csv tsv 転置 重複 変換 table"},
   {3,"リスト照合 一覧 突合 差分 list"},
-  {3,"台帳差分 比較 差分 資産 diff"},
+  {3,"台帳差分 比較 差分 資産 複合キー セル変更 diff"},
   {0,"補正ルール 誤字 辞書 キー 読み typo"},
   {4,"アドレス抽出 ip ipv4 ipv6 mac アドレス extract"},
   {4,"cidr照合 ip ipv4 ipv6 ネットワーク subnet 判定"},
   {2,"ログ時刻 時刻 日付 タイムゾーン utc jst timestamp"},
   {4,"cidr集約 ip ipv4 ipv6 ネットワーク まとめ union"},
   {4,"cidr差分 ip ipv4 ipv6 ネットワーク 比較 diff"},
-  {3,"表の抽出 csv tsv フィルター 絞り込み 並べ替え query"},
+  {3,"表の抽出 csv tsv フィルター 絞り込み 複数条件 and or 並べ替え query"},
   {3,"表の集計 csv tsv グループ 分類 件数 合計 group"},
-  {3,"台帳の照合 csv tsv 参照 ルックアップ vlookup xlookup join"},
+  {3,"台帳の照合 csv tsv 参照 ルックアップ vlookup xlookup join 両方向 差分 reconciliation"},
   {4,"cidr分割 ip ipv4 ipv6 ネットワーク サブネット subnet split"},
   {3,"クロス集計 csv tsv ピボット pivot 部署 状態 集計"},
+  {2,"期間集計 作業時間 開始 終了 ログ 所要時間 duration interval"},
+  {2,"ログ分類 エラー 警告 重大 メッセージ 分類 集計 log severity error warn"},
+  {2,"ログ時系列 時間差 複数 統合 突合 timeline merge utc jst log"},
 };
 inline std::string NavigationFold(std::string_view text) {
   std::string result;
@@ -1681,9 +1684,100 @@ inline TableLookupResult LookupTable(std::string_view a,std::string_view b,
   return r;
 }
 
+// Reconcile two lists of composite keys. Unlike directional enrichment this
+// audits both sides. Duplicate keys are never reported as "missing"; one
+// review row represents the key with exact multiplicities and source lines.
+struct TableReconcileResult {
+  std::string text,error;
+  size_t a_rows=0,b_rows=0,a_only=0,b_only=0,shared=0,ambiguous=0,
+      blank_a=0,blank_b=0,error_row=0;
+  bool formula_like=false;
+};
+inline TableReconcileResult ReconcileTable(std::string_view a,std::string_view b,
+                                          const TableLookupOptions& o) {
+  auto fail=[](std::string why,size_t row=0){
+    TableReconcileResult f;f.error=std::move(why);f.error_row=row;return f;
+  };
+  TableReconcileResult r;
+  const auto x=ParseTable(a,o.csv_a?',':'\t'),y=ParseTable(b,o.csv_b?',':'\t');
+  if(!x.error.empty())return fail("A:"+x.error);
+  if(!y.error.empty())return fail("B:"+y.error);
+  const size_t wa=x.rows.front().size(),wb=y.rows.front().size(),start=o.header?1:0;
+  for(size_t i=0;i<x.rows.size();++i)if(x.rows[i].size()!=wa)return fail("A:rectangle",i+1);
+  for(size_t i=0;i<y.rows.size();++i)if(y.rows[i].size()!=wb)return fail("B:rectangle",i+1);
+  const auto ka=LookupColumns(o.keys_a,wa,8),kb=LookupColumns(o.keys_b,wb,8);
+  if(!ka||!kb||ka->size()!=kb->size())return fail("keys");
+  struct Record {TableRow key;std::array<std::vector<size_t>,2> lines;};
+  std::vector<Record> records,blanks;
+  std::map<TableRow,size_t> by_key;
+  auto add=[&](const ParsedTable& p,const std::vector<size_t>& cols,size_t side){
+    for(size_t i=start;i<p.rows.size();++i){
+      TableRow key;bool blank=false;
+      for(auto j:cols){const auto& v=p.rows[i][j];key.push_back(v);blank|=v.find_first_not_of(" \t\r\n")==v.npos;}
+      if(blank){
+        Record rec{std::move(key),{}};rec.lines[side].push_back(i+1);blanks.push_back(std::move(rec));
+        if(side==0)++r.blank_a;else ++r.blank_b;
+      }else{
+        const auto [it,added]=by_key.emplace(key,records.size());
+        if(added)records.push_back({std::move(key),{}});
+        records[it->second].lines[side].push_back(i+1);
+      }
+    }
+  };
+  r.a_rows=x.rows.size()-start;r.b_rows=y.rows.size()-start;
+  add(x,*ka,0);add(y,*kb,1);
+  auto append=[&](const TableRow& row){
+    if(!r.text.empty())r.text+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)r.text+='\t';
+      const auto& v=row[j];const auto pos=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=pos!=v.npos&&std::string_view("=+-@").find(v[pos])!=v.npos;
+      const bool quote=v.find_first_of("\t\r\n\"")!=v.npos;
+      if(quote)r.text+='"';
+      for(char c:v){if(c=='"')r.text+='"';r.text+=c;if(r.text.size()>1048576)return false;}
+      if(quote)r.text+='"';
+      if(r.text.size()>1048576)return false;
+    }
+    return true;
+  };
+  auto lines=[](const std::vector<size_t>& ids){
+    std::string out;for(auto i:ids){if(!out.empty())out+=',';out+=std::to_string(i);}return out;
+  };
+  TableRow header={"区分"};
+  for(size_t j=0;j<ka->size();++j)header.push_back("キー"+std::to_string(j+1));
+  header.insert(header.end(),{"A件数","B件数","A入力行","B入力行"});
+  if(!append(header))return fail("limit");
+  auto emit=[&](const Record& rec,std::string label){
+    TableRow row={std::move(label)};row.insert(row.end(),rec.key.begin(),rec.key.end());
+    row.push_back(std::to_string(rec.lines[0].size()));row.push_back(std::to_string(rec.lines[1].size()));
+    row.push_back(lines(rec.lines[0]));row.push_back(lines(rec.lines[1]));
+    return append(row);
+  };
+  // A first-seen order followed by B-only keys, no sorting or coercion.
+  for(const auto& rec:records){
+    if(rec.lines[0].size()>1||rec.lines[1].size()>1){
+      ++r.ambiguous;if(!emit(rec,"重複キー・要確認"))return fail("limit");
+    }else if(rec.lines[0].empty()){
+      ++r.b_only;if(!emit(rec,"Bのみ"))return fail("limit");
+    }else if(rec.lines[1].empty()){
+      ++r.a_only;if(!emit(rec,"Aのみ"))return fail("limit");
+    }else ++r.shared;
+  }
+  for(const auto& rec:blanks)
+    if(!emit(rec,rec.lines[0].empty()?"B空白キー":"A空白キー"))return fail("limit");
+  return r;
+}
+
 // Explicit column projection, literal filtering and exact stable sorting.
 enum class QueryFilter { kNone, kEqual, kContains, kNotEqual, kEmpty, kNotEmpty };
 enum class QuerySort { kNone, kTextAsc, kTextDesc, kDecimalAsc, kDecimalDesc };
+enum class QueryConditionMode { kNone, kEqual, kContains, kNotEqual, kEmpty,
+  kNotEmpty, kDecimalGe, kDecimalLe, kDecimalGt, kDecimalLt };
+struct TableQueryCondition {
+  QueryConditionMode mode=QueryConditionMode::kNone;
+  size_t col=1;
+  std::string term;
+};
 struct TableQueryOptions {
   bool csv=false, header=true;
   std::string columns;
@@ -1692,11 +1786,14 @@ struct TableQueryOptions {
   std::string term;
   QuerySort sort=QuerySort::kNone;
   size_t sort_col=1;
+  std::vector<TableQueryCondition> conditions;
+  bool any_condition=false;  // false: AND; true: OR
 };
 struct TableQueryResult {
   std::string text,error;
   size_t rows=0,input_rows=0,cols=0,error_row=0;
   bool formula_like=false;
+  size_t error_condition=0;
 };
 struct ExactDecimalSortKey {
   bool negative=false,blank=false;
@@ -1763,18 +1860,50 @@ inline TableQueryResult QueryTable(std::string_view input,const TableQueryOption
   if(o.filter!=QueryFilter::kNone&&(o.filter_col<1||o.filter_col>width))return fail("filter_col");
   if(o.sort!=QuerySort::kNone&&(o.sort_col<1||o.sort_col>width))return fail("sort_col");
   if(o.term.size()>4096)return fail("term");
+  if(o.conditions.size()>4 ||
+      (o.filter!=QueryFilter::kNone&&o.conditions.size()==4))return fail("condition_limit");
+  std::vector<TableQueryCondition> conditions;
+  if(o.filter!=QueryFilter::kNone)
+    conditions.push_back({static_cast<QueryConditionMode>(o.filter),o.filter_col,o.term});
+  for(const auto& c:o.conditions)conditions.push_back(c);
+  std::vector<std::optional<ExactDecimalSortKey>> thresholds(conditions.size());
+  size_t applicable=0;
+  for(size_t k=0;k<conditions.size();++k){
+    const auto& c=conditions[k];const int mode=static_cast<int>(c.mode);
+    if(mode<0||mode>9){r.error_condition=k+1;return fail("condition_mode");}
+    if(mode==0)continue;
+    ++applicable;
+    if(c.col<1||c.col>width){r.error_condition=k+1;return fail("filter_col");}
+    if(c.term.size()>4096){r.error_condition=k+1;return fail("term");}
+    if(mode>=6){
+      auto key=DecimalSortKey(c.term);
+      if(!key||key->blank){r.error_condition=k+1;return fail("condition_term");}
+      thresholds[k]=*key;
+    }
+  }
   std::vector<size_t> rows;
   const bool numeric=o.sort==QuerySort::kDecimalAsc||o.sort==QuerySort::kDecimalDesc;
   std::vector<ExactDecimalSortKey> keys(table.size());
   for(size_t i=first;i<table.size();++i){
-    if(o.filter!=QueryFilter::kNone){
-      const auto& v=table[i][o.filter_col-1];
-      const bool keep=o.filter==QueryFilter::kEqual?v==o.term:
-          o.filter==QueryFilter::kContains?v.find(o.term)!=std::string::npos:
-          o.filter==QueryFilter::kNotEqual?v!=o.term:
-          o.filter==QueryFilter::kEmpty?v.empty():!v.empty();
-      if(!keep)continue;
+    bool keep=!o.any_condition || applicable==0;
+    // Validate every active numeric criterion even under OR or after a failed
+    // AND condition; malformed data must not be silently treated as zero.
+    for(size_t k=0;k<conditions.size();++k){
+      const auto& c=conditions[k];const int mode=static_cast<int>(c.mode);
+      if(mode==0)continue;
+      const auto& v=table[i][c.col-1];bool match=false;
+      if(mode>=6){
+        auto key=DecimalSortKey(v);
+        if(!key){r.error_condition=k+1;return fail("condition_number",i+1);}
+        if(!key->blank){
+          const int cmp=CompareDecimalSortKey(*key,*thresholds[k]);
+          match=mode==6?cmp>=0:mode==7?cmp<=0:mode==8?cmp>0:cmp<0;
+        }
+      }else match=mode==1?v==c.term:mode==2?v.find(c.term)!=std::string::npos:
+          mode==3?v!=c.term:mode==4?v.empty():!v.empty();
+      if(o.any_condition)keep=keep||match;else keep=keep&&match;
     }
+    if(!keep)continue;
     if(numeric){
       auto key=DecimalSortKey(table[i][o.sort_col-1]);if(!key)return fail("number",i+1);keys[i]=*key;
     }
@@ -2025,6 +2154,294 @@ inline TablePivotResult PivotTable(std::string_view input,const TablePivotOption
   return r;
 }
 
+// Explicit start/end intervals, distinct elapsed union and sum of work
+// durations. No clock/timezone inference or double count of overlap in union.
+struct IntervalBatchResult {
+  std::string text,error,total_ms,union_ms;
+  size_t valid=0,invalid=0,escaped=0;
+};
+inline std::optional<int64_t> IntervalEndpoint(std::string_view raw,int zone) {
+  while(!raw.empty()&&(raw.front()==' '||raw.front()=='\r'))raw.remove_prefix(1);
+  while(!raw.empty()&&(raw.back()==' '||raw.back()=='\r'))raw.remove_suffix(1);
+  if(raw.empty()||raw.size()>95)return {};
+  std::string expr=Normalize(raw);
+  if(expr.starts_with("unix:")||expr.starts_with("unixms:"))return TimestampNanos(expr);
+  if(expr.starts_with("ts:"))expr.erase(0,3);
+  if(expr.size()>=10&&expr[4]=='/'&&expr[7]=='/'){expr[4]='-';expr[7]='-';}
+  // Append an explicitly selected fixed zone only to a syntactically
+  // zone-less full date/time. Never override a supplied offset.
+  if(zone>0&&expr.size()>=19){
+    const auto tail=std::string_view(expr).substr(19);
+    const bool absent=tail.empty()||(tail.starts_with('.')&&tail.size()>=2&&tail.size()<=10&&
+       std::all_of(tail.begin()+1,tail.end(),[](char c){return c>='0'&&c<='9';}));
+    if(absent)expr+=zone==1?"+09:00":"Z";
+  }
+  return TimestampNanos("ts:"+expr);
+}
+inline std::string IntervalClock(int64_t nanos) {
+  const uint64_t value=static_cast<uint64_t>(nanos);
+  const uint64_t secs=value/1000000000ULL;
+  auto pad=[](uint64_t v,size_t n){auto s=std::to_string(v);if(s.size()<n)s.insert(0,n-s.size(),'0');return s;};
+  std::string out=std::to_string(secs/3600)+":"+pad(secs/60%60,2)+":"+pad(secs%60,2);
+  if(value%1000000000ULL){
+    auto frac=pad(value%1000000000ULL,9);while(frac.back()=='0')frac.pop_back();out+="."+frac;
+  }
+  return out;
+}
+inline IntervalBatchResult IntervalBatch(std::string_view text,int zone) {
+  IntervalBatchResult r;
+  if(zone<0||zone>2||text.size()>262144){r.error="limit";return r;}
+  std::vector<std::pair<int64_t,int64_t>> spans;
+  GroupDecimal total;size_t line=0;
+  std::string output="入力行\t状態\t開始(JST)\t終了(JST)\t所要時間(ms)\t所要時間(H:MM:SS)\tラベル";
+  auto trim=[](std::string_view v){
+    while(!v.empty()&&(v.front()==' '||v.front()=='\r'))v.remove_prefix(1);
+    while(!v.empty()&&(v.back()==' '||v.back()=='\r'))v.remove_suffix(1);
+    return v;
+  };
+  while(!text.empty()){
+    const auto end=text.find('\n');auto row=trim(text.substr(0,end));++line;
+    if(line>1000){r={};r.error="limit";return r;}
+    if(end==text.npos)text={};else text.remove_prefix(end+1);
+    if(row.empty())continue;
+    const auto tab=row.find('\t');
+    auto rest=tab==row.npos?std::string_view():row.substr(tab+1);
+    const auto tab2=rest.find('\t');
+    auto label=tab2==rest.npos?std::string_view():trim(rest.substr(tab2+1));
+    bool label_ok=label.size()<=256;
+    for(unsigned char c:label)if(c<32||c==127)label_ok=false;
+    std::string safe_label=label_ok?std::string(label):"";
+    if(!safe_label.empty()&&std::string_view("=+-@").find(safe_label.front())!=std::string_view::npos){
+      safe_label.insert(safe_label.begin(),'\'');++r.escaped;
+    }
+    std::optional<int64_t> start,end_time;std::string status;
+    if(tab==row.npos||!label_ok){status="形式不正";}
+    else {
+      start=IntervalEndpoint(row.substr(0,tab),zone);
+      end_time=IntervalEndpoint(rest.substr(0,tab2),zone);
+      if(!start)status="開始不正";else if(!end_time)status="終了不正";
+      else if(*end_time<*start)status="逆順";else status="有効";
+    }
+    std::string millis,clock;
+    if(status=="有効"){
+      const int64_t duration=*end_time-*start;
+      spans.emplace_back(*start,*end_time);
+      // GroupDecimal's six-scale representation matches nanosecond to ms.
+      total=GroupAdd(std::move(total),GroupDecimal{false,std::to_string(duration)});
+      millis=TimestampDeltaMillis(duration);clock=IntervalClock(duration);++r.valid;
+    }else ++r.invalid;
+    output+="\n"+std::to_string(line)+"\t"+status+"\t"+
+      (start?FormatTimestamp(*start).jst:"")+"\t"+
+      (end_time?FormatTimestamp(*end_time).jst:"")+"\t"+millis+"\t"+clock+"\t"+safe_label;
+    if(output.size()>524288){r={};r.error="limit";return r;}
+  }
+  if(!r.valid&&!r.invalid){r.error="empty";return r;}
+  if(!spans.empty()){
+    std::sort(spans.begin(),spans.end());
+    auto merged=spans.front();int64_t union_total=0;
+    for(size_t i=1;i<spans.size();++i){
+      if(spans[i].first<=merged.second)merged.second=std::max(merged.second,spans[i].second);
+      else{union_total+=merged.second-merged.first;merged=spans[i];}
+    }
+    union_total+=merged.second-merged.first;
+    r.total_ms=GroupFormat(total);r.union_ms=TimestampDeltaMillis(union_total);
+  }
+  r.text=std::move(output);return r;
+}
+
+// Classify only an explicit leading level token (optionally following a
+// syntactically validated date/time prefix). Keep source line numbers and
+// unknown lines; text mentioning an error in the message is not a severity.
+inline constexpr size_t kLogUnknown = 6;
+inline constexpr std::array<std::string_view,7> kLogLabels={
+  "重大","エラー","警告","情報","デバッグ","トレース","未分類"
+};
+struct LogRow {
+  size_t level=kLogUnknown,line=0;
+  std::string time,message;
+};
+inline std::string_view LogTrimLeft(std::string_view s) {
+  while(!s.empty()&&(s.front()==' '||s.front()=='\t'))s.remove_prefix(1);
+  return s;
+}
+inline std::pair<std::string_view,std::string_view> LogTimePrefix(std::string_view s) {
+  const bool bracket=s.starts_with('[');
+  auto v=bracket?s.substr(1):s;
+  if(v.size()<19||!(v[4]=='-'||v[4]=='/')||v[7]!=v[4]||
+     (v[10]!='T'&&v[10]!=' ')||v[13]!=':'||v[16]!=':')return {{},s};
+  size_t n=19;
+  if(n<v.size()&&v[n]=='.'){
+    ++n;const size_t first=n;
+    while(n<v.size()&&v[n]>='0'&&v[n]<='9')++n;
+    if(n==first||n-first>9)return {{},s};
+  }
+  if(n<v.size()&&(v[n]=='Z'||v[n]=='z'))++n;
+  else if(n<v.size()&&(v[n]=='+'||v[n]=='-')){
+    if(v.size()-n<6)return {{},s};
+    n+=6;
+  }
+  if(!IntervalEndpoint(v.substr(0,n),2))return {{},s};
+  const auto raw=v.substr(0,n);
+  if(bracket){
+    if(n>=v.size()||v[n]!=']')return {{},s};
+    ++n;
+  }else if(n<v.size()&&v[n]!=' '&&v[n]!='\t')return {{},s};
+  return {raw,LogTrimLeft(v.substr(n))};
+}
+inline LogRow ParseLogRow(std::string_view raw,size_t line) {
+  LogRow r;r.line=line;
+  auto s=LogTrimLeft(raw);
+  auto [time,rest]=LogTimePrefix(s);
+  if(!time.empty()){r.time=std::string(time);s=rest;}
+  const bool bracket=s.starts_with('[');
+  auto token=bracket?s.substr(1):s;
+  const auto end=bracket?token.find(']'):token.find_first_of(" :\t");
+  const auto level=token.substr(0,end);
+  std::string folded(level);
+  for(char& c:folded)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
+  // Microsoft Event Viewer Japanese names plus exact conventional aliases.
+  if(folded=="fatal"||folded=="critical"||folded=="crit"||level=="重大")r.level=0;
+  else if(folded=="error"||folded=="err"||level=="エラー")r.level=1;
+  else if(folded=="warn"||folded=="warning"||level=="警告")r.level=2;
+  else if(folded=="info"||folded=="information"||level=="情報")r.level=3;
+  else if(folded=="debug"||level=="デバッグ")r.level=4;
+  else if(folded=="trace"||level=="トレース"||level=="詳細")r.level=5;
+  if(bracket&&end==token.npos)r.level=kLogUnknown;
+  if(!bracket&&end==token.npos&&r.level!=kLogUnknown){
+    r.message.clear();return r;
+  }
+  if(r.level!=kLogUnknown){
+    auto tail=token.substr(end+(bracket?1:0));
+    if(bracket&&!tail.empty()&&tail.front()!=' '&&tail.front()!='\t'&&tail.front()!=':'){
+      r.level=kLogUnknown;
+    }else{
+      tail=LogTrimLeft(tail);
+      if(tail.starts_with(':'))tail=LogTrimLeft(tail.substr(1));
+      r.message=std::string(tail);return r;
+    }
+  }
+  r.message=std::string(s);return r;
+}
+struct LogClassifyResult {
+  std::string details,groups,error;
+  std::array<size_t,7> counts{};
+  size_t lines=0,blank=0,unique=0,escaped=0,error_line=0;
+};
+inline LogClassifyResult ClassifyLog(std::string_view input,int filter=-1) {
+  auto fail=[](std::string e,size_t line=0){
+    LogClassifyResult r;r.error=std::move(e);r.error_line=line;return r;
+  };
+  if(filter < -1 || filter > 6 || input.size()>262144)return fail("limit");
+  if(input.starts_with("\xef\xbb\xbf"))input.remove_prefix(3);
+  LogClassifyResult r;
+  struct Group {LogRow row;size_t count=0,last_line=0;std::string last_time;};
+  std::vector<Group> groups;
+  std::map<std::pair<size_t,std::string>,size_t> indices;
+  std::string detail="入力行\tレベル\t記載時刻\tメッセージ";
+  std::string summary="レベル\t件数\t最初の行\t最後の行\t最初の記載時刻\t最後の記載時刻\tメッセージ";
+  auto encode=[&](std::string_view text){
+    std::string cell(text);
+    auto p=text.find_first_not_of(" \t");
+    if(p!=text.npos&&std::string_view("=+-@").find(text[p])!=text.npos){
+      cell.insert(cell.begin(),'\'');++r.escaped;
+    }
+    if(cell.find_first_of("\t\"")==std::string::npos)return cell;
+    std::string out="\"";for(char c:cell){if(c=='"')out+='"';out+=c;}out+='"';return out;
+  };
+  while(!input.empty()){
+    const auto e=input.find('\n');auto raw=input.substr(0,e);++r.lines;
+    if(r.lines>4096)return fail("limit",r.lines);
+    if(e==input.npos)input={};else input.remove_prefix(e+1);
+    if(raw.ends_with('\r'))raw.remove_suffix(1);
+    if(raw.size()>16384)return fail("limit",r.lines);
+    for(unsigned char c:raw)if((c<32&&c!='\t')||c==127)return fail("control",r.lines);
+    if(LogTrimLeft(raw).empty()){++r.blank;continue;}
+    const auto row=ParseLogRow(raw,r.lines);++r.counts[row.level];
+    if(filter!=-1&&row.level!=static_cast<size_t>(filter))continue;
+    detail+="\n"+std::to_string(row.line)+"\t"+std::string(kLogLabels[row.level])+
+      "\t"+encode(row.time)+"\t"+encode(row.message);
+    auto key=std::pair{row.level,row.message};
+    const auto [it,added]=indices.emplace(std::move(key),groups.size());
+    if(added)groups.push_back({row,1,row.line,row.time});
+    else{auto& g=groups[it->second];++g.count;g.last_line=row.line;g.last_time=row.time;}
+    if(detail.size()>524288)return fail("limit",r.lines);
+  }
+  if(r.lines==r.blank)return fail("empty");
+  for(const auto& g:groups){
+    summary+="\n"+std::string(kLogLabels[g.row.level])+"\t"+std::to_string(g.count)+
+      "\t"+std::to_string(g.row.line)+"\t"+std::to_string(g.last_line)+
+      "\t"+encode(g.row.time)+"\t"+encode(g.last_time)+"\t"+encode(g.row.message);
+    if(summary.size()>524288)return fail("limit");
+  }
+  r.unique=groups.size();
+  r.details=std::move(detail);r.groups=std::move(summary);return r;
+}
+
+// Two independently pasted logs. The selected fixed timezone may only
+// fill an absent offset; a recorded offset always wins. Untimed lines stay
+// separate at the bottom instead of inheriting an adjacent timestamp.
+struct LogTimelineResult {
+  std::string text,error;
+  std::array<size_t,2> rows{},blank{},timed{},unknown{};
+  size_t error_line=0,error_side=0,escaped=0;
+};
+inline LogTimelineResult MergeLogTimeline(std::string_view a,std::string_view b,
+                                         int zone_a,int zone_b) {
+  LogTimelineResult r;
+  auto fail=[](std::string e,size_t side=0,size_t line=0){
+    LogTimelineResult v;v.error=std::move(e);v.error_side=side;v.error_line=line;return v;
+  };
+  if(zone_a<0||zone_a>2||zone_b<0||zone_b>2||a.size()>262144||b.size()>262144)return fail("limit");
+  struct Entry {size_t side,line;LogRow row;std::string original;std::optional<int64_t> time;};
+  std::vector<Entry> entries;
+  std::array<std::string_view,2> inputs={a,b};
+  const std::array<int,2> zones={zone_a,zone_b};
+  for(size_t side=0;side<2;++side){
+    auto input=inputs[side];
+    if(input.starts_with("\xef\xbb\xbf"))input.remove_prefix(3);
+    while(!input.empty()){
+      auto e=input.find('\n');auto raw=input.substr(0,e);
+      size_t line=++r.rows[side];
+      if(line>4096)return fail("limit",side,line);
+      if(e==input.npos)input={};else input.remove_prefix(e+1);
+      if(raw.ends_with('\r'))raw.remove_suffix(1);
+      if(raw.size()>16384)return fail("limit",side,line);
+      for(unsigned char c:raw)if((c<32&&c!='\t')||c==127)return fail("control",side,line);
+      if(LogTrimLeft(raw).empty()){++r.blank[side];continue;}
+      auto row=ParseLogRow(raw,line);
+      auto time=row.time.empty()?std::nullopt:IntervalEndpoint(row.time,zones[side]);
+      if(time)++r.timed[side];else ++r.unknown[side];
+      entries.push_back({side,line,std::move(row),std::string(raw),time});
+    }
+  }
+  if(entries.empty())return fail("empty");
+  std::stable_sort(entries.begin(),entries.end(),[](const Entry& x,const Entry& y){
+    if(x.time.has_value()!=y.time.has_value())return x.time.has_value();
+    return x.time&&y.time&&*x.time<*y.time;
+  });
+  auto encode=[&](std::string_view text){
+    std::string cell(text);
+    auto p=text.find_first_not_of(" \t");
+    if(p!=text.npos&&std::string_view("=+-@").find(text[p])!=text.npos){cell.insert(cell.begin(),'\'');++r.escaped;}
+    if(cell.find_first_of("\t\"")==std::string::npos)return cell;
+    std::string out="\"";for(char c:cell){if(c=='"')out+='"';out+=c;}out+='"';return out;
+  };
+  r.text="入力元\t元の行\tUTC\tJST\t前の記録との差(ms)\tレベル\t記載時刻\t原文";
+  std::optional<int64_t> previous;
+  for(const auto& v:entries){
+    std::string utc,jst,delta;
+    if(v.time){
+      const auto t=FormatTimestamp(*v.time);utc=t.utc;jst=t.jst;
+      if(previous)delta=TimestampDeltaMillis(*v.time-*previous);
+      previous=v.time;
+    }
+    r.text+="\n"+std::string(v.side?"B":"A")+"\t"+std::to_string(v.line)+"\t"+utc+"\t"+jst+
+      "\t"+delta+"\t"+std::string(kLogLabels[v.row.level])+"\t"+encode(v.row.time)+"\t"+encode(v.original);
+    if(r.text.size()>1048576)return fail("output_limit",v.side,v.line);
+  }
+  return r;
+}
+
 // Compare two explicit one-column lists without mutating the original strings.
 // Use the first spelling from each list for output, even when comparison is
 // configured to ignore ASCII letter case or surrounding ASCII spaces.
@@ -2123,6 +2540,8 @@ struct KeyedTableOptions {
   bool csv_a = false, csv_b = false, headers = true;
   size_t key_a = 0, key_b = 0;  // Zero-based, chosen separately.
   bool ignore_ascii_case = false, trim_ascii_spaces = false;
+  // Optional one-based compound keys, supplied in corresponding order.
+  std::string keys_a = {}, keys_b = {};
 };
 struct KeyedTableResult {
   std::array<std::string, 5> outputs;  // Changed cells, A only, B only, duplicates, blank keys.
@@ -2156,7 +2575,13 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   };
   if (!uniform(left,wa)) return fail("A:rectangle");
   if (!uniform(right,wb)) return fail("B:rectangle");
-  if (o.key_a>=wa || o.key_b>=wb) return fail("key_column");
+  std::vector<size_t> ka{o.key_a},kb{o.key_b};
+  if(!o.keys_a.empty() || !o.keys_b.empty()){
+    const auto x=LookupColumns(o.keys_a,wa,8),y=LookupColumns(o.keys_b,wb,8);
+    if(!x||!y||x->size()!=y->size())return fail("keys");
+    ka=*x;kb=*y;
+  }
+  if (ka.front()>=wa || kb.front()>=wb) return fail("key_column");
   if (wa!=wb) return fail("columns");
 
   const size_t offset = o.headers ? 1 : 0;
@@ -2175,12 +2600,20 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
     return true;
   };
   if (o.headers && (!valid_headers(ha) || !valid_headers(hb))) return fail("headers_duplicate");
-  result.key_labels = {ha[o.key_a], hb[o.key_b]};
+  auto label=[](const TableRow& h,const std::vector<size_t>& keys){
+    std::string text;
+    for(size_t i=0;i<keys.size();++i){if(i)text+=" + ";text+=h[keys[i]];}
+    return text;
+  };
+  result.key_labels={label(ha,ka),label(hb,kb)};
+  auto contains=[](const std::vector<size_t>& keys,size_t c){
+    return std::find(keys.begin(),keys.end(),c)!=keys.end();
+  };
   std::vector<std::pair<size_t,size_t>> pairs;
   std::vector<size_t> others;
-  for (size_t j=0;j<wb;++j) if (j!=o.key_b) others.push_back(j);
+  for (size_t j=0;j<wb;++j) if (!contains(kb,j)) others.push_back(j);
   for (size_t i=0;i<wa;++i) {
-    if (i==o.key_a) continue;
+    if (contains(ka,i)) continue;
     if (o.headers) {
       auto it=std::find_if(others.begin(),others.end(),[&](size_t j){return ha[i]==hb[j];});
       if (it==others.end()) return fail("headers_mismatch");
@@ -2191,7 +2624,8 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   }
   result.rows={left.rows.size()-offset,right.rows.size()-offset};
   if (!result.rows[0] && !result.rows[1]) return fail("empty");
-  using Index=std::map<std::string,std::vector<size_t>>;
+  using Key=std::vector<std::string>;
+  using Index=std::map<Key,std::vector<size_t>>;
   Index li,ri;
   auto key=[&](std::string_view s) {
     if (o.trim_ascii_spaces) {
@@ -2201,6 +2635,16 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
     std::string k(s);
     if (o.ignore_ascii_case) for(char& c:k) if(c>='A'&&c<='Z') c+='a'-'A';
     return k;
+  };
+  auto raw_key=[](const TableRow& row,const std::vector<size_t>& columns){
+    TableRow values;
+    for(auto c:columns)values.push_back(row[c]);
+    return values;
+  };
+  auto composite=[&](const TableRow& row,const std::vector<size_t>& columns){
+    Key values;
+    for(auto c:columns){auto part=key(row[c]);if(part.empty())return Key{};values.push_back(std::move(part));}
+    return values;
   };
   // Own output encoding: quote fields exactly, warn about formula-like values
   // and bound the aggregate output before returning anything for copy.
@@ -2225,15 +2669,23 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
     total+=out.size()-before;
     return true;
   };
-  const std::array<TableRow,5> output_headers = {{{"Aキー","Bキー","列名","A（基準）","B（比較先）"},ha,hb,{"キー","A件数","B件数"},{"側","元の行番号"}}};
+  std::array<TableRow,5> output_headers = {{{"Aキー","Bキー","列名","A（基準）","B（比較先）"},ha,hb,{"キー","A件数","B件数"},{"側","元の行番号"}}};
+  if(ka.size()>1){
+    output_headers[0].clear();output_headers[3].clear();
+    for(size_t j=0;j<ka.size();++j)output_headers[0].push_back("Aキー"+std::to_string(j+1));
+    for(size_t j=0;j<kb.size();++j)output_headers[0].push_back("Bキー"+std::to_string(j+1));
+    output_headers[0].insert(output_headers[0].end(),{"列名","A（基準）","B（比較先）"});
+    for(size_t j=0;j<ka.size();++j)output_headers[3].push_back("キー"+std::to_string(j+1));
+    output_headers[3].insert(output_headers[3].end(),{"A件数","B件数"});
+  }
   auto append=[&](size_t category,const TableRow& row){
     if(!result.counts[category] && !append_encoded_row(category,output_headers[category]))return false;
     if(!append_encoded_row(category,row))return false;
     ++result.counts[category];return true;
   };
-  auto index=[&](const ParsedTable& t, size_t ki, Index& indexes,size_t side) {
+  auto index=[&](const ParsedTable& t, const std::vector<size_t>& ki, Index& indexes,size_t side) {
     for(size_t row=offset;row<t.rows.size();++row) {
-      const auto k=key(t.rows[row][ki]);
+      const auto k=composite(t.rows[row],ki);
       if(k.empty()) {
         ++result.blank[side];
         if(!append(4,{side?"B":"A",std::to_string(row+1)}))return false;
@@ -2245,17 +2697,19 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
     }
     return true;
   };
-  if(!index(left,o.key_a,li,0)||!index(right,o.key_b,ri,1))return fail("output_limit");
-  auto count=[](const Index& idx,const std::string& k){auto it=idx.find(k);return it==idx.end()?size_t{0}:it->second.size();};
-  std::set<std::string> seen;
+  if(!index(left,ka,li,0)||!index(right,kb,ri,1))return fail("output_limit");
+  auto count=[](const Index& idx,const Key& k){auto it=idx.find(k);return it==idx.end()?size_t{0}:it->second.size();};
+  std::set<Key> seen;
   // Process keys in A order, then B-only keys in B order.
-  auto compare=[&](const ParsedTable& t,size_t ki,bool is_a){
+  auto compare=[&](const ParsedTable& t,const std::vector<size_t>& ki,bool is_a){
     for(size_t i=offset;i<t.rows.size();++i) {
-      const auto k=key(t.rows[i][ki]);
+      const auto k=composite(t.rows[i],ki);
       if(k.empty()||!seen.insert(k).second)continue;
       size_t n_a=count(li,k),n_b=count(ri,k);
       if(n_a>1||n_b>1) {
-        if(!append(3,{t.rows[i][ki],std::to_string(n_a),std::to_string(n_b)}))return false;
+        auto values=raw_key(t.rows[i],ki);
+        values.insert(values.end(),{std::to_string(n_a),std::to_string(n_b)});
+        if(!append(3,values))return false;
       } else if(n_a && !n_b) {
         if(!append(1,left.rows[li.at(k).front()]))return false;
       } else if(n_b && !n_a) {
@@ -2266,14 +2720,17 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
         bool changed=false;
         for(const auto& [x,y]:pairs) if(l[x]!=r[y]) {
           changed=true;
-          if(!append(0,{l[o.key_a],r[o.key_b],ha[x],l[x],r[y]}))return false;
+          auto values=raw_key(l,ka);const auto rkey=raw_key(r,kb);
+          values.insert(values.end(),rkey.begin(),rkey.end());
+          values.insert(values.end(),{ha[x],l[x],r[y]});
+          if(!append(0,values))return false;
         }
         if(changed)++result.changed_keys;else ++result.unchanged;
       }
     }
     return true;
   };
-  if(!compare(left,o.key_a,true)||!compare(right,o.key_b,false))return fail("output_limit");
+  if(!compare(left,ka,true)||!compare(right,kb,false))return fail("output_limit");
   return result;
 }
 

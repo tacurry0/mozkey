@@ -948,6 +948,35 @@ TEST_F(EngineConverterTest, Convert) {
   EXPECT_FALSE(IsCandidateListVisible(converter));
 }
 
+TEST_F(EngineConverterTest, RekeyGrammarLivePreviewPreservesExactTerminalMark) {
+  auto backend=std::make_shared<MockConverter>();
+  EngineConverter converter(backend,request_,config_);
+  composer_->SetPreeditTextForTestOnly("よんでいたたけますか？");
+  Segments segments;
+  AddSegmentWithSingleCandidate(&segments,"よんで","読んで");
+  AddSegmentWithSingleCandidate(&segments,"いたたけますか","いたたけますか");
+  AddSegmentWithSingleCandidate(&segments,"？","？");
+  auto* fixed=segments.mutable_conversion_segment(1)->add_candidate();
+  fixed->key=fixed->content_key="いたたけますか？";
+  fixed->value=fixed->content_value="いただけますか？";
+  fixed->converted_segment_count=2;
+  fixed->description="Rekey 読み補正";
+  fixed->attributes|=converter::Attribute::NO_LEARNING;
+  fixed->ranking_constraints|=converter::RankingConstraint::NO_TOP|
+      converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW;
+  EXPECT_CALL(*backend,StartConversion(_,_))
+      .WillOnce(DoAll(SetArgPointee<1>(segments),Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  EXPECT_EQ(converter.GetRekeyReversibleLivePreview("よんでいたたけますか？"),"読んでいただけますか？");
+  auto changed=GetSegments(converter);
+  changed.mutable_conversion_segment(1)->mutable_candidate(1)->value="いただけますか！";
+  SetSegments(changed,&converter);
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview("よんでいたたけますか？").empty());
+  changed=segments;
+  changed.mutable_conversion_segment(2)->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
+  SetSegments(changed,&converter);
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview("よんでいたたけますか？").empty());
+}
 TEST_F(EngineConverterTest, PromotePinnedCandidateWithoutReconversion) {
   request_->set_is_a11y_talkback_enabled(true);
   auto mock_converter = std::make_shared<MockConverter>();

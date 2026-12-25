@@ -39,6 +39,7 @@ ABSL_FLAG(bool, probe_greeting, false, "Run explicit greeting ordering fixtures"
 ABSL_FLAG(bool, probe_greeting_live, false, "Run live conversion before explicit Space");
 ABSL_FLAG(bool, probe_greeting_history, false, "Exercise history-enabled synthetic profile");
 ABSL_FLAG(bool, probe_typing_preview, false, "Observe live preview, editing and commit");
+ABSL_FLAG(bool, probe_punctuation_matrix, false, "Synthetic SEND_KEY punctuation modes (not desktop TSF)");
 ABSL_FLAG(int, probe_preview_delay, 0, "Live delay for typing preview replay");
 ABSL_FLAG(bool, probe_preview_zenz, false, "Exercise existing deferred Zenz path");
 
@@ -259,7 +260,7 @@ class Probe {
       return false;
     }
     auto* create = Begin(Input::CREATE_SESSION);
-    if (absl::GetFlag(FLAGS_probe_typing_preview)) {
+    if (absl::GetFlag(FLAGS_probe_typing_preview) || absl::GetFlag(FLAGS_probe_punctuation_matrix)) {
       create->mutable_capability()->set_text_deletion(
           commands::Capability::DELETE_PRECEDING_TEXT);
     }
@@ -272,6 +273,7 @@ class Probe {
     if (!Special(KeyEvent::ON)) return false;
     std::cout << (audit_ ? "rekey-session-audit-v1\t" : "rekey-session-v1\t")
               << mode << "\n";
+    if (absl::GetFlag(FLAGS_probe_punctuation_matrix)) return PunctuationMatrixReplay();
     if (absl::GetFlag(FLAGS_probe_typing_preview)) return TypingPreviewReplay();
     if (absl::GetFlag(FLAGS_probe_greeting)) return GreetingReplay(mode);
     if (absl::GetFlag(FLAGS_probe_auxiliary_repeat)) {
@@ -395,6 +397,112 @@ class Probe {
   bool Commit() {
     return Special(KeyEvent::ENTER) && out().consumed() && !out().has_preedit() &&
            out().has_result() && !out().result().value().empty();
+  }
+
+  bool PunctuationMatrixReplay() {
+    // Only the isolated test profile, never the user's configured IME.
+    // Pass settled key codes to the actual SessionHandler, not injected
+    // preedit/segments. Native TSF physical keyboard layouts remain separate.
+    if(absl::GetFlag(FLAGS_probe_mode)!="max"||
+       !absl::GetFlag(FLAGS_probe_greeting_live)||
+       absl::GetFlag(FLAGS_probe_preview_zenz))return false;
+    const auto saved=config::ConfigHandler::GetCopiedConfig();
+    const auto reset=[&](){
+      greeting_context_.Clear();
+      greeting_context_.set_revision(42);
+      greeting_context_.set_rekey_live_native_focus_generation(421);
+      greeting_context_.set_input_field_type(commands::Context::NORMAL);
+      greeting_context_.set_preceding_text("");
+      greeting_context_.set_following_text("");
+      Begin(Input::SEND_COMMAND)->mutable_command()->set_type(SessionCommand::RESET_CONTEXT);
+      return Eval()&&!out().has_preedit()&&!out().has_result();
+    };
+    const auto type=[&](std::string_view keys){
+      for(char ch:keys){
+        Begin(Input::SEND_KEY)->mutable_key()->set_key_code(static_cast<unsigned char>(ch));
+        if(!Eval()||!out().consumed()||out().has_result())return false;
+      }
+      return true;
+    };
+    const auto mature=[&](){
+      if(out().has_callback()&&out().callback().session_command().type()==SessionCommand::APPLY_LIVE_CONVERSION){
+        const auto cb=out().callback().session_command();
+        *Begin(Input::SEND_COMMAND)->mutable_command()=cb;
+        return Eval()&&!out().has_result();
+      }
+      return !out().has_result();
+    };
+    const auto trace=[&](std::string_view id,std::string_view stage){
+      const auto& output=out();
+      const bool conversion=output.has_all_candidate_words()&&
+          output.all_candidate_words().category()==commands::CONVERSION;
+      bool repair=false;
+      for(const auto& word:output.all_candidate_words().candidates())
+        if(word.annotation().description()=="Rekey 読み補正")repair=true;
+      std::cout<<"punctuation\t"<<id<<'\t'<<stage<<'\t'<<Preedit()<<'\t'
+          <<(output.has_result()?output.result().value():"")<<'\t'
+          <<(output.has_result()?output.result().key():"")<<'\t'
+          <<output.live_conversion()<<'\t'<<conversion<<'\t'<<repair<<'\t'
+          <<output.consumed()<<'\n';
+    };
+    struct Case{const char* id;bool direct,automatic,wait_before,escape;};
+    constexpr Case cases[]={
+      {"retained_enter",false,false,false,false},
+      {"retained_escape",false,false,false,true},
+      {"direct_immediate",true,false,false,false},
+      {"direct_after_preview",true,false,true,false},
+      {"auto_enter",false,true,false,false},
+      {"auto_escape",false,true,false,true},
+    };
+    struct Mark {const char* id;unsigned char key;const char* text;};
+    constexpr Mark marks[]={{"period",'.',"。"},{"question",'?', "？"}};
+    for(const auto& mark:marks)for(const auto& scenario:cases){
+      const std::string id=std::string(scenario.id)+"_"+mark.id;
+      auto cfg=saved;
+      cfg.set_use_live_conversion(true);
+      cfg.set_use_auto_conversion(scenario.automatic);
+      cfg.set_auto_conversion_key(config::Config::AUTO_CONVERSION_KUTEN|
+                                  config::Config::AUTO_CONVERSION_QUESTION_MARK);
+      // Test product defaults precisely, without rewriting the real profile.
+      if(scenario.direct){cfg.clear_use_direct_commit();cfg.clear_direct_commit_key();}
+      else cfg.set_use_direct_commit(false);
+      cfg.set_punctuation_method(config::Config::TOUTEN_KUTEN);
+      *Begin(Input::SET_CONFIG)->mutable_config()=cfg;
+      if(!Eval())return false;
+      Begin(Input::GET_CONFIG);
+      if(!Eval()||!out().has_config())return false;
+      const auto& effective=out().config();
+      const bool direct=effective.use_direct_commit(),automatic=effective.use_auto_conversion(),live=effective.use_live_conversion();
+      const uint32_t wanted=mark.key=='.'?config::Config::DIRECT_COMMIT_KUTEN:config::Config::DIRECT_COMMIT_QUESTION_MARK;
+      std::cout<<"punctuation-config\t"<<id<<'\t'<<direct<<'\t'<<automatic<<'\t'<<live<<'\t'
+          <<(effective.direct_commit_key()&wanted?1:0)<<'\n';
+      if(direct!=scenario.direct||automatic!=scenario.automatic||
+          live==scenario.automatic||(direct&&!(effective.direct_commit_key()&wanted)))return false;
+      if(!reset()||!type(scenario.wait_before?"yooshikuonegaishimasu":"yondeitatakemasuka"))return false;
+      if(scenario.wait_before&&(!mature()||Preedit()!="よろしくお願いします"))return false;
+      trace(id,"before");
+      Begin(Input::SEND_KEY)->mutable_key()->set_key_code(mark.key);
+      if(!Eval())return false;
+      trace(id,"mark");
+      if(scenario.direct){
+        if(!out().has_result()||out().has_preedit()||!out().result().value().ends_with(mark.text))return false;
+        if(!Special(KeyEvent::ENTER)||out().has_result())return false;
+        trace(id,"after");
+      }else{
+        if(out().has_result()||Preedit().empty()||!Preedit().ends_with(mark.text))return false;
+        if(!scenario.automatic&&!mature())return false;
+        trace(id,"ready");
+        if(!Special(scenario.escape?KeyEvent::ESCAPE:KeyEvent::ENTER))return false;
+        trace(id,"action");
+        if(scenario.escape){if(out().has_result())return false;}
+        else if(!out().has_result()||!out().result().value().ends_with(mark.text)||out().has_preedit())return false;
+      }
+    }
+    // Restore the synthetic process config before teardown.
+    *Begin(Input::SET_CONFIG)->mutable_config()=saved;
+    if(!Eval()||!reset())return false;
+    Begin(Input::DELETE_SESSION);
+    return Eval();
   }
 
   bool TypingPreviewReplay() {

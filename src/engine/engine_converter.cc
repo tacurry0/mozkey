@@ -2217,17 +2217,40 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
     return true;
   };
 
+  // Explicit conversion may witness up to two independently converted
+  // terminal Japanese marks. Preserve them exactly; this never authorizes a
+  // symbol in the middle of a phrase or arbitrary visible punctuation.
+  size_t lexical_count=count;
+  std::string terminal_marks;
+  while(lexical_count>1&&count-lexical_count<2){
+    const Segment& seg=segments_.conversion_segment(lexical_count-1);
+    if(seg.candidates_size()==0)break;
+    const auto& top=seg.candidate(0);
+    if(top.key!=seg.key()||top.value!=seg.key()||
+        (seg.key()!="。"&&seg.key()!="！"&&seg.key()!="？"))break;
+    const auto mark=seg.key();
+    terminal_marks.insert(0,mark.data(),mark.size());
+    --lexical_count;
+  }
+  const auto preview_surface=[&](absl::string_view value){
+    if(terminal_marks.empty())return is_japanese(value);
+    if(!value.ends_with(terminal_marks))return false;
+    value.remove_suffix(terminal_marks.size());
+    return is_japanese(value);
+  };
   // Inspect all native segments before considering a replacement. A clean
   // prefix remains untouched, and protected/native learned choices win.
   absl::string_view remainder = reading;
   std::string before;
+  size_t native_index=0;
   for (const Segment& segment : segments_.conversion_segments()) {
     if (segment.segment_type() != Segment::FREE || segment.key().empty() ||
         segment.candidates_size() == 0 || !remainder.starts_with(segment.key())) {
       return {};
     }
     const auto& top = segment.candidate(0);
-    if (top.key != segment.key() || !is_japanese(top.value) ||
+    if (top.key != segment.key() ||
+        (native_index<lexical_count?!is_japanese(top.value):top.value!=segment.key()) ||
         top.effective_converted_segment_count() != 1 ||
         (top.attributes & protected_attrs) || !top.proper_noun_spans.empty()) {
       return {};
@@ -2241,13 +2264,14 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
     }
     remainder.remove_prefix(segment.key().size());
     before += top.value;
+    ++native_index;
   }
   if (!remainder.empty()) return {};
 
   std::string prefix;
   std::string unique;
   remainder = reading;
-  for (size_t i = 0; i < count; ++i) {
+  for (size_t i = 0; i < lexical_count; ++i) {
     const Segment& segment = segments_.conversion_segment(i);
     for (size_t j = 1; j < segment.candidates_size(); ++j) {
       const auto& candidate = segment.candidate(j);
@@ -2257,7 +2281,7 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
           candidate.effective_converted_segment_count() != count - i ||
           (candidate.attributes & converter::Attribute::NO_LEARNING) !=
               converter::Attribute::NO_LEARNING ||
-          !candidate.proper_noun_spans.empty() || !is_japanese(candidate.value)) {
+          !candidate.proper_noun_spans.empty() || !preview_surface(candidate.value)) {
         continue;
       }
       std::string preview = prefix + candidate.value;

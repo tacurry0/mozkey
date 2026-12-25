@@ -11,8 +11,8 @@ from xml.etree import ElementTree
 
 # Independently derived from the previously verified 25.0.oss dictionary:
 # all 44 other data chunks identical; only generated POS matcher and version change.
-DAILY_SIZE = 36_532_264
-DAILY_SHA = '4a135c411a05174dcf675c865a198b92ecf17a4d62d5b6de1220a64cc9f0f437'
+DAILY_SIZE = 36_532_540
+DAILY_SHA = '01894d3e69fe1b19d50629b950d673cf038fcfb3bb0fa55c1fee91acf543bba9'
 GREETING = 'よろしくお願いします'
 POSITIVES = {
     'greeting_si': GREETING, 'greeting_shi': GREETING,
@@ -79,7 +79,7 @@ def verify_dataset(path):
     with path.open('rb') as handle:
         digest = hashlib.file_digest(handle, 'sha256').hexdigest()
     if digest != DAILY_SHA:
-        raise ValueError(f'Daily data SHA-256 differs from the pinned engine-27 dictionary: {digest}')
+        raise ValueError(f'Daily data SHA-256 differs from the pinned engine-28 dictionary: {digest}')
     return digest
 
 
@@ -218,7 +218,7 @@ def main():
                                  capture_output=True, text=True,
                                  encoding='utf-8', errors='strict', timeout=45,
                                  check=False)
-            if run.returncode or 'Dataset version: 27.0.oss' not in run.stderr.splitlines():
+            if run.returncode or 'Dataset version: 28.0.oss' not in run.stderr.splitlines():
                 raise ValueError(f'Native probe or dataset error: {mode}/{delay}')
             total += verify_trace(run.stdout, mode, delay, live=live, zenz=zenz)
     print(f'Windows native SessionHandler: {len(configs)} profiles, {total} events; '

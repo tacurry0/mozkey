@@ -1094,6 +1094,66 @@ bool NativeTeFormBoundary(const NativeTeUnit& current,
       current.value==std::string(current.content_value).append(de);
 }
 
+namespace {
+// The actual native grammatical witness is checked by each caller. Only a
+// single *missing* dakuten inside a known auxiliary fragment, with unchanged
+// first and final two kana, can qualify. A bare lexical substitution or a
+// different voiced ending (tense, negation, intent) is never inferred.
+bool FixedAuxiliaryDakutenEdit(View typed,View target) {
+  if(!IsKana(typed)||!IsKana(target)||typed.size()!=target.size()||
+     target.size()<5*kKana||typed==target||
+     !typed.starts_with(target.substr(0,2*kKana))||
+     !typed.ends_with(target.substr(target.size()-2*kKana)))return false;
+  size_t at=0;
+  while(at<target.size()&&typed.substr(at,kKana)==target.substr(at,kKana))at+=kKana;
+  if(at<2*kKana||at+3*kKana>target.size()||typed.substr(at+kKana)!=target.substr(at+kKana))return false;
+  const View from=typed.substr(at,kKana),to=target.substr(at,kKana);
+  constexpr std::pair<View,View> missing[]={{"か","が"},{"き","ぎ"},{"く","ぐ"},{"け","げ"},{"こ","ご"},
+    {"さ","ざ"},{"し","じ"},{"す","ず"},{"せ","ぜ"},{"そ","ぞ"},
+    {"た","だ"},{"ち","ぢ"},{"つ","づ"},{"て","で"},{"と","ど"},
+    {"は","ば"},{"ひ","び"},{"ふ","ぶ"},{"へ","べ"},{"ほ","ぼ"}};
+  if(std::find(std::begin(missing),std::end(missing),std::pair{from,to})==std::end(missing))return false;
+  // Only the voiced kana at a fixed offset of each grammatical expression.
+  // E.g. いただけますか, くたさい in a longer request, ますてしょうか.
+  constexpr std::pair<View,size_t> fragments[]={
+    {"いただ",2},{"くださ",1},{"ござい",0},{"ござい",1},
+    {"でしょう",0},{"のでは",1},{"のです",1},
+    {"ですが",0},{"ですが",2},{"ですけれど",0},{"ですけれど",4},
+    {"ですから",0},{"ですので",0},{"ですので",3},
+    {"のですが",1},{"のですが",3},{"ばかり",0},{"ばかりなのですが",0},
+  };
+  for(const auto& [fragment,idx]:fragments){
+    if(at<idx*kKana)continue;
+    const size_t start=at-idx*kKana;
+    if(target.substr(start,fragment.size())==fragment)return true;
+  }
+  return false;
+}
+// A second, independently repeated internal kana may coexist with a
+// missing dakuten in the same proven grammatical tail. Not general edit
+// distance: both original end anchors, one exact repeated kana, and a single
+// fixed-fragment missing dakuten must be witnessed. Never qualify live
+// preview solely from two edits; the user must choose the alternative.
+bool FixedAuxiliaryCompoundEdit(View typed, View target) {
+  if(!IsKana(typed)||!IsKana(target)||target.size()<7*kKana||
+      typed.size()!=target.size()+kKana||
+      !typed.starts_with(target.substr(0,2*kKana))||
+      !typed.ends_with(target.substr(target.size()-2*kKana)))return false;
+  for(size_t at=2*kKana;at+4*kKana<=typed.size();at+=kKana){
+    if(typed.substr(at,kKana)!=typed.substr(at+kKana,kKana))continue;
+    const std::string collapsed=std::string(typed.substr(0,at+kKana)).append(
+        typed.substr(at+2*kKana));
+    if(!FixedAuxiliaryDakutenEdit(collapsed,target))continue;
+    size_t missing=0;
+    while(missing<target.size()&&View(collapsed).substr(missing,kKana)==target.substr(missing,kKana))
+      missing+=kKana;
+    // Do not infer two independent errors from the same or adjacent kana.
+    if(missing+kKana<at||at+kKana<missing)return true;
+  }
+  return false;
+}
+}  // namespace
+
 std::optional<std::string> RepairTeFormAuxiliary(
     View typed, View native_tail, bool* reversible_preview) {
   if (reversible_preview) *reversible_preview=false;
@@ -1165,9 +1225,13 @@ std::optional<std::string> RepairTeFormAuxiliary(
       if (one<=2 && typed.ends_with(tail.substr(tail.size()-2*kKana)) &&
           IsReversibleLiveReadingEdit(typed,tail)) cost=std::min(cost,one);
     }
+    const bool dakuten=FixedAuxiliaryDakutenEdit(typed,tail);
+    if(dakuten)cost=std::min(cost,2);
+    const bool compound=cost>2&&FixedAuxiliaryCompoundEdit(typed,tail);
+    if(compound)cost=std::min(cost,4);
     if (cost<kNoMatch) {
       const bool eligible=surface==tail&&
-          (known_request_preview||(cost<=2&&IsReversibleLiveReadingEdit(typed,tail)));
+          (known_request_preview||dakuten||(cost<=2&&IsReversibleLiveReadingEdit(typed,tail)));
       repair.Offer(cost,std::string(surface),eligible);
     }
   }
@@ -1212,7 +1276,8 @@ std::optional<std::string> RepairNativePoliteAuxiliary(
     const bool inside=typed.starts_with(ending.substr(0,2*kKana))&&
         typed.ends_with(ending.substr(ending.size()-2*kKana))&&
         EditCost(typed,ending,false)<=2&&IsReversibleLiveReadingEdit(typed,ending);
-    if(repeated||inside)repair.Offer(2,std::string(ending),true);
+    if(repeated||inside||FixedAuxiliaryDakutenEdit(typed,ending))repair.Offer(2,std::string(ending),true);
+    else if(FixedAuxiliaryCompoundEdit(typed,ending))repair.Offer(4,std::string(ending),false);
   }
   if(repair.ambiguous||repair.surface.empty())return std::nullopt;
   if(reversible_preview)*reversible_preview=repair.ConfidentPreview();
@@ -1259,11 +1324,14 @@ std::optional<std::string> RepairNativeAnchoredAuxiliary(
       typed.starts_with(ending.substr(0,2*kKana))&&
       typed.ends_with(ending.substr(ending.size()-2*kKana))&&
       EditCost(typed,ending,false)<=2&&IsReversibleLiveReadingEdit(typed,ending);
-    if(repeat||inside){
+    const bool dakuten=FixedAuxiliaryDakutenEdit(typed,ending);
+    if(repeat||inside||dakuten){
       // Short or first-kana repetitions are explicit-only. Do not silently
       // rewrite a minimal or incomplete ending during live input.
-      const bool preview=(internal&&ending.size()>=4*kKana)||inside;
+      const bool preview=(internal&&ending.size()>=4*kKana)||inside||dakuten;
       repair.Offer(2,std::string(ending),preview);
+    }else if(FixedAuxiliaryCompoundEdit(typed,ending)){
+      repair.Offer(4,std::string(ending),false);
     }
   }
   if(repair.ambiguous||repair.surface.empty())return std::nullopt;
@@ -1343,6 +1411,190 @@ std::optional<std::string> RepairNativeTerminalClause(
     "ことはありません","ことはありませんでした","ことがあります",
     "ことがありました","こともあります","こともありません",
     "までおまちください","までおまちいただけますか",
+  };
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+// No adjective inference from spelling alone. The whole native lexical
+// candidate must be unchanged and both endpoints must prove the dictionary form.
+bool NativeTerminalAdjectiveBoundary(const NativeTeUnit& unit,
+                                     bool adjective_left, bool adjective_right) {
+  return adjective_left && adjective_right && IsKana(unit.key) &&
+      !unit.value.empty() && unit.key.ends_with("い") &&
+      unit.key==unit.content_key && unit.value==unit.content_value &&
+      !unit.te_right && !unit.connective_right;
+}
+
+namespace {
+constexpr View kJudgementEndings[]={
+    "とおもいます","とおもいました","とおもっています","とおもっていました",
+    "とおもっております","とおもわれます","とおもわれました",
+    "とはおもいません","とはおもいませんでした","とおもいませんか",
+    "かもしれません","かもしれませんでした","かもしれないです",
+    "かもしれないでしょうか",
+    "のではないでしょうか","のではなかったでしょうか","のではありませんか",
+    "のではないかとおもいます","のではないかとおもいました",
+    "のでしょうか","のですか","のですけれど","のですが",
+    "のなら","のであれば","のならば",
+    "ときいています","ときいていました","ときいております",
+    "といわれています","といわれていました","といわれております",
+  };
+}  // namespace
+
+std::optional<std::string> RepairNativeJudgementClause(
+    View typed, View native_tail, bool adjective, bool* reversible_preview) {
+  constexpr View adjective_endings[]={
+    "です","ですか","ですね","ですよね","でしょう","でしょうか",
+    "でしょうね","ですので","ですけれど","ですが","ですから",
+    "のです","のですね","のでしょう","のだとおもいます",
+  };
+  if (!adjective) {
+    return RepairNativeAnchoredAuxiliary(typed,native_tail,kJudgementEndings,reversible_preview);
+  }
+  // A single combined offer set: complete/partial exact endings protect the
+  // typed text and multiple possible meanings cause no automatic repair.
+  std::array<View,std::size(kJudgementEndings)+std::size(adjective_endings)> endings;
+  std::copy(std::begin(kJudgementEndings),std::end(kJudgementEndings),endings.begin());
+  std::copy(std::begin(adjective_endings),std::end(adjective_endings),
+            endings.begin()+std::size(kJudgementEndings));
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+bool NativePastBoundary(const NativeTeUnit& current,const NativeTeUnit* before,
+                        bool left_stem,bool left_marker,bool right_marker,
+                        bool before_stem) {
+  if(!right_marker||!IsKana(current.key)||current.value.empty())return false;
+  const View suffix=current.key.substr(current.key.size()-kKana);
+  if((suffix!="た"&&suffix!="だ")||!current.value.ends_with(suffix))return false;
+  if(current.key==suffix){
+    return left_marker&&before_stem&&before&&current.value==suffix&&
+      IsKana(before->key)&&!before->value.empty()&&
+      before->key==before->content_key&&before->value==before->content_value;
+  }
+  if(!left_stem||current.value.size()<=kKana)return false;
+  // Either the native content includes the whole predicate or the unchanged
+  // lexical portion is exactly followed by the witnessed past suffix.
+  return (current.content_key==current.key&&current.content_value==current.value)||
+      (!current.content_key.empty()&&!current.content_value.empty()&&
+       current.key==std::string(current.content_key).append(suffix)&&
+       current.value==std::string(current.content_value).append(suffix));
+}
+
+std::optional<std::string> RepairNativePastClause(
+    View typed,View native_tail,bool* reversible_preview) {
+  constexpr View past_endings[]={
+    "ことがあります","ことがありました","ことはありません",
+    "ことはありませんでした","こともあります","こともありました",
+    "ことがあるでしょうか","ことがありますか","ことはありますか",
+    "ばかりです","ばかりなのですが","ばかりでした","ばかりでしょうか",
+    "ほうがいいです","ほうがよいです","ほうがいいでしょうか",
+    "ほうがよいでしょうか","ほうがよかったです","ほうがいいとおもいます",
+    "あとで","あとに","あとなら","あとでも","うえで",
+    "ときに","ときは","ときには","ときも",
+  };
+  std::array<View,std::size(kJudgementEndings)+std::size(past_endings)> endings;
+  std::copy(std::begin(kJudgementEndings),std::end(kJudgementEndings),endings.begin());
+  std::copy(std::begin(past_endings),std::end(past_endings),
+            endings.begin()+std::size(kJudgementEndings));
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+bool NativeAspectBoundary(const NativeTeUnit& current,bool left_aux,bool right_aux,
+                          bool left_stem,bool previous_te,bool previous_stem) {
+  if(!right_aux||!IsKana(current.key)||current.value.empty())return false;
+  constexpr std::pair<View,View> suffixes[]={
+    {"いる","いる"},{"おる","おる"},{"ある","ある"},{"おく","おく"},
+    {"しまう","しまう"},{"みる","みる"},{"くる","くる"},{"くる","来る"},
+    {"いく","いく"},{"いく","行く"},{"いただく","いただく"},{"いただく","頂く"},
+    {"もらう","もらう"},{"くれる","くれる"},{"あげる","あげる"},{"てる","てる"},
+  };
+  for(const auto& [reading,surface]:suffixes){
+    if(!current.key.ends_with(reading)||!current.value.ends_with(surface))continue;
+    if(current.key==reading){
+      if(left_aux&&(previous_te||(reading=="てる"&&previous_stem))&&
+         current.value==surface&&current.key==current.content_key&&
+         current.value==current.content_value)return true;
+      continue;
+    }
+    if(!left_stem)continue;
+    const View k=current.key.substr(0,current.key.size()-reading.size());
+    const View v=current.value.substr(0,current.value.size()-surface.size());
+    if(k.empty()||v.empty())continue;
+    if(reading!="てる"&&
+       !((k.ends_with("て")&&v.ends_with("て"))||(k.ends_with("で")&&v.ends_with("で"))))continue;
+    const bool full=current.content_key==current.key&&current.content_value==current.value;
+    const bool partial=current.content_key==k&&current.content_value==v;
+    const bool stem=reading!="てる"&&k.size()>kKana&&v.size()>kKana&&
+        current.content_key==k.substr(0,k.size()-kKana)&&
+        current.content_value==v.substr(0,v.size()-kKana);
+    if(full||partial||stem)return true;
+  }
+  return false;
+}
+
+std::optional<std::string> RepairNativeAspectClause(
+    View typed,View native_tail,bool* reversible_preview) {
+  constexpr View aspect_endings[]={
+    "ことがあります","ことがありました","ことはありません",
+    "ことはありませんでした","こともあります","こともありました",
+    "ことがありますか","ことはありますか",
+    "ようです","ようですが","ようでした","ようにみえます",
+    "ようにみえました","ようにおもいます","ようにおもわれます","ようなきがします",
+    "さいちゅうです","ところです","ところなのですが","とちゅうです",
+    "からです","ためです","ためでしょうか",
+  };
+  std::array<View,std::size(kJudgementEndings)+std::size(aspect_endings)> endings;
+  std::copy(std::begin(kJudgementEndings),std::end(kJudgementEndings),endings.begin());
+  std::copy(std::begin(aspect_endings),std::end(aspect_endings),
+            endings.begin()+std::size(kJudgementEndings));
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+// Both native endpoints and unchanged conjugated lexical content witness
+// the conditional. Merely spelling "ば" cannot qualify a noun or a particle.
+bool NativeConditionalBoundary(const NativeTeUnit& current,const NativeTeUnit* before,
+    bool left_stem,bool left_marker,bool right_marker,bool before_stem) {
+  if(!right_marker||!IsKana(current.key)||!current.key.ends_with("ば")||
+     !current.value.ends_with("ば"))return false;
+  auto valid_stem=[](View reading,View surface){
+    if(!IsKana(reading)||surface.empty())return false;
+    const View last=reading.substr(reading.size()-kKana);
+    constexpr View endings[]={"え","け","げ","せ","ぜ","て","で","ね","へ","べ","ぺ","め","れ"};
+    return surface.ends_with(last)&&std::find(std::begin(endings),std::end(endings),last)!=std::end(endings);
+  };
+  if(current.key=="ば"){
+    return current.value=="ば"&&left_marker&&before_stem&&before&&
+      before->key==before->content_key&&before->value==before->content_value&&
+      valid_stem(before->key,before->value);
+  }
+  if(!left_stem)return false;
+  const View k=current.key.substr(0,current.key.size()-kKana);
+  const View v=current.value.substr(0,current.value.size()-kKana);
+  if(!valid_stem(k,v))return false;
+  return (current.key==current.content_key&&current.value==current.content_value)||
+         (k==current.content_key&&v==current.content_value);
+}
+
+std::optional<std::string> RepairNativeConditionalClause(
+    View typed,View native_tail,bool* reversible_preview) {
+  constexpr View endings[]={
+    "いいです","いいでしょうか","いいですか","いいのですが","いいとおもいます",
+    "いいかもしれません","よいです","よいでしょうか","よいですか","よいのですが",
+    "よいとおもいます","よいかもしれません","よろしいですか",
+    "よろしいでしょうか","よろしいのですが","よろしいかとおもいます",
+    "もんだいありません","もんだいないです","もんだいないでしょうか",
+    "だいじょうぶです","だいじょうぶでしょうか","だいじょうぶですか",
+    "おしえてください","おしえていただけますか","おしえていただけませんか",
+    "おしえていただけるとたすかります","ごれんらくください",
+    "ごれんらくいただけますか","ごれんらくいただけるとたすかります",
+    "ごきょうゆうください","ごきょうゆういただけますか",
+    "ごかくにんください","ごかくにんいただけますか",
+    "ごかくにんいただけるとたすかります",
+    "どのようになりますか","どうなりますか","どうなるのでしょうか",
+    "どうしたらいいでしょうか","どうすればいいでしょうか",
+    "うれしいです","たすかります","たすかるのですが",
+    "ありがたいです","さいわいです","ありがたくおもいます",
+    "よかったのですが","よかったかもしれません",
   };
   return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
 }

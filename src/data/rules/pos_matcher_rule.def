@@ -170,3 +170,18 @@ RekeyCopulaNominal ^名詞,(一般|サ変接続|形容詞語幹),
 RekeyTerminalVerb ^動詞,自立,*,*,*,基本形,
 
 # LINT.ThenChange(//version.bzl)
+
+# Rekey: exact independent modern i-adjective dictionary form.
+RekeyTerminalAdjective ^形容詞,自立,*,*,*,基本形,
+
+# Rekey: exact independent lexical stem preceding a native past auxiliary.
+RekeyPastStem (^動詞,自立,*,*,*,(連用形|連用タ接続),|^形容詞,自立,*,*,*,連用タ接続,)
+# Rekey: terminal ta/da auxiliary (not copula, not te/conditional).
+RekeyPastMarker ^助動詞,*,*,*,特殊・タ,基本形,
+
+# Rekey: grammatical continuative/aspect and benefactive terminal auxiliaries.
+RekeyAspectAuxiliary ^動詞,非自立,*,*,*,基本形,(いる|おる|ある|おく|しまう|みる|くる|来る|いく|行く|いただく|頂く|もらう|くれる|あげる|てる)$
+
+# Rekey: exact conditional independent verb/adjective and ba conjunctive marker.
+RekeyConditionalStem ^(動詞|形容詞),自立,*,*,*,仮定形,
+RekeyConditionalMarker ^助詞,接続助詞,*,*,*,*,ば$
