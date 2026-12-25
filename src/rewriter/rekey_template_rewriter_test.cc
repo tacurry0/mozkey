@@ -709,6 +709,35 @@ TEST(RekeyTemplateRewriterTest, NaturalPhrasePredictionRespectsInputScope) {
   EXPECT_EQ(segments.conversion_segment(0).candidate(1).value, "お疲れ様です。");
 }
 
+TEST(RekeyTemplateRewriterTest, SameReadingSingleLineCandidateMultilineCopyOnly) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;
+  cfg.set_rekey_correction_level(4);
+  cfg.set_use_dictionary_suggest(true);
+  constexpr char reading[]="しりょうじゅりょう";
+  constexpr char single[]="資料を受領しました。確認後にご連絡します。";
+  constexpr char multi[]="資料を受領しました。\n確認後にご連絡します。";
+  for(const auto* text:{single,multi}){
+    auto* row=cfg.add_rekey_phrases();row->set_reading(reading);
+    row->set_phrase(text);row->set_favorite(true);
+  }
+  for(bool predict:{false,true}){
+    const std::string key=predict?"しりょうじゅ":reading;
+    Segments s;AddSegment(&s,key);
+    auto req=ConversionRequestBuilder().SetConfig(cfg).SetKey(key)
+       .SetRequestType(predict?ConversionRequest::SUGGESTION:ConversionRequest::CONVERSION).Build();
+    ASSERT_TRUE(rewriter.Rewrite(req,&s));
+    const auto& part=s.conversion_segment(0);
+    EXPECT_EQ(part.candidate(0).value,key);
+    bool found=false;
+    for(const auto& candidate:part.candidates()){
+      EXPECT_NE(candidate->value,multi);
+      if(candidate->value==single){found=true;EXPECT_TRUE(candidate->ranking_constraints&converter::RankingConstraint::NO_TOP);}
+    }
+    EXPECT_TRUE(found);
+  }
+}
+
 TEST(RekeyTemplateRewriterTest, OrdinaryInputUnchanged) {
   RekeyTemplateRewriter rewriter;
   const ConversionRequest request;
@@ -1105,6 +1134,25 @@ TEST(RekeyTableToolsTest, RecoveredQueryFilterProjectionExactSort) {
   o.columns="1,1";EXPECT_EQ(QueryTable("ID,N\nA,1",o).error,"columns");
 }
 
+TEST(RekeyLatestRowsTest, WithholdsUncertainGroupsAndPreservesOriginalCells) {
+  using namespace rekey_tools;
+  LatestRowsOptions o;
+  const auto r=SelectLatestRows("ID\t日付\t備考\n001\t2026/12/1\t古い\n001\t2026-12-25\t0012\n1\t2026/2/1\t独立\n002\t2026/12/25\tA\n002\t2026-12-25\tB\n003\t2026/12/25\tC\n003\t\tD\n\t2026/12/25\tE",o);
+  EXPECT_TRUE(r.error.empty());
+  EXPECT_EQ(r.text,"ID\t日付\t備考\n001\t2026-12-25\t0012\n1\t2026/2/1\t独立");
+  EXPECT_EQ(r.selected,2);EXPECT_EQ(r.older,1);EXPECT_EQ(r.missing_key,1);
+  EXPECT_EQ(r.invalid_groups,1);EXPECT_EQ(r.tied_groups,1);EXPECT_EQ(r.held,4);
+  EXPECT_NE(r.audit.find("比較値不明・不正"),std::string::npos);
+  EXPECT_NE(r.audit.find("キー空欄"),std::string::npos);
+  EXPECT_FALSE(LatestCalendarDate("2026/2/29").has_value());
+  EXPECT_TRUE(LatestCalendarDate("2024/2/29").has_value());
+  o.mode=1;
+  EXPECT_EQ(SelectLatestRows("ID\t時刻\nA\t2026-12-25T09:00:00+09:00\nA\t2026-12-25T00:00:00Z",o).tied_groups,1);
+  o.mode=2;o.csv=true;
+  EXPECT_EQ(SelectLatestRows("ID,N,値\nA,9999999999999999999.01,古い\nA,9999999999999999999.02,新しい",o).text,"ID\tN\t値\nA\t9999999999999999999.02\t新しい");
+  EXPECT_EQ(SelectLatestRows("ID,N\nA,01\nA,1.0",o).tied_groups,1);
+  EXPECT_EQ(SelectLatestRows("ID,N\nA,1\nA,1e9",o).invalid_groups,1);
+}
 TEST(RekeyTableToolsTest, GroupExactTotalsAndBlanks) {
   using namespace rekey_tools;
   TableGroupOptions o;o.csv=true;o.keys="1,2";o.measure_col=3;
@@ -1189,7 +1237,8 @@ TEST(RekeyToolsTest, UnpivotRetainsExactValuesAndOriginalCoordinates) {
 
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
-  EXPECT_EQ(FindToolNavigation(-1,"").size(),30);
+  EXPECT_EQ(FindToolNavigation(-1,"").size(),31);
+  EXPECT_EQ(FindToolNavigation(3,"最新行抽出 latest"),(std::vector<int>{30}));
   EXPECT_EQ(FindToolNavigation(3,"path compare"),(std::vector<int>{29}));
   EXPECT_EQ(FindToolNavigation(3,"json records"),(std::vector<int>{28}));
   EXPECT_EQ(FindToolNavigation(3,"UNC path"),(std::vector<int>{27}));

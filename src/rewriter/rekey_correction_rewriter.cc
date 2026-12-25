@@ -445,6 +445,8 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
     }
     auto match=rekey::RepairNativeDuplicateParticle(
         std::span<const rekey::NativeParticleUnit>(units.data(),last+1));
+    if(!match&&!predict)match=rekey::RepairNativeRepeatedCasePhrase(
+        std::span<const rekey::NativeParticleUnit>(units.data(),last+1));
     if(!match&&!predict) {
       // Only query the real dictionary for an actual repeated native
       // nominal boundary, not every noun in the composition.
@@ -557,6 +559,18 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
           repaired=rekey::RepairNativeAspectClause(typed,grammar_witness,&reversible_preview);
         if(!repaired&&conditional_boundary)
           repaired=rekey::RepairNativeConditionalClause(typed,grammar_witness,&reversible_preview);
+      }
+      if(!predict&&!mixed_tail){
+        uint32_t flags=0;
+        if(te_boundary)flags|=rekey::kClauseTe;
+        if(polite_boundary)flags|=rekey::kClausePolite;
+        if(copula_boundary)flags|=rekey::kClauseCopula;
+        if(honorific)flags|=rekey::kClauseHonorific;
+        if(auto duplicate=rekey::RepairRepeatedCompletedAuxiliary(typed,tail,flags)){
+          if(repaired&&*repaired!=*duplicate)return false;
+          repaired=std::move(duplicate);
+          reversible_preview=false;
+        }
       }
       if (!repaired)continue;
       if(mixed_tail){

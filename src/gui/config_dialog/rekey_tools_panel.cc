@@ -301,6 +301,65 @@ bool ImportPhrases(const QByteArray& data, QJsonArray* dest) {
   return true;
 }
 
+PhraseTablePreview PreviewPhraseTable(const QString& text,bool csv,bool header,
+                                     const QJsonArray& current) {
+  PhraseTablePreview result;
+  const auto bytes=text.toUtf8();
+  auto parsed=rekey_tools::ParsePhraseTable(
+      std::string_view(bytes.constData(),bytes.size()),csv,header);
+  if(!parsed.error.empty()){
+    result.error=parsed.error=="header"?QStringLiteral("見出しは「よみ、本文、カテゴリー、お気に入り」の順です。"):
+      parsed.error=="favorite"?QStringLiteral("%1行目：お気に入りは1または0を指定してください。").arg(static_cast<qulonglong>(parsed.error_row)):
+      parsed.error_row?QStringLiteral("%1行目：列数・空欄を確認してください。").arg(static_cast<qulonglong>(parsed.error_row)):
+      QStringLiteral("入力形式・上限（500行・256 KiB）を確認してください。");
+    return result;
+  }
+  QJsonArray merged=current,additions;
+  int duplicates=0,conflicts=0;
+  size_t row_number=header?1:0;
+  auto utf8=[](const std::string& x){return QString::fromUtf8(x.data(),x.size());};
+  for(const auto& e:parsed.entries){
+    ++row_number;
+    const auto row=Phrase(utf8(e.reading),utf8(e.body),utf8(e.category),e.favorite);
+    if(!ValidPhrase(row)){
+      result.error=QStringLiteral("%1行目：よみ・本文・差し込み欄・カテゴリーの形式を確認してください。").arg(static_cast<qulonglong>(row_number));
+      return result;
+    }
+    bool duplicate=false;
+    for(const auto& item:merged){
+      const auto prior=item.toObject();
+      if(!SamePhrase(row,prior))continue;
+      duplicate=true;
+      if(prior.value("category").toString()!=row.value("category").toString()||
+         prior.value("favorite").toBool()!=row.value("favorite").toBool())++conflicts;
+      else ++duplicates;
+      break;
+    }
+    if(!duplicate){merged.append(row);additions.append(row);}
+  }
+  if(merged.size()>500||ExportPhrases(merged).size()>kMaxFile){
+    result.error=QStringLiteral("登録上限500件・512 KiBを超えます。既存の定型文は変更しません。");
+    return result;
+  }
+  result.merged=merged;result.additions=additions;
+  result.added=static_cast<int>(additions.size());result.duplicates=duplicates;
+  result.metadata_conflicts=conflicts;
+  return result;
+}
+QString ExportPhraseTable(const QJsonArray& phrases) {
+  std::vector<rekey_tools::PhraseTableEntry> rows;
+  for(const auto& item:phrases){
+    const auto obj=item.toObject();
+    if(!ValidPhrase(obj))return {};
+    rows.push_back({obj.value("reading").toString().toUtf8().toStdString(),
+      obj.value("phrase").toString().toUtf8().toStdString(),
+      obj.value("category").toString().toUtf8().toStdString(),
+      obj.value("favorite").toBool()});
+  }
+  const auto table=rekey_tools::PhrasesToTsv(rows);
+  return table?QString::fromUtf8(table->data(),table->size()):QString();
+}
+
 bool Clips::Allowed(const QString& process, bool private_or_sensitive) const {
   if (!enabled || private_or_sensitive || process.isEmpty() ||
       excluded.contains(process, Qt::CaseInsensitive)) return false;
@@ -579,6 +638,7 @@ class Tools final : public QDialog {
     BuildPathInventory(page(QStringLiteral("パス一覧")));
     BuildJsonTable(page(QStringLiteral("JSON表変換")));
     BuildRelativePathCompare(page(QStringLiteral("相対パス照合")));
+    BuildLatestRows(page(QStringLiteral("最新行抽出")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -910,6 +970,66 @@ class Tools final : public QDialog {
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
     connect(measure,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
     v->addWidget(status);v->addWidget(Hint(QStringLiteral("分類は元の文字列で完全一致（空欄、先頭ゼロも保持）。数値は空欄以外を厳密に合計し、元の表は変更・保存・通信しません。")));v->addStretch();
+  }
+  void BuildLatestRows(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("端末名・資産IDなどが重複するCSV/TSVから、キーごとに最終更新・最終接続が最新の1行を抽出します。最大値の抽出にも対応。比較値の欠落や同順位があるキーは自動採用せず、監査結果で確認できます。")));
+    auto* format=new QComboBox;format->setObjectName("rekeyLatestFormat");
+    format->addItems({QStringLiteral("TSV（タブ区切り）"),QStringLiteral("CSV")});v->addWidget(format);
+    auto* header=new QCheckBox(QStringLiteral("先頭行は列名"));header->setChecked(true);v->addWidget(header);
+    auto* input=new QPlainTextEdit;input->setObjectName("rekeyLatestSource");
+    input->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    input->setPlaceholderText(QStringLiteral("PC名\t最終接続\t状態\nPC01\t2026/12/25\t済\nPC01\t2026/12/20\t未適用"));
+    input->setLineWrapMode(QPlainTextEdit::NoWrap);input->setMinimumHeight(100);v->addWidget(input,1);
+    auto* form=new QFormLayout;
+    auto* keys=new QLineEdit("1");keys->setObjectName("rekeyLatestKeys");
+    keys->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    form->addRow(QStringLiteral("キー列（例 1,3）"),keys);
+    auto* order=new QSpinBox;order->setObjectName("rekeyLatestOrder");order->setRange(1,256);order->setValue(2);
+    form->addRow(QStringLiteral("比較列"),order);
+    auto* mode=new QComboBox;mode->setObjectName("rekeyLatestMode");
+    mode->addItems({QStringLiteral("日付（YYYY/MM/DD）"),QStringLiteral("日時（秒・時刻帯指定、未指定はJST）"),QStringLiteral("数値（最大値）")});form->addRow(QStringLiteral("比較方法"),mode);
+    v->addLayout(form);
+    auto* status=Hint(QString());status->setObjectName("rekeyLatestStatus");
+    auto* view=new QComboBox;view->setObjectName("rekeyLatestView");
+    view->addItems({QStringLiteral("抽出された最新行"),QStringLiteral("全行の監査結果")});v->addWidget(view);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyLatestOutput");output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(110);
+    auto result=std::make_shared<rekey_tools::LatestRowsResult>();
+    auto show=[=]{
+      const auto& text=view->currentIndex()==0?result->text:result->audit;
+      output->setPlainText(QString::fromUtf8(text.data(),text.size()));
+    };
+    auto* run=Action(v,QStringLiteral("最新行を抽出する"),[=]{
+      rekey_tools::LatestRowsOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();
+      o.keys=keys->text().toUtf8().toStdString();o.order_col=static_cast<size_t>(order->value());o.mode=mode->currentIndex();
+      *result=rekey_tools::SelectLatestRows(input->toPlainText().toUtf8().toStdString(),o);
+      const auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!result->error.empty()){
+        status->setText(result->error=="rectangle"?QStringLiteral("%1行目の列数が一致しません。").arg(n(result->error_row)):
+          result->error=="keys"||result->error=="order"?QStringLiteral("実在するキー列と、キーとは異なる比較列を指定してください。"):
+          QStringLiteral("入力の形式・件数・容量を確認してください。"));
+      }else{
+        QString summary=QStringLiteral("入力 %1行 / 抽出 %2行 / 旧データ %3行 / キー空欄 %4行")
+          .arg(n(result->input_rows)).arg(n(result->selected)).arg(n(result->older)).arg(n(result->missing_key));
+        summary+=QStringLiteral("\n保留 %1行（比較値不明 %2グループ・同順位 %3グループ）")
+          .arg(n(result->held)).arg(n(result->invalid_groups)).arg(n(result->tied_groups));
+        if(!result->selected)summary+=QStringLiteral("\n採用行がありません。監査結果を確認してください。");
+        if(result->formula_like)summary+=QStringLiteral("\nExcelでは貼り付け先を文字列に設定してください。");
+        status->setText(summary);
+      }
+      show();
+    });run->setObjectName("rekeyLatestRun");v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示中の結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeyLatestCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    connect(input,&QPlainTextEdit::textChanged,this,clear);
+    connect(keys,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    for(auto* box:{format,mode})connect(box,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    connect(order,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    v->addWidget(status);v->addWidget(Hint(QStringLiteral("キーは元の文字列で完全一致。日付と日時は別方式です。同順位や不明のあるグループは全行保留し、空欄キーも別記。元データの変更・保存・通信は行いません。")));v->addStretch();
   }
   void BuildRelativePathCompare(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral("異なる共有フォルダ等の選定サンプルについて、相対パス名を照合キーにします。絶対パスや元の行番号は一致条件に含めず、容量・提示ハッシュも任意で比較できます。")));
@@ -2767,6 +2887,57 @@ class Tools final : public QDialog {
     Action(stock, QStringLiteral("例文から作る"), [edit_row, starter] {
       const auto& e = rekey_tools::kTemplates[starter->currentIndex()];
       edit_row(-1, Phrase(Str(e.key), Str(e.value), Str(e.category), false));
+    });
+    auto* table_actions=new QHBoxLayout;
+    v->addLayout(table_actions);
+    auto* bulk=Action(table_actions,QStringLiteral("表から一括登録"),[this,reload]{
+      QDialog d(this);d.setWindowTitle(QStringLiteral("定型文｜表から一括登録"));
+      auto* layout=new QVBoxLayout(&d);
+      layout->addWidget(Hint(QStringLiteral("Excel等で作った表を貼り付けてください。よみ・本文は必須。カテゴリー・お気に入り（1/0）は任意。既存の同じよみ＋本文は上書きしません。単行は候補表示の対象、複数行・タブ・手入力欄付きは定型文一覧からコピー専用です。機密情報は貼り付けないでください。")));
+      auto* options=new QHBoxLayout;
+      auto* format=new QComboBox;format->setObjectName("rekeyPhraseBulkFormat");
+      format->addItems({QStringLiteral("TSV（タブ区切り）"),QStringLiteral("CSV")});options->addWidget(format,1);
+      auto* heading=new QCheckBox(QStringLiteral("先頭行は見出し"));heading->setChecked(true);
+      heading->setObjectName("rekeyPhraseBulkHeader");options->addWidget(heading);layout->addLayout(options);
+      auto* input=new QPlainTextEdit;input->setObjectName("rekeyPhraseBulkSource");
+      input->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+      input->setPlaceholderText(QStringLiteral("よみ\t本文\tカテゴリー\tお気に入り\nかくにん\tご確認よろしくお願いいたします。\t業務\t1"));
+      input->setLineWrapMode(QPlainTextEdit::NoWrap);input->setMinimumHeight(100);layout->addWidget(input,1);
+      auto* status=Hint(QString());status->setObjectName("rekeyPhraseBulkStatus");layout->addWidget(status);
+      auto* preview=new QPlainTextEdit;preview->setObjectName("rekeyPhraseBulkPreview");
+      preview->setReadOnly(true);preview->setMinimumHeight(90);layout->addWidget(preview,1);
+      auto* buttons=new QDialogButtonBox(QDialogButtonBox::Cancel);
+      auto* apply=buttons->addButton(QStringLiteral("追加"),QDialogButtonBox::AcceptRole);
+      apply->setObjectName("rekeyPhraseBulkApply");apply->setEnabled(false);apply->setAutoDefault(false);
+      auto* review=new QPushButton(QStringLiteral("内容を確認"));
+      review->setObjectName("rekeyPhraseBulkReview");review->setAutoDefault(false);layout->addWidget(review);layout->addWidget(buttons);
+      PhraseTablePreview plan;
+      auto clear=[&]{plan={};preview->clear();status->clear();apply->setEnabled(false);};
+      connect(input,&QPlainTextEdit::textChanged,&d,clear);
+      connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),&d,[&](int){clear();});
+      connect(heading,&QCheckBox::toggled,&d,[&](bool){clear();});
+      connect(review,&QPushButton::clicked,&d,[&]{
+        clear();plan=PreviewPhraseTable(input->toPlainText(),format->currentIndex()==1,heading->isChecked(),draft_.phrases);
+        if(!plan.error.isEmpty()){status->setText(plan.error);return;}
+        status->setText(QStringLiteral("追加 %1件 / 同一 %2件 / メタデータ相違（既存保持）%3件")
+            .arg(plan.added).arg(plan.duplicates).arg(plan.metadata_conflicts));
+        preview->setPlainText(ExportPhraseTable(plan.additions));
+        apply->setEnabled(plan.added>0&&!preview->toPlainText().isEmpty());
+      });
+      connect(buttons,&QDialogButtonBox::accepted,&d,[&]{if(apply->isEnabled())d.accept();});
+      connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+      d.resize(580,500);
+      if(d.exec()==QDialog::Accepted&&apply->isEnabled()&&plan.error.isEmpty()&&plan.added>0){
+        const int old=static_cast<int>(draft_.phrases.size());draft_.phrases=plan.merged;reload(old);
+        Notify(QStringLiteral("%1件を追加しました。元の設定画面で適用してください。").arg(plan.added));
+      }
+    });bulk->setObjectName("rekeyPhraseBulkOpen");
+    Action(table_actions,QStringLiteral("全件を表形式でコピー"),[this]{
+      if(draft_.phrases.isEmpty())return;
+      const auto table=ExportPhraseTable(draft_.phrases);
+      if(table.isEmpty()){Notify(QStringLiteral("表形式の上限を超えています。JSON書き出しを使用してください。"));return;}
+      if(Confirm(QStringLiteral("登録済み定型文を平文のTSVとしてコピーします。Excelに貼り付ける際は列を文字列形式にしてください。")))
+        CopyText(table);
     });
     auto* files = new QHBoxLayout;
     v->addLayout(files);

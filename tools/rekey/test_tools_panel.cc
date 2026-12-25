@@ -139,6 +139,39 @@ int main(int argc, char** argv) {
   REQUIRE(imported.size() == 2);
   REQUIRE(!ImportPhrases(QByteArray(512 * 1024 + 1, 'a'), &imported));
   REQUIRE(!ImportPhrases("{broken", &imported));
+  auto phrase_table=ExportPhraseTable(draft.phrases);
+  REQUIRE(!phrase_table.isEmpty());
+  const auto roundtrip=PreviewPhraseTable(phrase_table,false,true,{});
+  REQUIRE(roundtrip.error.isEmpty()&&roundtrip.added==2);
+  REQUIRE(roundtrip.merged.at(1).toObject().value("phrase")==draft.phrases.at(1).toObject().value("phrase"));
+  auto initial=draft.phrases;
+  const auto bulk=PreviewPhraseTable(QStringLiteral(
+      "よみ\t本文\tカテゴリー\tお気に入り\nていけい\tお世話になっております。\t変更しない\t1\n"
+      "かくにん\t\"対象：{{rekey-input:対象}}\n確認をお願いします。\"\t業務\t1"),
+      false,true,initial);
+  REQUIRE(bulk.error.isEmpty()&&bulk.added==1&&bulk.metadata_conflicts==1&&bulk.duplicates==0);
+  REQUIRE(bulk.merged.at(0)==initial.at(0)&&bulk.merged.at(1)==initial.at(1));
+  REQUIRE(bulk.additions.at(0).toObject().value("phrase").toString().contains("\n"));
+  REQUIRE(bulk.additions.at(0).toObject().value("favorite").toBool());
+  const auto bad_bulk=PreviewPhraseTable(QStringLiteral(
+      "よみ\t本文\nかくにん\t新しい本文\n\tよみが空欄"),false,true,initial);
+  REQUIRE(!bad_bulk.error.isEmpty()&&bad_bulk.merged.isEmpty()&&bad_bulk.additions.isEmpty());
+  REQUIRE(initial==draft.phrases);
+  const auto repeated=PreviewPhraseTable(ExportPhraseTable(bulk.additions),false,true,bulk.merged);
+  REQUIRE(repeated.error.isEmpty()&&repeated.added==0&&repeated.duplicates==1&&repeated.merged==bulk.merged);
+
+
+  QJsonArray acknowledgements;
+  acknowledgements.append(QJsonObject{{"reading","しりょうじゅりょう"},
+      {"phrase","資料を受領しました。確認後にご連絡します。"},{"category","連絡"},{"favorite",true}});
+  const auto reply_import=PreviewPhraseTable(QStringLiteral(
+      "よみ\t本文\tカテゴリー\tお気に入り\nしりょうじゅりょう\t資料を受領しました。確認後にご連絡します。\t連絡\t0\n"
+      "しりょうじゅりょう\t\"資料を受領しました。\n確認後にご連絡します。\"\t連絡\t0"),false,true,acknowledgements);
+  REQUIRE(reply_import.error.isEmpty()&&reply_import.added==1&&reply_import.metadata_conflicts==1);
+  REQUIRE(reply_import.merged.at(0).toObject().value("favorite").toBool());
+  REQUIRE(reply_import.merged.at(1).toObject().value("phrase").toString().contains("\n"));
+  const auto reply_roundtrip=PreviewPhraseTable(ExportPhraseTable(reply_import.merged),false,true,reply_import.merged);
+  REQUIRE(reply_roundtrip.error.isEmpty()&&reply_roundtrip.added==0&&reply_roundtrip.duplicates==2&&reply_roundtrip.merged==reply_import.merged);
 
   Clips c;
   constexpr qint64 now = 1800000000000LL;
@@ -215,11 +248,11 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 30);
+    REQUIRE(tabs && tabs->count() == 31);
     auto* category=w->findChild<QComboBox*>("rekeyToolCategory");
     auto* nav_search=w->findChild<QLineEdit*>("rekeyToolSearch");
     auto* nav_choose=w->findChild<QComboBox*>("rekeyToolSelect");
-    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==31);
+    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==32);
     category->setCurrentIndex(category->findData(4));
     REQUIRE(nav_choose->count()==7&&tabs->currentIndex()==0);
     nav_search->setText("CIDR SPLIT");
@@ -229,7 +262,24 @@ int main(int argc, char** argv) {
     nav_search->setText("notfound");
     REQUIRE(!nav_choose->isEnabled()&&tabs->currentIndex()==17);
     nav_search->clear();category->setCurrentIndex(0);
-    REQUIRE(nav_choose->count()==31&&nav_choose->currentData().toInt()==17);
+    REQUIRE(nav_choose->count()==32&&nav_choose->currentData().toInt()==17);
+    nav_search->setText(QStringLiteral("最新行抽出"));
+    REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==30);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==30);
+    auto* latest_input=w->findChild<QPlainTextEdit*>("rekeyLatestSource");
+    auto* latest_output=w->findChild<QPlainTextEdit*>("rekeyLatestOutput");
+    auto* latest_run=w->findChild<QPushButton*>("rekeyLatestRun");
+    auto* latest_copy=w->findChild<QPushButton*>("rekeyLatestCopy");
+    auto* latest_view=w->findChild<QComboBox*>("rekeyLatestView");
+    REQUIRE(latest_input&&latest_output&&latest_run&&latest_copy&&latest_view);
+    latest_input->setPlainText(QStringLiteral("ID\t日付\n001\t2026/12/1\n001\t2026/12/25\n002\t2026/12/25\n002\t"));
+    latest_run->click();
+    REQUIRE(latest_output->toPlainText()==QStringLiteral("ID\t日付\n001\t2026/12/25")&&latest_copy->isEnabled());
+    latest_view->setCurrentIndex(1);
+    REQUIRE(latest_output->toPlainText().contains(QStringLiteral("同一キーに比較値不明")));
+    latest_input->setPlainText(QStringLiteral("ID\t日付\n001\t2026/12/1"));
+    REQUIRE(latest_output->toPlainText().isEmpty()&&!latest_copy->isEnabled());
+    nav_search->clear();
     tabs->setCurrentIndex(22);
     auto* column_input=w->findChild<QPlainTextEdit*>("rekeyColumnSource");
     auto* column_output=w->findChild<QPlainTextEdit*>("rekeyColumnOutput");

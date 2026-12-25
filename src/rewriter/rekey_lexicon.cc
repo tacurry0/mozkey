@@ -478,8 +478,82 @@ std::span<const Term> FindTermPrefixes(std::string_view reading) {
 }
 
 
+namespace {
+// Match UTF-8 hiragana/kana exactly; fold Katakana only for an actual
+// native phonetic witness. A kanji, digit, ASCII or arbitrary symbol is
+// deliberately not a witness for guessing a technical reading.
+std::optional<std::string> KanaFold(std::string_view text,bool allow_katakana) {
+  if(text.empty()||text.size()%3||text.size()>96)return std::nullopt;
+  std::string out;
+  for(size_t i=0;i<text.size();i+=3){
+    const auto a=static_cast<unsigned char>(text[i]);
+    const auto b=static_cast<unsigned char>(text[i+1]);
+    const auto c=static_cast<unsigned char>(text[i+2]);
+    if(a!=0xe3||(b&0xc0)!=0x80||(c&0xc0)!=0x80)return std::nullopt;
+    unsigned cp=((a&15)<<12)|((b&63)<<6)|(c&63);
+    if(allow_katakana&&cp>=0x30a1&&cp<=0x30f6)cp-=0x60;
+    if(!(cp>=0x3041&&cp<=0x3096)&&!(i>0&&cp==0x30fc))return std::nullopt;
+    out.push_back(char(0xe0|(cp>>12)));
+    out.push_back(char(0x80|((cp>>6)&63)));
+    out.push_back(char(0x80|(cp&63)));
+  }
+  return out;
+}
+// The kana keyboard/roman conversion may leave a single ordinary-size
+// kana or omit dakuten/handakuten. Permit only explicit paired phonetic
+// families, never an arbitrary character substitution.
+bool KanaModifierPair(std::string_view a,std::string_view b) {
+  if(a==b||a.size()!=3||b.size()!=3)return false;
+  constexpr std::string_view families[]={
+    "あぁ","いぃ","うぅ","うゔ","えぇ","おぉ","つっ",
+    "やゃ","ゆゅ","よょ","わゎ","かが","きぎ","くぐ","けげ","こご",
+    "さざ","しじ","すず","せぜ","そぞ","ただ","ちぢ","つづ","てで","とど",
+    "はばぱ","ひびぴ","ふぶぷ","へべぺ","ほぼぽ"};
+  // Separate families deliberately exclude cross-row or combined
+  // changes such as っ/づ, ぅ/ゔ, じ/ぢ and ず/づ.
+  for(auto f:families)
+    if(f.find(a)!=f.npos&&f.find(b)!=f.npos)return true;
+  return false;
+}
+bool OneInteriorReadingSlip(std::string_view typed,std::string_view target) {
+  constexpr size_t k=3;
+  if(typed==target||typed.size()<5*k||target.size()<5*k||
+      typed.size()+k<target.size()||target.size()+k<typed.size()||
+      typed.substr(0,k)!=target.substr(0,k)||
+      typed.substr(typed.size()-k)!=target.substr(target.size()-k)||
+      target.starts_with(typed))return false;
+  size_t i=0;while(i<std::min(typed.size(),target.size())&&
+      typed.substr(i,k)==target.substr(i,k))i+=k;
+  if(i==0||i>=std::min(typed.size(),target.size()))return false;
+  if(target.size()==typed.size()+k)
+    return i+k<target.size()&&typed.substr(i)==target.substr(i+k);
+  if(typed.size()==target.size()+k)
+    return i+k<typed.size()&&typed.substr(i-k,k)==typed.substr(i,k)&&
+        typed.substr(i+k)==target.substr(i);
+  if(i+k<typed.size()&&KanaModifierPair(typed.substr(i,k),target.substr(i,k))&&
+      typed.substr(i+k)==target.substr(i+k))return true;
+  return i+2*k<typed.size()&&typed.substr(i,k)==target.substr(i+k,k)&&
+      typed.substr(i+k,k)==target.substr(i,k)&&typed.substr(i+2*k)==target.substr(i+2*k);
+}
+} // namespace
+
+const Term* FindTechnicalReadingTypo(std::string_view key) {
+  if(key.size()<15||key.size()>72||!KanaFold(key,false)||!FindTerms(key).empty()||
+     !FindTermPrefixes(key).empty())return nullptr;
+  const Term* found=nullptr;
+  for(const auto& term:Lexicon()){
+    if(!OneInteriorReadingSlip(key,term.key)||!KanaFold(term.key,false))continue;
+    if(term.domain!=kIT||term.text.find_first_of(
+       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")==std::string_view::npos)return nullptr;
+    // Multiple catalog aliases are acceptable only for the same surface.
+    if(found&&found->text!=term.text)return nullptr;
+    found=&term;
+  }
+  return found;
+}
+
 std::vector<EmbeddedITMatch> FindEmbeddedIT(
-    std::span<const EmbeddedITUnit> units) {
+    std::span<const EmbeddedITUnit> units,bool allow_typo) {
   if (units.empty() || units.size() > 16) return {};
   size_t total_bytes = 0;
   for (const auto& u : units) {
@@ -521,25 +595,35 @@ std::vector<EmbeddedITMatch> FindEmbeddedIT(
   for (size_t first = 0; first < units.size(); ++first) {
     std::string key, native;
     std::optional<EmbeddedITMatch> best;
+    bool phonetic=allow_typo;
     for (size_t end = first; end < units.size() && end < first + 4; ++end) {
       const auto& u = units[end];
       if (!u.eligible) break;
       key += u.key; native += u.value;
+      if(phonetic){
+        const auto folded=KanaFold(u.value,true);
+        phonetic=u.typo_eligible&&folded&&*folded==u.key;
+      }
       if (key.size() > 96 || native.size() > 256) break;
       const size_t count = end - first + 1;
       auto offer = [&](std::string_view bare, std::string_view suffix) {
         const Term* term = find(bare);
+        bool typo=false;
+        if(!term&&phonetic){
+          term=FindTechnicalReadingTypo(bare);typo=term!=nullptr;
+        }
         if (!term) return;
-        // Whole native composition remains on the established exact path,
-        // except for an explicitly witnessed attached particle.
-        if (first == 0 && count == units.size() && suffix.empty()) return;
+        // Exact whole composition remains on the established exact path;
+        // a uniquely witnessed explicit reading typo may also cover it.
+        if (!typo&&first == 0 && count == units.size() && suffix.empty()) return;
         std::string value(term->text); value += suffix;
         EmbeddedITMatch match{first, count, key, value,
-                              std::string(bare), std::string(term->text)};
+                              std::string(bare), std::string(term->text),typo};
         // Even an already-correct longer term reserves its span; never
         // offer a smaller overlapping term underneath the correct surface.
-        if (!best || count > best->count ||
-            (count == best->count && bare.size() > best->content_key.size()))
+        if (!best || (best->typo&&!typo) || (best->typo==typo&&
+            (count > best->count ||
+             (count == best->count && bare.size() > best->content_key.size()))))
           best = std::move(match);
       };
       offer(key, {});
@@ -558,7 +642,9 @@ std::vector<EmbeddedITMatch> FindEmbeddedIT(
       if (i == j) continue;
       const auto& b = proposals[j];
       if (a.first >= b.first + b.count || b.first >= a.first + a.count) continue;
-      if (b.content_key.size() >= a.content_key.size()) { keep = false; break; }
+      if (a.typo&&!b.typo) { keep=false;break; }
+      if (!a.typo&&b.typo) continue;
+      if (a.typo||b.content_key.size() >= a.content_key.size()) { keep = false; break; }
     }
     if (!keep) continue;
     std::string native;
@@ -631,6 +717,57 @@ std::vector<EmbeddedITPrediction> FindEmbeddedITPredictions(
     return out;
   }
   return {};
+}
+
+std::optional<EmbeddedClauseBoundary> FindEmbeddedClauseBoundary(
+    std::span<const EmbeddedITUnit> units) {
+  if(units.size()<2||units.size()>8)return std::nullopt;
+  std::string key,value;
+  std::vector<size_t> keys,values;
+  for(const auto& unit:units){
+    if(!unit.eligible||unit.key.empty()||unit.value.empty())return std::nullopt;
+    keys.push_back(key.size());values.push_back(value.size());
+    key+=unit.key;value+=unit.value;
+    if(key.size()>192||value.size()>240)return std::nullopt;
+  }
+  // No bare が/と/に, ambiguous nominal ため, or invented punctuation.
+  // Both reading and surface must witness exactly the same connector.
+  constexpr std::string_view connectors[]={
+    "ので","のですが","ですが","ますが","ましたが","けれど","けれども",
+    "ならば","したら","でしたら","ましたら"};
+  for(size_t i=units.size()-1;i>0;--i){
+    if(units.size()-i>3)continue;
+    const auto& unit=units[i-1];
+    bool boundary=false;
+    for(const auto connector:connectors){
+      if(unit.key==connector&&unit.value==connector&&i>1&&keys[i-1]>=6){
+        boundary=true;break;
+      }
+      if(unit.content_key.size()>=6&&!unit.content_value.empty()&&
+         unit.key.starts_with(unit.content_key)&&unit.value.starts_with(unit.content_value)&&
+         unit.key.substr(unit.content_key.size())==connector&&
+         unit.value.substr(unit.content_value.size())==connector){
+        boundary=true;break;
+      }
+    }
+    if(!boundary)continue;
+    const auto suffix=std::string_view(key).substr(keys[i]);
+    // Strict hiragana suffix, 4+ resolved kana, no partial Roman input.
+    if(suffix.size()<12||suffix.size()>192||suffix.size()%3)continue;
+    bool kana=true;
+    for(size_t b=0;b<suffix.size();b+=3){
+      const auto c0=static_cast<unsigned char>(suffix[b]);
+      const auto c1=static_cast<unsigned char>(suffix[b+1]);
+      const auto c2=static_cast<unsigned char>(suffix[b+2]);
+      if(b!=0&&c0==0xe3&&c1==0x83&&c2==0xbc)continue;
+      if(c0!=0xe3||!((c1==0x81&&c2>=0x81&&c2<=0xbf)||
+                     (c1==0x82&&c2>=0x80&&c2<=0x96))){kana=false;break;}
+    }
+    if(!kana)continue;
+    return EmbeddedClauseBoundary{key.substr(0,keys[i]),
+        value.substr(0,values[i]),std::string(suffix)};
+  }
+  return std::nullopt;
 }
 
 const Term* FindTerm(uint16_t id) {

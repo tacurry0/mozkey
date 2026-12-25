@@ -1525,6 +1525,53 @@ TEST_F(RekeyCorrectionTest, DuplicateNativeCaseParticlePreservesLexicalText) {
 }
 
 
+TEST_F(RekeyCorrectionTest, RepeatedNativeCasePhraseExplicitOnly) {
+  config_.set_rekey_correction_level(4);
+  const auto build=[&](bool left,bool right,bool joined,absl::string_view part) {
+    segments_.Clear();
+    Add("きょう","今日");
+    auto noun=[&](bool merged){
+      auto* n=Add(merged?"しりょうを":"しりょう",merged?"資料を":"資料");
+      n->lid=n->rid=pos_.GetRekeyCopulaNominalId();
+      if(merged){
+        n->rid=pos_.GetAdverbSegmentSuffixId();
+        n->content_key="しりょう";n->content_value="資料";
+      }else{
+        auto* p=Add("を","を");p->lid=p->rid=pos_.GetAdverbSegmentSuffixId();
+      }
+    };
+    noun(left);noun(right);
+    auto* verb=Add(joined?std::string("かくにん")+std::string(part):"かくにん",
+                   joined?std::string("確認")+std::string(part):"確認");
+    verb->lid=pos_.GetUnknownId();verb->rid=joined?pos_.GetFunctionalId():pos_.GetUnknownId();
+    verb->content_key="かくにん";verb->content_value="確認";
+    if(!joined)Add(part,part);
+  };
+  for(bool left:{false,true})for(bool right:{false,true})for(bool joined:{false,true}){
+    build(left,right,joined,"しました");
+    auto span=segments_.conversion_segments_size();
+    ASSERT_TRUE(Run("きょうしりょうをしりょうをかくにんしました"));
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"今日");
+    const auto& s=segments_.conversion_segment(1);
+    EXPECT_EQ(s.candidate(0).value,left?"資料を":"資料");
+    const auto& fixed=s.candidate(1);
+    EXPECT_EQ(fixed.value,"資料を確認しました");
+    EXPECT_EQ(fixed.key,"しりょうをしりょうをかくにんしました");
+    EXPECT_EQ(fixed.effective_converted_segment_count(),span-1);
+    EXPECT_TRUE(fixed.ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_FALSE(fixed.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    EXPECT_TRUE(fixed.attributes&converter::Attribute::NO_LEARNING);
+  }
+  build(true,true,false,"し");EXPECT_FALSE(Run("きょうしりょうをしりょうをかくにんし"));
+  build(true,true,true,"しました");
+  context_.set_is_private_input(true);EXPECT_FALSE(Run("きょうしりょうをしりょうをかくにんしました"));context_.Clear();
+  build(true,true,true,"しました");
+  segments_.mutable_conversion_segment(2)->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run("きょうしりょうをしりょうをかくにんしました"));
+  config_.set_rekey_correction_level(2);build(true,true,true,"しました");
+  EXPECT_FALSE(Run("きょうしりょうをしりょうをかくにんしました"));
+}
+
 TEST_F(RekeyCorrectionTest, RepeatedSystemActionOnlyExplicitCandidate) {
   config_.set_rekey_correction_level(4);
   const auto build=[&](bool merged) {
@@ -1559,6 +1606,43 @@ TEST_F(RekeyCorrectionTest, RepeatedSystemActionOnlyExplicitCandidate) {
   context_.Clear();config_.set_rekey_correction_level(1);build(true);
   EXPECT_FALSE(Run("しりょうをかくにんかくにんしました"));
 }
+TEST_F(RekeyCorrectionTest, RepeatedCompletedAuxiliaryPreservesVerbAndNegation) {
+  config_.set_rekey_correction_level(4);
+  auto build=[&](bool te,absl::string_view ending,bool punctuated){
+    segments_.Clear();
+    auto* head=Add(te?"よんで":"おくり",te?"読んで":"送り");
+    head->lid=pos_.GetWeakCompoundVerbSuffixId();
+    head->rid=te?pos_.GetVerbSuffixId():pos_.GetWeakCompoundVerbSuffixId();
+    if(te){head->content_key="よん";head->content_value="読ん";}
+    Add(ending,ending);Add(ending,ending);
+    if(punctuated){Add("。","。");Add("かくにん","確認");}
+  };
+  for(bool te:{false,true})for(bool punctuated:{false,true}){
+    const std::string ending=te?"いただけませんか":"ませんでした";
+    const std::string reading=std::string(te?"よんで":"おくり")+ending+ending+
+        (punctuated?"。かくにん":"");
+    build(te,ending,punctuated);
+    ASSERT_TRUE(Run(reading));
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,te?"読んで":"送り");
+    const auto& fix=segments_.conversion_segment(1).candidate(1);
+    EXPECT_EQ(fix.value,ending+(punctuated?"。確認":""));
+    EXPECT_EQ(fix.effective_converted_segment_count(),punctuated?4:2);
+    EXPECT_TRUE(fix.ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_FALSE(fix.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    EXPECT_TRUE(fix.attributes&converter::Attribute::NO_LEARNING);
+    build(te,ending,punctuated);context_.set_is_private_input(true);EXPECT_FALSE(Run(reading));context_.Clear();
+    build(te,ending,punctuated);config_.set_rekey_correction_level(3);EXPECT_FALSE(Run(reading));
+    config_.set_rekey_correction_level(4);
+  }
+  build(false,"ます",false);EXPECT_FALSE(Run("おくりますます"));
+  build(true,"ください",false);
+  segments_.mutable_conversion_segment(2)->mutable_candidate(0)->value="下さい";
+  EXPECT_FALSE(Run("よんでくださいください"));
+  build(true,"ください",true);
+  segments_.mutable_conversion_segment(2)->mutable_candidate(0)->value="下さい";
+  EXPECT_FALSE(Run("よんでくださいください。かくにん"));
+}
+
 TEST_F(RekeyCorrectionTest, InternalClausePreservesFollowingNativeTextExplicitly) {
   config_.set_rekey_correction_level(4);
   const auto build=[&](absl::string_view mark){

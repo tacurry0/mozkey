@@ -1,4 +1,5 @@
 // Copyright 2026 Rekey contributors. See LICENSE.
+#include <array>
 #include "rewriter/rekey_lexicon_rewriter.h"
 
 #include <cstdint>
@@ -130,6 +131,82 @@ TEST_F(RekeyLexiconRewriterTest, EmbeddedITRetainsSentenceAndNativeParticle) {
   EXPECT_TRUE(added.ranking_constraints&converter::RankingConstraint::NO_TOP);
   EXPECT_FALSE(rewriter_.Rewrite(Request(reading),&segments));
   EXPECT_EQ(first->candidates_size(),7);
+}
+
+TEST_F(RekeyLexiconRewriterTest, StrongestTechnicalReadingTypoIsExplicitAndNative) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_use_spelling_correction(true);
+  config_.set_rekey_correction_level(4);
+  const std::string key="きょうふぉーてぃげとをかくにんします";
+  auto setup=[&](Segments& segments,bool phonetic){
+    Add(segments,"きょう")->mutable_candidate(0)->value="今日";
+    auto* part=Add(segments,"ふぉーてぃげとを");
+    auto* top=part->mutable_candidate(0);
+    top->value=phonetic?"フォーティゲトを":"別の用語を";
+    top->content_key="ふぉーてぃげと";
+    top->content_value=phonetic?"フォーティゲト":"別の用語";
+    Add(segments,"かくにんします")->mutable_candidate(0)->value="確認します";
+    return part;
+  };
+  Segments weak;setup(weak,true);
+  config_.set_rekey_correction_level(3);
+  EXPECT_FALSE(rewriter_.Rewrite(Request(key),&weak));
+  config_.set_rekey_correction_level(4);
+  Segments private_request;setup(private_request,true);
+  context_.set_is_private_input(true);EXPECT_FALSE(rewriter_.Rewrite(Request(key),&private_request));context_.Clear();
+  Segments semantic;setup(semantic,false);
+  EXPECT_FALSE(rewriter_.Rewrite(Request(key),&semantic));
+  Segments protected_choice;auto* pro=setup(protected_choice,true);
+  pro->mutable_candidate(1)->attributes|=converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(rewriter_.Rewrite(Request(key),&protected_choice));
+  Segments personal;setup(personal,true);
+  auto* rule=config_.add_rekey_typo_rules();rule->set_typed("ふぉーてぃげと");
+  rule->set_corrected("ふぉーてぃげと");rule->set_surface("個人用");
+  EXPECT_FALSE(rewriter_.Rewrite(Request(key),&personal));config_.clear_rekey_typo_rules();
+  Segments segments;auto* part=setup(segments,true);
+  ASSERT_TRUE(rewriter_.Rewrite(Request(key),&segments));
+  EXPECT_EQ(segments.conversion_segment(0).candidate(0).value,"今日");
+  EXPECT_EQ(part->candidate(0).value,"フォーティゲトを");
+  const auto& fixed=part->candidate(2);
+  EXPECT_EQ(fixed.value,"FortiGateを");
+  EXPECT_EQ(fixed.key,"ふぉーてぃげとを");
+  EXPECT_EQ(fixed.content_key,"ふぉーてぃげと");
+  EXPECT_EQ(fixed.content_value,"FortiGate");
+  EXPECT_EQ(fixed.description,"Rekey IT（読み補正）");
+  EXPECT_TRUE(fixed.attributes&converter::Attribute::NO_LEARNING);
+  EXPECT_TRUE(fixed.ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_EQ(segments.conversion_segment(2).candidate(0).value,"確認します");
+  EXPECT_FALSE(rewriter_.Rewrite(Request(key),&segments));
+}
+
+TEST_F(RekeyLexiconRewriterTest, KanaModifierTechnicalCorrectionsPreserveNativeContext) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_use_spelling_correction(true);
+  config_.set_rekey_correction_level(4);
+  struct Case {const char* key;const char* native;};
+  for(const auto& c:std::array<Case,3>{{
+      {"ふぉーてぃけーと","フォーティケート"},
+      {"ふおーてぃげーと","フオーティゲート"},
+      {"ふぉーていげーと","フォーテイゲート"}}}){
+    Segments segments;
+    Add(segments,"きょう")->mutable_candidate(0)->value="今日";
+    const std::string key=std::string(c.key)+"を";
+    auto* part=Add(segments,key);
+    auto* top=part->mutable_candidate(0);
+    top->value=std::string(c.native)+"を";top->content_key=c.key;top->content_value=c.native;
+    Add(segments,"かくにんします")->mutable_candidate(0)->value="確認します";
+    const std::string all=std::string("きょう")+key+"かくにんします";
+    ASSERT_TRUE(rewriter_.Rewrite(Request(all),&segments))<<c.key;
+    EXPECT_EQ(part->candidate(0).value,std::string(c.native)+"を");
+    const auto& fixed=part->candidate(2);
+    EXPECT_EQ(fixed.value,"FortiGateを");
+    EXPECT_EQ(fixed.content_key,c.key);
+    EXPECT_EQ(fixed.content_value,"FortiGate");
+    EXPECT_TRUE(fixed.attributes&converter::Attribute::NO_LEARNING);
+    EXPECT_TRUE(fixed.ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_EQ(segments.conversion_segment(0).candidate(0).value,"今日");
+    EXPECT_EQ(segments.conversion_segment(2).candidate(0).value,"確認します");
+  }
 }
 
 TEST_F(RekeyLexiconRewriterTest, AttachedNativeParticleSingleSegmentAndProtection) {

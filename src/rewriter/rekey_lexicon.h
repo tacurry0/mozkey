@@ -58,19 +58,33 @@ std::span<const Term> FindTermPrefixes(std::string_view reading);
 struct EmbeddedITUnit {
   std::string_view key, value, content_key, content_value;
   bool eligible = false;
+  bool typo_eligible = false; // actual native phonetic, not a protected surface
 };
 struct EmbeddedITMatch {
   size_t first = 0, count = 0;
   std::string key, value, content_key, content_value;
+  bool typo = false;
 };
+// Unique fixed IT reading with a single interior missing/repeated/swapped
+// kana, or an exact voicing/small-kana modifier pair; never a valid prefix,
+// matching ordinary catalog term or another meaning.
+const Term* FindTechnicalReadingTypo(std::string_view key);
 std::vector<EmbeddedITMatch> FindEmbeddedIT(
-    std::span<const EmbeddedITUnit> units);
+    std::span<const EmbeddedITUnit> units,bool allow_typo=false);
 // Prefix completion in an exact, uncommitted native context. All candidates
 // are strictly longer than the typed suffix; only fixed IT catalog entries.
 std::vector<const Term*> FindITPrefixCandidates(std::string_view suffix);
 struct EmbeddedITPrediction {std::string reading,value;};
 std::vector<EmbeddedITPrediction> FindEmbeddedITPredictions(
     std::span<const EmbeddedITUnit> units);
+// A witnessed uncommitted clause connector and its unfinished reading.
+// Offsets split only exact native units, not arbitrary substrings.
+struct EmbeddedClauseBoundary {
+  std::string reading_prefix, value_prefix, typed_suffix;
+};
+std::optional<EmbeddedClauseBoundary> FindEmbeddedClauseBoundary(
+    std::span<const EmbeddedITUnit> units);
+
 
 
 const Term* FindTerm(uint16_t id);

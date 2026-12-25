@@ -36,6 +36,15 @@ bool MergeTypoRuleFile(const QByteArray& data, const QString& current,
                        QString* merged, int* added, int* duplicates,
                        QStringList* conflicts, QString* error);
 bool ImportPhrases(const QByteArray& data, QJsonArray* dest);
+struct PhraseTablePreview {
+  QJsonArray merged;
+  QJsonArray additions;
+  int added=0,duplicates=0,metadata_conflicts=0;
+  QString error;
+};
+PhraseTablePreview PreviewPhraseTable(const QString& text,bool csv,bool header,
+                                     const QJsonArray& current);
+QString ExportPhraseTable(const QJsonArray& phrases);
 QByteArray ExportPhrases(const QJsonArray& phrases);
 struct Clip {
   QString text;

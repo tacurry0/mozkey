@@ -1887,6 +1887,78 @@ std::optional<PersonalSuffixMatch> RepairNativeDuplicateParticle(
 }
 
 
+// A full repeated noun+case particle is unambiguously an extra copy only
+// under exact native boundaries, the same kanji noun and a finished
+// witnessed predicate. Keep it as an explicit, non-learning alternative.
+std::optional<PersonalSuffixMatch> RepairNativeRepeatedCasePhrase(
+    std::span<const NativeParticleUnit> units) {
+  if(units.size()<3||units.size()>8)return std::nullopt;
+  std::array<size_t,8> offsets{};size_t bytes=0;
+  for(size_t i=0;i<units.size();++i){
+    offsets[i]=bytes;
+    if(!IsKana(units[i].reading)||units[i].surface.empty())return std::nullopt;
+    bytes+=units[i].reading.size();if(bytes>144)return std::nullopt;
+  }
+  struct Phrase {View key,value,particle;size_t start,end;};
+  auto phrase=[&](size_t i)->std::optional<Phrase>{
+    if(i>=units.size())return {};
+    const auto& n=units[i];
+    if(!n.noun_left)return {};
+    constexpr View particles[]={"を","に","で","へ","が"};
+    for(View p:particles){
+      if(n.particle_right&&n.content_key.size()>=6&&n.content_key.size()<=27&&
+          IsActionSurface(n.content_value)&&
+          n.reading==std::string(n.content_key).append(p)&&
+          n.surface==std::string(n.content_value).append(p))
+        return Phrase{n.content_key,n.content_value,p,i,i+1};
+      if(i+1>=units.size()||!n.noun_right||n.reading!=n.content_key||
+         n.surface!=n.content_value||n.reading.size()<6||n.reading.size()>27||
+         !IsActionSurface(n.surface))continue;
+      const auto& a=units[i+1];
+      if(a.particle_left&&a.particle_right&&a.reading==p&&a.surface==p)
+        return Phrase{n.reading,n.surface,p,i,i+2};
+    }
+    return {};
+  };
+  auto identical=[](const Phrase& a,const Phrase& b){
+    return a.key==b.key&&a.value==b.value&&a.particle==b.particle;
+  };
+  std::optional<PersonalSuffixMatch> answer;
+  size_t duplicates=0;
+  for(size_t i=0;i<units.size();++i){
+    const auto a=phrase(i);if(!a)continue;
+    const auto b=phrase(a->end);if(!b||!identical(*a,*b))continue;
+    if(++duplicates>1)return std::nullopt;
+    // Do not fold a third copy or a second independent repetition.
+    if(const auto c=phrase(b->end);c&&identical(*a,*c))return std::nullopt;
+    if(b->end>=units.size())continue;
+    const auto& head=units[b->end];
+    if(!head.predicate_left||head.reading==head.surface||
+       head.content_key.empty()||head.content_value.empty()||
+       !head.reading.starts_with(head.content_key)||
+       !head.surface.starts_with(head.content_value)||
+       head.content_key==head.content_value)continue;
+    // Require a finite polite/request ending already present. No conversion
+    // to another modality or addition of an ending the user did not type.
+    constexpr View endings[]={"ます","ました","ません","ませんでした","ましょう",
+      "ますか","ましたか","ませんか","ませんでしたか","ください",
+      "いただけますか","いただけませんか","いただけましたか","いただけませんでした"};
+    std::string tail_key,tail_value;
+    for(size_t j=b->end;j<units.size();++j){tail_key+=units[j].reading;tail_value+=units[j].surface;}
+    bool complete=false;
+    for(View ending:endings)
+      if(tail_key.size()>ending.size()&&tail_key.ends_with(ending)&&tail_value.ends_with(ending))
+        complete=true;
+    if(!complete)continue;
+    std::string out;
+    for(size_t j=i;j<units.size();++j)
+      if(j<a->end||j>=b->end)out+=units[j].surface;
+    if(out.empty()||out.size()>192)return std::nullopt;
+    answer=PersonalSuffixMatch{offsets[i],Suggestion{Kind::kReading,std::move(out),false,false}};
+  }
+  return answer;
+}
+
 // A duplicated complete lexical action, not duplicated kana inside a noun.
 // Only offer an explicit candidate when both native surfaces and the
 // original dictionary's unique system verbal noun are confirmed, with a
@@ -1944,6 +2016,36 @@ std::optional<PersonalSuffixMatch> RepairNativeRepeatedAction(
         Kind::kReading,std::move(output),false,false}};
   }
   return answer;
+}
+
+std::optional<std::string> RepairRepeatedCompletedAuxiliary(
+    std::string_view typed,std::string_view native_tail,uint32_t flags) {
+  if(typed!=native_tail||!IsKana(typed)||typed.size()>144)return std::nullopt;
+  // The last two grammatical forms must be byte-identical. This is a
+  // deletion of one full copy, not a conversion of one ending into another.
+  constexpr View polite[]={"ました","ません","ませんでした","ましょう",
+    "ますか","ましたか","ませんか","ませんでしたか"};
+  constexpr View te[]={"ください","いただきました","いただけますか",
+    "いただけませんか","いただけませんでした","いただいております",
+    "いただいておりました","おります","おりました","おりません",
+    "おりませんでした","います","いました","いません","いませんでした",
+    "おきました","おきます","しまいました","しまいます"};
+  constexpr View copula[]={"です","でした","ですか","でしたか",
+    "でございます","でございました","ではありません",
+    "ではありませんでした","じゃありません","じゃありませんでした"};
+  auto exact_double=[&](View form){
+    return typed.size()==2*form.size()&&typed.starts_with(form)&&typed.ends_with(form);
+  };
+  if(flags&kClauseTe)
+    for(View form:te)if(exact_double(form))return std::string(form);
+  if(flags&kClausePolite)
+    for(View form:polite)if(exact_double(form))return std::string(form);
+  if(flags&kClauseCopula)
+    for(View form:copula)if(exact_double(form))return std::string(form);
+  // Honorific お+verb requires the existing explicit native prefix witness,
+  // and only the complete polite request ください is eligible here.
+  if((flags&kClauseHonorific)&&exact_double("ください"))return "ください";
+  return std::nullopt;
 }
 
 std::optional<NativeClauseRepair> RepairInternalNativeClause(
@@ -2008,6 +2110,7 @@ std::optional<NativeClauseRepair> RepairInternalNativeClause(
         if(flags&kClauseAspect)offer(RepairNativeAspectClause(typed,witness));
         if(flags&kClauseConditional)offer(RepairNativeConditionalClause(typed,witness));
       }
+      if(!mixed)offer(RepairRepeatedCompletedAuxiliary(typed,native,flags));
       if(ambiguous)return std::nullopt;
       if(!fix)continue;
       if(mixed)fix=PreserveNativeGrammarSurfaces(typed,*fix,

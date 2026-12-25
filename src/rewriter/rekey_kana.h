@@ -126,6 +126,12 @@ enum ClauseBoundary : uint32_t {
   kClausePast=128u, kClauseAspect=256u, kClauseConditional=512u,
   kClauseHonorific=1024u,
 };
+// Explicit-only duplicate of a completed grammatical auxiliary. Both
+// complete copies must be present verbatim in the native tail, with a
+// witnessed independent stem/te/copula boundary. Never remove the valid
+// adverb ますます, alter tense/negation or collapse across punctuation.
+std::optional<std::string> RepairRepeatedCompletedAuxiliary(
+    std::string_view typed,std::string_view native_tail,uint32_t flags);
 struct NativeClauseUnit {
   std::string_view reading,surface;
   uint32_t boundary_after=0;
@@ -143,6 +149,10 @@ struct NativeParticleUnit {
   bool predicate_left=false,predicate_right=false;
   bool confirmed_action=false;  // exact unique system verbal noun witness
 };
+// Exact duplicate noun+case phrase, with independent native predicate and
+// complete polite ending. Secondary candidate only, no automatic rewrite.
+std::optional<PersonalSuffixMatch> RepairNativeRepeatedCasePhrase(
+    std::span<const NativeParticleUnit> units);
 std::optional<PersonalSuffixMatch> RepairNativeRepeatedAction(
     std::span<const NativeParticleUnit> units);
 std::optional<PersonalSuffixMatch> RepairNativeDuplicateParticle(

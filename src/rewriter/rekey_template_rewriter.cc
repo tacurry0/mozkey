@@ -277,7 +277,7 @@ void OfferNativeInnerPredicate(const ConversionRequest& request,
 
 // The candidate's own inner segment metadata is the only source of the
 // exact typed prefix. No lookbehind into committed application text.
-void OfferNativeITPrefix(const ConversionRequest& request,
+void OfferNativeBoundaryPrefix(const ConversionRequest& request,
     const converter::Candidate& native,rekey_tools::InlinePhraseCollector* picks) {
   if(!picks||native.inner_segment_boundary.size()<2||native.inner_segment_boundary.size()>8||
      native.key!=request.key())return;
@@ -307,8 +307,32 @@ void OfferNativeITPrefix(const ConversionRequest& request,
     ka+=len.key_len;va+=len.value_len;
   }
   if(ka!=native.key.size()||va!=native.value.size())return;
-  for(const auto& prediction:rekey::FindEmbeddedITPredictions(units))
-    picks->Offer(prediction.reading,prediction.value);
+  if(const auto clause=rekey::FindEmbeddedClauseBoundary(units);clause){
+    rekey_tools::InlinePhraseCollector suffix(clause->typed_suffix);
+    // Personal phrases retain favorite-first priority inside a witnessed
+    // uncommitted clause. Only strings explicitly registered by the user
+    // and ordinary fixed work phrases can complete a partly typed suffix.
+    // The already converted native prefix is never rewritten.
+    const auto offer=[&](std::string_view reading,std::string_view value){
+      if(!Util::IsValidUtf8(value)||clause->value_prefix.size()+value.size()>240||
+         clause->reading_prefix.size()+reading.size()>192)return;
+      // Reuse the same strict prefix, controls, duplicate and template
+      // safeguards as the original whole-reading inline suggestions.
+      const auto before=suffix.values().size();
+      suffix.Offer(reading,value);
+      if(suffix.values().size()>before)
+        picks->Offer(clause->reading_prefix+std::string(reading),
+                     clause->value_prefix+std::string(value));
+    };
+    for(bool favorite:{true,false})
+      for(const auto& entry:request.config().rekey_phrases())
+        if(entry.favorite()==favorite)offer(entry.reading(),entry.phrase());
+    for(const auto& seed:rekey_tools::kInlinePhrases)
+      if(std::string_view(seed.category)!="挨拶")offer(seed.key,seed.value);
+  }
+  if(request.config().enable_rekey_lexicon()&&picks->values().size()<3)
+    for(const auto& prediction:rekey::FindEmbeddedITPredictions(units))
+      picks->Offer(prediction.reading,prediction.value);
 }
 
 // Only the current fully resolved reading is replaced, and only when
@@ -467,9 +491,9 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
       if (picks.values().size() > before || picks.values().size() == 3) break;
     }
   }
-  if(request.config().enable_rekey_lexicon()&&request.request().rekey_app_style()!=2&&
+  if(request.request().rekey_app_style()!=2&&
      picks.values().size()<3&&(!pos||(!pos->IsUniqueNoun(native.lid)&&!pos->IsUniqueNoun(native.rid))))
-    OfferNativeITPrefix(request,native,&picks);
+    OfferNativeBoundaryPrefix(request,native,&picks);
   // Re-use the real IT/business catalog for prefix suggestions, rather than
   // waiting until the full reading and Space. Never learn from this path.
   if (request.config().enable_rekey_lexicon() &&

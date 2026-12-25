@@ -129,13 +129,25 @@ bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
     for (const auto& c : segment.candidates())
       if (c->attributes & (Attribute::USER_DICTIONARY |
                            Attribute::COMMAND_CANDIDATE)) eligible = false;
+    bool typo_eligible=eligible&&native.proper_noun_spans.empty()&&
+        !(native.attributes&(Attribute::NUMBER | Attribute::NO_LEARNING |
+                             Attribute::DISABLE_RESCORING));
+    for(const auto& c:segment.candidates())
+      if(c->attributes&Attribute::NO_MODIFICATION)typo_eligible=false;
     units.push_back({std::string_view(segment.key().data(),segment.key().size()),native.value,native.content_key,
-                     native.content_value,eligible});
+                     native.content_value,eligible,typo_eligible});
   }
   if (offset != reading.size()) return false;
   // Copy all proposals before inserting any candidate (avoid dangling
   // string_view references to candidate storage).
-  const auto matches = rekey::FindEmbeddedIT(units);
+  bool allow_typo=request.config().use_spelling_correction()&&
+      !request.config().presentation_mode()&&
+      rekey::Policy(request.config()).aggressive_candidates();
+  // Do not compete with an explicit personal reading rule. The existing
+  // exact lookup keeps its behavior even when a personal rule exists.
+  for(const auto& rule:request.config().rekey_typo_rules())
+    if(!rule.typed().empty()&&reading.find(rule.typed())!=std::string_view::npos)allow_typo=false;
+  const auto matches = rekey::FindEmbeddedIT(units,allow_typo);
   bool changed = false;
   for (const auto& match : matches) {
     auto* segment = segments->mutable_conversion_segment(match.first);
@@ -163,7 +175,7 @@ bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
     added->lid = lid;
     added->rid = rid;
     added->cost = cost;
-    added->description = "Rekey IT（文中）";
+    added->description = match.typo ? "Rekey IT（読み補正）" : "Rekey IT（文中）";
     added->attributes |= kTermAttributes;
     added->ranking_constraints |= RankingConstraint::NO_TOP;
     changed = true;

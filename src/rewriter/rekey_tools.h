@@ -55,6 +55,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"パス一覧 ファイル フォルダ 共有 unc 拡張子 相対パス 容量 集計 バイト windows path files directory capacity"},
   {3,"json 表変換 api レスポンス 配列 オブジェクト tsv json table records"},
   {3,"相対パス照合 復元 サンプル 共有 名称 差分 容量 バイト sha256 hash bytes path compare restore relative"},
+  {3,"最新行抽出 端末 台帳 最終更新 最終接続 重複 最新 日時 最大 latest dedup"},
 };
 inline std::string NavigationFold(std::string_view text) {
   std::string result;
@@ -2069,6 +2070,62 @@ inline ParsedTable ParseTable(std::string_view input, char source) {
   return result;
 }
 
+// Spreadsheet-friendly bulk phrase import/export. Input is explicit pasted
+// CSV/TSV, never a clipboard monitor. Preserve complete cells, including
+// embedded quoted LF/tab and literal leading zeros.
+struct PhraseTableEntry {
+  std::string reading,body,category;
+  bool favorite=false;
+  bool operator==(const PhraseTableEntry&) const = default;
+};
+struct PhraseTableResult {
+  std::vector<PhraseTableEntry> entries;
+  std::string error;
+  size_t error_row=0;
+};
+inline PhraseTableResult ParsePhraseTable(std::string_view input,bool csv,bool header) {
+  PhraseTableResult r;
+  auto fail=[&](std::string e,size_t i=0){r.entries.clear();r.error=std::move(e);r.error_row=i;return r;};
+  auto parsed=ParseTable(input,csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& rows=parsed.rows;const size_t width=rows.front().size(),first=header?1:0;
+  if(width<2||width>4)return fail("columns",1);
+  if(header){
+    constexpr std::string_view names[]={"よみ","本文","カテゴリー","お気に入り"};
+    for(size_t i=0;i<width;++i)if(rows[0][i]!=names[i])return fail("header",1);
+  }
+  if(rows.size()<=first||rows.size()-first>500)return fail("count");
+  for(size_t i=first;i<rows.size();++i){
+    const auto& row=rows[i];
+    if(row.size()!=width)return fail("rectangle",i+1);
+    if(row[0].empty()||row[1].empty())return fail("empty",i+1);
+    bool favorite=false;
+    if(width==4){
+      const auto& v=row[3];
+      if(v=="1"||v=="true")favorite=true;
+      else if(v!=""&&v!="0"&&v!="false")return fail("favorite",i+1);
+    }
+    r.entries.push_back({row[0],row[1],width>=3?row[2]:"",favorite});
+  }
+  return r;
+}
+inline std::optional<std::string> PhrasesToTsv(std::span<const PhraseTableEntry> entries) {
+  if(entries.empty()||entries.size()>500)return {};
+  std::string out="よみ\t本文\tカテゴリー\tお気に入り";
+  for(const auto& e:entries){
+    out+='\n';std::string_view cells[]={e.reading,e.body,e.category,e.favorite?"1":"0"};
+    for(size_t i=0;i<4;++i){
+      if(i)out+='\t';
+      const auto c=cells[i];const bool quote=c.find_first_of("\t\r\n\"")!=c.npos;
+      if(quote)out+='"';
+      for(char ch:c){if(ch=='"')out+='"';out+=ch;}
+      if(quote)out+='"';
+    }
+    if(out.size()>262144)return {};
+  }
+  return out;
+}
+
 inline TableResult TransformTable(std::string_view input, TableMode mode) {
   TableResult result;
   auto fail = [&](std::string why) { result.error = std::move(why); return result; };
@@ -3614,6 +3671,109 @@ inline std::optional<int64_t> IntervalEndpoint(std::string_view raw,int zone) {
   }
   return TimestampNanos("ts:"+expr);
 }
+// Keep the newest/maximum row for each exact composite key. A group is
+// withheld if any comparison value is missing/invalid or if its maximum is
+// tied (even identical rows). The audit preserves every original row.
+struct LatestRowsOptions {
+  bool csv=false,header=true;
+  std::string keys="1";
+  size_t order_col=2;
+  int mode=0;  // calendar date, explicit/JST timestamp, exact decimal maximum
+};
+struct LatestRowsResult {
+  std::string text,audit,error;
+  size_t input_rows=0,groups=0,selected=0,older=0,missing_key=0,
+      invalid_groups=0,tied_groups=0,held=0,error_row=0;
+  bool formula_like=false;
+};
+inline std::optional<int64_t> LatestCalendarDate(std::string_view s) {
+  if(s.size()<8||s.size()>10||(s[4]!='-'&&s[4]!='/'))return {};
+  const char sep=s[4];const auto m_end=s.find(sep,5);
+  if(m_end==s.npos||m_end<6||m_end>7||s.size()-m_end<2||s.size()-m_end>3)return {};
+  const auto y=UnsignedDecimal(s.substr(0,4),9999);
+  const auto m=UnsignedDecimal(s.substr(5,m_end-5),12);
+  const auto d=UnsignedDecimal(s.substr(m_end+1),31);
+  if(!y||!m||!d||!*y)return {};
+  const auto day=std::chrono::year{static_cast<int>(*y)}/ *m / *d;
+  if(!day.ok())return {};
+  return std::chrono::sys_days(day).time_since_epoch().count();
+}
+inline LatestRowsResult SelectLatestRows(std::string_view input,const LatestRowsOptions& o) {
+  LatestRowsResult r;
+  auto fail=[&](std::string error,size_t row=0){r.text.clear();r.audit.clear();r.error=std::move(error);r.error_row=row;return r;};
+  const auto parsed=ParseTable(input,o.csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& table=parsed.rows;
+  const size_t width=table.front().size(),first=o.header?1:0;
+  r.input_rows=table.size()-first;
+  if(!r.input_rows)return fail("empty");
+  for(size_t i=0;i<table.size();++i)if(table[i].size()!=width)return fail("rectangle",i+1);
+  const auto cols=LookupColumns(o.keys,width,8);
+  if(!cols)return fail("keys");
+  if(o.order_col<1||o.order_col>width||std::find(cols->begin(),cols->end(),o.order_col-1)!=cols->end()||o.mode<0||o.mode>2)return fail("order");
+  std::map<TableRow,std::vector<size_t>> groups;
+  enum class State {kMissingKey,kInvalid,kGroupUnknown,kTie,kSelected,kOlder};
+  std::vector<State> states(table.size(),State::kMissingKey);
+  std::vector<std::optional<int64_t>> times(table.size());
+  std::vector<std::optional<ExactDecimalSortKey>> numbers(table.size());
+  for(size_t i=first;i<table.size();++i){
+    TableRow key;bool blank=false;
+    for(size_t c:*cols){key.push_back(table[i][c]);blank|=table[i][c].find_first_not_of(" \t\r\n")==std::string::npos;}
+    if(blank){++r.missing_key;continue;}
+    groups[std::move(key)].push_back(i);
+    const auto& value=table[i][o.order_col-1];
+    if(o.mode==0)times[i]=LatestCalendarDate(value);
+    else if(o.mode==1)times[i]=IntervalEndpoint(value,1);
+    else {numbers[i]=DecimalSortKey(value);if(numbers[i]&&numbers[i]->blank)numbers[i].reset();}
+  }
+  r.groups=groups.size();
+  auto known=[&](size_t i){return o.mode==2?numbers[i].has_value():times[i].has_value();};
+  auto cmp=[&](size_t a,size_t b){if(o.mode==2)return CompareDecimalSortKey(*numbers[a],*numbers[b]);return *times[a]<*times[b]?-1:*times[a]>*times[b]?1:0;};
+  for(const auto& [key,rows]:groups){
+    if(std::any_of(rows.begin(),rows.end(),[&](size_t i){return !known(i);})){
+      ++r.invalid_groups;r.held+=rows.size();
+      for(size_t i:rows)states[i]=known(i)?State::kGroupUnknown:State::kInvalid;
+      continue;
+    }
+    size_t best=rows.front(),ties=0;
+    for(size_t i:rows)if(cmp(i,best)>0)best=i;
+    for(size_t i:rows)if(cmp(i,best)==0)++ties;
+    if(ties>1){
+      ++r.tied_groups;r.held+=rows.size();
+      for(size_t i:rows)states[i]=State::kTie;
+      continue;
+    }
+    for(size_t i:rows){states[i]=i==best?State::kSelected:State::kOlder;if(i==best)++r.selected;else ++r.older;}
+  }
+  // Both exports retain original cell values. Audit labels describe why each
+  // row was or was not selected; output ordering follows the original table.
+  auto append=[&](std::string& out,const TableRow& row){
+    if(!out.empty())out+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)out+='\t';const auto& field=row[j];
+      const auto pos=field.find_first_not_of(" \t\r\n");
+      r.formula_like|=pos!=std::string::npos&&std::string_view("=+-@").find(field[pos])!=std::string_view::npos;
+      const bool quote=(row.size()==1&&field.empty())||field.find_first_of("\t\r\n\"")!=std::string::npos;
+      if(quote)out+='"';for(char c:field){if(c=='"')out+='"';out+=c;}if(quote)out+='"';
+      if(out.size()>524288)return false;
+    }
+    return true;
+  };
+  TableRow heading={"原表の行","判定"};
+  if(o.header)heading.insert(heading.end(),table[0].begin(),table[0].end());
+  else for(size_t i=0;i<width;++i)heading.push_back("列"+std::to_string(i+1));
+  if(!append(r.audit,heading))return fail("limit");
+  if(r.selected&&o.header&&!append(r.text,table[0]))return fail("limit");
+  const char* labels[]={"キー空欄","比較値不明・不正","同一キーに比較値不明","同順位の最大値あり","抽出","旧データ"};
+  for(size_t i=first;i<table.size();++i){
+    if(states[i]==State::kSelected&&!append(r.text,table[i]))return fail("limit");
+    TableRow audit={std::to_string(i+1),labels[static_cast<int>(states[i])]};
+    audit.insert(audit.end(),table[i].begin(),table[i].end());
+    if(!append(r.audit,audit))return fail("limit");
+  }
+  return r;
+}
+
 inline std::string IntervalClock(int64_t nanos) {
   const uint64_t value=static_cast<uint64_t>(nanos);
   const uint64_t secs=value/1000000000ULL;
