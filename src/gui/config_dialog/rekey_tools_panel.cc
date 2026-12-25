@@ -928,6 +928,7 @@ class Tools final : public QDialog {
       output->clear();
       rekey_tools::TableStackOptions o;o.csv_a=format_a->currentIndex()==1;o.csv_b=format_b->currentIndex()==1;o.allow_union=unite->isChecked();
       auto r=rekey_tools::StackTables(input_a->toPlainText().toUtf8().toStdString(),input_b->toPlainText().toUtf8().toStdString(),o);
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
       auto names=[](const rekey_tools::TableRow& list){
         QStringList labels;for(const auto& name:list)labels.append(QString::fromUtf8(name.data(),name.size()));
         return labels.isEmpty()?QStringLiteral("なし"):labels.join(QStringLiteral(" / "));
