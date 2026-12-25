@@ -288,6 +288,52 @@ TEST(RekeyTemplateRewriterTest, NativePredicateContentContinuation) {
       {"送らないです。","送らなかったです。","送らないでください。"});
   check("おくりま","送りま","おくり","送り",pos.GetGeneralNounId(),{});
   check("おくりま","送りま","おくりま","送りま",pos.GetRekeyDesireVerbStemId(),{});
+  check("たいしょうで","対象で","たいしょう","対象",pos.GetRekeyCopulaNominalId(),
+      {"対象です。","対象でしょうか。","対象でした。"});
+  // This is the generic na-adjective POS in data/test/dictionary/id.def;
+  // the old misspelled rule omitted it. Do not use the general-noun ID.
+  constexpr uint16_t kMockNaAdjective=2018;
+  ASSERT_TRUE(pos.IsRekeyCopulaNominal(kMockNaAdjective));
+  EXPECT_FALSE(pos.IsRekeyCopulaNominal(2017));  // Quoted string.
+  check("かのうで","可能で","かのう","可能",kMockNaAdjective,
+      {"可能です。","可能でしょうか。","可能でした。"});
+  check("ひつようで","必要で","ひつよう","必要",kMockNaAdjective,
+      {"必要です。","必要でしょうか。","必要でした。"});
+  check("むずかしいで","難しいで","むずかしい","難しい",pos.GetRekeyTerminalAdjectiveId(),
+      {"難しいです。","難しいでしょうか。"});
+  check("ふようではありませ","不要ではありませ","ふよう","不要",pos.GetRekeyCopulaNominalId(),
+      {"不要ではありません。","不要ではありませんでした。"});
+  check("むずかしいではありませ","難しいではありませ","むずかしい","難しい",
+      pos.GetRekeyTerminalAdjectiveId(),{});
+  check("かのうで","可能で","かのう","可能",pos.GetUniqueNounId(),{});
+  check("かのうで","可能で","かのうで","可能で",pos.GetRekeyCopulaNominalId(),{});
+  constexpr uint16_t kMockGodanTaStem=1023; // data/test/dictionary/id.def
+  ASSERT_TRUE(pos.IsRekeyTeVerbStem(kMockGodanTaStem));
+  ASSERT_TRUE(pos.IsRekeyTeGenericTaStem(kMockGodanTaStem));
+  check("おくって","送って","おくっ","送っ",kMockGodanTaStem,
+      {"送ってください。","送っていただけますか。","送っておきます。"});
+  check("よんでくださ","読んでくださ","よん","読ん",kMockGodanTaStem,
+      {"読んでください。"});
+  check("よんてくださ","読んてくださ","よん","読ん",kMockGodanTaStem,{});
+  check("おくって","送って","おくっ","送っ",pos.GetRekeyCopulaNominalId(),{});
+  check("おくったの","送ったの","おくっ","送っ",kMockGodanTaStem,
+      {"送ったので、","送ったのですが、","送ったのかどうか"});
+  check("よんだほ","読んだほ","よん","読ん",kMockGodanTaStem,
+      {"読んだほうがよいです。","読んだほうがよいでしょうか。"});
+  check("よんたほ","読んたほ","よん","読ん",kMockGodanTaStem,{});
+  check("かいだの","書いだの","かい","書い",kMockGodanTaStem,{});
+  check("およいたの","泳いたの","およい","泳い",kMockGodanTaStem,{});
+  check("かいてくださ","書いてくださ","かい","書い",kMockGodanTaStem,{});
+  check("およいでくださ","泳いでくださ","およい","泳い",kMockGodanTaStem,{});
+  check("しらべるの","調べるの","しらべる","調べる",pos.GetRekeyTerminalVerbId(),
+      {"調べるので、","調べるのですが、","調べるのかどうか"});
+  check("むずかしいの","難しいの","むずかしい","難しい",pos.GetRekeyTerminalAdjectiveId(),
+      {"難しいので、","難しいのですが、","難しいのかどうか"});
+  check("おくればよ","送ればよ","おくれ","送れ",pos.GetRekeyConditionalStemId(),
+      {"送ればよいです。","送ればよいでしょうか。"});
+  check("おくればよ","送ればよ","おくれ","送れ",pos.GetRekeyCopulaNominalId(),{});
+  check("おくったの","送ったの","おくっ","送っ",pos.GetRekeyCopulaNominalId(),{});
+  check("むずかしいことがで","難しいことがで","むずかしい","難しい",pos.GetRekeyTerminalAdjectiveId(),{});
 }
 TEST(RekeyTemplateRewriterTest, ProductiveNegativeAndPoliteContinuations) {
   RekeyTemplateRewriter rewriter;
@@ -517,9 +563,17 @@ TEST(RekeyTemplateRewriterTest, DateIntervalRespectsDatePreference) {
   AddSegment(&weekdays, "weekdays:2026/12/17~2026/12/23=");
   ASSERT_TRUE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &weekdays));
   EXPECT_EQ(weekdays.conversion_segment(0).candidate(1).value, "4平日（祝日考慮なし）");
+  Segments business;
+  AddSegment(&business,"ｂｉｚ：２０２６／１２／２５＋５＝");
+  ASSERT_TRUE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(),&business));
+  EXPECT_EQ(business.conversion_segment(0).candidate(1).value,"2027年1月1日（金）（土日除外・祝日未考慮）");
+  EXPECT_TRUE(business.conversion_segment(0).candidate(1).attributes&converter::Attribute::NO_LEARNING);
   cfg.set_use_date_conversion(false);
   Segments off;
   AddSegment(&off, "２０２６／１２／１７～２０２６／１２／２３＝");
+  Segments business_off;
+  AddSegment(&business_off,"biz:2026/12/25+5=");
+  EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(),&business_off));
   EXPECT_FALSE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).Build(), &off));
 }
 
@@ -541,6 +595,15 @@ TEST(RekeyTemplateRewriterTest, ContextSymbolsAreOptInAndSuppressedForWork) {
       ConversionRequestBuilder().SetConfig(cfg).Build(), &s));
   EXPECT_EQ(s.conversion_segment(0).candidate(0).value, "ありがとう");
   EXPECT_EQ(s.conversion_segment(0).candidate(1).value, "ありがとう🙏");
+}
+
+TEST(RekeyTemplateRewriterTest, BusinessDaysWithExplicitExceptions) {
+  using rekey_tools::BusinessDayOffset;
+  const auto v=BusinessDayOffset("2026/12/25",2,"2026/12/28","2026/12/26");
+  EXPECT_EQ(v.iso,"2026/12/29");EXPECT_EQ(v.weekend,1);EXPECT_EQ(v.holiday,1);EXPECT_EQ(v.overrides,1);
+  EXPECT_EQ(BusinessDayOffset("2026/12/25",2,"2026/12/28","2026/12/28").error,"conflict");
+  EXPECT_EQ(BusinessDayOffset("2026/12/28",-1).iso,"2026/12/25");
+  EXPECT_FALSE(BusinessDayOffset("2026/12/26",0).working);
 }
 
 TEST(RekeyTemplateRewriterTest, CalendarAndUnitsRejectIncompleteOrUnsafeInput) {
@@ -797,12 +860,89 @@ TEST(RekeyToolsTest, UnpivotRetainsExactValuesAndOriginalCoordinates) {
 
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
-  EXPECT_EQ(FindToolNavigation(-1,"").size(),25);
+  EXPECT_EQ(FindToolNavigation(-1,"").size(),30);
+  EXPECT_EQ(FindToolNavigation(3,"path compare"),(std::vector<int>{29}));
+  EXPECT_EQ(FindToolNavigation(3,"json records"),(std::vector<int>{28}));
+  EXPECT_EQ(FindToolNavigation(3,"UNC path"),(std::vector<int>{27}));
+  EXPECT_EQ(FindToolNavigation(2,"営業日 deadline"),(std::vector<int>{26}));
+  EXPECT_EQ(FindToolNavigation(4,"アドレス伏字 redact"),(std::vector<int>{25}));
   EXPECT_EQ(FindToolNavigation(4,"CIDR SPLIT"),(std::vector<int>{17}));
   EXPECT_EQ(FindToolNavigation(3,"CSV　ピボット"),(std::vector<int>{18,23}));
   EXPECT_EQ(FindToolNavigation(4,"CSV"),(std::vector<int>{}));
   EXPECT_EQ(FindToolNavigation(-1,"台帳 照合"),(std::vector<int>{16}));
   EXPECT_TRUE(FindToolNavigation(99,"").empty());
+}
+
+TEST(RekeyToolsTest, SelectedRestoreRelativeNamesOnly){
+  using namespace rekey_tools;
+  const auto a=R"(\\demo-src\sample\RestoreSet\部門\001.xlsx
+\\demo-src\sample\RestoreSet\部門\002.xlsx
+\\demo-src\sample\RestoreSetOld\部門\001.xlsx)";
+  const auto b=R"(\\demo-dst\review\TestCopy\部門\001.xlsx
+\\demo-dst\review\TestCopy\部門\003.xlsx)";
+  const auto ba=R"(\\demo-src\sample\RestoreSet)";
+  const auto bb=R"(\\demo-dst\review\TestCopy)";
+  auto r=CompareRelativePaths(a,ba,b,bb,false,false);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.matched,1);EXPECT_EQ(r.a_only,1);EXPECT_EQ(r.b_only,1);
+  EXPECT_EQ(r.excluded[0],1);EXPECT_EQ(r.duplicate_keys,0);
+  const auto t=ParseTable(r.text,'\t');ASSERT_TRUE(t.error.empty());ASSERT_EQ(t.rows.size(),5);
+  EXPECT_EQ(t.rows[1][0],"名称一致");EXPECT_EQ(t.rows[1][1],R"(部門\001.xlsx)");
+  EXPECT_EQ(t.rows[1][1],t.rows[1][2]);EXPECT_NE(t.rows[1][7],t.rows[1][8]);
+  EXPECT_EQ(t.rows[4][0],"A除外");EXPECT_EQ(t.rows[4][9],"基準外");
+  r=CompareRelativePaths(std::string(a)+"\n"+R"(\\demo-src\sample\RestoreSet\部門\001.xlsx)",ba,b,bb,false,false);
+  EXPECT_EQ(r.matched,0);EXPECT_EQ(r.duplicate_keys,1);EXPECT_EQ(r.a_only,1);EXPECT_EQ(r.b_only,1);
+  EXPECT_EQ(CompareRelativePaths(a,ba,"",bb,false,false).error,"inputB");
+  EXPECT_EQ(CompareRelativePaths(a,ba,"",bb,false,true).a_only,2);
+}
+
+TEST(RekeyToolsTest, JsonTableKeepsExactNumberLexemesAndNullTypes){
+  using namespace rekey_tools;
+  const auto r=JsonRecordsToTsv(R"([{"id":900719925474099312345,"n":1.20e+50,"name":"001","obj":{"a":true}},{"id":"0002","n":null,"name":""},{"name":"\uD83D\uDE00","n":"null"}])",true);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.rows,3);EXPECT_EQ(r.columns,4);
+  EXPECT_EQ(r.nulls,1);EXPECT_EQ(r.missing,3);
+  const auto table=ParseTable(r.text,'\t');
+  ASSERT_TRUE(table.error.empty());ASSERT_EQ(table.rows.size(),4);
+  EXPECT_EQ(table.rows[1][1],"900719925474099312345");
+  EXPECT_EQ(table.rows[1][2],"number");EXPECT_EQ(table.rows[1][3],"1.20e+50");
+  EXPECT_EQ(table.rows[1][5],"001");EXPECT_EQ(table.rows[1][7],R"({"a":true})");
+  EXPECT_EQ(table.rows[2][4],"null");EXPECT_EQ(table.rows[2][6],"string");
+  EXPECT_EQ(table.rows[2][8],"missing");EXPECT_EQ(table.rows[3][1],"");
+  EXPECT_EQ(table.rows[3][5],"😀");EXPECT_EQ(table.rows[3][4],"string");
+  for(const auto* bad:{R"({"x":1,"\u0078":2})",R"({"x":01})",R"({"x":"\uD800"})",R"({"x":"\u0000"})",R"([{"x":1},])"})
+    EXPECT_FALSE(JsonRecordsToTsv(bad,true).error.empty());
+}
+
+TEST(RekeyToolsTest, WindowsPathInventoryRetainsSourceAndReportsLexicalMatch){
+  using namespace rekey_tools;
+  const auto result=InventoryWindowsPaths(R"(C:\Data\0001.csv
+"c:/data/0001.csv"
+C:\Data\folder.ext\
+C:\Database\x
+C:\Data\..\secret.txt
+\\host\share\file.txt
+C:relative
+C:\Data\a:b
+C:\Data\a\\b
+C:\Data\NUL.txt
+\\?\C:\Data\0001.csv
+=SUM(A1))",R"(C:\Data)",true);
+  EXPECT_TRUE(result.error.empty());
+  EXPECT_EQ(result.valid,6);EXPECT_EQ(result.invalid,6);
+  EXPECT_EQ(result.duplicate,1);EXPECT_EQ(result.below_base,3);
+  EXPECT_EQ(result.outside_base,3);EXPECT_TRUE(result.formula_like);
+  const auto t=ParseTable(result.text,'\t');
+  ASSERT_TRUE(t.error.empty());ASSERT_EQ(t.rows.size(),13);
+  EXPECT_EQ(t.rows[1][5],"0001.csv");EXPECT_EQ(t.rows[1][6],"csv");
+  EXPECT_EQ(t.rows[2][9],"1");EXPECT_EQ(t.rows[2][10],R"("c:/data/0001.csv")");
+  EXPECT_EQ(t.rows[3][8],R"(folder.ext\)");EXPECT_EQ(t.rows[3][6],"");
+  EXPECT_EQ(t.rows[4][7],"基準外");EXPECT_EQ(t.rows[5][8],"");
+  EXPECT_EQ(t.rows[6][3],R"(\\host\share\)");
+  EXPECT_EQ(t.rows[11][2],"拡張ドライブ");
+  EXPECT_EQ(InventoryWindowsPaths(R"(C:\A)",R"(C:relative)",false).error,"base");
+  EXPECT_EQ(InventoryWindowsPaths("C:\\A\tB","",false).error,"text");
+  EXPECT_FALSE(ParseWindowsPath(R"(\\.\C:)").error.empty());
+  EXPECT_FALSE(ParseWindowsPath(R"(\\?\C:/Data)").error.empty());
+  EXPECT_EQ(ParseWindowsPath(R"(\\?\UNC\server\share\file.txt)").kind,"拡張UNC");
 }
 
 TEST(RekeyToolsTest, MergeLogTimelineRespectsExplicitZonesAndUntimedLines) {
@@ -992,6 +1132,29 @@ TEST(RekeyTemplateRewriterTest, ExactManyToOneTableLookup) {
   EXPECT_TRUE(LookupTable("ID\nA","ID\tN\nA\t=1",o).formula_like);
   EXPECT_EQ(LookupTable("ID\nA","ID\tN\nA",o).error,"B:rectangle");
   o.keys_b="1,2";EXPECT_EQ(LookupTable("ID\nA","ID\tN\nA\tN",o).error,"keys");
+}
+
+TEST(RekeyTemplateRewriterTest, MaskLocalAddressLiterals) {
+  using rekey_tools::MaskAddresses;
+  const auto r=MaskAddresses("src:192.0.2.1:443 dst=192.0.2.1/24\n"
+                             "2001:0DB8:0:0:0:0:0:1 [2001:db8::1]:80 "
+                             "00-11-22-33-44-55 0011.2233.4455 other");
+  EXPECT_TRUE(r.error.empty());
+  EXPECT_EQ(r.text,"src:<REKEY_IPv4_1>:443 dst=<REKEY_IPv4_1>/24\n"
+                   "<REKEY_IPv6_1> [<REKEY_IPv6_1>]:80 "
+                   "<REKEY_MAC_1> <REKEY_MAC_1> other");
+  EXPECT_EQ(r.occurrences,(std::array<size_t,3>{2,2,2}));
+  EXPECT_EQ(r.unique,(std::array<size_t,3>{1,1,1}));
+  EXPECT_EQ(MaskAddresses("bad 192.0.2.999").text,"bad 192.0.2.999");
+  EXPECT_EQ(MaskAddresses("<REKEY_IPv4_1>").error,"reserved");
+  EXPECT_EQ(MaskAddresses(std::string(262145,'a')).error,"size");
+  const auto manual=MaskAddresses("HOST-123 192.0.2.1:443 HOST-123","HOST-123\n192.0.2.1:443");
+  EXPECT_EQ(manual.text,"<REKEY_TEXT_1> <REKEY_TEXT_2> <REKEY_TEXT_1>");
+  EXPECT_EQ(manual.literal_occurrences,3);
+  const auto overlap=MaskAddresses("abcdef abcdef","abcd\ncdef");
+  EXPECT_EQ(overlap.text,"<REKEY_MASK_1> <REKEY_MASK_1>");
+  EXPECT_EQ(overlap.merged_occurrences,2);
+  EXPECT_EQ(MaskAddresses("abc","a").error,"literals");
 }
 
 TEST(RekeyTemplateRewriterTest, ExtractLocalAddressLiterals) {

@@ -1220,6 +1220,32 @@ TEST_F(RekeyCorrectionTest, NativeCopulaKeepsNominalPredicate) {
   EXPECT_FALSE(Run("たいしょうではありまません"));
 }
 
+TEST_F(RekeyCorrectionTest, NativeNaAdjectivePoliteTail) {
+  constexpr uint16_t kMockNaAdjective=2018;  // data/test/dictionary/id.def
+  ASSERT_TRUE(pos_.IsRekeyCopulaNominal(kMockNaAdjective));
+  config_.set_rekey_correction_level(4);
+  auto* stem=Add("かのう","可能");
+  stem->lid=stem->rid=kMockNaAdjective;
+  Add("ではあり","ではあり");Add("まません","まません");
+  ASSERT_TRUE(Run("かのうではありまません"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"可能");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"ではありません");
+  segments_.Clear();
+  stem=Add("ひつよう","必要");
+  stem->lid=kMockNaAdjective;stem->rid=pos_.GetUniqueNounId();
+  Add("ではありまません","ではありまません");
+  EXPECT_FALSE(Run("ひつようではありまません"));
+  segments_.Clear();
+  stem=Add("あんぜん","安全");stem->lid=stem->rid=kMockNaAdjective;
+  Add("ではありません","ではありません");
+  EXPECT_FALSE(Run("あんぜんではありません"));
+  segments_.Clear();
+  stem=Add("かのう","可能");stem->lid=stem->rid=kMockNaAdjective;
+  Add("ではありまません","ではありまません");
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run("かのうではありまません"));
+}
+
 TEST_F(RekeyCorrectionTest, NativeTerminalClauseKeepsOriginalVerbAndMeaning) {
   config_.set_rekey_correction_level(4);
   auto* stem=Add("おくる","送る");

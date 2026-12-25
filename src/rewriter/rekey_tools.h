@@ -49,6 +49,11 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"列加工 csv tsv 文字連結 分割 置換 区切り文字 columns transform concatenate"},
   {3,"縦持ち変換 逆ピボット csv tsv 横持ち 集計 unpivot melt normalize"},
   {3,"表の縦結合 csv tsv 追記 列名 統合 append stack union"},
+  {4,"ログ伏字 アドレス伏字 ip ipv4 ipv6 mac ホスト名 文字列 匿名化 マスク redact mask"},
+  {2,"営業日 期日 平日 日付 休日 振替出勤 business days deadline calendar"},
+  {3,"パス一覧 ファイル フォルダ 共有 unc 拡張子 相対パス windows path files directory"},
+  {3,"json 表変換 api レスポンス 配列 オブジェクト tsv json table records"},
+  {3,"相対パス照合 復元 サンプル 共有 名称 差分 path compare restore relative"},
 };
 inline std::string NavigationFold(std::string_view text) {
   std::string result;
@@ -306,6 +311,156 @@ inline void OfferPredicateContinuations(std::string_view typed,
     std::string key(typed);key+=e.suffix;
     std::string value(native);value+=e.suffix;value+="。";
     collector->Offer(key,value);
+  }
+}
+
+// Independent nominal and i-adjective polite endings from exact native
+// content boundaries. A nominal predicate can take "でした" and
+// "ではありません"; an i-adjective cannot take those as a suffix to
+// its dictionary form. Never replace the already-typed lexical surface.
+inline void OfferCopulaContinuations(std::string_view typed,
+    std::string_view native,std::string_view content_key,std::string_view content_value,
+    bool nominal,bool adjective,InlinePhraseCollector* collector) {
+  if(!collector||!InlineReading(typed)||native.empty()||native.size()>=216||
+     content_key.size()<6||content_value.empty()||nominal==adjective||
+     !typed.starts_with(content_key)||!native.starts_with(content_value))return;
+  if(adjective&&(!content_key.ends_with("い")||!content_value.ends_with("い")))return;
+  const auto tail=typed.substr(content_key.size());
+  if(tail.empty()||native.substr(content_value.size())!=tail)return;
+  struct Ending{std::string_view typed,suffix;bool nominal_only;};
+  constexpr Ending endings[]={
+    {"で","す",false},{"で","しょうか",false},{"で","した",true},
+    {"でし","ょうか",false},{"でし","ょう",false},{"でし","た",true},
+    {"です","か",false},{"です","ね",false},
+    {"でしょ","うか",false},{"でしょ","う",false},
+    {"でしょう","か",false},{"でしょう","ね",false},
+    {"ではあ","りません",true},{"ではあ","りませんか",true},
+    {"ではあり","ません",true},{"ではあり","ませんでした",true},
+    {"ではありま","せん",true},{"ではありま","せんでした",true},
+    {"ではありませ","ん",true},{"ではありませ","んでした",true},
+    {"ではありませんで","した",true},
+    {"じゃな","いです",true},{"じゃな","かったです",true},
+    {"ではな","いです",true},{"ではな","かったです",true},
+    {"でございま","す",true},{"でございま","した",true},
+  };
+  for(const auto& e:endings){
+    if(tail!=e.typed||(e.nominal_only&&!nominal))continue;
+    std::string key(typed);key+=e.suffix;
+    std::string value(native);value+=e.suffix;value+="。";
+    collector->Offer(key,value);
+  }
+}
+
+// Productive te-form requests/continuations using actual independent verb
+// POS and the fully preserved typed connector. Never turn a noun/adjective
+// into a verb, fix the typed connector or invent a result, person or object.
+inline void OfferTeContinuations(std::string_view typed,
+    std::string_view native,std::string_view content_key,std::string_view content_value,
+    bool te_stem,bool generic_ta_stem,InlinePhraseCollector* collector) {
+  if(!collector||!te_stem||!InlineReading(typed)||native.empty()||native.size()>=216||
+     content_key.size()<6||content_value.empty()||!typed.starts_with(content_key)||
+     !native.starts_with(content_value))return;
+  const auto tail=typed.substr(content_key.size());
+  if(tail.empty()||native.substr(content_value.size())!=tail)return;
+  const bool voiced=tail.starts_with("で");
+  if(!voiced&&!tail.starts_with("て"))return;
+  // The native stem and the exact typed te/de connector constrain
+  // sound changes; never create the other connector.
+  // The generic godan ID cannot distinguish 書い from 泳い. Do not
+  // guess a voiced/unvoiced connector from that ambiguous dictionary stem.
+  if(generic_ta_stem&&content_key.ends_with("い"))return;
+  const bool expected_voiced=generic_ta_stem&&content_key.ends_with("ん");
+  if(voiced!=expected_voiced||(!expected_voiced&&content_key.ends_with("ん")))return;
+  const auto ending=tail.substr(3);
+  struct Ending {std::string_view typed,suffix;};
+  constexpr Ending endings[]={
+    {"","ください"},{"","いただけますか"},{"","おきます"},
+    {"くださ","い"},{"いただ","けますか"},{"いただ","きありがとうございます"},
+    {"いただけ","ますか"},{"いただけ","ませんか"},
+    {"いただけま","すか"},{"いただけま","せんか"},
+    {"いただき","ありがとうございます"},{"いただき","たいです"},
+    {"おい","てください"},{"おき","ます"},{"おき","ました"},
+    {"い","ます"},{"い","ました"},{"い","ません"},
+    {"いま","す"},{"いま","した"},{"いま","せん"},
+    {"おりま","す"},{"おりま","した"},
+    {"もらえ","ますか"},{"もらえ","ませんか"},
+    {"ほし","いです"},
+  };
+  for(const auto& e:endings){
+    if(e.typed!=ending)continue;
+    std::string key(typed);key+=e.suffix;
+    std::string value(native);value+=e.suffix;value+="。";
+    collector->Offer(key,value);
+  }
+}
+
+// Continue witnessed terminal, past and hypothetical clauses. A completed
+// clause may end in a comma or remain open for the next input. The selected
+// candidate never changes the typed/converted prefix or completes an
+// unstated object or factual result.
+inline void OfferClauseContinuations(std::string_view typed,
+    std::string_view native,std::string_view content_key,std::string_view content_value,
+    bool terminal_verb,bool terminal_adjective,bool compatible_past,
+    bool generic_ta_stem,bool conditional_stem,InlinePhraseCollector* collector) {
+  if(!collector||!InlineReading(typed)||native.empty()||native.size()>=216||
+     content_key.size()<6||content_value.empty()||!typed.starts_with(content_key)||
+     !native.starts_with(content_value))return;
+  auto tail=typed.substr(content_key.size());
+  if(tail.empty()||native.substr(content_value.size())!=tail)return;
+  enum class Family {kTerminal,kVerbOnly,kPast,kConditional};
+  Family family=Family::kTerminal;
+  if(compatible_past&&(tail.starts_with("た")||tail.starts_with("だ"))){
+    if(generic_ta_stem&&content_key.ends_with("い"))return;
+    const bool voiced=generic_ta_stem&&content_key.ends_with("ん");
+    if(tail.starts_with("だ")!=voiced||(!voiced&&content_key.ends_with("ん")))return;
+    family=Family::kPast;tail.remove_prefix(3);
+  }else if(conditional_stem&&tail.starts_with("ば")){
+    family=Family::kConditional;tail.remove_prefix(3);
+  }else if(terminal_verb||terminal_adjective){
+    family=Family::kTerminal;
+  }else return;
+  struct Ending {Family family;std::string_view typed,add,display;};
+  constexpr Ending endings[]={
+    {Family::kTerminal,"の","で","で、"},
+    {Family::kTerminal,"の","ですが","ですが、"},
+    {Family::kTerminal,"の","かどうか","かどうか"},
+    {Family::kTerminal,"ので","すが","すが、"},
+    {Family::kTerminal,"のです","が","が、"},
+    {Family::kTerminal,"かどう","か","か"},
+    {Family::kTerminal,"かもしれ","ません","ません。"},
+    {Family::kTerminal,"とはかぎ","りません","りません。"},
+    {Family::kTerminal,"ことがあ","ります","ります。"},
+    {Family::kVerbOnly,"ことがで","きます","きます。"},
+    {Family::kVerbOnly,"ようにしてくださ","い","い。"},
+    {Family::kVerbOnly,"ようにおねがい","します","します。"},
+    {Family::kPast,"の","で","で、"},
+    {Family::kPast,"の","ですが","ですが、"},
+    {Family::kPast,"の","かどうか","かどうか"},
+    {Family::kPast,"のです","が","が、"},
+    {Family::kPast,"あと","で","で、"},
+    {Family::kPast,"あと","に","に、"},
+    {Family::kPast,"ほ","うがよいです","うがよいです。"},
+    {Family::kPast,"ほ","うがよいでしょうか","うがよいでしょうか。"},
+    {Family::kPast,"ほうがよ","いです","いです。"},
+    {Family::kPast,"ほうがよ","いでしょうか","いでしょうか。"},
+    {Family::kPast,"らよ","いでしょうか","いでしょうか。"},
+    {Family::kPast,"らいい","ですか","ですか。"},
+    {Family::kPast,"かどう","か","か"},
+    {Family::kPast,"かもしれ","ません","ません。"},
+    {Family::kPast,"ことがあ","ります","ります。"},
+    {Family::kConditional,"よ","いです","いです。"},
+    {Family::kConditional,"よ","いでしょうか","いでしょうか。"},
+    {Family::kConditional,"よろ","しいでしょうか","しいでしょうか。"},
+    {Family::kConditional,"い","いですか","いですか。"},
+    {Family::kConditional,"いいで","すか","すか。"},
+  };
+  for(const auto& e:endings){
+    const bool family_matches=e.family==family||
+        (e.family==Family::kVerbOnly&&family==Family::kTerminal&&terminal_verb);
+    if(!family_matches||tail!=e.typed)continue;
+    std::string reading(typed);reading+=e.add;
+    std::string value(native);value+=e.display;
+    collector->Offer(reading,value);
   }
 }
 
@@ -1214,11 +1369,104 @@ inline std::string DateInterval(std::string_view expr) {
   return std::to_string(count) + "平日（祝日考慮なし）";
 }
 
+// Explicit work calendar, no statutory or company holidays guessed.
+// Count working days strictly after/before the starting date; offsets can
+// be zero (the unchanged date). Only supplied exceptions alter Mon–Fri.
+inline std::optional<std::chrono::sys_days> BusinessDate(std::string_view raw) {
+  using namespace std::chrono;
+  const std::string text=Normalize(raw);
+  if(text.size()!=10||!((text[4]=='/'&&text[7]=='/')||(text[4]=='-'&&text[7]=='-')))return {};
+  const auto y=UnsignedDecimal(std::string_view(text).substr(0,4),9999),
+             m=UnsignedDecimal(std::string_view(text).substr(5,2),12),
+             d=UnsignedDecimal(std::string_view(text).substr(8,2),31);
+  if(!y||!m||!d||!*y)return {};
+  const year_month_day date=year(static_cast<int>(*y)) / *m / *d;
+  if(!date.ok())return {};
+  return sys_days(date);
+}
+inline std::string BusinessIso(std::chrono::sys_days date) {
+  using namespace std::chrono;
+  const year_month_day d(date);
+  auto pad=[](int n,size_t width){std::string s=std::to_string(n);if(s.size()<width)s.insert(0,width-s.size(),'0');return s;};
+  return pad(int(d.year()),4)+"/"+pad(unsigned(d.month()),2)+"/"+pad(unsigned(d.day()),2);
+}
+inline std::string BusinessDateLabel(std::chrono::sys_days date) {
+  using namespace std::chrono;
+  const year_month_day d(date);
+  constexpr std::string_view names[]={"日","月","火","水","木","金","土"};
+  return std::to_string(int(d.year()))+"年"+std::to_string(unsigned(d.month()))+"月"+
+      std::to_string(unsigned(d.day()))+"日（"+std::string(names[weekday(date).c_encoding()])+"）";
+}
+struct BusinessDayResult {
+  std::string iso,label,error;
+  size_t elapsed=0,weekend=0,holiday=0,overrides=0,holiday_count=0,override_count=0;
+  bool working=false;
+};
+inline BusinessDayResult BusinessDayOffset(std::string_view start_text,int offset,
+    std::string_view holidays={},std::string_view workdays={}) {
+  using namespace std::chrono;
+  auto fail=[](std::string e){BusinessDayResult r;r.error=std::move(e);return r;};
+  if(offset<-3660||offset>3660||holidays.size()>8192||workdays.size()>8192)return fail("limit");
+  const auto start=BusinessDate(start_text);
+  if(!start)return fail("date");
+  std::set<sys_days> holiday_set,workday_set;
+  auto parse_list=[](std::string_view list,std::set<sys_days>* out){
+    size_t lines=0;
+    while(!list.empty()){
+      const auto end=list.find('\n');auto row=list.substr(0,end);
+      if(end==list.npos)list={};else list.remove_prefix(end+1);
+      if(++lines>512)return false;
+      if(row.ends_with('\r'))row.remove_suffix(1);
+      while(!row.empty()&&row.front()==' ')row.remove_prefix(1);
+      while(!row.empty()&&row.back()==' ')row.remove_suffix(1);
+      if(row.empty())continue;
+      auto date=BusinessDate(row);if(!date)return false;
+      out->insert(*date);
+    }
+    return true;
+  };
+  if(!parse_list(holidays,&holiday_set))return fail("holidays");
+  if(!parse_list(workdays,&workday_set))return fail("workdays");
+  for(const auto& date:holiday_set)if(workday_set.contains(date))return fail("conflict");
+  BusinessDayResult r;
+  r.holiday_count=holiday_set.size();r.override_count=workday_set.size();
+  auto date=*start;
+  const auto lower=sys_days(year(1)/1/1),upper=sys_days(year(9999)/12/31);
+  const int direction=offset<0?-1:1;
+  int remaining=offset<0?-offset:offset;
+  while(remaining>0){
+    date+=days(direction);
+    if(date<lower||date>upper||++r.elapsed>10000)return fail("range");
+    if(workday_set.contains(date)){++r.overrides;--remaining;}
+    else if(holiday_set.contains(date))++r.holiday;
+    else if(weekday(date).iso_encoding()>5)++r.weekend;
+    else --remaining;
+  }
+  r.iso=BusinessIso(date);r.label=BusinessDateLabel(date);
+  r.working=workday_set.contains(date)||(!holiday_set.contains(date)&&weekday(date).iso_encoding()<=5);
+  return r;
+}
+inline std::string BusinessQuickDate(std::string_view expr,std::chrono::year_month_day today) {
+  if(!expr.starts_with("biz:")||!expr.ends_with('='))return {};
+  expr.remove_prefix(4);expr.remove_suffix(1);
+  std::string start;
+  if(expr.starts_with("today")){if(!today.ok())return {};start=BusinessIso(std::chrono::sys_days(today));expr.remove_prefix(5);}
+  else if(expr.size()>=10){start=std::string(expr.substr(0,10));expr.remove_prefix(10);}
+  else return {};
+  if(expr.size()<2||(expr.front()!='+'&&expr.front()!='-'))return {};
+  const auto n=UnsignedDecimal(expr.substr(1),3660);
+  if(!n)return {};
+  const auto result=BusinessDayOffset(start,expr.front()=='-'?-static_cast<int>(*n):static_cast<int>(*n));
+  if(!result.error.empty())return {};
+  return result.label+(result.working?"（土日除外・祝日未考慮）":"（起算日・休業日、祝日未考慮）");
+}
+
 // Relative dates use calendar days, not 24-hour increments across DST.
 inline std::string Calendar(std::string_view expr,
                             std::chrono::year_month_day today) {
   using namespace std::chrono;
   if (!today.ok()) return {};
+  if (expr.starts_with("biz:"))return BusinessQuickDate(expr,today);
   if (expr.ends_with('=')) {
     if (auto interval = DateInterval(expr.substr(0, expr.size() - 1)); !interval.empty())
       return interval;
@@ -1617,6 +1865,439 @@ inline TableResult TransformTable(std::string_view input, TableMode mode) {
 
 // Exact many-to-one lookup: retain every A row, append selected B fields only
 // for a unique nonblank B key. Never silently choose between duplicate B rows.
+// Purely lexical Windows path inventory. No filesystem access, resolving,
+// existence checks, or assumptions that a dotted terminal name is a file.
+struct WindowsPathParts {
+  std::string kind,root,error;
+  TableRow parts;
+  bool trailing=false;
+};
+inline std::string PathAsciiFold(std::string_view text,bool ignore_case){
+  std::string out(text);
+  if(ignore_case)for(auto& c:out)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
+  return out;
+}
+inline bool SafePathPart(std::string_view part){
+  if(!SafeManualFieldText(part,false)||part=="."||part==".."||
+     part.back()==' '||part.back()=='.'||part.find_first_of("<>:\"|?*")!=part.npos)
+    return false;
+  const auto dot=part.find('.');
+  const auto stem=PathAsciiFold(part.substr(0,dot),true);
+  if(stem=="con"||stem=="prn"||stem=="aux"||stem=="nul"||
+     (stem.size()==4&&(stem.starts_with("com")||stem.starts_with("lpt"))&&
+      stem[3]>='1'&&stem[3]<='9'))return false;
+  return true;
+}
+inline WindowsPathParts ParseWindowsPath(std::string_view source){
+  WindowsPathParts r;
+  auto fail=[&](std::string reason){r.error=std::move(reason);r.kind.clear();r.root.clear();r.parts.clear();return r;};
+  if(source.empty())return fail("空欄");
+  if(source.size()>4096||!SafeManualFieldText(source,false))return fail("文字・長さ");
+  if(source.front()=='"'||source.back()=='"'){
+    if(source.size()<3||source.front()!='"'||source.back()!='"')return fail("引用符");
+    source.remove_prefix(1);source.remove_suffix(1);
+  }
+  std::string path(source);std::replace(path.begin(),path.end(),'/','\\');
+  std::string_view rest(path);
+  std::string prefix;
+  bool extended=false,unc=false;
+  if(rest.starts_with(R"(\\?\)")){
+    if(source.find('/')!=source.npos)return fail("拡張パスの区切り");
+    extended=true;prefix=R"(\\?\)";rest.remove_prefix(4);
+    if(PathAsciiFold(rest.substr(0,4),true)==R"(unc\)"){
+      prefix+=std::string(rest.substr(0,4));rest.remove_prefix(4);unc=true;
+    }
+  }else if(rest.starts_with(R"(\\.\)"))return fail("デバイスパス非対応");
+  else if(rest.starts_with(R"(\\)")){prefix=R"(\\)";rest.remove_prefix(2);unc=true;}
+  if(unc){
+    const auto sep=rest.find('\\');
+    if(sep==rest.npos||sep==0||!SafePathPart(rest.substr(0,sep)))return fail("UNCサーバー・共有名");
+    const auto server=rest.substr(0,sep);rest.remove_prefix(sep+1);
+    const auto split=rest.find('\\');const auto share=rest.substr(0,split);
+    if(!SafePathPart(share))return fail("UNCサーバー・共有名");
+    r.kind=extended?"拡張UNC":"UNC";
+    r.root=prefix+std::string(server)+"\\"+std::string(share)+"\\";
+    if(split==rest.npos){rest={};}
+    else rest.remove_prefix(split+1);
+  }else{
+    if(rest.size()<3||!((rest[0]>='A'&&rest[0]<='Z')||(rest[0]>='a'&&rest[0]<='z'))||
+       rest[1]!=':'||rest[2]!='\\')return fail(extended?"拡張ドライブ非対応":"絶対パスではない");
+    r.kind=extended?"拡張ドライブ":"ドライブ";
+    r.root=prefix+std::string(rest.substr(0,3));rest.remove_prefix(3);
+  }
+  r.trailing=path.ends_with('\\');
+  // A root already consumes its one delimiter. Reject doubled empty segments,
+  // dot traversal and Windows normalisation aliases rather than resolving.
+  if(!rest.empty()&&rest.front()=='\\')return fail("空のパス要素");
+  if(!rest.empty()&&rest.back()=='\\')rest.remove_suffix(1);
+  while(!rest.empty()){
+    const auto pos=rest.find('\\');const auto part=rest.substr(0,pos);
+    if(!SafePathPart(part))return fail("パス要素要確認");
+    r.parts.emplace_back(part);
+    if(r.parts.size()>256)return fail("要素数");
+    if(pos==rest.npos)break;
+    rest.remove_prefix(pos+1);
+    if(rest.empty())return fail("空のパス要素");
+  }
+  return r;
+}
+inline std::string PathJoin(std::string_view root,const TableRow& parts,size_t begin,size_t end){
+  std::string out(root);
+  for(size_t i=begin;i<end;++i){
+    if(!out.empty()&&out.back()!='\\')out+='\\';
+    out+=parts[i];
+  }
+  return out;
+}
+struct PathInventoryResult {
+  std::string text,error;
+  size_t valid=0,invalid=0,duplicate=0,below_base=0,outside_base=0;
+  bool formula_like=false;
+};
+inline PathInventoryResult InventoryWindowsPaths(std::string_view input,
+    std::string_view base_text,bool ignore_case){
+  PathInventoryResult r;
+  constexpr size_t kMaxBytes=262144,kMaxRows=4096,kMaxOutput=1048576;
+  auto fail=[&](std::string why){r=PathInventoryResult{};r.error=std::move(why);return r;};
+  if(input.starts_with("\xef\xbb\xbf"))input.remove_prefix(3);
+  if(input.empty()||input.size()>kMaxBytes)return fail("size");
+  const bool with_base=!base_text.empty();
+  const auto base=with_base?ParseWindowsPath(base_text):WindowsPathParts{};
+  if(with_base&&!base.error.empty())return fail("base");
+  std::map<std::string,size_t> seen;
+  auto append=[&](const TableRow& row){
+    if(!r.text.empty())r.text+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)r.text+='\t';
+      const auto& val=row[i];const auto q=val.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=val.npos&&std::string_view("=+-@").find(val[q])!=val.npos;
+      const bool quote=val.find_first_of("\t\r\n\"")!=val.npos;
+      if(quote)r.text+='"';
+      for(char c:val){if(c=='"')r.text+='"';r.text+=c;if(r.text.size()>kMaxOutput)return false;}
+      if(quote)r.text+='"';
+    }
+    return r.text.size()<=kMaxOutput;
+  };
+  if(!append({"元行","状態","種類","ルート","親パス","末尾名","拡張子候補","基準との関係","相対パス","重複元行","原文"}))return fail("limit");
+  size_t row=0;
+  while(!input.empty()){
+    const auto end=input.find_first_of("\r\n");const auto line=input.substr(0,end);
+    if(++row>kMaxRows)return fail("limit");
+    // Stop on unsafe text as a whole, rather than emitting misleading
+    // display-control characters in an otherwise copyable table.
+    if(line.size()>4096||(!line.empty()&&!SafeManualFieldText(line,false)))return fail("text");
+    const auto path=ParseWindowsPath(line);
+    TableRow values(11);values[0]=std::to_string(row);values[10]=std::string(line);
+    if(!path.error.empty()){++r.invalid;values[1]=path.error;}
+    else {
+      ++r.valid;values[1]="構文確認";values[2]=path.kind;values[3]=path.root;
+      if(!path.parts.empty()){
+        values[4]=PathJoin(path.root,path.parts,0,path.parts.size()-1);
+        values[5]=path.parts.back();
+        const auto dot=values[5].rfind('.');
+        if(!path.trailing&&dot!=values[5].npos&&dot>0&&dot+1<values[5].size())
+          values[6]=values[5].substr(dot+1);
+      }
+      std::string identity=PathJoin(path.root,path.parts,0,path.parts.size());
+      if(path.trailing&&!path.parts.empty())identity+='\\';
+      auto [it,added]=seen.emplace(PathAsciiFold(identity,ignore_case),row);
+      if(!added){++r.duplicate;values[9]=std::to_string(it->second);}
+      if(with_base){
+        auto equals=[&](const std::string& a,const std::string& b){
+          return PathAsciiFold(a,ignore_case)==PathAsciiFold(b,ignore_case);
+        };
+        bool below=equals(path.root,base.root)&&path.parts.size()>=base.parts.size();
+        for(size_t i=0;i<base.parts.size()&&below;++i)below=equals(path.parts[i],base.parts[i]);
+        if(below){
+          ++r.below_base;values[7]=path.parts.size()==base.parts.size()?"基準と同じ":"基準配下";
+          values[8]=path.parts.size()==base.parts.size()?".":PathJoin("",path.parts,base.parts.size(),path.parts.size());
+          if(path.parts.size()>base.parts.size()&&path.trailing)values[8]+='\\';
+        }else{++r.outside_base;values[7]="基準外";}
+      }
+    }
+    if(!append(values))return fail("limit");
+    if(end==input.npos)break;
+    const size_t consume=end+1+(input[end]=='\r'&&end+1<input.size()&&input[end+1]=='\n');
+    input.remove_prefix(consume);
+  }
+  return r;
+}
+
+// Compare selected path lists across explicitly different base roots. The
+// only comparison identity is the relative component sequence, including
+// an authored trailing separator. Absolute paths are evidence, not keys.
+struct RelativePathCompareResult {
+  std::string text,error;
+  std::array<size_t,2> eligible{},excluded{};
+  size_t matched=0,a_only=0,b_only=0,duplicate_keys=0;
+  bool formula_like=false;
+};
+struct RelativePathSample {
+  size_t row=0;
+  std::string raw,key,reason;
+};
+inline RelativePathCompareResult CompareRelativePaths(std::string_view a,
+    std::string_view base_a,std::string_view b,std::string_view base_b,
+    bool ignore_case,bool allow_empty){
+  RelativePathCompareResult r;
+  constexpr size_t kMaxInput=262144,kMaxRows=4096,kMaxOutput=1048576;
+  auto fail=[&](std::string error){r=RelativePathCompareResult{};r.error=std::move(error);return r;};
+  const std::array<WindowsPathParts,2> bases={ParseWindowsPath(base_a),ParseWindowsPath(base_b)};
+  if(!bases[0].error.empty())return fail("baseA");
+  if(!bases[1].error.empty())return fail("baseB");
+  std::array<std::vector<RelativePathSample>,2> rows;
+  std::array<std::map<std::string,std::vector<size_t>>,2> index;
+  std::vector<std::string> ordered;
+  std::set<std::string> all;
+  auto equal=[&](std::string_view x,std::string_view y){
+    return PathAsciiFold(x,ignore_case)==PathAsciiFold(y,ignore_case);
+  };
+  std::array<std::string_view,2> raw={a,b};
+  for(int side=0;side<2;++side){
+    auto input=raw[side];
+    if(input.starts_with("\xef\xbb\xbf"))input.remove_prefix(3);
+    if(input.size()>kMaxInput||(!allow_empty&&input.empty()))return fail(side==0?"inputA":"inputB");
+    size_t number=0;
+    while(!input.empty()){
+      size_t end=input.find_first_of("\r\n");
+      auto line=input.substr(0,end);
+      if(++number>kMaxRows||line.size()>4096)return fail(side==0?"limitA":"limitB");
+      if(!line.empty()&&!SafeManualFieldText(line,false))return fail(side==0?"textA":"textB");
+      RelativePathSample sample;sample.row=number;sample.raw=std::string(line);
+      auto path=ParseWindowsPath(line);
+      if(!path.error.empty())sample.reason="構文要確認: "+path.error;
+      else {
+        const auto& base=bases[side];
+        bool prefix=equal(path.root,base.root)&&path.parts.size()>=base.parts.size();
+        for(size_t j=0;j<base.parts.size()&&prefix;++j)prefix=equal(path.parts[j],base.parts[j]);
+        if(!prefix)sample.reason="基準外";
+        else if(path.parts.size()==base.parts.size())sample.reason="基準自体（除外）";
+        else{
+          sample.key=PathJoin("",path.parts,base.parts.size(),path.parts.size());
+          if(path.trailing)sample.key+='\\';
+        }
+      }
+      if(sample.key.empty())++r.excluded[side];
+      else{
+        ++r.eligible[side];auto key=PathAsciiFold(sample.key,ignore_case);
+        if(all.insert(key).second)ordered.push_back(key);
+        index[side][key].push_back(rows[side].size());
+      }
+      rows[side].push_back(std::move(sample));
+      if(end==input.npos)break;
+      input.remove_prefix(end+1+(input[end]=='\r'&&end+1<input.size()&&input[end+1]=='\n'));
+    }
+  }
+  auto append=[&](const TableRow& row){
+    if(!r.text.empty())r.text+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)r.text+='\t';const auto& value=row[i];
+      const auto p=value.find_first_not_of(" \t\r\n");
+      r.formula_like|=p!=value.npos&&std::string_view("=+-@").find(value[p])!=value.npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      if(quote)r.text+='"';for(char c:value){if(c=='"')r.text+='"';r.text+=c;if(r.text.size()>kMaxOutput)return false;}
+      if(quote)r.text+='"';
+    }
+    return r.text.size()<=kMaxOutput;
+  };
+  if(!append({"状態","A相対パス","B相対パス","A元行","B元行","A件数","B件数","A原文","B原文","備考"}))return fail("limit");
+  for(const auto& key:ordered){
+    TableRow output(10);std::array<size_t,2> count{};
+    for(int side=0;side<2;++side){
+      auto it=index[side].find(key);
+      if(it==index[side].end()){output[5+side]="0";continue;}
+      count[side]=it->second.size();output[5+side]=std::to_string(count[side]);
+      for(size_t k:it->second){
+        const auto& sample=rows[side][k];
+        if(!output[3+side].empty()){output[3+side]+=',';output[1+side]+='\n';output[7+side]+='\n';}
+        output[3+side]+=std::to_string(sample.row);output[1+side]+=sample.key;output[7+side]+=sample.raw;
+      }
+    }
+    if(count[0]>1||count[1]>1){output[0]="重複要確認";output[9]="一致・片側のみには算入しない";++r.duplicate_keys;}
+    else if(count[0]&&count[1]){output[0]="名称一致";++r.matched;}
+    else if(count[0]){output[0]="A一覧のみ";++r.a_only;}
+    else{output[0]="B一覧のみ";++r.b_only;}
+    if(!append(output))return fail("limit");
+  }
+  for(int side=0;side<2;++side)for(const auto& sample:rows[side]){
+    if(!sample.key.empty())continue;
+    TableRow output(10);output[0]=side==0?"A除外":"B除外";
+    output[3+side]=std::to_string(sample.row);output[5+side]="1";
+    output[7+side]=sample.raw;output[9]=sample.reason;
+    if(!append(output))return fail("limit");
+  }
+  return r;
+}
+
+// JSON records to a pasteable table, using exact numeric lexemes rather
+// than a double-valued JSON DOM. Nested values retain their original JSON.
+struct JsonTableResult {
+  std::string text,error;
+  size_t rows=0,columns=0,missing=0,nulls=0,error_offset=0;
+  bool formula_like=false;
+};
+struct JsonTableCell { std::string value,type; };
+class JsonTableParser {
+ public:
+  explicit JsonTableParser(std::string_view s):s_(s){}
+  using Record=std::map<std::string,JsonTableCell>;
+  bool Read(std::vector<Record>* rows,std::vector<std::string>* keys){
+    Space();
+    if(Take('[')){
+      Space();
+      if(Take(']'))return false;
+      while(true){
+        if(rows->size()>=4096)return false;
+        Record row;if(!Object(1,&row,keys))return false;rows->push_back(std::move(row));
+        Space();if(Take(']'))break;if(!Take(','))return false;
+      }
+    }else{
+      Record row;if(!Object(1,&row,keys))return false;rows->push_back(std::move(row));
+    }
+    Space();return pos_==s_.size()&&!keys->empty();
+  }
+  size_t offset()const{return pos_;}
+ private:
+  std::string_view s_;
+  size_t pos_=0,tokens_=0;
+  void Space(){while(pos_<s_.size()&&std::string_view(" \t\r\n").find(s_[pos_])!=std::string_view::npos)++pos_;}
+  bool Take(char c){if(pos_>=s_.size()||s_[pos_]!=c)return false;++pos_;return true;}
+  bool Word(std::string_view w){if(!s_.substr(pos_).starts_with(w))return false;pos_+=w.size();return true;}
+  static bool Digit(char c){return c>='0'&&c<='9';}
+  bool Digits(){size_t first=pos_;while(pos_<s_.size()&&Digit(s_[pos_]))++pos_;return pos_>first;}
+  bool Number(){
+    Take('-');if(pos_==s_.size())return false;
+    if(Take('0')){if(pos_<s_.size()&&Digit(s_[pos_]))return false;}
+    else if(!Digits())return false;
+    if(Take('.')&&!Digits())return false;
+    if(Take('e')||Take('E')){if(!Take('+'))Take('-');if(!Digits())return false;}
+    return true;
+  }
+  bool Hex4(uint32_t* x){
+    *x=0;if(pos_+4>s_.size())return false;
+    for(int i=0;i<4;++i){
+      char c=s_[pos_++];int n=c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:c>='A'&&c<='F'?c-'A'+10:-1;
+      if(n<0)return false;*x=(*x<<4)|static_cast<uint32_t>(n);
+    }return true;
+  }
+  static bool Put(uint32_t cp,std::string* out){
+    // Reject controls that cannot safely be shown/copied. Escaped TAB/CR/LF
+    // are allowed, and the TSV serializer quotes their cells.
+    if(cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff)||
+       (cp<0x20&&cp!=9&&cp!=10&&cp!=13)||(cp>=0x7f&&cp<=0x9f)||
+       cp==0x061c||cp==0x200e||cp==0x200f||cp==0x2028||cp==0x2029||
+       (cp>=0x202a&&cp<=0x202e)||(cp>=0x2066&&cp<=0x2069))return false;
+    if(cp<0x80)out->push_back(static_cast<char>(cp));
+    else if(cp<0x800){out->push_back(static_cast<char>(0xc0|(cp>>6)));out->push_back(static_cast<char>(0x80|(cp&63)));}
+    else if(cp<0x10000){out->push_back(static_cast<char>(0xe0|(cp>>12)));out->push_back(static_cast<char>(0x80|((cp>>6)&63)));out->push_back(static_cast<char>(0x80|(cp&63)));}
+    else {out->push_back(static_cast<char>(0xf0|(cp>>18)));out->push_back(static_cast<char>(0x80|((cp>>12)&63)));out->push_back(static_cast<char>(0x80|((cp>>6)&63)));out->push_back(static_cast<char>(0x80|(cp&63)));}
+    return true;
+  }
+  bool String(std::string* result){
+    if(!Take('"'))return false;
+    while(pos_<s_.size()){
+      unsigned char c=s_[pos_++];if(c=='"')return true;
+      uint32_t cp=c;
+      if(c=='\\'){
+        if(pos_==s_.size())return false;
+        const char e=s_[pos_++];
+        if(e=='"'||e=='\\'||e=='/')cp=static_cast<unsigned char>(e);
+        else if(e=='n')cp=10;else if(e=='r')cp=13;else if(e=='t')cp=9;
+        else if(e=='u'){
+          if(!Hex4(&cp))return false;
+          if(cp>=0xd800&&cp<=0xdbff){
+            uint32_t low=0;if(!Word("\\u")||!Hex4(&low)||low<0xdc00||low>0xdfff)return false;
+            cp=0x10000+((cp-0xd800)<<10)+(low-0xdc00);
+          }
+        }else return false;
+      }else if(c<0x20)return false;
+      else if(c>=0x80){
+        int n=0;uint32_t min=0;
+        if(c>=0xc2&&c<=0xdf){n=1;min=0x80;cp=c&31;}
+        else if(c>=0xe0&&c<=0xef){n=2;min=0x800;cp=c&15;}
+        else if(c>=0xf0&&c<=0xf4){n=3;min=0x10000;cp=c&7;}
+        else return false;
+        if(pos_+n>s_.size())return false;
+        while(n--){unsigned char t=s_[pos_++];if((t&0xc0)!=0x80)return false;cp=(cp<<6)|(t&63);}
+        if(cp<min)return false;
+      }
+      if(!Put(cp,result)||result->size()>262144)return false;
+    }
+    return false;
+  }
+  bool Object(int depth,Record* row,std::vector<std::string>* keys){
+    Space();if(depth>20||!Take('{'))return false;Space();if(Take('}'))return true;
+    std::set<std::string> seen;
+    while(true){
+      Space();std::string key;if(!String(&key)||!seen.insert(key).second||++tokens_>65536)return false;
+      Space();if(!Take(':'))return false;JsonTableCell cell;
+      if(!Value(depth+1,&cell))return false;
+      if(row){
+        if(key.size()>256||!SafeManualFieldText(key,false))return false;
+        if(std::find(keys->begin(),keys->end(),key)==keys->end()){
+          if(keys->size()>=64)return false;keys->push_back(key);
+        }
+        row->emplace(std::move(key),std::move(cell));
+      }
+      Space();if(Take('}'))return true;if(!Take(','))return false;
+    }
+  }
+  bool Array(int depth){
+    if(depth>20||!Take('['))return false;Space();if(Take(']'))return true;
+    while(true){JsonTableCell item;if(!Value(depth+1,&item))return false;
+      Space();if(Take(']'))return true;if(!Take(','))return false;}
+  }
+  bool Value(int depth,JsonTableCell* cell){
+    Space();if(depth>20||++tokens_>65536||pos_==s_.size())return false;
+    const size_t first=pos_;
+    char c=s_[pos_];
+    if(c=='"'){cell->type="string";return String(&cell->value);}
+    if(c=='{'){cell->type="object";if(!Object(depth,nullptr,nullptr))return false;}
+    else if(c=='['){cell->type="array";if(!Array(depth))return false;}
+    else if(c=='t'||c=='f'){cell->type="boolean";if(!Word(c=='t'?"true":"false"))return false;}
+    else if(c=='n'){cell->type="null";if(!Word("null"))return false;}
+    else {cell->type="number";if(!Number())return false;}
+    cell->value=std::string(s_.substr(first,pos_-first));return true;
+  }
+};
+inline JsonTableResult JsonRecordsToTsv(std::string_view input,bool show_types){
+  JsonTableResult r;
+  constexpr size_t kMaxInput=262144,kMaxOutput=1048576;
+  auto fail=[&](std::string error,size_t offset=0){r=JsonTableResult{};r.error=std::move(error);r.error_offset=offset;return r;};
+  if(input.starts_with("\xef\xbb\xbf"))input.remove_prefix(3);
+  if(input.empty()||input.size()>kMaxInput)return fail("size");
+  JsonTableParser parser(input);
+  std::vector<JsonTableParser::Record> rows;std::vector<std::string> keys;
+  if(!parser.Read(&rows,&keys))return fail("json",parser.offset());
+  r.rows=rows.size();r.columns=keys.size();
+  auto append=[&](const TableRow& row){
+    if(!r.text.empty())r.text+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)r.text+='\t';const auto& val=row[i];
+      auto p=val.find_first_not_of(" \t\r\n");r.formula_like|=p!=val.npos&&std::string_view("=+-@").find(val[p])!=val.npos;
+      const bool quote=val.find_first_of("\t\r\n\"")!=val.npos;
+      if(quote)r.text+='"';
+      for(char c:val){if(c=='"')r.text+='"';r.text+=c;if(r.text.size()>kMaxOutput)return false;}
+      if(quote)r.text+='"';
+    }
+    return r.text.size()<=kMaxOutput;
+  };
+  TableRow header={"元レコード"};for(const auto& key:keys){
+    header.push_back("値:"+key);if(show_types)header.push_back("型:"+key);
+  }
+  if(!append(header))return fail("limit");
+  for(size_t i=0;i<rows.size();++i){
+    TableRow record={std::to_string(i+1)};
+    for(const auto& key:keys){
+      auto it=rows[i].find(key);
+      if(it==rows[i].end()){++r.missing;record.emplace_back();if(show_types)record.push_back("missing");}
+      else{record.push_back(it->second.value);if(it->second.type=="null")++r.nulls;if(show_types)record.push_back(it->second.type);}
+    }
+    if(!append(record))return fail("limit");
+  }
+  return r;
+}
+
 struct TableLookupOptions {
   bool csv_a=false,csv_b=false,header=true;
   std::string keys_a="1",keys_b="1",columns_b="2";
@@ -3249,6 +3930,119 @@ inline AddressExtractResult ExtractAddresses(std::string_view text) {
     ++result.occurrences[static_cast<size_t>(item->kind)];
   }
   return result;
+}
+
+// Local address and explicit literal redaction. No persistent mapping or network.
+// Recognized address identities keep a stable label in one run; ports and
+// CIDR prefix lengths stay literal. This cannot ensure full anonymization.
+struct AddressMaskResult {
+  std::string text,error;
+  std::array<size_t,3> occurrences{},unique{};
+  size_t literal_occurrences=0,literal_unique=0,merged_occurrences=0,merged_unique=0;
+};
+inline AddressMaskResult MaskAddresses(std::string_view text,std::string_view literal_list={}) {
+  using namespace address_extract;
+  AddressMaskResult r;
+  auto fail=[](std::string why){AddressMaskResult v;v.error=std::move(why);return v;};
+  constexpr size_t kInputLimit=256*1024,kOutputLimit=1024*1024,kUniqueLimit=4096;
+  if(text.empty())return fail("empty");
+  if(text.size()>kInputLimit)return fail("size");
+  for(unsigned char c:text)if((c<32&&c!='\r'&&c!='\n'&&c!='\t')||c==127)return fail("control");
+  constexpr std::array<std::string_view,5> markers={"<REKEY_IPv4_","<REKEY_IPv6_","<REKEY_MAC_","<REKEY_TEXT_","<REKEY_MASK_"};
+  for(auto marker:markers)if(text.find(marker)!=text.npos)return fail("reserved");
+  // User-supplied exact literals are opt-in, case-sensitive and never stored.
+  // Preserve spaces as typed, do not treat any entry as a regular expression.
+  if(literal_list.size()>16384)return fail("literals");
+  std::set<std::string> literals;
+  size_t lines=0;
+  while(!literal_list.empty()){
+    size_t end=literal_list.find('\n');
+    auto line=literal_list.substr(0,end);
+    if(end==literal_list.npos)literal_list={};else literal_list.remove_prefix(end+1);
+    if(line.ends_with('\r'))line.remove_suffix(1);
+    if(++lines>64)return fail("literals");
+    if(line.empty())continue;
+    if(line.size()<2||line.size()>256)return fail("literals");
+    for(unsigned char c:line)if(c<32||c==127)return fail("literals");
+    for(auto marker:markers)if(line.find(marker)!=line.npos)return fail("literals");
+    literals.emplace(line);
+  }
+  struct Span {size_t first,last,kind;std::string key;};
+  std::vector<Span> spans;
+  constexpr size_t kSpanLimit=131072;
+  for(size_t i=0;i<text.size();){
+    if(!Token(text[i])){++i;continue;}
+    size_t start=i;
+    while(i<text.size()&&Token(text[i]))++i;
+    auto token=text.substr(start,i-start);
+    // Same common labels as the extraction tool. Keep the literal label.
+    const size_t colon=token.find(':');
+    if(colon!=token.npos&&colon<=7){
+      std::string label(token.substr(0,colon));
+      for(char& c:label)if(c>='A'&&c<='Z')c+='a'-'A';
+      constexpr std::string_view labels[]={"src","dst","ip","ipv4","ipv6","mac","gateway","peer","local","remote"};
+      if(std::find(std::begin(labels),std::end(labels),label)!=std::end(labels)){
+        start+=colon+1;token.remove_prefix(colon+1);
+      }
+    }
+    auto item=Parse(token);
+    if(!item&&token.size()>1&&token.back()=='.'&&token[token.size()-2]!='.'){
+      token.remove_suffix(1);item=Parse(token);
+    }
+    if(!item)continue;
+    size_t end=start+token.size();
+    // A parsed IPv4:port retains the port text, delimiter and any punctuation.
+    if(item->port)end=start+token.find(':');
+    if(spans.size()>=kSpanLimit)return fail("span_limit");
+    spans.push_back({start,end,static_cast<size_t>(item->kind),std::move(item->text)});
+  }
+  for(const auto& literal:literals){
+    size_t from=0;
+    while(true){
+      const size_t at=text.find(literal,from);
+      if(at==text.npos)break;
+      if(spans.size()>=kSpanLimit)return fail("span_limit");
+      spans.push_back({at,at+literal.size(),3,literal});
+      from=at+1;  // Overlaps must all be included to avoid partial leakage.
+    }
+  }
+  std::sort(spans.begin(),spans.end(),[](const Span& a,const Span& b){
+    if(a.first!=b.first)return a.first<b.first;
+    if(a.last!=b.last)return a.last>b.last;
+    return a.kind<b.kind;  // exact same span: favor canonical address
+  });
+  std::map<std::pair<size_t,std::string>,size_t> seen;
+  std::array<size_t,5> occurrences{},unique{};
+  size_t copied=0;
+  for(size_t i=0;i<spans.size();){
+    Span span=std::move(spans[i++]);
+    size_t end=span.last;
+    while(i<spans.size()&&spans[i].first<end){
+      end=std::max(end,spans[i].last);++i;
+    }
+    if(end!=span.last){
+      // An intersecting range extends past the first/longest span. Mask the
+      // entire connected union, not a partial secret or partial IP.
+      span.last=end;span.kind=4;span.key=std::string(text.substr(span.first,span.last-span.first));
+    }
+    auto key=std::make_pair(span.kind,std::move(span.key));
+    auto it=seen.find(key);
+    if(it==seen.end()){
+      if(seen.size()>=kUniqueLimit)return fail("count");
+      it=seen.emplace(std::move(key),++unique[span.kind]).first;
+    }
+    ++occurrences[span.kind];
+    r.text.append(text.substr(copied,span.first-copied));
+    r.text.append(markers[span.kind]);r.text+=std::to_string(it->second);r.text+='>';
+    copied=span.last;
+    if(r.text.size()>kOutputLimit)return fail("output");
+  }
+  for(size_t k=0;k<3;++k){r.occurrences[k]=occurrences[k];r.unique[k]=unique[k];}
+  r.literal_occurrences=occurrences[3];r.literal_unique=unique[3];
+  r.merged_occurrences=occurrences[4];r.merged_unique=unique[4];
+  r.text.append(text.substr(copied));
+  if(r.text.size()>kOutputLimit)return fail("output");
+  return r;
 }
 
 // Personal rules have already passed the same native UI parser. Keep

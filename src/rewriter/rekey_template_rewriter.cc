@@ -176,6 +176,29 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
           rekey_tools::OfferPredicateContinuations(
               request.key(),base.value,base.content_key,base.content_value,
               pos->IsRekeyDesireVerbStem(base.lid),pos->IsRekeyNegativeVerbStem(base.lid),&picks);
+          if(picks.values().size()==before){
+            rekey_tools::OfferCopulaContinuations(
+                request.key(),base.value,base.content_key,base.content_value,
+                pos->IsRekeyCopulaNominal(base.lid),
+                pos->IsRekeyTerminalAdjective(base.lid),&picks);
+          }
+          if(picks.values().size()==before){
+            rekey_tools::OfferTeContinuations(
+                request.key(),base.value,base.content_key,base.content_value,
+                pos->IsRekeyTeVerbStem(base.lid)||
+                    (pos->IsRekeyDesireVerbStem(base.lid)&&base.content_key.ends_with("し")),
+                pos->IsRekeyTeGenericTaStem(base.lid),&picks);
+          }
+          if(picks.values().size()==before){
+            const bool compatible_past=pos->IsRekeyTeVerbStem(base.lid)||
+                (pos->IsRekeyDesireVerbStem(base.lid)&&base.content_key.ends_with("し"))||
+                (pos->IsRekeyPastStem(base.lid)&&base.content_key.ends_with("かっ"));
+            rekey_tools::OfferClauseContinuations(
+                request.key(),base.value,base.content_key,base.content_value,
+                pos->IsRekeyTerminalVerb(base.lid),pos->IsRekeyTerminalAdjective(base.lid),
+                compatible_past,pos->IsRekeyTeGenericTaStem(base.lid),
+                pos->IsRekeyConditionalStem(base.lid),&picks);
+          }
         }
       }
       if (picks.values().size() > before || picks.values().size() == 3) break;

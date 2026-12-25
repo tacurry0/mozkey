@@ -574,6 +574,11 @@ class Tools final : public QDialog {
     BuildColumnTransform(page(QStringLiteral("列加工")));
     BuildUnpivot(page(QStringLiteral("縦持ち変換")));
     BuildTableStack(page(QStringLiteral("表の縦結合")));
+    BuildAddressMask(page(QStringLiteral("ログ伏字")));
+    BuildBusinessDays(page(QStringLiteral("営業日・期日")));
+    BuildPathInventory(page(QStringLiteral("パス一覧")));
+    BuildJsonTable(page(QStringLiteral("JSON表変換")));
+    BuildRelativePathCompare(page(QStringLiteral("相対パス照合")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -906,6 +911,119 @@ class Tools final : public QDialog {
     connect(measure,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
     v->addWidget(status);v->addWidget(Hint(QStringLiteral("分類は元の文字列で完全一致（空欄、先頭ゼロも保持）。数値は空欄以外を厳密に合計し、元の表は変更・保存・通信しません。")));v->addStretch();
   }
+  void BuildRelativePathCompare(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("異なる共有フォルダ等の選定サンプルについて、各基準からの相対パス名だけを照合します。絶対パスや元の行番号は一致条件に含めません。")));
+    auto fields=[v](const char* base_id,const char* source_id,const QString& title){
+      auto* base=new QLineEdit;base->setObjectName(base_id);base->setPlaceholderText(title+QStringLiteral(" 基準フォルダ"));
+      base->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);v->addWidget(base);
+      auto* source=new QPlainTextEdit;source->setObjectName(source_id);source->setPlaceholderText(title+QStringLiteral(" パス一覧（1行1パス）"));
+      source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setMinimumHeight(90);v->addWidget(source,1);
+      return std::make_pair(base,source);
+    };
+    const auto a=fields("rekeyRelativeBaseA","rekeyRelativeSourceA",QStringLiteral("A"));
+    const auto b=fields("rekeyRelativeBaseB","rekeyRelativeSourceB",QStringLiteral("B"));
+    auto* fold=new QCheckBox(QStringLiteral("半角英字の大小を無視"));fold->setObjectName("rekeyRelativeFold");v->addWidget(fold);
+    auto* empty=new QCheckBox(QStringLiteral("空欄の一覧を意図した0件として比較"));empty->setObjectName("rekeyRelativeEmpty");v->addWidget(empty);
+    auto* status=Hint(QString());status->setObjectName("rekeyRelativeStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyRelativeOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(110);
+    auto* run=Action(v,QStringLiteral("相対パス名を照合"),[=]{
+      output->clear();const auto r=rekey_tools::CompareRelativePaths(
+        a.second->toPlainText().toUtf8().toStdString(),a.first->text().toUtf8().toStdString(),
+        b.second->toPlainText().toUtf8().toStdString(),b.first->text().toUtf8().toStdString(),fold->isChecked(),empty->isChecked());
+      const auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!r.error.empty()){
+        status->setText(r.error=="baseA"||r.error=="baseB"?QStringLiteral("A/Bの絶対基準フォルダを確認してください。"):
+          r.error=="inputA"||r.error=="inputB"?QStringLiteral("両方の一覧を確認してください。意図的な0件は明示選択できます。"):
+          QStringLiteral("入力の文字・上限または結果のサイズを確認してください。"));return;
+      }
+      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+      QString msg=QStringLiteral("名称一致 %1 / A一覧のみ %2 / B一覧のみ %3 / 重複要確認 %4").arg(n(r.matched)).arg(n(r.a_only)).arg(n(r.b_only)).arg(n(r.duplicate_keys));
+      msg+=QStringLiteral("\nA対象 %1・除外 %2 / B対象 %3・除外 %4").arg(n(r.eligible[0])).arg(n(r.excluded[0])).arg(n(r.eligible[1])).arg(n(r.excluded[1]));
+      if(!r.eligible[0]||!r.eligible[1])msg+=QStringLiteral("\n片側に有効な相対名称がありません。抽出対象を確認してください。");
+      if(r.formula_like)msg+=QStringLiteral("\n表計算では貼り付け先を文字列形式に設定してください。");
+      status->setText(msg);
+    });run->setObjectName("rekeyRelativeRun");v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("照合結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeyRelativeCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[=]{output->clear();status->clear();};
+    for(auto* field:{a.first,b.first})connect(field,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    for(auto* field:{a.second,b.second})connect(field,&QPlainTextEdit::textChanged,this,clear);
+    for(auto* option:{fold,empty})connect(option,&QCheckBox::toggled,this,[=](bool){clear();});
+    v->addWidget(status);
+    v->addWidget(Hint(QStringLiteral("照合結果は入力された名前の比較のみです。ファイルの内容・復元の成否・権限・存在は未確認。基準自体、基準外、重複、構文不良を別表示。実ファイルの操作・保存・通信なし。")));
+  }
+
+  void BuildJsonTable(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("APIのJSONを貼り付け、オブジェクトの各項目を表へ変換します。大きなID・数値は数値型へ丸めず原文の桁を保持します。")));
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyJsonSource");
+    source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    source->setAccessibleName(QStringLiteral("JSON入力"));source->setLineWrapMode(QPlainTextEdit::NoWrap);
+    source->setMinimumHeight(120);v->addWidget(source,1);
+    auto* types=new QCheckBox(QStringLiteral("型の列も表示（null・空文字・未取得を区別）"));types->setObjectName("rekeyJsonTypes");types->setChecked(true);v->addWidget(types);
+    auto* status=Hint(QString());status->setObjectName("rekeyJsonStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyJsonOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
+    auto* run=Action(v,QStringLiteral("JSONを表に変換"),[=]{
+      output->clear();const auto r=rekey_tools::JsonRecordsToTsv(source->toPlainText().toUtf8().toStdString(),types->isChecked());
+      const auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!r.error.empty()){
+        status->setText(r.error=="json"?QStringLiteral("JSON形式・重複キー・対応文字・件数を確認してください（UTF-8位置 %1）。").arg(n(r.error_offset)):
+          QStringLiteral("最大256KiB・4096行・64項目、出力1MiBです。"));return;
+      }
+      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+      QString msg=QStringLiteral("%1件 / %2項目 / null %3 / 未取得 %4").arg(n(r.rows)).arg(n(r.columns)).arg(n(r.nulls)).arg(n(r.missing));
+      if(!types->isChecked())msg+=QStringLiteral("\n型なしでは文字列null・nullや空文字・未取得を区別できません。");
+      if(r.formula_like)msg+=QStringLiteral("\n式に見える値があります。");
+      status->setText(msg);
+    });run->setObjectName("rekeyJsonRun");v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeyJsonCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[=]{output->clear();status->clear();};
+    connect(source,&QPlainTextEdit::textChanged,this,clear);
+    connect(types,&QCheckBox::toggled,this,[=](bool){clear();});
+    v->addWidget(status);
+    v->addWidget(Hint(QStringLiteral("先頭のオブジェクトまたはオブジェクトの配列を受け付けます。入れ子はJSON原文のまま。表計算では貼り付け先を文字列形式に設定してください。重複キー・表示不能文字は全体停止。保存・通信なし。")));
+  }
+
+  void BuildPathInventory(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("Windowsのドライブ・共有パスを1行ずつ貼り付け、親パス・末尾名・拡張子候補・重複元行を一覧化します。基準フォルダを指定すると、文字列照合で相対パスも表示します。")));
+    auto* base=new QLineEdit;base->setObjectName("rekeyPathBase");
+    base->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    base->setAccessibleName(QStringLiteral("基準フォルダ（任意）"));base->setPlaceholderText(QStringLiteral("基準フォルダ（任意）"));v->addWidget(base);
+    auto* fold=new QCheckBox(QStringLiteral("照合で半角英字の大小を無視する"));fold->setObjectName("rekeyPathFold");v->addWidget(fold);
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyPathSource");
+    source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    source->setAccessibleName(QStringLiteral("パス一覧"));source->setPlaceholderText(QStringLiteral("1行に1パス（引用符付きも可）"));
+    source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setMinimumHeight(110);v->addWidget(source,1);
+    auto* status=Hint(QString());status->setObjectName("rekeyPathStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyPathOutput");output->setReadOnly(true);
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
+    auto* run=Action(v,QStringLiteral("パスを一覧化する"),[=]{
+      output->clear();
+      auto res=rekey_tools::InventoryWindowsPaths(source->toPlainText().toUtf8().toStdString(),base->text().toUtf8().toStdString(),fold->isChecked());
+      if(!res.error.empty()){
+        status->setText(res.error=="base"?QStringLiteral("基準フォルダの形式を確認してください。"):
+          QStringLiteral("文字・データ量の上限を確認してください。最大4096行・256KiB、1行4096バイト。"));return;
+      }
+      output->setPlainText(QString::fromUtf8(res.text.data(),res.text.size()));
+      const auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      QString msg=QStringLiteral("構文確認 %1行 / 要確認 %2行 / 重複候補 %3行").arg(n(res.valid)).arg(n(res.invalid)).arg(n(res.duplicate));
+      if(!base->text().isEmpty())msg+=QStringLiteral(" / 基準内 %1行・基準外 %2行").arg(n(res.below_base)).arg(n(res.outside_base));
+      if(res.formula_like)msg+=QStringLiteral("\n表計算では数式化を避けるため貼り付け先を文字列形式に設定してください。");
+      status->setText(msg);
+    });run->setObjectName("rekeyPathRun");v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("一覧をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeyPathCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[=]{output->clear();status->clear();};
+    connect(source,&QPlainTextEdit::textChanged,this,clear);
+    connect(base,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    connect(fold,&QCheckBox::toggled,this,[=](bool){clear();});
+    v->addWidget(status);
+    v->addWidget(Hint(QStringLiteral("パスの存在・ファイル種別・実際の同一性は確認しません。相対パス、..、デバイス名などは要確認。処理は文字列のみ、元ファイル・保存・通信への操作はありません。")));
+  }
+
   void BuildTableStack(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral("2つの端末一覧や月次レポートを列名で合わせ、Aの下にBを追加します。列順が違っても完全一致した見出しで対応します。")));
     auto* input_a=new QPlainTextEdit;input_a->setObjectName("rekeyStackA");
@@ -1690,6 +1808,52 @@ class Tools final : public QDialog {
     v->addStretch();
   }
 
+  void BuildAddressMask(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("共有用ログのIPv4・IPv6・MACと指定文字列を伏字にします。同じ値は同じ伏字。指定していない部分・行順・ポート番号・CIDRの長さは保持します。")));
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyMaskSource");
+    source->setAccessibleName(QStringLiteral("伏字にするログ"));
+    source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    source->setPlaceholderText(QStringLiteral("ログを貼り付け（最大256KiB）"));source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setMinimumHeight(110);
+    v->addWidget(source,1);
+    auto* literals=new QPlainTextEdit;literals->setObjectName("rekeyMaskLiterals");
+    literals->setAccessibleName(QStringLiteral("追加で伏字にする文字列"));
+    literals->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    literals->setPlaceholderText(QStringLiteral("任意：ホスト名・ユーザー名など（1行1件、64件まで）"));
+    literals->setMaximumHeight(95);literals->setLineWrapMode(QPlainTextEdit::NoWrap);
+    v->addWidget(literals);
+    auto* status=Hint(QString());status->setObjectName("rekeyMaskStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyMaskOutput");
+    output->setAccessibleName(QStringLiteral("伏字の結果"));
+    output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(110);
+    auto* run=Action(v,QStringLiteral("ログを伏字に変換"),[=]{
+      const auto bytes=source->toPlainText().toUtf8();
+      const auto manual=literals->toPlainText().toUtf8();
+      const auto r=rekey_tools::MaskAddresses(std::string_view(bytes.constData(),bytes.size()),std::string_view(manual.constData(),manual.size()));
+      if(!r.error.empty()){
+        output->clear();
+        status->setText(r.error=="reserved"?QStringLiteral("すでにRekeyの伏字記号が含まれています。元のログを入力してください。"):QStringLiteral("入力、容量、制御文字を確認してください。"));
+        return;
+      }
+      const auto total=r.occurrences[0]+r.occurrences[1]+r.occurrences[2]+r.literal_occurrences+r.merged_occurrences;
+      if(!total){
+        output->clear();status->setText(QStringLiteral("置換できるアドレス・指定文字列はありません。共有前に必ず原文を確認してください。"));return;
+      }
+      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+      status->setText(QStringLiteral("IPv4 %1件（%2種類） / IPv6 %3件（%4種類） / MAC %5件（%6種類）")
+          .arg(qulonglong(r.occurrences[0])).arg(qulonglong(r.unique[0])).arg(qulonglong(r.occurrences[1])).arg(qulonglong(r.unique[1])).arg(qulonglong(r.occurrences[2])).arg(qulonglong(r.unique[2]))+
+          QStringLiteral(" / 指定文字列 %1件 / 重複範囲の統合 %2件").arg(qulonglong(r.literal_occurrences)).arg(qulonglong(r.merged_occurrences)));
+    });run->setObjectName("rekeyMaskRun");
+    v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("伏字にした結果をコピー"),[this,output]{
+      if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());
+    });copy->setObjectName("rekeyMaskCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(source,&QPlainTextEdit::textChanged,this,[=]{output->clear();status->clear();});
+    connect(literals,&QPlainTextEdit::textChanged,this,[=]{output->clear();status->clear();});
+    v->addWidget(Hint(QStringLiteral("完全な匿名化ではありません。追加欄は大文字小文字・空白を含め完全一致、1行1件（64行まで、1件2～256バイト）。重なる範囲はまとめて伏字にします。指定していないホスト名、氏名、メール、パスワード、トークン、認識できない表記等は残るため、必ず結果を確認してください。バージョン番号も対象になる場合があります。伏字はこの変換の中だけで有効。通信・保存・自動コピーなし。")));
+    v->addStretch();
+  }
+
   void BuildAddressExtract(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
         "ログや ipconfig の結果からIPv4・IPv6・MACアドレスを抽出します。"
@@ -2211,6 +2375,54 @@ class Tools final : public QDialog {
     v->addStretch();
   }
 
+  void BuildBusinessDays(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("起算日を含めず、指定した営業日数だけ前後した日付を計算します。標準は月〜金。祝日や社休日・振替出勤日は自分で指定してください。")));
+    auto* row=new QHBoxLayout;
+    auto* start=new QLineEdit;start->setObjectName("rekeyBusinessStart");
+    start->setAccessibleName(QStringLiteral("起算日"));start->setMaxLength(20);
+    start->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    start->setPlaceholderText("YYYY/MM/DD");const auto today=rekey_tools::Today();
+    if(today.ok())start->setText(Str(rekey_tools::BusinessIso(std::chrono::sys_days(today)).c_str()));
+    row->addWidget(new QLabel(QStringLiteral("起算日")));row->addWidget(start,1);
+    auto* days=new QSpinBox;days->setObjectName("rekeyBusinessOffset");
+    days->setAccessibleName(QStringLiteral("営業日数（負数は前の日付）"));days->setRange(-3660,3660);days->setValue(5);
+    row->addWidget(new QLabel(QStringLiteral("営業日数")));row->addWidget(days);v->addLayout(row);
+    auto* exceptions=new QHBoxLayout;
+    auto input=[&](const char* name,const QString& label){
+      auto* box=new QVBoxLayout;box->addWidget(new QLabel(label));
+      auto* edit=new QPlainTextEdit;edit->setObjectName(name);edit->setAccessibleName(label);
+      edit->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+      edit->setPlaceholderText("YYYY/MM/DD");edit->setMaximumHeight(110);box->addWidget(edit);exceptions->addLayout(box,1);return edit;
+    };
+    auto* holidays=input("rekeyBusinessHolidays",QStringLiteral("休日（1行1日）"));
+    auto* workdays=input("rekeyBusinessWorkdays",QStringLiteral("振替出勤日（1行1日）"));
+    v->addLayout(exceptions);
+    auto* status=Hint(QString());status->setObjectName("rekeyBusinessStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QLineEdit;output->setObjectName("rekeyBusinessOutput");output->setAccessibleName(QStringLiteral("期日計算結果"));output->setReadOnly(true);
+    auto* run=Action(v,QStringLiteral("営業日から期日を計算"),[=]{
+      const auto a=start->text().toUtf8(),h=holidays->toPlainText().toUtf8(),w=workdays->toPlainText().toUtf8();
+      auto r=rekey_tools::BusinessDayOffset(std::string_view(a.constData(),a.size()),days->value(),
+          std::string_view(h.constData(),h.size()),std::string_view(w.constData(),w.size()));
+      if(!r.error.empty()){
+        output->clear();status->setText(r.error=="conflict"?QStringLiteral("同じ日付が休日と出勤日の両方にあります。"):QStringLiteral("日付の形式・数・範囲を確認してください。"));return;
+      }
+      output->setText(Str(r.label.c_str()));
+      QString summary=QStringLiteral("暦日 %1日 / 土日除外 %2日 / 指定休日 %3日 / 指定出勤日 %4日。登録休日 %5日、出勤日 %6日。")
+        .arg(qulonglong(r.elapsed)).arg(qulonglong(r.weekend)).arg(qulonglong(r.holiday)).arg(qulonglong(r.overrides)).arg(qulonglong(r.holiday_count)).arg(qulonglong(r.override_count));
+      if(!r.working)summary+=QStringLiteral(" 結果日は休業日です（0日指定）。");
+      if(!r.holiday_count)summary+=QStringLiteral(" 祝日・社休日は未指定。");
+      status->setText(summary);
+    });run->setObjectName("rekeyBusinessRun");v->addWidget(output);v->addWidget(status);
+    auto* copy=Action(v,QStringLiteral("計算した日付をコピー"),[this,output]{if(!output->text().isEmpty())CopyText(output->text());});
+    copy->setObjectName("rekeyBusinessCopy");copy->setEnabled(false);
+    connect(output,&QLineEdit::textChanged,copy,[=]{copy->setEnabled(!output->text().isEmpty());});
+    auto clear=[=]{output->clear();status->clear();};
+    connect(start,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    connect(days,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    connect(holidays,&QPlainTextEdit::textChanged,this,clear);connect(workdays,&QPlainTextEdit::textChanged,this,clear);
+    v->addWidget(Hint(QStringLiteral("開始日を含めない。負数は前へ、0は起算日のまま。休日と出勤日の重複はエラー。祝日データや社内カレンダーの自動取得はしません。入力・結果の保存と通信なし。")));v->addStretch();
+  }
+
   void BuildCalculations(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
         "入力した式だけをPC内で計算します。式や結果は保存しません。"
@@ -2235,6 +2447,7 @@ class Tools final : public QDialog {
     add("作業時間の合計・差", "sum:1:30+2:45-0:15");
     add("日数の差（開始日を含めない）", "2026/12/17~2026/12/23");
     add("平日数（土日除外、祝日考慮なし）", "weekdays:2026/12/17~2026/12/23");
+    add("平日の期日（土日除外、祝日考慮なし）","biz:2026/12/25+5");
     add("指定日から5平日後（祝日考慮なし）", "2026/12/23+5平日");
     add("転送時間の理論値", "30TB/1Gbps");
     add("実測の平均転送速度（容量, 経過時間）", "rate:1.6TB,2:00:00");
