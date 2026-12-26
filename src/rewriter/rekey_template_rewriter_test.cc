@@ -1745,7 +1745,10 @@ TEST(RekeyToolsTest, BatchPhraseDraftsUseExactColumnsAndNeverReexpandValues) {
 
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
-  EXPECT_EQ(FindToolNavigation(-1,"").size(),49);
+  std::vector<int> expected_ids;
+  for(int id=0;id<50;++id)expected_ids.push_back(id);
+  EXPECT_EQ(FindToolNavigation(-1,""),expected_ids);
+  EXPECT_EQ(FindToolNavigation(2,"復元時刻の照合 restore point"),(std::vector<int>{49}));
   EXPECT_EQ(FindToolNavigation(2,"windows event xml"),(std::vector<int>{46}));
   EXPECT_EQ(FindToolNavigation(3,"schema mapping"),(std::vector<int>{47}));
   EXPECT_EQ(FindToolNavigation(3,"最新行抽出 latest"),(std::vector<int>{30}));
