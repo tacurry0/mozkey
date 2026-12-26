@@ -6,6 +6,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -29,6 +30,16 @@ using RekeyPrivacyProbe = std::function<bool()>;
 void OpenRekeyTools(QPlainTextEdit* edit, int initial_tab = 0);
 
 namespace tools_panel {
+struct EventXmlReport {
+  QString events_tsv,fields_tsv,groups_tsv,hosts_tsv,activities_tsv,named_data_tsv,named_header,error;
+  QMap<QString,QStringList> named_lines;
+  qint64 error_line=0;
+  int events=0,fields=0,group_count=0,missing_id=0,missing_time=0;
+  int host_group_count=0,activity_links=0,missing_computer=0,missing_activity=0,named_data_count=0;
+  bool formula_like=false,named_output_limited=false;
+};
+EventXmlReport ParseEventXml(const QString& input);
+QString NamedEventDataTsv(const EventXmlReport& report,const QString& exact_name);
 bool ParseTypoRules(const QString& text, QJsonArray* rules, QString* error);
 // Strict UTF-8 TSV export/import of correction-rule drafts. Existing
 // conflicting entries are retained; imports never save settings directly.

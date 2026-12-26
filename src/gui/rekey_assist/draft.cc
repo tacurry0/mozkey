@@ -102,7 +102,7 @@ bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
          task == "checklist" || task == "unique-lines" || task == "tidy-lines" ||
-         task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register";
+         task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "verification-register";
 }
 
 bool SafeRuleSelection(const QString& task, const QString& text) {
@@ -124,7 +124,7 @@ bool SafeRuleSelection(const QString& task, const QString& text) {
   if(task.startsWith("ollama-"))return FindOllamaTask(task.toStdString())&&SafeSelection(text);
   // Explicit user-supplied glossary rules also support ASCII-only business
   // terms. Keep the existing business secret/URL/code refusal.
-  if(task=="glossary"||task=="quick-reply"||task=="task-register")return SafeBusinessProse(text,false);
+  if(task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register")return SafeBusinessProse(text,false);
   // These four operations only rearrange explicit draft lines in memory.
   // No model invocation, inference, history or automatic clipboard reading.
   // Keep the existing stricter selection gate for all other tasks.
@@ -148,10 +148,10 @@ bool SafeRuleSelection(const QString& task, const QString& text) {
 QStringList Suggestions(const QString& task, const QString& source) {
   if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
-  if(task=="task-register"){
+  if(task=="task-register"||task=="verification-register"){
     const auto bytes=source.toUtf8();
-    const auto result=structured_notes::BuildTaskRegister(
-        std::string_view(bytes.constData(),bytes.size()));
+    const auto text=std::string_view(bytes.constData(),bytes.size());
+    const auto render=[&](const auto& result)->QStringList {
     if(!result)return {};
     // Inspect each NFKC-normalized value without changing the returned bytes.
     for(const auto& row:result->rows)for(const auto& value:row){
@@ -168,6 +168,9 @@ QStringList Suggestions(const QString& task, const QString& source) {
       answers<<candidate;
     }
     return answers;
+    };
+    if(task=="verification-register")return render(structured_notes::BuildVerificationRegister(text));
+    return render(structured_notes::BuildTaskRegister(text));
   }
   if(task=="quick-reply"){
     const auto bytes=source.toUtf8();

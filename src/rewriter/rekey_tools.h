@@ -71,6 +71,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"数値許容差 基準値 実測値 増減 数値差 numeric tolerance measurement variance"},
   {4,"ポート範囲点検 tcp udp ポート番号 重複 port range overlap"},
   {3,"所属・権限の差分 グループ メンバー アクセス リスト AD ACL 権限 所属 membership relation permissions"},
+  {2,"WindowsイベントXML イベントビューアー XML ログ イベント ID システム EventData Provider windows event xml"},
 };
 // Explicit pin preferences only. The page ids are stable; appending
 // a tool never changes the meaning of existing pins. No use/visit history.
@@ -206,8 +207,8 @@ inline bool InlineClauseMark(std::string_view c){
 }
 // An uncommitted, fully resolved composition only. The final unfinished
 // clause must satisfy the same min/max as ordinary inline predictions.
-inline std::optional<size_t> PunctuatedInlineStart(std::string_view key){
-  if(key.size()>192||key.size()%3)return std::nullopt;
+inline std::optional<size_t> PunctuatedInlineStart(std::string_view key,size_t key_limit=192){
+  if(key.size()>key_limit||key.size()%3)return std::nullopt;
   size_t start=0;
   for(size_t i=0;i<key.size();i+=3){
     if(!InlineClauseMark(key.substr(i,3)))continue;
@@ -221,8 +222,8 @@ inline std::optional<size_t> PunctuatedInlineStart(std::string_view key){
 // in sequence and require nonempty native text on both sides. This is a
 // copied native prefix, never a reconstructed reading or app history.
 inline std::optional<size_t> PunctuatedNativeStart(std::string_view typed,
-    std::string_view native){
-  if(!PunctuatedInlineStart(typed)||native.empty()||native.size()>216)
+    std::string_view native,size_t key_limit=192,size_t value_limit=216){
+  if(!PunctuatedInlineStart(typed,key_limit)||native.empty()||native.size()>value_limit)
     return std::nullopt;
   std::vector<std::string_view> marks;
   for(size_t i=0;i<typed.size();i+=3)
@@ -236,6 +237,54 @@ inline std::optional<size_t> PunctuatedNativeStart(std::string_view typed,
   }
   if(count!=marks.size()||start>=native.size())return std::nullopt;
   return start;
+}
+
+// A long *punctuated* uncommitted composition may use the ordinary final
+// clause predictor, but only at maximum mode and with a bounded, exact
+// native unit witness. No history, unsegmented guess or mid-unit rewrite.
+inline constexpr size_t kLongInlineKeyBytes=432;
+inline constexpr size_t kLongInlineValueBytes=576;
+inline constexpr size_t kLongInlineUnits=24;
+struct InlineNativeUnit {
+  std::string_view key,value;
+};
+inline bool LongPunctuatedWitness(std::string_view typed,std::string_view native,
+    std::span<const InlineNativeUnit> units) {
+  if(typed.size()<=192||typed.size()>kLongInlineKeyBytes||
+     native.size()>kLongInlineValueBytes||units.size()<2||units.size()>kLongInlineUnits)
+    return false;
+  const auto key_suffix=PunctuatedInlineStart(typed,kLongInlineKeyBytes);
+  const auto value_suffix=PunctuatedNativeStart(typed,native,kLongInlineKeyBytes,kLongInlineValueBytes);
+  if(!key_suffix||!value_suffix)return false;
+  size_t ka=0,va=0;
+  bool final_boundary=false;
+  for(const auto& u:units){
+    if(u.key.empty()||u.value.empty()||ka>typed.size()||va>native.size()||
+       u.key.size()>typed.size()-ka||u.value.size()>native.size()-va||
+       typed.substr(ka,u.key.size())!=u.key||native.substr(va,u.value.size())!=u.value)
+      return false;
+    if(ka==*key_suffix&&va==*value_suffix)final_boundary=true;
+    // Each punctuation must be witnessed by an actual native unit ending
+    // at that mark (a standalone mark also qualifies). It is not enough
+    // that the total strings happen to contain matching punctuation.
+    auto terminal_mark=[](std::string_view s)->std::optional<std::string_view>{
+      std::string_view result;
+      for(size_t i=0;i+3<=s.size();++i){
+        const auto c=s.substr(i,3);if(!InlineClauseMark(c))continue;
+        if(i+3!=s.size()||!result.empty())return std::nullopt;
+        result=c;i+=2;
+      }
+      return result;
+    };
+    const auto km=terminal_mark(u.key),vm=terminal_mark(u.value);
+    if(!km||!vm||*km!=*vm)return false;
+    if(u.key.size()%3)return false;
+    auto lexical=u.key.substr(0,u.key.size()-km->size());
+    if(!lexical.empty()&&!InlineKanaReading(lexical,3))return false;
+    if(lexical.empty()&&km->empty())return false;
+    ka+=u.key.size();va+=u.value.size();
+  }
+  return final_boundary&&ka==typed.size()&&va==native.size();
 }
 
 class InlinePhraseCollector {

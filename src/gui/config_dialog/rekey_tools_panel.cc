@@ -37,6 +37,8 @@
 #include <QTextDocument>
 #include <QTextEdit>
 #include <QVBoxLayout>
+#include <QXmlStreamReader>
+#include <QMap>
 
 #include <algorithm>
 #include <cstdint>
@@ -150,6 +152,188 @@ bool WriteFile(const QString& path, const QByteArray& bytes) {
          file.commit();
 }
 }  // namespace
+
+// Parse only pasted Windows Event XML, never fetch external resources.
+// A summary exposes common System fields; detail rows keep all parsed leaf
+// values and attributes, including repeated/unnamed EventData entries.
+EventXmlReport ParseEventXml(const QString& input) {
+  constexpr int kLimit=256*1024,kOut=1024*1024,kEvents=1000,kFields=8000,kDepth=32;
+  const QString windows=QStringLiteral("http://schemas.microsoft.com/win/2004/08/events/event");
+  static const QStringList keys={
+      "System/Provider/@Name","System/Provider/@Guid","System/EventID","System/EventID/@Qualifiers",
+      "System/Version","System/Level","System/Task","System/Opcode","System/Keywords",
+      "System/TimeCreated/@SystemTime","System/EventRecordID","System/Correlation/@ActivityID",
+      "System/Execution/@ProcessID","System/Execution/@ThreadID","System/Channel","System/Computer",
+      "System/Security/@UserID","RenderingInfo/Message","RenderingInfo/Level","System/Correlation/@RelatedActivityID"};
+  EventXmlReport r;
+  const auto fail=[&](QString error,qint64 line=0){EventXmlReport f;f.error=std::move(error);f.error_line=line;return f;};
+  if(input.size()>kLimit||input.toUtf8().size()>kLimit||input.trimmed().isEmpty())return fail("size");
+  std::string events,fields,groups,hosts,activities,named;
+  const auto row=[&](std::string& out,const QStringList& cells){
+    if(!out.empty())out+='\n';
+    for(qsizetype i=0;i<cells.size();++i){
+      if(i)out+='\t';
+      const auto suffix=cells[i].trimmed();
+      if(!suffix.isEmpty()&&QStringLiteral("=+-@").contains(suffix.front()))r.formula_like=true;
+      const auto utf=cells[i].toUtf8();
+      const bool quote=utf.contains('\t')||utf.contains('\n')||utf.contains('\r')||utf.contains('"');
+      if(quote)out+='"';
+      for(char c:utf){if(c=='"')out+='"';out+=c;}
+      if(quote)out+='"';
+      if(out.size()>kOut)return false;
+    }
+    return true;
+  };
+  if(!row(events,{"入力イベント","XML行","Provider","ProviderGuid","EventID","Qualifiers","Version","Level","Task","Opcode","Keywords",
+                  "SystemTime（原文）","RecordID","ActivityID","ProcessID","ThreadID","Channel","Computer","UserID","Message","Level名","RelatedActivityID"})||
+     !row(fields,{"入力イベント","項目順","XML行","XMLパス","要素名前空間","種類","属性名","属性名前空間","Data Name","値"})||
+     !row(groups,{"Provider","EventID","Level","Channel","出現件数","最初の入力イベント","最後の入力イベント"})||
+     !row(hosts,{"Computer","Channel","Provider","EventID","Level","出現件数","最初の入力イベント","最後の入力イベント"})||
+     !row(activities,{"照合ID（原文）","記録区分","入力イベント","Computer","Channel","Provider","EventID","RecordID","SystemTime（原文）","ActivityID","RelatedActivityID"})||
+     !row(named,{"入力イベント","XML行","記録元Computer","Channel","Provider","EventID","RecordID（原文）","SystemTime（原文）","Data Name","値（原文）"}))return fail("output");
+  r.named_header=QString::fromUtf8(named.data(),named.size());
+  struct Group {int count=0,first=0,last=0;};
+  std::map<QStringList,Group> counts,host_counts;
+  // Preserve each occurrence, including identical ActivityID/RelatedActivityID.
+  // Exact strings are intentionally not normalized or interpreted as causality.
+  std::multimap<QString,QStringList> activity_rows;
+  struct Node {QString path,ns,text,data_name; qint64 line=0; bool child=false,standard=false;};
+  QVector<Node> stack,named_pending;
+  QMap<QString,QString> summary;
+  int event_depth=0,event_order=0; qint64 event_line=0;
+  bool root_seen=false,wrapper=false;
+  QXmlStreamReader xml(input);
+  xml.setEntityExpansionLimit(128);
+  const auto assign=[&](const QString& key,const QString& value){
+    if(!keys.contains(key))return true;
+    if(summary.contains(key))return false;
+    summary.insert(key,value);return true;
+  };
+  const auto detail=[&](const Node& node,const QString& kind,const QString& attribute,const QString& attr_ns,const QString& value) {
+    if(++r.fields>kFields)return false;
+    return row(fields,{QString::number(r.events),QString::number(++event_order),QString::number(node.line),node.path,node.ns,
+                       kind,attribute,attr_ns,node.data_name,value});
+  };
+  while(!xml.atEnd()){
+    const auto token=xml.readNext();
+    if(token==QXmlStreamReader::DTD||token==QXmlStreamReader::EntityReference)return fail("dtd",xml.lineNumber());
+    if(token==QXmlStreamReader::ProcessingInstruction)return fail("instruction",xml.lineNumber());
+    if(token==QXmlStreamReader::StartElement){
+      const QString name=xml.name().toString(),ns=xml.namespaceUri().toString();
+      const bool allowed_ns=ns.isEmpty()||ns==windows;
+      if(stack.size()>=kDepth)return fail("depth",xml.lineNumber());
+      if(stack.isEmpty()){
+        if(root_seen||!allowed_ns||(name!="Events"&&name!="Event"))return fail("root",xml.lineNumber());
+        root_seen=true;wrapper=name=="Events";
+      }
+      if(event_depth==0){
+        if(wrapper&&stack.isEmpty()){stack.append(Node{name,ns,{}, {},xml.lineNumber(),false,true});continue;}
+        if(name!="Event"||!allowed_ns||(wrapper&&stack.size()!=1)||(!wrapper&&!stack.isEmpty()))return fail("event",xml.lineNumber());
+        if(++r.events>kEvents)return fail("count",xml.lineNumber());
+        summary.clear();named_pending.clear();event_depth=stack.size()+1;event_line=xml.lineNumber();event_order=0;
+      }
+      if(!stack.isEmpty())stack.last().child=true;
+      const bool root_event=stack.size()+1==event_depth;
+      Node n;
+      n.path=root_event?QString():stack.last().path.isEmpty()?name:stack.last().path+"/"+name;
+      n.ns=ns;n.line=xml.lineNumber();
+      n.standard=root_event||(stack.last().standard&&ns==stack[event_depth-1].ns);
+      const auto attrs=xml.attributes();
+      if(name=="Data"&&attrs.hasAttribute("Name"))n.data_name=attrs.value("Name").toString();
+      for(const auto& attr:attrs){
+        const QString an=attr.name().toString(),ans=attr.namespaceUri().toString(),val=attr.value().toString();
+        if(!detail(n,"attribute",an,ans,val))return fail("output",xml.lineNumber());
+        if(n.standard&&ans.isEmpty()&&!assign(n.path+"/@"+an,val))return fail("duplicate",xml.lineNumber());
+      }
+      stack.append(std::move(n));
+    }else if(token==QXmlStreamReader::Characters){
+      if(event_depth>0&&!stack.isEmpty()){
+        auto& text=stack.last().text;text+=xml.text();
+        if(text.size()>kLimit)return fail("size",xml.lineNumber());
+      }else if(!xml.isWhitespace())return fail("event",xml.lineNumber());
+    }else if(token==QXmlStreamReader::EndElement){
+      if(stack.isEmpty())return fail("xml",xml.lineNumber());
+      const int depth=stack.size();Node n=stack.takeLast();
+      if(event_depth>0){
+        if(depth==event_depth){
+          if(!n.text.trimmed().isEmpty())return fail("event",xml.lineNumber());
+          QStringList cells={QString::number(r.events),QString::number(event_line)};
+          for(const auto& key:keys)cells<<summary.value(key);
+          if(!row(events,cells))return fail("output",xml.lineNumber());
+          if(summary.value("System/EventID").trimmed().isEmpty())++r.missing_id;
+          if(summary.value("System/TimeCreated/@SystemTime").trimmed().isEmpty())++r.missing_time;
+          const QStringList group={summary.value("System/Provider/@Name"),summary.value("System/EventID"),
+                                   summary.value("System/Level"),summary.value("System/Channel")};
+          auto& c=counts[group];if(!c.count)c.first=r.events;++c.count;c.last=r.events;
+          const auto computer=summary.value("System/Computer");
+          if(computer.trimmed().isEmpty())++r.missing_computer;
+          const QStringList host_group={computer,group[3],group[0],group[1],group[2]};
+          auto& hc=host_counts[host_group];if(!hc.count)hc.first=r.events;++hc.count;hc.last=r.events;
+          const auto active=summary.value("System/Correlation/@ActivityID");
+          const auto related=summary.value("System/Correlation/@RelatedActivityID");
+          const auto collect=[&](const QString& id,const QString& role){
+            if(id.trimmed().isEmpty())return;
+            activity_rows.emplace(id,QStringList{id,role,QString::number(r.events),computer,group[3],
+                group[0],group[1],summary.value("System/EventRecordID"),summary.value("System/TimeCreated/@SystemTime"),
+                active,related});
+            ++r.activity_links;
+          };
+          collect(active,QStringLiteral("ActivityID"));collect(related,QStringLiteral("RelatedActivityID"));
+          if(active.trimmed().isEmpty()&&related.trimmed().isEmpty())++r.missing_activity;
+          // Once System has been completely parsed, attach exact context
+          // even if the EventData element preceded System in the input.
+          for(const auto& nd:named_pending){
+            std::string encoded;
+            const QStringList context={QString::number(r.events),QString::number(nd.line),computer,group[3],group[0],group[1],
+              summary.value("System/EventRecordID"),summary.value("System/TimeCreated/@SystemTime"),nd.data_name,nd.text};
+            ++r.named_data_count;
+            if(r.named_output_limited)continue;
+            if(!row(encoded,context)||named.size()+1+encoded.size()>kOut){
+              // Additional context may be much larger than the detail
+              // view. Do not make the original outputs unavailable.
+              r.named_output_limited=true;named.clear();r.named_lines.clear();continue;
+            }
+            named+='\n';named+=encoded;
+            r.named_lines[nd.data_name].append(QString::fromUtf8(encoded.data(),encoded.size()));
+          }
+          event_depth=0;summary.clear();named_pending.clear();
+        }else if(!n.child||!n.text.trimmed().isEmpty()){
+          if(!detail(n,"text",{}, {},n.text))return fail("output",xml.lineNumber());
+          if(n.standard&&!assign(n.path,n.text))return fail("duplicate",xml.lineNumber());
+          // Only direct, leaf, explicitly named standard EventData/Data.
+          // Nested UserData and unnamed values remain in the detail view.
+          if(n.standard&&!n.child&&n.path=="EventData/Data"&&!n.data_name.isEmpty())named_pending.append(n);
+        }
+      }
+    }
+  }
+  if(xml.hasError()||!stack.isEmpty()||event_depth||!r.events)return fail("xml",xml.lineNumber());
+  for(const auto& [key,c]:counts){
+    QStringList cells=key;cells<<QString::number(c.count)<<QString::number(c.first)<<QString::number(c.last);
+    if(!row(groups,cells))return fail("output");
+  }
+  for(const auto& [key,c]:host_counts){
+    QStringList cells=key;cells<<QString::number(c.count)<<QString::number(c.first)<<QString::number(c.last);
+    if(!row(hosts,cells))return fail("output");
+  }
+  for(const auto& entry:activity_rows)if(!row(activities,entry.second))return fail("output");
+  r.group_count=static_cast<int>(counts.size());
+  r.host_group_count=static_cast<int>(host_counts.size());
+  r.hosts_tsv=QString::fromUtf8(hosts.data(),hosts.size());
+  r.activities_tsv=QString::fromUtf8(activities.data(),activities.size());
+  r.events_tsv=QString::fromUtf8(events.data(),events.size());
+  r.fields_tsv=QString::fromUtf8(fields.data(),fields.size());
+  r.groups_tsv=QString::fromUtf8(groups.data(),groups.size());
+  r.named_data_tsv=QString::fromUtf8(named.data(),named.size());
+  return r;
+}
+QString NamedEventDataTsv(const EventXmlReport& report,const QString& exact_name){
+  if(!report.error.isEmpty()||report.named_header.isEmpty()||report.named_output_limited)return {};
+  if(exact_name.isEmpty())return report.named_data_tsv;
+  const auto found=report.named_lines.constFind(exact_name);
+  if(found==report.named_lines.cend())return {};
+  return report.named_header+'\n'+found.value().join('\n');
+}
 
 bool ParseTypoRules(const QString& text, QJsonArray* rules, QString* error) {
   if (!rules || !error) return false;
@@ -678,6 +862,7 @@ class Tools final : public QDialog {
     BuildNumericAudit(page(QStringLiteral("数値許容差")));
     BuildPortRanges(page(QStringLiteral("ポート範囲点検")));
     BuildRelationDiff(page(QStringLiteral("所属・権限の差分")));
+    BuildEventXml(page(QStringLiteral("WindowsイベントXML")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -1457,6 +1642,60 @@ class Tools final : public QDialog {
     }
     connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
     v->addWidget(Hint(QStringLiteral("例えばACL一覧は主体に共有パス、関連値にユーザーID・権限・許可/拒否・継承区分・適用先を明示。実際のSMBアクセスは別途確認。A/Bの列順は指定で合わせられます。先頭0・大文字小文字・空白を維持して完全一致で照合します。同一主体に複数の関係があっても正常に扱い、完全重複と空欄は元レコード番号付きで表示。Aのみ/Bのみは貼り付けた2表の差で、実際の付与・削除・有効権限とは断定しません。AD・NAS等への接続、権限変更、入力保存、通信は行いません。")));v->addStretch();
+  }
+
+  void BuildEventXml(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("Windowsイベントビューアーなどから取得したXML（Event 1件、または Events 内の複数Event）を貼り付け、イベント一覧・詳細項目・種類別件数・端末ごとの件数・ActivityID関連記録・名前付きDataの抽出に整形します。")));
+    auto* input=new QPlainTextEdit;input->setObjectName("rekeyEventXmlSource");
+    input->setAccessibleName(QStringLiteral("WindowsイベントXML"));
+    input->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    input->setLineWrapMode(QPlainTextEdit::NoWrap);input->setMinimumHeight(124);
+    input->setPlaceholderText(QStringLiteral("<Events><Event><System><Provider Name=\"Example\"/><EventID>100</EventID><TimeCreated SystemTime=\"2026-12-25T12:00:00.1234567Z\"/></System><EventData><Data Name=\"Status\">OK</Data></EventData></Event></Events>"));v->addWidget(input,1);
+    auto* view=new QComboBox;view->setObjectName("rekeyEventXmlView");view->setAccessibleName(QStringLiteral("イベントXML出力種類"));
+    view->addItems({QStringLiteral("イベント一覧"),QStringLiteral("詳細（属性・項目値）"),QStringLiteral("Provider / ID / Level / Channel別集計"),QStringLiteral("端末・イベント別集計"),QStringLiteral("ActivityID / RelatedActivityID 関連記録"),QStringLiteral("名前付きデータ（記録元付き）")});v->addWidget(view);
+    auto* name_filter=new QComboBox;name_filter->setObjectName("rekeyEventXmlNameFilter");name_filter->setAccessibleName(QStringLiteral("Data Nameの完全一致で抽出"));
+    name_filter->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    name_filter->setMinimumContentsLength(15);name_filter->addItem(QStringLiteral("すべてのData Name"),QString());
+    name_filter->hide();v->addWidget(name_filter);
+    auto* status=Hint(QString());status->setTextFormat(Qt::PlainText);status->setObjectName("rekeyEventXmlStatus");
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyEventXmlOutput");output->setAccessibleName(QStringLiteral("イベントXMLの変換結果"));
+    output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(132);
+    auto result=std::make_shared<tools_panel::EventXmlReport>();
+    auto value=[=]()->QString{
+      switch(view->currentIndex()){case 0:return result->events_tsv;case 1:return result->fields_tsv;
+        case 2:return result->groups_tsv;case 3:return result->hosts_tsv;case 4:return result->activities_tsv;case 5:return tools_panel::NamedEventDataTsv(*result,name_filter->currentData().toString());default:return {};}
+    };
+    auto show=[=]{name_filter->setVisible(view->currentIndex()==5);output->setPlainText(value());};
+    auto reset_names=[=]{
+      const QSignalBlocker guard(name_filter);
+      name_filter->clear();name_filter->addItem(QStringLiteral("すべてのData Name"),QString());
+      for(auto it=result->named_lines.cbegin();it!=result->named_lines.cend();++it)
+        name_filter->addItem(it.key(),it.key());
+      name_filter->setEnabled(!result->named_lines.isEmpty());
+    };
+    auto* run=Action(v,QStringLiteral("XMLを変換する"),[=]{
+      *result=tools_panel::ParseEventXml(input->toPlainText());reset_names();show();
+      if(!result->error.isEmpty()){
+        const auto e=result->error;status->setText(e=="dtd"||e=="instruction"?QStringLiteral("DTD・外部実体・処理命令を含むXMLには対応しません。"):
+          e=="duplicate"?QStringLiteral("同一の標準項目が複数あるため要確認。XML行 %1").arg(result->error_line):
+          QStringLiteral("XMLの形式・対応するルート要素または上限を確認してください。XML行 %1").arg(result->error_line));return;
+      }
+      QString msg=QStringLiteral("イベント %1件 / 詳細項目 %2件 / 種類 %3組\nIDなし %4件 / SystemTimeなし %5件\n端末別 %6組（Computerなし %7件） / 関連ID %8記録（両IDなし %9件）")
+        .arg(result->events).arg(result->fields).arg(result->group_count).arg(result->missing_id).arg(result->missing_time)
+        .arg(result->host_group_count).arg(result->missing_computer).arg(result->activity_links).arg(result->missing_activity);
+      msg+=result->named_output_limited?QStringLiteral("\n名前付きData %1件：出力上限超過のため詳細表示で確認").arg(result->named_data_count):
+        QStringLiteral("\n名前付きData %1件（%2種類）").arg(result->named_data_count).arg(result->named_lines.size());
+      msg+=QStringLiteral("\nExcelへはID・時刻・値の列を文字列形式として取り込んでください。");
+      if(result->formula_like)msg+=QStringLiteral(" 数式に見える値あり。");
+      status->setText(msg);
+    });run->setObjectName("rekeyEventXmlRun");v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示結果をTSVでコピー"),[this,value]{const auto text=value();if(!text.isEmpty())CopyText(text);});
+    copy->setObjectName("rekeyEventXmlCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!value().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    connect(name_filter,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    connect(input,&QPlainTextEdit::textChanged,this,[=]{*result={};reset_names();status->clear();output->clear();copy->setEnabled(false);});
+    v->addWidget(Hint(QStringLiteral("記録された時刻・ID・文字を変換せず、重複したDataや名前なしDataも元のイベント番号で保持します。詳細はXML解析後の属性と値であり、元XMLの完全復元用ではありません。端末別集計ではComputerの原文が空欄の記録を別組にします。関連記録は両IDの原文完全一致を同じ列に並べ、記録区分を残します。関連IDの一致は因果関係、同一実行、経過時間を保証しません。名前付きデータは直接のEventData/Dataを記録元Computer・元RecordID・時刻と結び付けます。Computerは記録が発生した端末であり、接続先とは限りません。過去ログに記録された接続先の現状は確認しません。記録の真偽・エラー原因・欠落補完は判定しません。最大256KiB・1000イベント・8000項目。ネットワークアクセス、自動保存、元ログの変更は行いません。")));v->addStretch();
   }
 
   void BuildPortRanges(QVBoxLayout* v) {

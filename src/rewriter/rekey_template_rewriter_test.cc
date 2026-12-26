@@ -717,6 +717,83 @@ TEST(RekeyTemplateRewriterTest, PunctuatedLastClauseKeepsExactNativePrefix) {
   EXPECT_FALSE(rewriter.Rewrite(req,&s));
 }
 
+TEST(RekeyTemplateRewriterTest, LongPunctuatedPredictionKeepsEveryNativeClause) {
+  testing::MockDataManager data;
+  const dictionary::PosMatcher pos(data.GetPosMatcherData());
+  IStemDictionary dict;
+  const auto polite=pos.GetRekeyDesireVerbStemId();
+  dict.tokens.emplace_back("おくり","送り",500,polite,polite,dictionary::Token::NONE);
+  RekeyTemplateRewriter rewriter(pos,dict);
+  config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  commands::Context context;commands::Request style;
+  std::string pk,pv;std::vector<uint32_t> prefix;
+  for(int i=0;i<7;++i){
+    const std::string k=i%2?"せっていをかくにんしました":"しりょうをかくにんしました";
+    const std::string v=i%2?"設定を確認しました":"資料を確認しました";
+    const std::string mark=i%2?"、":"。";
+    pk+=k+mark;pv+=v+mark;
+    const auto a=converter::EncodeLengths(k.size(),v.size(),k.size(),v.size());
+    const auto b=converter::EncodeLengths(3,3,3,3);
+    ASSERT_TRUE(a&&b);prefix.push_back(*a);prefix.push_back(*b);
+  }
+  const std::string tail="せっていをへんこうしていま",surface="設定を変更していま";
+  const std::string key=pk+tail,top_value=pv+surface;
+  ASSERT_GT(key.size(),192);ASSERT_LE(key.size(),rekey_tools::kLongInlineKeyBytes);
+  auto setup=[&](Segments* s,std::string k,std::string v,uint32_t attr=0,bool witness=true){
+    AddSegment(s,k);
+    auto* top=s->mutable_conversion_segment(0)->mutable_candidate(0);
+    top->value=top->content_value=v;top->attributes=attr;
+    top->lid=pos.GetRekeyCopulaNominalId();top->rid=pos.GetFunctionalId();
+    if(witness)top->inner_segment_boundary=prefix;
+    return top;
+  };
+  auto run=[&](Segments* s,const std::string& k){
+    return rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).SetContext(context)
+      .SetRequest(style).SetKey(k).SetRequestType(ConversionRequest::SUGGESTION).Build(),s);
+  };
+  auto complete=[&](Segments* s){
+    auto* top=setup(s,key,top_value);
+    const auto t=converter::EncodeLengths(tail.size(),surface.size(),tail.size(),surface.size());
+    ASSERT_TRUE(t);top->inner_segment_boundary.push_back(*t);
+  };
+  Segments s;complete(&s);
+  cfg.set_rekey_correction_level(3);EXPECT_FALSE(run(&s,key));cfg.set_rekey_correction_level(4);
+  context.set_is_private_input(true);EXPECT_FALSE(run(&s,key));context.set_is_private_input(false);
+  style.set_rekey_app_style(2);EXPECT_FALSE(run(&s,key));style.set_rekey_app_style(0);
+  ASSERT_TRUE(run(&s,key));
+  const auto& seg=s.conversion_segment(0);
+  ASSERT_EQ(seg.candidates_size(),3);EXPECT_EQ(seg.candidate(0).value,top_value);
+  EXPECT_EQ(seg.candidate(1).value,top_value+"す。");EXPECT_EQ(seg.candidate(2).value,top_value+"した。");
+  for(size_t i=1;i<seg.candidates_size();++i){
+    EXPECT_EQ(seg.candidate(i).key,key);
+    EXPECT_TRUE(seg.candidate(i).ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(seg.candidate(i).attributes&converter::Attribute::NO_LEARNING);
+  }
+  EXPECT_FALSE(run(&s,key));
+  Segments missing;setup(&missing,key,top_value,0,false);EXPECT_FALSE(run(&missing,key));
+  Segments broken;complete(&broken);
+  broken.mutable_conversion_segment(0)->mutable_candidate(0)->inner_segment_boundary.pop_back();
+  EXPECT_FALSE(run(&broken,key));
+  Segments wrong_mark;complete(&wrong_mark);
+  wrong_mark.mutable_conversion_segment(0)->mutable_candidate(0)->value.replace(pv.find("。"),3,"、");
+  EXPECT_FALSE(run(&wrong_mark,key));
+  Segments blocked;complete(&blocked);
+  blocked.mutable_conversion_segment(0)->mutable_candidate(0)->attributes=converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(run(&blocked,key));
+  // A real dictionary-witnessed final lexical unit remains productive even
+  // when preceding native units exceed the old eight-unit guard.
+  const std::string last_key=pk+"ふぁいるをおくりま",last_value=pv+"ファイルを送りま";
+  Segments inner;auto* top=setup(&inner,last_key,last_value);
+  const auto a=converter::EncodeLengths(15,15,12,12),b=converter::EncodeLengths(12,9,9,6);
+  ASSERT_TRUE(a&&b);top->inner_segment_boundary.push_back(*a);top->inner_segment_boundary.push_back(*b);
+  ASSERT_TRUE(run(&inner,last_key));
+  const auto& in=inner.conversion_segment(0);ASSERT_EQ(in.candidates_size(),4);
+  EXPECT_EQ(in.candidate(0).value,last_value);
+  EXPECT_EQ(in.candidate(1).value,last_value+"す。");
+  EXPECT_EQ(in.candidate(2).value,last_value+"した。");
+  EXPECT_EQ(in.candidate(3).value,last_value+"せん。");
+}
+
 TEST(RekeyTemplateRewriterTest, ProductiveNegativeAndPoliteContinuations) {
   RekeyTemplateRewriter rewriter;
   config::Config cfg;
@@ -1416,7 +1493,8 @@ TEST(RekeyToolsTest, ExplicitToolPinsKeepStableOrderAndBounds) {
 
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
-  EXPECT_EQ(FindToolNavigation(-1,"").size(),46);
+  EXPECT_EQ(FindToolNavigation(-1,"").size(),47);
+  EXPECT_EQ(FindToolNavigation(2,"windows event xml"),(std::vector<int>{46}));
   EXPECT_EQ(FindToolNavigation(3,"最新行抽出 latest"),(std::vector<int>{30}));
   EXPECT_EQ(FindToolNavigation(3,"path compare"),(std::vector<int>{29}));
   EXPECT_EQ(FindToolNavigation(3,"json records"),(std::vector<int>{28}));

@@ -279,5 +279,89 @@ inline std::optional<TaskRegister> BuildTaskRegister(View source) {
   if(result.tsv.size()>32768||result.summary.size()>32768)return std::nullopt;
   return result;
 }
+// A distinct verification register, not a task tracker. A test case may
+// have repeated names across targets/conditions; never merge them. All
+// results and judgements must be supplied by the user.
+inline constexpr std::array<View,9> kVerificationLabels={
+  "検証項目","対象","検証条件","期待結果","実際の結果","判定","根拠","次の対応","備考"
+};
+struct VerificationRegister {
+  std::vector<std::array<std::string,9>> rows;
+  std::string tsv,summary;
+  // Explicit pass, fail, not run, check, hold, not entered.
+  std::array<size_t,6> counts{};
+  size_t judged_without_result=0,judged_without_evidence=0,missing_expected=0;
+};
+inline std::optional<VerificationRegister> BuildVerificationRegister(View source) {
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  VerificationRegister result;
+  std::array<bool,9> seen{};
+  size_t lines=0;
+  while(!source.empty()){
+    if(++lines>1000)return std::nullopt;
+    const size_t end=source.find('\n');
+    View line=source.substr(0,end);
+    if(end==View::npos)source={};else source.remove_prefix(end+1);
+    if(line.ends_with("\r"))line.remove_suffix(1);
+    if(line.empty())continue;
+    int field=-1;View value;
+    for(size_t i=0;i<kVerificationLabels.size();++i){
+      const auto name=kVerificationLabels[i];if(!line.starts_with(name))continue;
+      const auto tail=line.substr(name.size());
+      if(tail.starts_with("：")){field=static_cast<int>(i);value=tail.substr(View("：").size());}
+      else if(tail.starts_with(":")){field=static_cast<int>(i);value=tail.substr(1);}
+    }
+    if(field<0)return std::nullopt;
+    if(value.starts_with(" "))value.remove_prefix(1);
+    // Blank omitted fields remain distinguishable from actual values.
+    if(!TaskCellSafe(value))return std::nullopt;
+    if(field==0){
+      if(result.rows.size()>=100)return std::nullopt;
+      result.rows.emplace_back();seen.fill(false);
+    }else if(result.rows.empty()||seen[field])return std::nullopt;
+    seen[field]=true;result.rows.back()[field]=std::string(value);
+  }
+  if(result.rows.empty())return std::nullopt;
+  result.tsv="No.";
+  std::string details;
+  for(const auto label:kVerificationLabels){result.tsv+='\t';result.tsv+=label;}
+  for(size_t n=0;n<result.rows.size();++n){
+    const auto& row=result.rows[n];
+    const auto& verdict=row[5];
+    size_t category=5;
+    if(verdict=="合格"||verdict=="OK")category=0;
+    else if(verdict=="不合格"||verdict=="NG")category=1;
+    else if(verdict=="未実施")category=2;
+    else if(verdict=="要確認")category=3;
+    else if(verdict=="保留")category=4;
+    else if(!verdict.empty())return std::nullopt;
+    ++result.counts[category];
+    if(row[3].empty())++result.missing_expected;
+    if(category<=1&&row[4].empty())++result.judged_without_result;
+    if(category<=1&&row[6].empty())++result.judged_without_evidence;
+    const auto number=std::to_string(n+1);
+    result.tsv+='\n';result.tsv+=number;
+    details+="\n\n■ "+number+" "+row[0];
+    for(size_t i=0;i<row.size();++i){
+      result.tsv+='\t';result.tsv+=row[i];
+      if(i>=1&&(!row[i].empty()||i==5)){
+        details+='\n';details+=kVerificationLabels[i];details+="：";
+        details+=row[i].empty()?"未記入":row[i];
+      }
+    }
+  }
+  result.summary="検証結果（入力された判定の集計）\n対象："+std::to_string(result.rows.size())+"件";
+  constexpr std::array<View,6> counts={"合格・OK","不合格・NG","未実施","要確認","保留","判定未記入"};
+  for(size_t i=0;i<counts.size();++i){
+    result.summary+=" / ";result.summary+=counts[i];result.summary+=" "+std::to_string(result.counts[i])+"件";
+  }
+  result.summary+="\n期待結果の未記入 "+std::to_string(result.missing_expected)+"件";
+  result.summary+=" / 合格・不合格判定あり、実際の結果未記入 "+std::to_string(result.judged_without_result)+"件";
+  result.summary+=" / 同、根拠未記入 "+std::to_string(result.judged_without_evidence)+"件";
+  result.summary+="\n※ 判定は入力値の集計です。原文の検証内容・合否の妥当性は判定しません。";
+  result.summary+=details;
+  if(result.tsv.size()>32768||result.summary.size()>32768)return std::nullopt;
+  return result;
+}
 }  // namespace mozc::gui::assist::structured_notes
 #endif

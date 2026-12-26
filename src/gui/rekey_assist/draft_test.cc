@@ -315,6 +315,29 @@ TEST(DraftTest, TaskRegisterProducesTwoReadOnlyExportFormats) {
   EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：確認\n状態：")).isEmpty());
   EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：パスワード")).isEmpty());
 }
+TEST(DraftTest, VerificationRegisterDoesNotInferVerdictsOrOverwriteSource) {
+  const auto source=QStringLiteral("検証項目：VPN接続\n対象：PC-001\n検証条件：社内\n期待結果：接続可能\n実際の結果：接続できた\n判定：OK\n根拠：記録0001\n検証項目：VPN接続\n対象：PC-002\n判定：NG\n検証項目：復元\n判定：未実施\n検証項目：別環境\n判定：要確認\n検証項目：保留案件\n判定：保留\n検証項目：追加項目\n実際の結果：動作した");
+  const auto r=Suggestions("verification-register",source);
+  ASSERT_EQ(r.size(),2);
+  EXPECT_TRUE(r[0].startsWith(QStringLiteral("No.\t検証項目\t対象\t検証条件\t期待結果\t実際の結果\t判定\t根拠\t次の対応\t備考")));
+  EXPECT_TRUE(r[0].contains(QStringLiteral("1\tVPN接続\tPC-001\t社内\t接続可能\t接続できた\tOK\t記録0001\t\t")));
+  EXPECT_TRUE(r[0].contains(QStringLiteral("2\tVPN接続\tPC-002\t\t\t\tNG\t\t\t")));
+  EXPECT_TRUE(r[1].contains(QStringLiteral("対象：6件 / 合格・OK 1件 / 不合格・NG 1件 / 未実施 1件 / 要確認 1件 / 保留 1件 / 判定未記入 1件")));
+  EXPECT_TRUE(r[1].contains(QStringLiteral("実際の結果未記入 1件")));
+  EXPECT_TRUE(r[1].contains(QStringLiteral("根拠未記入 1件")));
+  EXPECT_TRUE(r[1].contains(QStringLiteral("実際の結果：動作した\n判定：未記入")));
+  for(const auto& bad:{
+      QStringLiteral("対象：PC-001\n検証項目：VPN"),
+      QStringLiteral("検証項目：確認\n判定：成功だと思う"),
+      QStringLiteral("検証項目：確認\n判定：合格\n判定：NG"),
+      QStringLiteral("検証項目：確認\n期待結果："),
+      QStringLiteral("検証項目：確認\n補足：未知"),
+      QStringLiteral("検証項目：確認\n根拠：＝1＋2"),
+      QStringLiteral("検証項目：確認\n根拠：\u00a0=1+2"),
+      QStringLiteral("検証項目：確認\n根拠：改行\u2028危険"),
+      QStringLiteral("検証項目：パスワード")
+    })EXPECT_TRUE(Suggestions("verification-register",bad).isEmpty());
+}
 TEST(DraftTest, RejectMalformedAndWrongScripts) {
   EXPECT_FALSE(SafePreview("ja", "Not Japanese."));
   EXPECT_FALSE(SafePreview("en", "会議 is tomorrow."));

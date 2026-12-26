@@ -252,11 +252,11 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 46);
+    REQUIRE(tabs && tabs->count() == 47);
     auto* category=w->findChild<QComboBox*>("rekeyToolCategory");
     auto* nav_search=w->findChild<QLineEdit*>("rekeyToolSearch");
     auto* nav_choose=w->findChild<QComboBox*>("rekeyToolSelect");
-    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==47);
+    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==48);
     auto* tool_pin=w->findChild<QPushButton*>("rekeyToolPin");
     REQUIRE(tool_pin&&tool_pin->text()==QStringLiteral("☆"));
     tool_pin->click();REQUIRE(tool_pin->text()==QStringLiteral("★"));
@@ -264,7 +264,7 @@ int main(int argc, char** argv) {
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==0);
     tool_pin->click();REQUIRE(nav_choose->count()==1&&!nav_choose->isEnabled());
     category->setCurrentIndex(category->findData(-1));
-    REQUIRE(nav_choose->count()==47);
+    REQUIRE(nav_choose->count()==48);
 
     category->setCurrentIndex(category->findData(4));
     REQUIRE(nav_choose->count()==9&&tabs->currentIndex()==0);  // Eight network tools plus placeholder.
@@ -275,7 +275,7 @@ int main(int argc, char** argv) {
     nav_search->setText("notfound");
     REQUIRE(!nav_choose->isEnabled()&&tabs->currentIndex()==17);
     nav_search->clear();category->setCurrentIndex(0);
-    REQUIRE(nav_choose->count()==47&&nav_choose->currentData().toInt()==17);
+    REQUIRE(nav_choose->count()==48&&nav_choose->currentData().toInt()==17);
     nav_search->setText(QStringLiteral("最新行抽出"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==30);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==30);
@@ -525,6 +525,71 @@ int main(int argc, char** argv) {
     REQUIRE(pr_copy->isEnabled()&&pr_out->toPlainText().contains("2\t3\tTCP\t80-90\t85\t85")&&!pr_out->toPlainText().contains("UDP"));
     pr_view->setCurrentIndex(1);REQUIRE(pr_out->toPlainText().contains("003\tUDP\t85"));
     pr_src->clear();REQUIRE(!pr_copy->isEnabled()&&pr_out->toPlainText().isEmpty());
+    nav_search->setText("windows event xml");
+    REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==46);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==46);
+    auto* xml_src=w->findChild<QPlainTextEdit*>("rekeyEventXmlSource");
+    auto* xml_out=w->findChild<QPlainTextEdit*>("rekeyEventXmlOutput");
+    auto* xml_run=w->findChild<QPushButton*>("rekeyEventXmlRun");
+    auto* xml_copy=w->findChild<QPushButton*>("rekeyEventXmlCopy");
+    auto* xml_view=w->findChild<QComboBox*>("rekeyEventXmlView");
+    auto* xml_status=w->findChild<QLabel*>("rekeyEventXmlStatus");
+    REQUIRE(xml_src&&xml_out&&xml_run&&xml_copy&&xml_view&&xml_status);
+    const auto example=QString::fromUtf8(R"XML(<Events>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Example"/><EventID Qualifiers="000">001</EventID><Level>2</Level><TimeCreated SystemTime="2026-12-25T12:00:00.1234567Z"/><EventRecordID>900719925474099312345</EventRecordID><Channel>System</Channel><Computer>PC-001</Computer></System><EventData><Data Name="Status">=NO</Data><Data Name="Status">002</Data><Data>空欄あり
+改行</Data><Data Name="Empty"/></EventData><UserData><Payload xmlns="urn:test"><Value>日本語 &amp; 001</Value></Payload></UserData></Event>
+<Event><System><Provider Name="Example"/><EventID>001</EventID><Level>2</Level><Channel>System</Channel></System></Event>
+</Events>)XML");
+    xml_src->setPlainText(example);xml_run->click();
+    REQUIRE(xml_copy->isEnabled()&&xml_status->text().contains(QStringLiteral("イベント 2件"))&&xml_status->text().contains(QStringLiteral("SystemTimeなし 1件"))&&xml_status->text().contains("Excel"));
+    REQUIRE(xml_out->toPlainText().contains("900719925474099312345")&&xml_out->toPlainText().contains("2026-12-25T12:00:00.1234567Z")&&xml_out->toPlainText().contains("001\t000"));
+    xml_view->setCurrentIndex(1);
+    REQUIRE(xml_out->toPlainText().contains("Status\t=NO")&&xml_out->toPlainText().contains("Status\t002")&&xml_out->toPlainText().contains(QStringLiteral("日本語 & 001")));
+    xml_view->setCurrentIndex(2);REQUIRE(xml_out->toPlainText().contains("Example\t001\t2\tSystem\t2\t1\t2"));
+    xml_view->setCurrentIndex(3);
+    REQUIRE(xml_out->toPlainText().contains("PC-001\tSystem\tExample\t001\t2\t1\t1\t1"));
+    REQUIRE(xml_out->toPlainText().contains("\tSystem\tExample\t001\t2\t1\t2\t2"));
+    xml_view->setCurrentIndex(4);
+    REQUIRE(xml_out->toPlainText().startsWith(QStringLiteral("照合ID（原文）")));
+    xml_src->setPlainText("<Events><Event><System><EventID>001</EventID><Computer>A</Computer><Correlation ActivityID='guid-X'/></System></Event><Event><System><EventID>002</EventID><Computer>B</Computer><Correlation ActivityID='guid-Y' RelatedActivityID='guid-X'/></System></Event></Events>");
+    xml_run->click();
+    REQUIRE(xml_copy->isEnabled()&&xml_out->toPlainText().contains("guid-X\tActivityID\t1\tA")&&xml_out->toPlainText().contains("guid-X\tRelatedActivityID\t2\tB")&&xml_out->toPlainText().contains("guid-Y\tActivityID\t2\tB"));
+    REQUIRE(xml_status->text().contains(QStringLiteral("関連ID 3記録（両IDなし 0件）")));
+    auto* named_filter=w->findChild<QComboBox*>("rekeyEventXmlNameFilter");
+    REQUIRE(named_filter&&xml_view->count()==6);
+    const auto historical=QString::fromUtf8(R"XML(<Events>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+<System><Provider Name="Example-Log"/><EventID>7001</EventID><TimeCreated SystemTime="2026-12-21T02:00:00.0000001Z"/><EventRecordID>12345678901234567</EventRecordID><Channel>Example/Operational</Channel><Computer>WS-DEMO-01</Computer></System>
+<EventData><Data Name="TargetHost">fs-demo.example.invalid</Data><Data Name="RemoteAddress">192.0.2.10</Data><Data Name="AssetCode">000031</Data></EventData></Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+<EventData><Data Name="TargetHost">fs-demo.example.invalid</Data><Data Name="RemoteAddress">192.0.2.20</Data><Data Name="AssetCode">000031</Data><Data Name="RemoteAddress" xmlns="urn:nonstandard">spoof</Data><Data>Name unavailable</Data><Data Name="Nested"><Inner>not flattened</Inner></Data></EventData>
+<System><Provider Name="Example-Log"/><EventID>7001</EventID><TimeCreated SystemTime="2026-12-21T03:00:00.0000001Z"/><EventRecordID>12345678901234568</EventRecordID><Channel>Example/Operational</Channel><Computer>WS-DEMO-01</Computer></System></Event>
+</Events>)XML");
+    xml_src->setPlainText(historical);xml_view->setCurrentIndex(5);xml_run->click();
+    REQUIRE(named_filter->isVisible()&&named_filter->count()==4&&xml_copy->isEnabled());
+    REQUIRE(xml_out->toPlainText().contains("12345678901234567\t2026-12-21T02:00:00.0000001Z\tRemoteAddress\t192.0.2.10"));
+    REQUIRE(xml_out->toPlainText().contains("12345678901234568\t2026-12-21T03:00:00.0000001Z\tRemoteAddress\t192.0.2.20"));
+    REQUIRE(xml_out->toPlainText().contains("AssetCode\t000031")&&!xml_out->toPlainText().contains("spoof")&&!xml_out->toPlainText().contains("not flattened"));
+    REQUIRE(xml_status->text().contains(QStringLiteral("両IDなし 2件"))&&xml_status->text().contains(QStringLiteral("名前付きData 6件")));
+    auto name_index=named_filter->findData("RemoteAddress");
+    REQUIRE(name_index>0);named_filter->setCurrentIndex(name_index);
+    REQUIRE(xml_out->toPlainText().contains("192.0.2.10")&&xml_out->toPlainText().contains("192.0.2.20")&&!xml_out->toPlainText().contains("AssetCode"));
+    xml_view->setCurrentIndex(3);
+    REQUIRE(!named_filter->isVisible()&&xml_out->toPlainText().contains("WS-DEMO-01\tExample/Operational\tExample-Log\t7001")&&!xml_out->toPlainText().contains("fs-demo"));
+    xml_view->setCurrentIndex(4);
+    REQUIRE(!xml_out->toPlainText().contains("12345678901234567"));
+    xml_view->setCurrentIndex(1);
+    REQUIRE(xml_out->toPlainText().contains("spoof")&&xml_out->toPlainText().contains("not flattened"));
+
+
+    xml_src->setPlainText("<!DOCTYPE Event [<!ENTITY ext SYSTEM \"file:///synthetic-not-read\">]><Event>&ext;</Event>");
+    REQUIRE(!xml_copy->isEnabled()&&xml_out->toPlainText().isEmpty());
+    xml_run->click();REQUIRE(!xml_copy->isEnabled()&&xml_status->text().contains("DTD"));
+    xml_src->setPlainText("<Event><System><EventID>1</EventID><EventID>2</EventID></System></Event>");
+    xml_run->click();REQUIRE(!xml_copy->isEnabled()&&xml_status->text().contains(QStringLiteral("同一")));
+    xml_src->setPlainText("<Event><System><EventID>001</EventID></System></Event>");
+    xml_view->setCurrentIndex(0);xml_run->click();REQUIRE(xml_copy->isEnabled()&&xml_out->toPlainText().contains("001"));
+    xml_src->clear();REQUIRE(!xml_copy->isEnabled()&&xml_out->toPlainText().isEmpty());
     nav_search->setText("membership relation");REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==45);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==45);
     auto* rel_a=w->findChild<QPlainTextEdit*>("rekeyRelationASource");auto* rel_b=w->findChild<QPlainTextEdit*>("rekeyRelationBSource");

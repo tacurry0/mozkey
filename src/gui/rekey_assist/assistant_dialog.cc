@@ -92,6 +92,7 @@ class DraftDialog final : public QDialog {
     add("meeting-notes", "ラベル付きメモ→議事録");
     add("quick-reply", "ラベル付きメモ→業務チャット返信");
     add("task-register", "ラベル付きメモ→課題管理表・共有文");
+    add("verification-register", "ラベル付き検証記録→チェックシート・報告");
     add("draft-audit", "文章チェック（原文を変更しない）");
     add("glossary", "用語・表記ゆれを一括修正");
     const bool writer = writer_.present();
@@ -344,11 +345,11 @@ class DraftDialog final : public QDialog {
       const QString result = target_->toPlainText();
       if (!Matches() || !SafePreview(task_, result)) return;
       QApplication::clipboard()->setText(result, QClipboard::Clipboard);
-      status_->setText((task_=="draft-audit"||task_=="task-register")?QStringLiteral("確認結果をコピーしました。下書きは変更していません。"):QStringLiteral("候補をコピーしました。下書きは変更していません。"));
+      status_->setText(ReportOnly(task_)?QStringLiteral("確認結果をコピーしました。下書きは変更していません。"):QStringLiteral("候補をコピーしました。下書きは変更していません。"));
     });
     connect(target_, &QPlainTextEdit::textChanged, this, [this] {
       const bool good = Matches() && SafePreview(task_, target_->toPlainText());
-      const bool writable=good&&task_!="draft-audit"&&task_!="task-register";
+      const bool writable=good&&!ReportOnly(task_);
       apply_->setEnabled(writable);
       copy_->setEnabled(good);
       diff_toggle_->setEnabled(writable);
@@ -435,6 +436,9 @@ class DraftDialog final : public QDialog {
     }
   }
 
+  static bool ReportOnly(const QString& task){
+    return task=="draft-audit"||task=="task-register"||task=="verification-register";
+  }
   bool IsOllama()const {return action_->currentData().toString().startsWith("ollama-");}
   void Invalidate() {
     discovering_=false;
@@ -459,13 +463,14 @@ class DraftDialog final : public QDialog {
     copy_->setEnabled(false);
     const auto selected = source_->textCursor().hasSelection();
     const bool audit=action_->currentData().toString()=="draft-audit";
+    const bool report=ReportOnly(action_->currentData().toString());
     glossary_->setVisible(action_->currentData().toString()=="glossary");
     ollama_panel_->setVisible(IsOllama());
     reply_panel_->setVisible(action_->currentData().toString()=="quick-reply");
     if(auto* label=findChild<QLabel*>("assistTargetLabel"))
-      label->setText(audit?QStringLiteral("確認結果 / 読み取り専用"):QStringLiteral("候補  /  編集できます"));
-    target_->setAccessibleName(audit?QStringLiteral("確認結果"):QStringLiteral("候補"));
-    copy_->setText(audit?QStringLiteral("確認結果をコピー"):QStringLiteral("候補をコピー"));
+      label->setText(report?QStringLiteral("確認結果 / 読み取り専用"):QStringLiteral("候補  /  編集できます"));
+    target_->setAccessibleName(report?QStringLiteral("確認結果"):QStringLiteral("候補"));
+    copy_->setText(report?QStringLiteral("確認結果をコピー"):QStringLiteral("候補をコピー"));
     preview_->setText(audit?QStringLiteral("文章を確認"):QStringLiteral("候補を作る"));
 
     if (action_->currentData().toString() == "request") {
@@ -482,6 +487,8 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("例：種類：日程\n第一希望：7日\n調整可能：8日\n同席：田中さん\n日程：第一希望、調整可能・同席（任意）。受領：受領物、次の対応（任意）。確認：確認対象・確認結果、次の対応（任意）。依頼：依頼事項、期限（任意）。宛名・補足も任意です。"));
     } else if(action_->currentData().toString()=="task-register") {
       status_->setText(QStringLiteral("例：課題：設定確認\n担当：田中\n期限：12/29\n状態：未着手\n対応：現行設定を確認\n補足：確認後に共有\n次の課題は再び「課題：」から。担当・期限・状態・対応・補足は任意。Excel用TSVとチャット共有文を作成します。原文は変更しません。Excelは貼り付け先を文字列形式に設定してください。"));
+    } else if(action_->currentData().toString()=="verification-register") {
+      status_->setText(QStringLiteral("例：検証項目：SMB接続確認\n対象：PC-001\n検証条件：社内接続\n期待結果：接続可能\n実際の結果：接続可能\n判定：合格\n根拠：確認記録01\n次の対応：別環境で確認\n次の項目は再び「検証項目：」から。判定は合格・OK／不合格・NG／未実施／要確認／保留（任意）を明記。結果・根拠の未記入を集計し、合否は推定しません。Excel用TSVと報告文を選んでコピーできます。"));
     } else if(action_->currentData().toString()=="work-report") {
       status_->setText(QStringLiteral("例：対象：FW 7.6.9\n作業内容：設定確認\n結果：異常なし\n次回対応：再確認。分類ラベルを付け、続きは・または字下げ。事実の追記はしません。"));
     } else if(action_->currentData().toString()=="meeting-notes") {
@@ -581,6 +588,9 @@ class DraftDialog final : public QDialog {
       }
     } else if (IsLocalRule(task_)) {
       const auto candidates=Suggestions(task_,original_);
+      if(task_=="verification-register"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("「検証項目：」から開始し、判定の表記・重複・空欄ラベル・表計算式となり得る値を確認してください。省略した項目は未記入として扱います。"));return;
+      }
       if((task_=="quick-reply"||task_=="task-register")&&candidates.isEmpty()){
         const bool register_task=task_=="task-register";
         Invalidate();status_->setText(register_task?QStringLiteral("「課題：」から始めてください。重複・未知・空の項目、表計算式となり得る値は受け付けません。"):QStringLiteral("種類と必要なラベルを確認してください。重複、未知のラベル、未入力項目は補完しません。"));return;
@@ -738,7 +748,7 @@ class DraftDialog final : public QDialog {
     UpdateReviewSelection();
   }
   void ApplyReview() {
-    if(!review_plan_||!Matches()||task_=="draft-audit"||task_=="task-register"||job_||microphone_.recording())return;
+    if(!review_plan_||!Matches()||ReportOnly(task_)||job_||microphone_.recording())return;
     const auto before=original_.toUtf8();
     const auto after=target_->toPlainText().toUtf8();
     std::vector<bool> checked;
@@ -762,7 +772,7 @@ class DraftDialog final : public QDialog {
   }
 
   void RefreshDifference() {
-    const bool visible=task_!="draft-audit" && task_!="task-register" && diff_toggle_->isChecked() && Matches() &&
+    const bool visible=!ReportOnly(task_) && diff_toggle_->isChecked() && Matches() &&
                        SafePreview(task_,target_->toPlainText());
     diff_view_->setVisible(visible);
     diff_summary_->setVisible(visible);
@@ -841,10 +851,10 @@ class DraftDialog final : public QDialog {
           QStringLiteral("この処理で提案できる変更はありません。"));
       return;
     }
-    if(task_=="task-register"){
+    if(task_=="task-register"||task_=="verification-register"){
       if(candidates.size()!=2){Invalidate();return;}
       variations_->addItem(QStringLiteral("Excel用TSV"),candidates.at(0));
-      variations_->addItem(QStringLiteral("チャット共有文"),candidates.at(1));
+      variations_->addItem(task_=="verification-register"?QStringLiteral("検証結果報告文"):QStringLiteral("チャット共有文"),candidates.at(1));
       variations_->show();
       target_->setReadOnly(true);
       target_->setPlainText(candidates.front());
@@ -886,7 +896,7 @@ class DraftDialog final : public QDialog {
 
   void Apply() {
     const auto replacement = target_->toPlainText();
-    if (task_=="draft-audit" || task_=="task-register" || job_ || microphone_.recording() || !Matches() ||
+    if (ReportOnly(task_) || job_ || microphone_.recording() || !Matches() ||
         !SafePreview(task_, replacement))
       return;
     auto cursor = source_->textCursor();

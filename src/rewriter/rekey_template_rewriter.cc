@@ -53,7 +53,7 @@ bool AllowsInlinePrediction(const ConversionRequest& request) {
          !request.options().used_in_predictor_realtime_conversion &&
          (rekey_tools::InlineReading(request.key())||
           (request.request().rekey_app_style()!=2&&
-           rekey_tools::PunctuatedInlineStart(request.key()).has_value()));
+           rekey_tools::PunctuatedInlineStart(request.key(),level==4?rekey_tools::kLongInlineKeyBytes:192).has_value()));
 }
 
 bool HasPhrase(const ConversionRequest& request, absl::string_view key) {
@@ -223,9 +223,9 @@ void OfferNativeInnerPredicate(const ConversionRequest& request,
     const converter::Candidate& base,dictionary::PosMatcher pos,
     const dictionary::DictionaryInterface* dictionary,
     rekey_tools::InlinePhraseCollector* picks,
-    size_t suffix_key_at=0,size_t suffix_value_at=0){
+    size_t suffix_key_at=0,size_t suffix_value_at=0,bool long_punctuated=false){
   if(!dictionary||!picks||base.inner_segment_boundary.size()<2||
-     base.inner_segment_boundary.size()>8||base.key!=request.key())return;
+     base.inner_segment_boundary.size()>(long_punctuated?rekey_tools::kLongInlineUnits:8)||base.key!=request.key())return;
   size_t key_at=0,value_at=0,key_prefix=0,value_prefix=0;
   size_t content_key_size=0,content_value_size=0;
   bool suffix_boundary=false;
@@ -373,7 +373,10 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
   if (prior_predictions >= kPredictionLimit) return false;
 
   std::vector<std::string> predictions;
-  const auto suffix_key_at=rekey_tools::PunctuatedInlineStart(request.key());
+  const bool long_punctuated=request.key().size()>192;
+  const size_t key_limit=long_punctuated?rekey_tools::kLongInlineKeyBytes:192;
+  const size_t value_limit=long_punctuated?rekey_tools::kLongInlineValueBytes:216;
+  const auto suffix_key_at=rekey_tools::PunctuatedInlineStart(request.key(),key_limit);
   if(suffix_key_at){
     // Never reconstruct earlier clauses from a different candidate. The
     // exact ordinary top must witness every delimiter and all native text.
@@ -387,8 +390,29 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
       const auto script=Util::GetScriptType(cp);
       if(script!=Util::HIRAGANA&&script!=Util::KATAKANA&&script!=Util::KANJI)return false;
     }
-    const auto suffix_value_at=rekey_tools::PunctuatedNativeStart(request.key(),native.value);
+    const auto suffix_value_at=rekey_tools::PunctuatedNativeStart(request.key(),native.value,key_limit,value_limit);
     if(!suffix_value_at)return false;
+    if(long_punctuated){
+      if(request.config().rekey_correction_level()!=4||
+         native.inner_segment_boundary.size()<2||
+         native.inner_segment_boundary.size()>rekey_tools::kLongInlineUnits)return false;
+      size_t ka=0,va=0;
+      std::vector<rekey_tools::InlineNativeUnit> units;
+      for(auto encoded:native.inner_segment_boundary){
+        const auto len=converter::DecodeLengths(encoded);
+        if(!len.key_len||!len.value_len||len.content_key_len>len.key_len||
+           len.content_value_len>len.value_len||ka+len.key_len>native.key.size()||
+           va+len.value_len>native.value.size())return false;
+        const auto key=std::string_view(native.key).substr(ka,len.key_len);
+        const auto value=std::string_view(native.value).substr(va,len.value_len);
+        const auto ck=key.substr(0,len.content_key_len),cv=value.substr(0,len.content_value_len);
+        if(!Util::IsValidUtf8(key)||!Util::IsValidUtf8(value)||
+           (!ck.empty()&&!Util::IsValidUtf8(ck))||(!cv.empty()&&!Util::IsValidUtf8(cv))||
+           ((ck.empty()||cv.empty())&&!(ck.empty()&&cv.empty()&&key==value&&rekey_tools::InlineClauseMark(key))))return false;
+        units.push_back({key,value});ka+=len.key_len;va+=len.value_len;
+      }
+      if(!rekey_tools::LongPunctuatedWitness(request.key(),native.value,units))return false;
+    }
     const auto suffix=std::string_view(request.key()).substr(*suffix_key_at);
     const auto value=std::string_view(native.value).substr(*suffix_value_at);
     const std::string prefix=native.value.substr(0,*suffix_value_at);
@@ -404,13 +428,13 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
     if(picks.values().size()==before&&pos&&dictionary&&
        !pos->IsUniqueNoun(native.lid)&&!pos->IsUniqueNoun(native.rid)&&
        pos->IsFunctional(native.rid))
-      OfferNativeInnerPredicate(request,native,*pos,dictionary,&picks,*suffix_key_at,*suffix_value_at);
+      OfferNativeInnerPredicate(request,native,*pos,dictionary,&picks,*suffix_key_at,*suffix_value_at,long_punctuated);
     if(request.config().enable_rekey_lexicon()&&picks.values().size()<3)
       for(const auto* term:rekey::FindITPrefixCandidates(suffix))
         if(!HasValue(*segment,prefix+std::string(term->text)))
           picks.Offer(term->key,term->text);
     for(const auto& completion:picks.values())
-      if(prefix.size()+completion.size()<=240)predictions.push_back(prefix+completion);
+      if(prefix.size()+completion.size()<=(long_punctuated?rekey_tools::kLongInlineValueBytes:240))predictions.push_back(prefix+completion);
   }else{
   rekey_tools::InlinePhraseCollector picks(request.key());
   for (bool favorite : {true, false}) {
