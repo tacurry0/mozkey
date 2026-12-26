@@ -2,6 +2,8 @@
 #ifndef MOZC_ENGINE_REKEY_MIXED_ROMAJI_H_
 #define MOZC_ENGINE_REKEY_MIXED_ROMAJI_H_
 #include <array>
+#include <cstddef>
+#include <vector>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -68,15 +70,18 @@ inline bool Hiragana(View s) {
 // Verify physical Roman input against the settled composer reading. The
 // remaining literal consumes one or two unchanged adjacent physical keys; table
 // matching is not a replacement composer. Actual settled reading required.
-inline bool RawMatches(View raw,View reading,View literal) {
+inline bool RawMatches(View raw,View reading) {
   if(raw.size()>96||reading.size()>145)return false;
   std::array<std::array<bool,146>,97> dp{};
   dp[0][0]=true;
   for(size_t i=0;i<=raw.size();++i)for(size_t j=0;j<=reading.size();++j){
     if(!dp[i][j]||i==raw.size()||j==reading.size())continue;
     const auto r=raw.substr(i),k=reading.substr(j);
-    if(k.starts_with(literal)){
-      if(r.starts_with(literal))dp[i+literal.size()][j+literal.size()]=true;
+    if(static_cast<unsigned char>(k.front())<128){
+      size_t n=0;while(n<k.size()&&static_cast<unsigned char>(k[n])<128)++n;
+      if(n>2)return false;
+      const auto literal=k.substr(0,n);
+      if(r.starts_with(literal))dp[i+n][j+n]=true;
       continue;
     }
     for(const auto& unit:kRomanUnits)
@@ -90,7 +95,42 @@ inline bool RawMatches(View raw,View reading,View literal) {
   }
   return dp[raw.size()][reading.size()];
 }
-struct Repair {std::string surface;std::string literal;};
+struct Repair {
+  std::string surface;
+  std::string literal;  // First onset; existing single-onset callers unchanged.
+  std::array<std::string,2> onsets{};
+  size_t onset_count=0;
+};
+// Per-native-segment proof: no missed onset may migrate to an unrelated
+// converted word. Compare runs without allocating or interpreting kanji.
+inline bool NativeAsciiRunsEqual(View reading,View surface){
+  auto next=[](View& text)->View{
+    size_t begin=0;while(begin<text.size()&&static_cast<unsigned char>(text[begin])>=128)++begin;
+    text.remove_prefix(begin);size_t end=0;
+    while(end<text.size()&&static_cast<unsigned char>(text[end])<128)++end;
+    const auto run=text.substr(0,end);text.remove_prefix(end);return run;
+  };
+  while(true){
+    const auto a=next(reading),b=next(surface);
+    if(a!=b)return false;
+    if(a.empty())return true;
+  }
+}
+// Native conversion must preserve the same complete ASCII runs in the same
+// order, with actual non-ASCII text between. Joining two runs is not proof.
+inline bool NativeOnsetsMatch(View native,const Repair& repair){
+  if(repair.onset_count==0||repair.onset_count>2)return false;
+  size_t count=0;
+  for(size_t i=0;i<native.size();){
+    if(static_cast<unsigned char>(native[i])>=128){++i;continue;}
+    size_t end=i+1;
+    while(end<native.size()&&static_cast<unsigned char>(native[end])<128)++end;
+    if(count>=repair.onset_count||native.substr(i,end-i)!=repair.onsets[count++])return false;
+    if(repair.onset_count==2&&count==2&&end==native.size())return false;
+    i=end;
+  }
+  return count==repair.onset_count;
+}
 inline bool AllowedOnset(View literal) {
   if(literal.size()==1)return View("bcdfghjkmprstwyz").find(literal.front())!=View::npos;
   constexpr View pairs[]={"sh","ch","ts","ky","gy","hy","my","ry","ny","by","py","sy","ty","zy","dy"};
@@ -100,32 +140,53 @@ inline bool AllowedOnset(View literal) {
 inline std::optional<Repair> Find(View reading,View raw) {
   if(raw.size()<6||raw.size()>96||reading.size()>145||
      raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=View::npos)return std::nullopt;
-  size_t pos=View::npos,end=View::npos;
-  for(size_t i=0;i<reading.size();++i)
-    if(static_cast<unsigned char>(reading[i])<128){
-      if(pos==View::npos){pos=i;end=i+1;}
-      else if(i==end&&end-pos<2)++end;
-      else return std::nullopt;
-    }
-  if(pos==View::npos||reading.size()<10||reading.size()-end<3)return std::nullopt;
-  const View literal=reading.substr(pos,end-pos);
-  if(!AllowedOnset(literal)||
-     !Hiragana(reading.substr(0,pos))||!Hiragana(reading.substr(end)))return std::nullopt;
-  std::optional<Repair> result;
-  // Fill the single omitted vowel after an actual one- or two-consonant
-  // Roman onset, only complete known expressions and unique surfaces.
-  for(const auto& unit:kRomanUnits){
-    if(unit.roman.size()!=literal.size()+1||!unit.roman.starts_with(literal)||
-       View("aiueo").find(unit.roman.back())==View::npos||
-       (literal.size()==1&&unit.kana.size()!=3)||
-       (literal.size()==2&&unit.kana.size()!=3&&unit.kana.size()!=6))continue;
-    std::string key(reading.substr(0,pos));key+=unit.kana;key+=reading.substr(end);
-    auto surface=Surface(key);
-    if(surface.empty())continue;
-    if(result&&result->surface!=surface)return std::nullopt;
-    result=Repair{std::move(surface),std::string(literal)};
+  struct Run{size_t begin,end;};
+  std::array<Run,2> runs{};
+  size_t count=0,previous=0;
+  for(size_t i=0;i<reading.size();){
+    if(static_cast<unsigned char>(reading[i])>=128){++i;continue;}
+    if(count==runs.size()||!Hiragana(reading.substr(previous,i-previous)))return std::nullopt;
+    size_t end=i+1;
+    while(end<reading.size()&&static_cast<unsigned char>(reading[end])<128)++end;
+    if(end-i>2||!AllowedOnset(reading.substr(i,end-i)))return std::nullopt;
+    runs[count++]={i,end};previous=end;i=end;
   }
-  if(!result||!RawMatches(raw,reading,literal))return std::nullopt;
+  if(count==0||reading.size()<10||reading.size()-previous<3||
+     !Hiragana(reading.substr(previous)))return std::nullopt;
+  // Two missed vowels need a substantial complete phrase and separated
+  // settled kana. Short words, adjacent fragments and partial input abstain.
+  if(count==2&&(reading.size()<24||raw.size()<12||runs[1].begin-runs[0].end<6))
+    return std::nullopt;
+  std::array<std::vector<View>,2> choices;
+  for(size_t i=0;i<count;++i){
+    const auto literal=reading.substr(runs[i].begin,runs[i].end-runs[i].begin);
+    for(const auto& unit:kRomanUnits){
+      if(unit.roman.size()!=literal.size()+1||!unit.roman.starts_with(literal)||
+         View("aiueo").find(unit.roman.back())==View::npos||
+         (literal.size()==1&&unit.kana.size()!=3)||
+         (literal.size()==2&&unit.kana.size()!=3&&unit.kana.size()!=6))continue;
+      bool seen=false;for(View k:choices[i])seen|=k==unit.kana;
+      if(!seen)choices[i].push_back(unit.kana);
+    }
+    if(choices[i].empty()||choices[i].size()>5)return std::nullopt;
+  }
+  if(count==1)choices[1].push_back({});
+  std::optional<Repair> result;
+  // At most 5x5 candidates; only the already-supported complete expressions
+  // and unique canonical surfaces. Never use a guessed arbitrary dictionary.
+  for(View a:choices[0])for(View b:choices[1]){
+    std::string key(reading.substr(0,runs[0].begin));key+=a;
+    if(count==2){
+      key+=reading.substr(runs[0].end,runs[1].begin-runs[0].end);key+=b;
+      key+=reading.substr(runs[1].end);
+    }else key+=reading.substr(runs[0].end);
+    auto surface=Surface(key);if(surface.empty())continue;
+    if(result&&result->surface!=surface)return std::nullopt;
+    Repair found;found.surface=std::move(surface);found.onset_count=count;
+    for(size_t i=0;i<count;++i)found.onsets[i]=std::string(reading.substr(runs[i].begin,runs[i].end-runs[i].begin));
+    found.literal=found.onsets[0];result=std::move(found);
+  }
+  if(!result||!RawMatches(raw,reading))return std::nullopt;
   return result;
 }
 

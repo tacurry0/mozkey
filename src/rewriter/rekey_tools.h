@@ -6156,10 +6156,12 @@ struct KeyedTableOptions {
   bool ignore_ascii_case = false, trim_ascii_spaces = false;
   // Optional one-based compound keys, supplied in corresponding order.
   std::string keys_a = {}, keys_b = {};
+  // Optional A-side columns explicitly containing same-unit measurements.
+  std::string numeric_columns_a = {}, numeric_tolerance = "0";
 };
 struct KeyedTableResult {
-  std::array<std::string, 7> outputs;  // Existing five, column summary, matched-row summary.
-  std::array<bool,2> summary_limited{};
+  std::array<std::string, 9> outputs;  // Existing seven, numeric rows, numeric summary.
+  std::array<bool,4> summary_limited{};
   std::array<size_t, 5> counts{};
   std::array<size_t, 2> rows{}, blank{}, duplicate_rows{}, usable{};
   std::array<std::string, 2> key_labels;
@@ -6237,6 +6239,24 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
       pairs.emplace_back(i,others[pairs.size()]);
     }
   }
+  std::vector<size_t> numeric_pairs;
+  struct NumericColumn {
+    size_t comparable=0, equal=0, within=0, up=0, down=0, missing=0, invalid=0;
+    GroupDecimal before,after,delta;
+  };
+  std::vector<NumericColumn> numeric_stats;
+  auto threshold=GroupDecimalParse(o.numeric_tolerance);
+  if(!o.numeric_columns_a.empty()){
+    const auto cols=LookupColumns(o.numeric_columns_a,wa,8);
+    if(!cols)return fail("numeric_columns");
+    if(!threshold||threshold->negative)return fail("numeric_tolerance");
+    for(auto col:*cols){
+      auto found=std::find_if(pairs.begin(),pairs.end(),[&](auto pair){return pair.first==col;});
+      if(found==pairs.end())return fail("numeric_columns");
+      numeric_pairs.push_back(static_cast<size_t>(found-pairs.begin()));
+    }
+    numeric_stats.resize(numeric_pairs.size());
+  }
   result.rows={left.rows.size()-offset,right.rows.size()-offset};
   if (!result.rows[0] && !result.rows[1]) return fail("empty");
   using Key=std::vector<std::string>;
@@ -6264,7 +6284,7 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   // Own output encoding: quote fields exactly, warn about formula-like values
   // and bound the aggregate output before returning anything for copy.
   size_t total=0;
-  std::array<size_t,2> summary_bytes{};
+  std::array<size_t,4> summary_bytes{};
   auto append_encoded_row=[&](size_t index,const TableRow& row) {
     auto& out=result.outputs[index];
     size_t& used=index<5?total:summary_bytes[index-5];
@@ -6312,6 +6332,10 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   TableRow row_header=output_headers[0];
   row_header.resize(ka.size()+kb.size());
   row_header.insert(row_header.end(),{"A元行","B元行","比較列数","変更列数","空欄から入力","入力から空欄","その他変更","結果"});
+  TableRow numeric_header=output_headers[0];
+  numeric_header.resize(ka.size()+kb.size());
+  numeric_header.insert(numeric_header.end(),{"A元行","B元行","列名","A列番号","B列番号","A（基準）","B（比較先）","差（B-A）","絶対差","A状態","B状態","判定"});
+  if(!numeric_pairs.empty())summary(7,numeric_header);
   std::vector<std::array<size_t,3>> by_column(pairs.size());
   auto index=[&](const ParsedTable& t, const std::vector<size_t>& ki, Index& indexes,size_t side) {
     for(size_t row=offset;row<t.rows.size();++row) {
@@ -6360,6 +6384,37 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
           values.insert(values.end(),{ha[x],l[x],r[y]});
           if(!append(0,values))return false;
         }
+        // Only compare numbers on genuinely unique matched keys, and only
+        // in the user-selected columns; do not use missing values as zero.
+        for(size_t j=0;j<numeric_pairs.size();++j){
+          const auto [x,y]=pairs[numeric_pairs[j]];
+          auto& stats=numeric_stats[j];
+          auto av=GroupDecimalParse(l[x]),bv=GroupDecimalParse(r[y]);
+          const std::string as=l[x].empty()?"空欄":av?"数値":"不正";
+          const std::string bs=r[y].empty()?"空欄":bv?"数値":"不正";
+          std::string diff,absolute,status;
+          if(!av||!bv){
+            if(as=="不正"||bs=="不正"){status="数値不正・要確認";++stats.invalid;}
+            else{status="空欄・要確認";++stats.missing;}
+          }else{
+            ++stats.comparable;
+            stats.before=GroupAdd(std::move(stats.before),*av);
+            stats.after=GroupAdd(std::move(stats.after),*bv);
+            av->negative=av->digits!="0"&&!av->negative;
+            const auto d=GroupAdd(*bv,*av);diff=GroupFormat(d);
+            auto magnitude=d;magnitude.negative=false;absolute=GroupFormat(magnitude);
+            stats.delta=GroupAdd(std::move(stats.delta),d);
+            if(d.digits=="0"){status="一致";++stats.equal;}
+            else if(GroupCompare(magnitude,*threshold)<=0){status="許容範囲内";++stats.within;}
+            else if(d.negative){status="減少超過";++stats.down;}
+            else{status="増加超過";++stats.up;}
+          }
+          auto values=raw_key(l,ka);const auto rk=raw_key(r,kb);
+          values.insert(values.end(),rk.begin(),rk.end());
+          values.insert(values.end(),{std::to_string(li.at(k).front()+1),std::to_string(ri.at(k).front()+1),
+              ha[x],std::to_string(x+1),std::to_string(y+1),l[x],r[y],diff,absolute,as,bs,status});
+          summary(7,values);
+        }
         if(changed)++result.changed_keys;else ++result.unchanged;
         if(result.matched()==1)summary(6,row_header);
         auto row=raw_key(l,ka);const auto rk=raw_key(r,kb);
@@ -6382,6 +6437,16 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
       summary(5,{ha[x],std::to_string(x+1),std::to_string(y+1),std::to_string(matched),
           std::to_string(changed),std::to_string(matched-changed),std::to_string(c[0]),
           std::to_string(c[1]),std::to_string(c[2]),matched?(changed?"変更あり":"変更なし"):"照合対象なし"});
+    }
+  }
+  if(!numeric_pairs.empty()){
+    summary(8,{"列名","A列番号","B列番号","照合済みキー","数値比較可","一致","許容範囲内","増加超過","減少超過","空欄","数値不正","A合計（比較可のみ）","B合計（比較可のみ）","差合計（B-A）","許容差"});
+    for(size_t j=0;j<numeric_pairs.size();++j){
+      const auto [x,y]=pairs[numeric_pairs[j]];const auto& n=numeric_stats[j];
+      summary(8,{ha[x],std::to_string(x+1),std::to_string(y+1),std::to_string(result.matched()),
+          std::to_string(n.comparable),std::to_string(n.equal),std::to_string(n.within),std::to_string(n.up),std::to_string(n.down),
+          std::to_string(n.missing),std::to_string(n.invalid),n.comparable?GroupFormat(n.before):"",
+          n.comparable?GroupFormat(n.after):"",n.comparable?GroupFormat(n.delta):"",GroupFormat(*threshold)});
     }
   }
   return result;

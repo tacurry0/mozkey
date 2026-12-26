@@ -2845,12 +2845,18 @@ class Tools final : public QDialog {
     auto* trim=new QCheckBox(QStringLiteral("IDの前後にある半角スペースを無視"));
     trim->setObjectName("rekeyKeyedTrim");
     v->addWidget(headers);v->addWidget(ignore_case);v->addWidget(trim);
+    auto* number_form=new QFormLayout;
+    auto* numeric_columns=new QLineEdit;numeric_columns->setObjectName("rekeyKeyedNumericColumns");
+    numeric_columns->setMaxLength(64);numeric_columns->setPlaceholderText(QStringLiteral("任意：例 3,5"));
+    auto* numeric_tolerance=new QLineEdit("0");numeric_tolerance->setObjectName("rekeyKeyedNumericTolerance");numeric_tolerance->setMaxLength(64);
+    number_form->addRow(QStringLiteral("数値差分のA列"),numeric_columns);
+    number_form->addRow(QStringLiteral("許容差（同じ単位）"),numeric_tolerance);v->addLayout(number_form);
     v->addWidget(Hint(QStringLiteral("列名なしの場合、ID以外の列は順番を揃えてください。ID以外の値は完全一致で比較します。")));
     auto* status=Hint(QString());status->setObjectName("rekeyKeyedStatus");
     status->setTextFormat(Qt::PlainText);
     auto* category=new QComboBox;category->setObjectName("rekeyKeyedCategory");
     category->setAccessibleName(QStringLiteral("表示する台帳差分"));
-    for(const char* label: {"変更項目（旧値 / 新値）","Aだけの行","Bだけの行","重複キー（要確認）","空白キー（要確認）","列別の変更集計","照合済み行の変更集計"})
+    for(const char* label: {"変更項目（旧値 / 新値）","Aだけの行","Bだけの行","重複キー（要確認）","空白キー（要確認）","列別の変更集計","照合済み行の変更集計","数値差分（照合済み）","数値差分の列別集計"})
       category->addItem(Str(label));
     auto* output=new QPlainTextEdit;
     output->setObjectName("rekeyKeyedOutput");
@@ -2862,12 +2868,14 @@ class Tools final : public QDialog {
       const auto& value=result->outputs[category->currentIndex()];
       output->setPlainText(QString::fromUtf8(value.data(),value.size()));
     };
-    auto compare=[a,b,headers,ignore_case,trim,status,result,show] {
+    auto compare=[a,b,headers,ignore_case,trim,numeric_columns,numeric_tolerance,status,result,show] {
       const auto x=a.text->toPlainText().toUtf8(), y=b.text->toPlainText().toUtf8();
       rekey_tools::KeyedTableOptions o;
       o.csv_a=a.format->currentIndex()==1;o.csv_b=b.format->currentIndex()==1;
       o.headers=headers->isChecked();o.ignore_ascii_case=ignore_case->isChecked();o.trim_ascii_spaces=trim->isChecked();
       o.keys_a=a.key->text().toUtf8().toStdString();o.keys_b=b.key->text().toUtf8().toStdString();
+      o.numeric_columns_a=numeric_columns->text().toUtf8().toStdString();
+      o.numeric_tolerance=numeric_tolerance->text().toUtf8().toStdString();
       // Empty UI fields must not silently fall back to the first column.
       if(o.keys_a.empty())o.keys_a=" ";
       if(o.keys_b.empty())o.keys_b=" ";
@@ -2883,6 +2891,8 @@ class Tools final : public QDialog {
         else if(e=="headers_mismatch")msg=QStringLiteral("ID以外の列名が一致しません。列の対応を推定せず停止しました。");
         else if(e=="keys")msg=QStringLiteral("A・Bで対応するキー列を1～8個、同じ個数・順番で重複なく指定してください。");
         else if(e=="key_column")msg=QStringLiteral("キー列（例 1,3）が表の列数を超えています。");
+        else if(e=="numeric_columns")msg=QStringLiteral("数値差分にはAの非キー列を1～8個、重複なく指定してください。");
+        else if(e=="numeric_tolerance")msg=QStringLiteral("許容差は0以上の小数（小数6桁まで）を指定してください。");
         else if(e=="columns")msg=QStringLiteral("A・Bの列数が異なります。");
         else if(e.ends_with(":rectangle"))msg=(e.starts_with("A:")?QStringLiteral("A"):QStringLiteral("B"))+QStringLiteral("：行によって列数が異なります。");
         else if(e.ends_with(":quote"))msg=(e.starts_with("A:")?QStringLiteral("A"):QStringLiteral("B"))+QStringLiteral("：引用符の形式が不正です。");
@@ -2906,7 +2916,7 @@ class Tools final : public QDialog {
         msg.prepend(QStringLiteral("注意：片側に有効な一意キーがありません。キー列と空白・重複を確認してください。\n"));
       else if(!result->matched())
         msg.prepend(QStringLiteral("注意：一致したIDが0件です。キー列と抽出対象の範囲を確認してください。別々の対象を比較した場合はこの結果を使用できます。\n"));
-      if(result->summary_limited[0]||result->summary_limited[1])msg+=QStringLiteral("\n一部の集計はサイズ上限を超えたため出力しません。既存の差分は確認できます。");
+      if(std::any_of(result->summary_limited.begin(),result->summary_limited.end(),[](bool x){return x;}))msg+=QStringLiteral("\n一部の集計はサイズ上限を超えたため出力しません。既存の差分は確認できます。");
       if(result->formula_like)msg+=QStringLiteral("\n注意：式に見える値はExcelで文字列として貼り付けてください。");
       status->setText(msg);
     };
@@ -2926,6 +2936,8 @@ class Tools final : public QDialog {
       connect(side.key,&QLineEdit::textChanged,this,[clear](const QString&){clear();});
     }
     for(auto* option:{headers,ignore_case,trim})connect(option,&QCheckBox::toggled,this,[clear](bool){clear();});
+    for(auto* field:{numeric_columns,numeric_tolerance})connect(field,&QLineEdit::textChanged,this,[clear](const QString&){clear();});
+    v->addWidget(Hint(QStringLiteral("数値差分は明示した同じ単位の列だけで、B-Aを小数6桁まで正確に算出。空欄・不正値・片側のみ・重複キーは合計に含めません。文字列差分と数値一致は別判定です。")));
     v->addWidget(Hint(QStringLiteral("結果はTSVでコピーします。いずれかのキー項目が空白、または同じ複合キーが重複した行は別一覧にします。"
         "列別・行別集計は両方に一意に存在するキーだけ（空欄は完全な空文字のみ）を対象とします。先頭ゼロのあるIDは貼り付け先を文字列に設定してください。引用符・改行を含むセルは、貼り付け先で列のずれがないか確認してください。")));
     v->addStretch();

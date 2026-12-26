@@ -2,9 +2,9 @@
 The independent parser exercises table rules, not the Windows TSF host.
 """
 from pathlib import Path
-import re,sys,tempfile,unittest
+import re,sys,tempfile,unittest,itertools
 
-def generate(src,header,out):
+def generate(src,header,out, double=False):
     rules=[]
     for l in src.read_text(encoding="utf8").splitlines():
         parts=l.split("\t")
@@ -48,16 +48,19 @@ def generate(src,header,out):
         raw="".join(x for x,_ in tokens)
         if parse(raw)!=reading:continue
         clean+=1
+        eligible=[]
         for i,(r,k) in enumerate(tokens[:-1]):
             if len(r)==2:
                 if r[0] not in "bcdfghjkmprstwyz" or r[1] not in "aiueo" or len(k)!=1:continue
             elif len(r)==3:
                 if r[:2] not in {"sh","ch","ts","ky","gy","hy","my","ry","ny","by","py","sy","ty","zy","dy"} or r[2] not in "aiueo" or len(k) not in (1,2):continue
             else:continue
-            onset=r[:-1]
-            offset=sum(len(t[0]) for t in tokens[:i])
-            typos=raw[:offset+len(onset)]+raw[offset+len(r):]
-            mixed="".join(t[1] for t in tokens[:i])+onset+"".join(t[1] for t in tokens[i+1:])
+            eligible.append(i)
+        for changed in itertools.combinations(eligible,2 if double else 1):
+            if double and changed[1]-changed[0]<3:continue
+            typos="".join(r[:-1] if i in changed else r for i,(r,k) in enumerate(tokens))
+            mixed="".join(r[:-1] if i in changed else k for i,(r,k) in enumerate(tokens))
+            if double and (len(mixed.encode())<24 or len(typos)<12):continue
             if parse(typos)!=mixed:continue
             rows.setdefault((mixed,typos),set()).add(surface)
     with out.open("w",encoding="utf8") as f:
@@ -81,10 +84,18 @@ class MixedRomajiTableTest(unittest.TestCase):
             self.assertEqual(len(rows),len(set(rows)))
             self.assertTrue(any(row=="yろしく\tyroshiku\tよろしく" for row in rows))
             self.assertTrue(any("sh" in row.split("\t")[0] for row in rows))
+            double_out=Path(tmp)/"double.tsv"
+            double_clean,double_total=generate(source,header,double_out,True)
+            double_rows=double_out.read_text(encoding="utf8").splitlines()
+            self.assertEqual(clean,double_clean)
+            self.assertGreater(double_total,1000)
+            self.assertEqual(double_total,len(double_rows))
+            self.assertTrue(any("確認してください" in row and "sh" in row for row in double_rows))
 
 if __name__=="__main__":
-    if len(sys.argv)==4:
-        clean,total=generate(*(Path(a) for a in sys.argv[1:]))
+    if len(sys.argv) in (4,5):
+        if len(sys.argv)==5 and sys.argv[4]!="--double":raise SystemExit("unknown argument")
+        clean,total=generate(*(Path(a) for a in sys.argv[1:4]),double=len(sys.argv)==5)
         print(f"{clean} complete phrases, {total} independent table-parser missing-vowel cases")
     else:
         unittest.main()

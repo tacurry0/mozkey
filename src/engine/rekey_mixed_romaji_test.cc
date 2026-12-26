@@ -31,6 +31,24 @@ TEST(RekeyMixedRomajiTest, TwoConsonantPhysicalOnsets) {
   EXPECT_FALSE(Find("かくにんshて","kakuninnshte"));
   EXPECT_FALSE(Find("かくにんshてくださいx","kakuninnshtekudasaix"));
 }
+TEST(RekeyMixedRomajiTest, TwoSeparatedOmissionsRequireExactNativeRuns) {
+  const auto r=Find("かくにんshてくdさい","kakuninnshtekudsai");
+  ASSERT_TRUE(r);EXPECT_EQ(r->surface,"確認してください");
+  ASSERT_EQ(r->onset_count,2);
+  EXPECT_EQ(r->onsets[0],"sh");EXPECT_EQ(r->onsets[1],"d");
+  EXPECT_TRUE(NativeOnsetsMatch("確認shてくdさい",*r));
+  EXPECT_FALSE(NativeOnsetsMatch("確認shdてください",*r));
+  EXPECT_FALSE(NativeOnsetsMatch("確認sてhくdさい",*r));
+  EXPECT_FALSE(NativeOnsetsMatch("確認dてくshさい",*r));
+  EXPECT_FALSE(NativeOnsetsMatch("確認shてくdさいx",*r));
+  EXPECT_TRUE(NativeAsciiRunsEqual("かくにんshて","確認shて"));
+  EXPECT_FALSE(NativeAsciiRunsEqual("かくにん","確認sh"));
+  EXPECT_FALSE(NativeAsciiRunsEqual("shて","て"));
+  EXPECT_FALSE(Find("かくにんshてくdさい","kakuninnshitekudsai"));
+  EXPECT_FALSE(Find("かくにんshてくdさい","kakuninnshtekudasai"));
+  EXPECT_FALSE(Find("yろsく","yrosku"));
+}
+
 TEST(RekeyMixedRomajiTest, NoGuessOnPartialOrProtectedReading) {
   EXPECT_FALSE(Find("yろしく","yoroshiku"));
   EXPECT_FALSE(Find("よろしk","yoroshik"));

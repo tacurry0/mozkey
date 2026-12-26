@@ -398,6 +398,107 @@ TEST_F(RekeyLexiconRewriterTest, RawTechnicalTokenIsSecondaryWholeSpan) {
   check_block();  // Even disabled custom entries have precedence.
 }
 
+TEST_F(RekeyLexiconRewriterTest, PhysicalEmbeddedTechnicalTokenKeepsJapaneseParticle) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_enable_english_input_exceptions(true);
+  config_.set_preedit_method(config::Config::ROMAN);
+  config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);
+  config_.set_use_spelling_correction(true);
+  config_.set_rekey_correction_level(4);
+  const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
+  for(const std::string raw:{"fortigate","fortigtae"}){
+    composer::Composer composer(table,request_,config_);
+    for(char ch:raw){commands::KeyEvent key;key.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(key));}
+    const std::string term_key=composer.GetQueryForConversion();
+    const size_t term_chars=composer.GetLength();
+    for(char ch:std::string("wokakuninnsimasu")){
+      commands::KeyEvent key;key.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(key));
+    }
+    auto req=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_).SetContext(context_)
+        .SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+    const std::string full(req.key());
+    ASSERT_EQ(full,term_key+"をかくにんします");
+    ASSERT_EQ(composer.GetRawSubString(0,term_chars),raw);
+    ASSERT_EQ(composer.GetRawSubString(term_chars,1),"wo");
+    for(bool attached:{false,true}){
+      Segments segments;
+      auto* first=Add(segments,term_key+(attached?"を":""));
+      auto* top=first->mutable_candidate(0);
+      top->value=term_key+(attached?"を":"");
+      top->content_key=top->content_value=term_key;
+      if(!attached)Add(segments,"を")->mutable_candidate(0)->value="を";
+      auto* tail=Add(segments,"かくにんします");tail->mutable_candidate(0)->value="確認します";
+      if(raw=="fortigtae"){
+        config_.set_rekey_correction_level(3);
+        auto weak=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_).SetContext(context_)
+            .SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+        EXPECT_FALSE(rewriter_.Rewrite(weak,&segments));config_.set_rekey_correction_level(4);
+      }
+      ASSERT_TRUE(rewriter_.Rewrite(req,&segments));
+      EXPECT_EQ(first->candidate(0).value,term_key+(attached?"を":""));
+      EXPECT_EQ(first->candidate(2).value,attached?"FortiGateを":"FortiGate");
+      EXPECT_EQ(first->candidate(2).content_value,"FortiGate");
+      EXPECT_EQ(first->candidate(2).effective_converted_segment_count(),1);
+      EXPECT_TRUE(first->candidate(2).ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_EQ(tail->candidate(0).value,"確認します");
+    }
+  }
+}
+
+TEST_F(RekeyLexiconRewriterTest, FusedPhysicalObjectMarkerOnlyWithCompletedNativePredicate) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_enable_english_input_exceptions(true);
+  config_.set_preedit_method(config::Config::ROMAN);
+  config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);
+  config_.set_use_spelling_correction(true);
+  config_.set_rekey_correction_level(4);
+  const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
+  composer::Composer composer(table,request_,config_);
+  for(char ch:std::string("snapshotwo")){
+    commands::KeyEvent key;key.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(key));
+  }
+  const std::string term_key(composer.GetQueryForConversion());
+  ASSERT_TRUE(term_key.ends_with("とぉ"));
+  const size_t term_chars=composer.GetLength();
+  for(char ch:std::string("kakuninnsimasu")){
+    commands::KeyEvent key;key.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(key));
+  }
+  ASSERT_EQ(composer.GetQueryForConversion(),term_key+"かくにんします");
+  ASSERT_EQ(composer.GetRawSubString(0,term_chars),"snapshotwo");
+  auto check=[&](bool expected,bool protected_predicate=false){
+    Segments seg;
+    auto* first=Add(seg,term_key);first->mutable_candidate(0)->value=term_key;
+    auto* action=Add(seg,"かくにん");action->mutable_candidate(0)->value="確認";
+    auto* end=Add(seg,"します");end->mutable_candidate(0)->value="します";
+    if(protected_predicate)action->mutable_candidate(1)->attributes|=converter::Attribute::NO_MODIFICATION;
+    auto req=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_).SetContext(context_)
+        .SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+    EXPECT_EQ(rewriter_.Rewrite(req,&seg),expected);
+    EXPECT_EQ(first->candidate(0).value,term_key);
+    EXPECT_EQ(action->candidate(0).value,"確認");
+    if(expected){
+      EXPECT_EQ(first->candidate(2).value,"snapshotを");
+      EXPECT_EQ(first->candidate(2).key,term_key);
+      EXPECT_EQ(first->candidate(2).content_key,term_key);
+      EXPECT_EQ(first->candidate(2).content_value,"snapshotを");
+      EXPECT_EQ(first->candidate(2).effective_converted_segment_count(),1);
+      EXPECT_TRUE(first->candidate(2).ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(first->candidate(2).attributes&converter::Attribute::NO_LEARNING);
+    }
+  };
+  check(true);check(false,true);
+  config_.set_rekey_correction_level(3);check(false);
+  config_.set_rekey_correction_level(4);
+  context_.set_is_private_input(true);check(false);context_.Clear();
+  auto* user=config_.add_english_input_exceptions();
+  user->set_input("snapshot");user->set_preferred("Snapshot");user->set_enabled(false);
+  check(false);
+}
+
 TEST_F(RekeyLexiconRewriterTest, UserOwnedEnglishTypoRequiresExplicitOptIn) {
   config_.set_enable_rekey_lexicon(true);
   config_.set_enable_english_input_exceptions(true);

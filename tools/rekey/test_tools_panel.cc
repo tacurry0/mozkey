@@ -987,6 +987,25 @@ C:\Database\x)"));
     ka->setPlainText(QStringLiteral("端末ID\tOSビルド\n\t10001"));
     ki->setText("1");kj->setText("2");krun->click();
     REQUIRE(kstatus->text().contains("有効な一意キーがありません"));
+    // Explicit numeric difference is independent of the textual diff
+    // and uses matched keys despite reordered rows and columns.
+    auto* kn=w->findChild<QLineEdit*>("rekeyKeyedNumericColumns");
+    auto* kt=w->findChild<QLineEdit*>("rekeyKeyedNumericTolerance");
+    REQUIRE(kn&&kt&&kn->text().isEmpty()&&kt->text()=="0");
+    ka->setPlainText(QStringLiteral("ID\t容量\n001\t10000000000000001.000001\n002\t\n003\t3"));
+    kb->setPlainText(QStringLiteral("容量\tID\n4\t003\n10000000000000001.000002\t001\n0\t002"));
+    kn->setText("2");kt->setText("0.1");kcat->setCurrentIndex(7);
+    krun->click();
+    REQUIRE(kcopy->isEnabled()&&kout->toPlainText().contains(QStringLiteral("0.000001\t0.000001\t数値\t数値\t許容範囲内")));
+    REQUIRE(kout->toPlainText().contains(QStringLiteral("空欄・要確認"))&&kout->toPlainText().contains(QStringLiteral("増加超過")));
+    kcat->setCurrentIndex(8);
+    REQUIRE(kout->toPlainText().contains(QStringLiteral("容量\t2\t1\t3\t2\t0\t1\t1\t0\t1\t0")));
+    kt->setText("-1");REQUIRE(!kcopy->isEnabled());krun->click();
+    REQUIRE(!kcopy->isEnabled()&&kstatus->text().contains(QStringLiteral("許容差")));
+    kn->setText("1");kt->setText("0");krun->click();
+    REQUIRE(!kcopy->isEnabled()&&kstatus->text().contains(QStringLiteral("非キー列")));
+    kn->clear();kcat->setCurrentIndex(0);krun->click();
+    REQUIRE(kcopy->isEnabled()&&kout->toPlainText().contains("001"));
     tabs->setCurrentIndex(9);
     auto* address_source=w->findChild<QPlainTextEdit*>("rekeyAddressSource");
     auto* address_output=w->findChild<QPlainTextEdit*>("rekeyAddressOutput");

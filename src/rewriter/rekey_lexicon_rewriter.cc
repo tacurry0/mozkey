@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/util.h"
 #include "composer/composer.h"
 #include "transliteration/transliteration.h"
 #include "converter/attribute.h"
@@ -147,7 +148,55 @@ bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
   // exact lookup keeps its behavior even when a personal rule exists.
   for(const auto& rule:request.config().rekey_typo_rules())
     if(!rule.typed().empty()&&reading.find(rule.typed())!=std::string_view::npos)allow_typo=false;
-  const auto matches = rekey::FindEmbeddedIT(units,allow_typo);
+  auto matches = rekey::FindEmbeddedIT(units,allow_typo);
+  bool raw_embedded=false;
+  // Only when the established phonetic catalog has no candidate. Exact
+  // composer offsets and raw reconstruction must prove every unit.
+  const auto& composer=request.composer();
+  const auto& config=request.config();
+  if(matches.empty()&&config.enable_english_input_exceptions()&&
+     config.preedit_method()==config::Config::ROMAN&&!config.presentation_mode()&&
+     request.request().special_romanji_table()==commands::Request::DEFAULT_TABLE&&
+     !composer.suppress_language_aware_raw_input()&&composer.GetInputMode()==transliteration::HIRAGANA&&
+     composer.GetLength()>0&&composer.GetCursor()==composer.GetLength()&&
+     composer.GetQueryForConversion()==request.key()&&Util::CharsLen(absl::string_view(reading.data(),reading.size()))==composer.GetLength()&&
+     config.english_input_exceptions_size()<=4096){
+    std::vector<std::string> raw,counted;
+    std::vector<bool> content_verified;
+    raw.reserve(count);counted.reserve(count);content_verified.reserve(count);
+    size_t at=0;std::string combined;
+    for(const auto& u:units){
+      const size_t n=Util::CharsLen(absl::string_view(u.key.data(),u.key.size()));
+      raw.push_back(composer.GetRawSubString(at,n));combined+=raw.back();
+      counted.emplace_back();content_verified.push_back(false);
+      if(!u.content_key.empty()&&u.key.starts_with(u.content_key)&&u.content_key.size()<u.key.size()){
+        const size_t m=Util::CharsLen(absl::string_view(u.content_key.data(),u.content_key.size()));
+        if(m>0&&m<n){
+          counted.back()=composer.GetRawSubString(at,m);
+          const auto tail=composer.GetRawSubString(at+m,n-m);
+          content_verified.back()=!counted.back().empty()&&!tail.empty()&&
+                                  counted.back()+tail==raw.back();
+        }
+      }
+      at+=n;
+    }
+    if(combined==composer.GetRawString()&&at==composer.GetLength()){
+      std::vector<rekey::EmbeddedRawITUnit> physical;physical.reserve(count);
+      for(size_t i=0;i<count;++i){
+        auto safe=units[i];
+        // The physical path must not compete with proper names, protected
+        // native results or any no-modification alternative.
+        safe.eligible=safe.eligible&&safe.typo_eligible;
+        physical.push_back({safe,raw[i],counted[i],content_verified[i]});
+      }
+      std::vector<std::string_view> reserved;reserved.reserve(2*config.english_input_exceptions_size());
+      for(const auto& entry:config.english_input_exceptions()){
+        reserved.push_back(entry.input());reserved.push_back(entry.preferred());
+      }
+      matches=rekey::FindEmbeddedRawIT(physical,reserved,allow_typo,allow_typo);
+      raw_embedded=!matches.empty();
+    }
+  }
   bool changed = false;
   for (const auto& match : matches) {
     auto* segment = segments->mutable_conversion_segment(match.first);
@@ -175,7 +224,8 @@ bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
     added->lid = lid;
     added->rid = rid;
     added->cost = cost;
-    added->description = match.typo ? "Rekey IT（読み補正）" : "Rekey IT（文中）";
+    added->description = raw_embedded?(match.fused_object?"Rekey 英字復元（助詞）":(match.typo?"Rekey 英字補正（文中）":"Rekey 英字復元（文中）")):
+        (match.typo ? "Rekey IT（読み補正）" : "Rekey IT（文中）");
     added->attributes |= kTermAttributes;
     added->ranking_constraints |= RankingConstraint::NO_TOP;
     changed = true;

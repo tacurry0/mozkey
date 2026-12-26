@@ -64,6 +64,7 @@ struct EmbeddedITMatch {
   size_t first = 0, count = 0;
   std::string key, value, content_key, content_value;
   bool typo = false;
+  bool fused_object = false; // consumes the entire observed fused reading, not a guessed boundary
 };
 // Unique fixed IT reading with a single interior missing/repeated/swapped
 // kana, or an exact voicing/small-kana modifier pair; never a valid prefix,
@@ -71,6 +72,18 @@ struct EmbeddedITMatch {
 const Term* FindTechnicalReadingTypo(std::string_view key);
 std::vector<EmbeddedITMatch> FindEmbeddedIT(
     std::span<const EmbeddedITUnit> units,bool allow_typo=false);
+// Physical Roman token within an explicitly witnessed Japanese clause.
+// Raw slices come from the actual composer at exact character boundaries,
+// not reconstructed from converted kana. Attached particle split is optional.
+struct EmbeddedRawITUnit {
+  EmbeddedITUnit native;
+  std::string_view raw, raw_content;
+  bool content_split_verified=false;
+};
+std::vector<EmbeddedITMatch> FindEmbeddedRawIT(
+    std::span<const EmbeddedRawITUnit> units,
+    std::span<const std::string_view> reserved_spellings,
+    bool allow_typo=false,bool allow_fused_object=false);
 // Prefix completion in an exact, uncommitted native context. All candidates
 // are strictly longer than the typed suffix; only fixed IT catalog entries.
 std::vector<const Term*> FindITPrefixCandidates(std::string_view suffix);

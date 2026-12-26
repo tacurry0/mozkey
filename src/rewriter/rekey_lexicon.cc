@@ -657,6 +657,178 @@ std::vector<EmbeddedITMatch> FindEmbeddedIT(
 }
 
 
+std::vector<EmbeddedITMatch> FindEmbeddedRawIT(
+    std::span<const EmbeddedRawITUnit> units,
+    std::span<const std::string_view> reserved,bool allow_typo,bool allow_fused_object){
+  if(units.empty()||units.size()>16||reserved.size()>8192)return {};
+  auto particle=[](std::string_view key){
+    for(std::string_view p:{"を","に","が","で","へ","の","は","も","と","から","まで","では","には","にも"})
+      if(key==p)return true;
+    return false;
+  };
+  auto suffix=[&](const EmbeddedRawITUnit& u)->std::string_view{
+    const auto& n=u.native;
+    if(!u.content_split_verified||u.raw_content.empty()||u.raw_content.size()>=u.raw.size()||
+       !u.raw.starts_with(u.raw_content)||n.content_key.empty()||n.content_value.empty()||
+       !n.key.starts_with(n.content_key)||!n.value.starts_with(n.content_value))return {};
+    const auto k=n.key.substr(n.content_key.size());
+    return particle(k)&&n.value.substr(n.content_value.size())==k?k:std::string_view{};
+  };
+  auto standalone=[&](const EmbeddedRawITUnit& u){
+    return u.native.eligible&&u.native.key==u.native.value&&particle(u.native.key);
+  };
+  auto before=[&](size_t i){
+    if(i==0)return true;
+    const auto& prev=units[i-1];
+    if(!prev.native.eligible)return false;
+    return standalone(prev)||!suffix(prev).empty()||
+      (prev.native.eligible&&prev.native.key==prev.native.value&&
+       (prev.native.key=="、"||prev.native.key=="。"));
+  };
+  auto lower=[](char c){return c>='A'&&c<='Z'?c+('a'-'A'):c;};
+  auto held=[&](std::string_view word){
+    for(auto v:reserved)if(v.size()==word.size()&&
+       std::equal(v.begin(),v.end(),word.begin(),[&](char a,char b){return lower(a)==lower(b);}))return true;
+    return false;
+  };
+  auto ascii=[](std::string_view word){
+    return !word.empty()&&word.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")==word.npos;
+  };
+  auto leftover=[](std::string_view key){
+    for(size_t j=0;j<key.size();++j){
+      const unsigned char a=key[j];
+      if((a>='A'&&a<='Z')||(a>='a'&&a<='z'))return true;
+      if(j+2<key.size()&&a==0xef){
+        const auto b=static_cast<unsigned char>(key[j+1]),c=static_cast<unsigned char>(key[j+2]);
+        if((b==0xbc&&c>=0xa1&&c<=0xba)||(b==0xbd&&c>=0x81&&c<=0x9a))return true;
+      }
+    }
+    return false;
+  };
+  // A strong explicit conversion may recover a direct object marker when
+  // the default Roman table consumes the last consonant and wo together.
+  // Require the precise physical spelling, exact fused kana witness and
+  // a following completed independently converted Japanese predicate.
+  auto fused_kana=[](char c)->std::string_view{
+    switch(c) {
+      case 't':return "とぉ"; case 'd':return "どぉ"; case 'h':return "ふぉ";
+      case 'k':return "くぉ"; case 'g':return "ぐぉ"; case 's':return "すぉ";
+      case 'z':return "ずぉ"; default:return {};
+    }
+  };
+  auto kana=[](std::string_view text){
+    if(text.empty()||text.size()%3)return false;
+    for(size_t i=0;i<text.size();i+=3){
+      const unsigned char a=text[i],b=text[i+1],c=text[i+2];
+      if(a!=0xe3||!((b==0x81&&c>=0x81&&c<=0xbf)||(b==0x82&&c>=0x80&&c<=0x96)))return false;
+    }
+    return true;
+  };
+  auto japanese_lexical=[&](std::string_view text){
+    // Only Japanese script with a genuine kanji witness; not a Latin
+    // token, numeral, punctuation or a guessed conversion of another word.
+    bool kanji=false;
+    if(text.empty()||text.size()%3)return false;
+    for(size_t i=0;i<text.size();i+=3){
+      const unsigned char a=text[i],b=text[i+1],c=text[i+2];
+      if(a<0xe0||a>0xef||(b&0xc0)!=0x80||(c&0xc0)!=0x80)return false;
+      const unsigned cp=((a&15)<<12)|((b&63)<<6)|(c&63);
+      if((cp>=0x3400&&cp<=0x9fff)){kanji=true;continue;}
+      if((cp>=0x3041&&cp<=0x3096)||(cp>=0x30a1&&cp<=0x30fc))continue;
+      return false;
+    }
+    return kanji;
+  };
+  auto predicate=[&](size_t first){
+    std::string key,value;
+    for(size_t i=first;i<units.size()&&i<first+4;++i){
+      const auto& n=units[i].native;
+      if(!n.eligible||!n.typo_eligible||!kana(n.key))return false;
+      key+=n.key;value+=n.value;
+      if(key.size()>96||value.size()>128)return false;
+      bool end=i+1==units.size();
+      if(!end){
+        const auto& mark=units[i+1].native;
+        end=mark.eligible&&mark.key==mark.value&&(mark.key=="。"||mark.key=="、");
+      }
+      if(!end)continue;
+      for(std::string_view suffix:{"してください","しないでください","していただけますか","しています","しておりません","します","しました","しませんでした","いたします","いたしました","ます","ました","ません","ませんでした","ください"}){
+        if(key.size()>=suffix.size()+6&&key.ends_with(suffix)&&value.size()>suffix.size()&&value.ends_with(suffix)&&
+           japanese_lexical(std::string_view(value).substr(0,value.size()-suffix.size())))return true;
+      }
+      return false;
+    }
+    return false;
+  };
+  size_t bytes=0;for(const auto& u:units){
+    if(u.native.key.empty()||u.native.value.empty()||u.raw.empty()||
+       u.raw.size()>96||u.native.key.size()>96||u.native.value.size()>256)return {};
+    bytes+=u.raw.size();if(bytes>384)return {};
+  }
+  std::vector<EmbeddedITMatch> proposals;
+  for(size_t first=0;first<units.size();++first){
+    if(!before(first))continue;
+    std::string raw,key,native;
+    bool typo_permitted=allow_typo;
+    for(size_t end=first;end<units.size()&&end<first+4;++end){
+      const auto& u=units[end];if(!u.native.eligible)break;
+      const auto particle_suffix=suffix(u);const size_t count=end-first+1;
+      typo_permitted&=u.native.typo_eligible;
+      auto offer=[&](std::string physical,std::string bare,std::string suffix_text){
+        if(!ascii(physical)||physical.size()<4||physical.size()>32||held(physical))return;
+        std::string_view spelling=FindRawTechnicalSpelling(physical);bool typo=false;
+        if(spelling.empty()&&typo_permitted&&leftover(bare)){
+          spelling=FindRawTechnicalTypo(physical);typo=!spelling.empty();
+        }
+        if(spelling.empty()||held(spelling))return;
+        const std::string value=std::string(spelling)+suffix_text;
+        const std::string original=native+std::string(u.native.value);
+        if(value==original)return;
+        proposals.push_back({first,count,bare+suffix_text,value,std::move(bare),std::string(spelling),typo});
+      };
+      if(allow_fused_object&&allow_typo&&typo_permitted&&end+1<units.size()){
+        const std::string physical=raw+std::string(u.raw);
+        const std::string observed=key+std::string(u.native.key);
+        const std::string observed_value=native+std::string(u.native.value);
+        if(physical.size()>=8&&physical.size()<=34&&ascii(physical)&&physical.ends_with("wo")){
+          const std::string_view term=std::string_view(physical).substr(0,physical.size()-2);
+          const auto fused=fused_kana(lower(term.back()));
+          const auto spelling=FindRawTechnicalSpelling(term);
+          if(!fused.empty()&&observed.ends_with(fused)&&observed_value.ends_with(fused)&&
+             leftover(observed.substr(0,observed.size()-fused.size()))&&
+             !spelling.empty()&&!held(term)&&!held(spelling)&&!held(physical)&&predicate(end+1)){
+            // The final two kana are one composer transition, so content
+            // key/value must cover the full span rather than inventing を
+            // as an independent reading boundary.
+            const std::string value=std::string(spelling)+"を";
+            if(value!=observed_value)
+              proposals.push_back({first,count,observed,value,observed,value,false,true});
+          }
+        }
+      }
+      if(!particle_suffix.empty()){
+        offer(raw+std::string(u.raw_content),key+std::string(u.native.content_key),
+              std::string(particle_suffix));
+        break;
+      }
+      if(end+1<units.size()&&standalone(units[end+1]))
+        offer(raw+std::string(u.raw),key+std::string(u.native.key),"");
+      raw+=u.raw;key+=u.native.key;native+=u.native.value;
+      if(raw.size()>32||!ascii(raw)||key.size()>96)break;
+    }
+  }
+  std::vector<EmbeddedITMatch> answer;
+  for(size_t i=0;i<proposals.size();++i){
+    const auto& a=proposals[i];bool conflict=false;
+    for(size_t j=0;j<proposals.size();++j){
+      if(j==i)continue;const auto& b=proposals[j];
+      if(a.first<b.first+b.count&&b.first<a.first+a.count){conflict=true;break;}
+    }
+    if(!conflict){answer.push_back(a);if(answer.size()==3)break;}
+  }
+  return answer;
+}
+
 std::vector<const Term*> FindITPrefixCandidates(std::string_view suffix) {
   std::vector<const Term*> out;
   for(const auto& term:FindTermPrefixes(suffix)) {

@@ -2487,6 +2487,25 @@ TEST(RekeyKeyedTableDiffTest, ColumnAndRowChangeSummaryOnlyUniqueMatches) {
   ASSERT_TRUE(r.error.empty());EXPECT_NE(r.outputs[5].find("照合対象なし"),std::string::npos);EXPECT_TRUE(r.outputs[6].empty());
 }
 
+TEST(RekeyKeyedTableDiffTest, NumericDeltaOnlyExplicitUniqueComparablePairs) {
+  using namespace rekey_tools;
+  KeyedTableOptions o;o.keys_a="1";o.keys_b="2";o.numeric_columns_a="2";o.numeric_tolerance="0.1";
+  const auto a="ID\t容量\n001\t12345678901234567890.000001\n002\t\n003\t3\n004\t1\n004\t2";
+  const auto b="容量\tID\n4\t003\n12345678901234567890.000002\t001\n0\t002\n5\t004";
+  auto r=CompareKeyedTables(a,b,o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.matched(),3);EXPECT_EQ(r.counts[3],1);
+  EXPECT_NE(r.outputs[7].find("0.000001\t0.000001\t数値\t数値\t許容範囲内"),std::string::npos);
+  EXPECT_NE(r.outputs[7].find("空欄・要確認"),std::string::npos);
+  EXPECT_EQ(r.outputs[7].find("004"),std::string::npos);
+  EXPECT_NE(r.outputs[8].find("容量\t2\t1\t3\t2\t0\t1\t1\t0\t1\t0\t12345678901234567893.000001\t12345678901234567894.000002\t1.000001\t0.1"),std::string::npos);
+  o.numeric_columns_a.clear();auto old=CompareKeyedTables(a,b,o);
+  for(size_t i=0;i<7;++i)EXPECT_EQ(old.outputs[i],r.outputs[i]);
+  EXPECT_TRUE(old.outputs[7].empty());
+  o.numeric_columns_a="1";EXPECT_EQ(CompareKeyedTables(a,b,o).error,"numeric_columns");
+  o.numeric_columns_a="2";o.numeric_tolerance="-1";
+  EXPECT_EQ(CompareKeyedTables(a,b,o).error,"numeric_tolerance");
+}
+
 TEST(RekeyKeyedTableDiffTest, ReorderedHeadersPreserveIdsAndRejectDuplicateJoins) {
   using rekey_tools::CompareKeyedTables;
   using rekey_tools::KeyedTableOptions;

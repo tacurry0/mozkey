@@ -977,6 +977,36 @@ TEST_F(EngineConverterTest, RekeyGrammarLivePreviewPreservesExactTerminalMark) {
   SetSegments(changed,&converter);
   EXPECT_TRUE(converter.GetRekeyReversibleLivePreview("よんでいたたけますか？").empty());
 }
+TEST_F(EngineConverterTest, RekeyTwoMissingVowelLivePreviewPreservesNativeEvidence) {
+  auto backend=std::make_shared<MockConverter>();
+  EngineConverter converter(backend,request_,config_);
+  const std::string reading="かくにんshてくdさい";
+  const std::string raw="kakuninnshtekudsai";
+  composer_->SetPreeditTextForTestOnly(reading);
+  Segments segments;
+  AddSegmentWithSingleCandidate(&segments,"かくにん","確認");
+  AddSegmentWithSingleCandidate(&segments,"shてく","shてく");
+  AddSegmentWithSingleCandidate(&segments,"dさい","dさい");
+  EXPECT_CALL(*backend,StartConversion(_,_))
+      .WillOnce(DoAll(SetArgPointee<1>(segments),Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  EXPECT_EQ(converter.GetRekeyReversibleLivePreview(reading,raw),"確認してください");
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,"kakuninnshitekudsai").empty());
+  auto bad=segments;
+  bad.mutable_conversion_segment(1)->mutable_candidate(0)->value="shdてく";
+  bad.mutable_conversion_segment(2)->mutable_candidate(0)->value="さい";
+  SetSegments(bad,&converter);
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+  bad=segments;
+  bad.mutable_conversion_segment(0)->mutable_candidate(0)->value="確認sh";
+  bad.mutable_conversion_segment(1)->mutable_candidate(0)->value="てく";
+  SetSegments(bad,&converter);
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+  bad=segments;
+  bad.mutable_conversion_segment(2)->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
+  SetSegments(bad,&converter);
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+}
 TEST_F(EngineConverterTest, PromotePinnedCandidateWithoutReconversion) {
   request_->set_is_a11y_talkback_enabled(true);
   auto mock_converter = std::make_shared<MockConverter>();

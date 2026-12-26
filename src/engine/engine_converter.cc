@@ -2106,8 +2106,8 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
     return {};
   }
   // Preserve the two established native greeting witnesses, and extend
-  // only to complete known business grammar with an exact contiguous leftover Roman
-  // onset, a provable missing vowel, and exact physical raw reading.
+  // only to complete known business grammar with one or two separated leftover
+  // Roman onsets, provable missing vowels, and exact physical raw reading.
   // Keep native candidates and all existing scope/commit protections.
   const bool exact_short = reading == "yろしく" &&
                            (exact_raw == "yroshiku" || exact_raw == "yrosiku");
@@ -2148,6 +2148,9 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
           return {};
         }
       }
+      if(mixed&&mixed->onset_count==2&&
+         !rekey_mixed::NativeAsciiRunsEqual(
+             std::string_view(segment.key().data(),segment.key().size()),top.value))return {};
       native += top.value;
       rest.remove_prefix(segment.key().size());
     }
@@ -2158,22 +2161,14 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
     // Different canonical phrases require the same leftover ASCII witness
     // in the native conversion. No other script/identifier/unknown candidate.
     if (!mixed || native.empty() || native.size()>192 || !Util::IsValidUtf8(native)) return {};
-    size_t literals=0;
+    if(!rekey_mixed::NativeOnsetsMatch(native,*mixed))return {};
     for (ConstChar32Iterator it(native); !it.Done(); it.Next()) {
-      if (it.Get()<128) {
-        if(literals>=mixed->literal.size() ||
-           it.Get()!=static_cast<unsigned char>(mixed->literal[literals])) return {};
-        ++literals;
-        continue;
-      }
-      // The entire witnessed onset must remain contiguous; do not repair
-      // unrelated separate Latin fragments or meaningful native English.
-      if(literals>0&&literals<mixed->literal.size()) return {};
+      if(it.Get()<128)continue;
       const auto script=Util::GetScriptType(it.Get());
       if (script!=Util::HIRAGANA && script!=Util::KATAKANA &&
           script!=Util::KANJI) return {};
     }
-    return literals==mixed->literal.size() ? mixed->surface : std::string();
+    return mixed->surface;
   }
   constexpr uint8_t preview_mask =
       converter::RankingConstraint::NO_TOP |

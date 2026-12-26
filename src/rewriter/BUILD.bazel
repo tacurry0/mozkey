@@ -1592,6 +1592,7 @@ mozc_cc_library(
         ":rekey_lexicon",
         ":rekey_lexicon_store",
         ":rewriter_interface",
+        "//base:util",
         "//composer",
         "//converter:attribute",
         "//converter:segments",
