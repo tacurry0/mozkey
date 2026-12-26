@@ -1475,16 +1475,16 @@ class Tools final : public QDialog {
     auto* a=make("rekeyTextDiffA",QStringLiteral("A：変更前"));
     auto* b=make("rekeyTextDiffB",QStringLiteral("B：変更後"));v->addLayout(input,1);
     auto* trim=new QCheckBox(QStringLiteral("行の前後の半角空白・タブを照合時のみ無視"));trim->setObjectName("rekeyTextDiffTrim");v->addWidget(trim);
-    auto* view=new QComboBox;view->setObjectName("rekeyTextDiffView");view->addItems({QStringLiteral("差分のみ"),QStringLiteral("すべての行を並べる")});v->addWidget(view);
+    auto* view=new QComboBox;view->setObjectName("rekeyTextDiffView");view->addItems({QStringLiteral("差分のみ"),QStringLiteral("すべての行を並べる"),QStringLiteral("行内の変化範囲")});v->addWidget(view);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyTextDiffOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(155);
     auto* status=Hint(QString());status->setTextFormat(Qt::PlainText);auto result=std::make_shared<rekey_tools::TextDiffResult>();
-    auto show=[=]{const auto& t=view->currentIndex()==0?result->changes:result->full;output->setPlainText(QString::fromUtf8(t.data(),t.size()));};
+    auto show=[=]{const auto& t=view->currentIndex()==0?result->changes:(view->currentIndex()==1?result->full:result->changed_spans);output->setPlainText(QString::fromUtf8(t.data(),t.size()));};
     auto* run=Action(v,QStringLiteral("差分を比較する"),[=]{
       rekey_tools::TextDiffOptions o;o.ignore_edge_space=trim->isChecked();
       *result=rekey_tools::ComparePastedText(a->toPlainText().toUtf8().toStdString(),b->toPlainText().toUtf8().toStdString(),o);
       auto n=[](size_t x){return static_cast<qulonglong>(x);};const auto& r=*result;
       if(!r.error.empty())status->setText(QStringLiteral("比較できません。制御文字または入力・出力上限を確認してください（各2048行）。"));
-      else{QString msg=QStringLiteral("A %1行 / B %2行 / 一致 %3 / 前後空白差 %4 / 削除 %5 / 追加 %6").arg(n(r.a_rows)).arg(n(r.b_rows)).arg(n(r.equal)).arg(n(r.space_only)).arg(n(r.removed)).arg(n(r.added));if(r.formula_like)msg+=QStringLiteral("\n表計算へ貼る場合は文字列として取り込んでください。");status->setText(msg);}show();
+      else{QString msg=QStringLiteral("A %1行 / B %2行 / 一致 %3 / 前後空白差 %4 / 削除 %5 / 追加 %6").arg(n(r.a_rows)).arg(n(r.b_rows)).arg(n(r.equal)).arg(n(r.space_only)).arg(n(r.removed)).arg(n(r.added));msg+=QStringLiteral("\n1対1の範囲 %1行 / 対応付けなし %2行").arg(n(r.span_pairs)).arg(n(r.span_unpaired));if(r.span_over_limit)msg+=QStringLiteral("\n行内の変化範囲は容量上限を超えたため表示不可。他の表示は使用できます。");if(r.span_invalid)msg+=QStringLiteral("\n文字位置を判定できない行があります。");if(r.formula_like||r.span_formula_like)msg+=QStringLiteral("\n表計算へ貼る場合は文字列として取り込んでください。");status->setText(msg);}show();
     });run->setObjectName("rekeyTextDiffRun");v->addWidget(status);v->addWidget(output,1);
     auto* copy=Action(v,QStringLiteral("表示内容をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyTextDiffCopy");copy->setEnabled(false);
     connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
@@ -1492,7 +1492,7 @@ class Tools final : public QDialog {
     auto clear=[=]{*result={};output->clear();status->clear();};
     for(auto* e:{a,b})connect(e,&QPlainTextEdit::textChanged,this,clear);
     connect(trim,&QCheckBox::toggled,this,[=](bool){clear();});
-    v->addWidget(Hint(QStringLiteral("貼り付け後の本文を比較するため、改行コードの種類自体は比較しません。最終行の改行有無・元の空欄・重複行は保持。複数の最短差分がある場合はA側の削除を先に表示します。自動修正・ファイル変更・通信・自動保存なし。")));
+    v->addWidget(Hint(QStringLiteral("貼り付け後の本文を比較するため、改行コードの種類自体は比較しません。最終行の改行有無・元の空欄・重複行は保持。複数の最短差分がある場合はA側の削除を先に表示します。行内の変化範囲は1対1の変更行だけ、共通の先頭・末尾を除いた範囲を表示します。複数行の変更は対応付けません。位置はUnicode文字（コードポイント）を1から数えます。範囲内に未変更の文字を含むことがあります。自動修正・ファイル変更・通信・自動保存なし。")));
     v->addStretch();
   }
 
@@ -1599,11 +1599,11 @@ class Tools final : public QDialog {
     auto* complete=state_values(QStringLiteral("完了扱いの状態名（任意・1行1値）"),"rekeyUpdateComplete",QStringLiteral("例：実際の状態名 Installed"));
     auto* action_values=state_values(QStringLiteral("要対応扱いの状態名（任意・1行1値）"),"rekeyUpdateAction",QStringLiteral("例：実際の状態名 Failed"));
     v->addLayout(state_form);
-    auto* view=new QComboBox;view->setObjectName("rekeyUpdateView");view->addItems({QStringLiteral("端末×KB一覧"),QStringLiteral("KB別の記録件数"),QStringLiteral("元の記録と対象判定"),QStringLiteral("端末別の状態点検")});v->addWidget(view);
+    auto* view=new QComboBox;view->setObjectName("rekeyUpdateView");view->addItems({QStringLiteral("端末×KB一覧"),QStringLiteral("KB別の記録件数"),QStringLiteral("元の記録と対象判定"),QStringLiteral("端末別の状態点検"),QStringLiteral("確認対象の一覧")});v->addWidget(view);
     auto* status=Hint(QString());status->setTextFormat(Qt::PlainText);v->addWidget(status);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyUpdateOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
     auto result=std::make_shared<rekey_tools::UpdateMatrixResult>();
-    auto show=[=]{output->clear();if(!result->error.empty())return;const auto& data=view->currentIndex()==0?result->matrix:(view->currentIndex()==1?result->summary:(view->currentIndex()==2?result->observations:result->device_summary));output->setPlainText(QString::fromUtf8(data.data(),data.size()));};
+    auto show=[=]{output->clear();if(!result->error.empty())return;const auto& data=view->currentIndex()==0?result->matrix:(view->currentIndex()==1?result->summary:(view->currentIndex()==2?result->observations:(view->currentIndex()==3?result->device_summary:result->review)));output->setPlainText(QString::fromUtf8(data.data(),data.size()));};
     auto* run=Action(v,QStringLiteral("記録を点検"),[=]{
       rekey_tools::UpdateMatrixOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();o.device=device->value();o.kb=kb->value();o.status=state->value();
       o.complete_values=complete->toPlainText().toUtf8().toStdString();
@@ -1611,7 +1611,7 @@ class Tools final : public QDialog {
       *result=rekey_tools::CheckUpdateMatrix(devices->toPlainText().toUtf8().toStdString(),kbs->toPlainText().toUtf8().toStdString(),source->toPlainText().toUtf8().toStdString(),o);
       const auto& t=*result;auto n=[](size_t x){return static_cast<qulonglong>(x);};
       if(!t.error.empty())status->setText(QStringLiteral("点検を停止：対象・列・形式を確認（%1 / %2行）").arg(QString::fromStdString(t.error)).arg(n(t.error_row)));
-      else{QString msg=QStringLiteral("対象 %1件 / 記録なし %2 / 単一状態あり %3 / 状態空欄 %4 / 複数同一 %5 / 複数異なる %6\n対象外の元記録 %7 / 識別子不明・不正 %8").arg(n(t.pairs)).arg(n(t.missing)).arg(n(t.single)).arg(n(t.blank)).arg(n(t.repeated)).arg(n(t.conflict)).arg(n(t.outside)).arg(n(t.invalid));if(t.formula_like)msg+=QStringLiteral("\n表計算に貼る際は文字列形式を選択してください。");status->setText(msg);}
+      else{QString msg=QStringLiteral("対象 %1件 / 記録なし %2 / 単一状態あり %3 / 状態空欄 %4 / 複数同一 %5 / 複数異なる %6\n対象外の元記録 %7 / 識別子不明・不正 %8").arg(n(t.pairs)).arg(n(t.missing)).arg(n(t.single)).arg(n(t.blank)).arg(n(t.repeated)).arg(n(t.conflict)).arg(n(t.outside)).arg(n(t.invalid));msg+=QStringLiteral("\n確認対象 %1件（単一の指定完了状態は除く）").arg(n(t.review_pairs));if(t.review_over_limit)msg+=QStringLiteral("\n確認対象一覧は容量上限を超えたため表示不可。他の表示は利用可能です。");if(t.formula_like)msg+=QStringLiteral("\n表計算に貼る際は文字列形式を選択してください。");status->setText(msg);}
       show();
     });run->setObjectName("rekeyUpdateRun");v->addWidget(output,1);
     auto* copy=Action(v,QStringLiteral("表示内容をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyUpdateCopy");copy->setEnabled(false);
@@ -1622,7 +1622,7 @@ class Tools final : public QDialog {
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
     for(auto* col:{device,kb,state})connect(col,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
     connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
-    v->addWidget(Hint(QStringLiteral("端末IDは大文字小文字・先頭ゼロを含め完全一致。KBの英字のみ大小を統一。重複状態・空欄・対象外を残し、実際の適用成功や失敗は推定しません。 状態名を指定した場合のみ端末別に単一観測を分類します。複数記録や未分類は確認対象で、実機の適用保証ではありません。端末・WSUSへの通信や設定変更・自動保存なし。")));v->addStretch();
+    v->addWidget(Hint(QStringLiteral("端末IDは大文字小文字・先頭ゼロを含め完全一致。KBの英字のみ大小を統一。重複状態・空欄・対象外を残し、実際の適用成功や失敗は推定しません。 状態名を指定した場合のみ端末別に単一観測を分類します。複数記録や未分類は確認対象で、実機の適用保証ではありません。旧KBの記録がないだけでは未適用と判断できません。最新基準を満たすかは対象OSビルドと適用範囲を別途確認してください。確認対象一覧には元レコード番号（見出しを含む論理レコード番号）を表示します。端末・WSUSへの通信や設定変更・自動保存なし。")));v->addStretch();
   }
 
   void BuildRowExplode(QVBoxLayout* v) {

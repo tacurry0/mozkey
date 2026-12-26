@@ -464,6 +464,9 @@ int main(int argc, char** argv) {
     up_complete->setPlainText("Installed");up_action->setPlainText("Failed");up_view->setCurrentIndex(3);up_run->click();
     REQUIRE(up_copy->isEnabled()&&up_output->toPlainText().contains(QStringLiteral("001\t2\t0\t2\t0\t0\t0\t0\t0\t全KBが指定完了状態（観測）")));
     REQUIRE(up_output->toPlainText().contains(QStringLiteral("002\t2\t0\t0\t1\t0\t0\t1\t0\t指定要対応状態あり・未確認あり")));
+    up_view->setCurrentIndex(4);
+    REQUIRE(up_copy->isEnabled()&&up_output->toPlainText().contains(QStringLiteral("002\tKB2\t複数同一状態\t2\tInstalled\t5,6")));
+    REQUIRE(!up_output->toPlainText().contains("001\tKB1"));
     up_action->setPlainText("Installed");REQUIRE(!up_copy->isEnabled()&&up_output->toPlainText().isEmpty());up_run->click();REQUIRE(!up_copy->isEnabled());
     nav_search->setText("snapshot cadence");REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==40);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==40);
@@ -501,6 +504,7 @@ int main(int argc, char** argv) {
     td_a->setPlainText("A\n  B\nC");td_b->setPlainText("A\nB\nD");td_trim->setChecked(true);td_run->click();
     REQUIRE(td_copy->isEnabled()&&td_out->toPlainText().contains(QStringLiteral("前後空白差"))&&td_out->toPlainText().contains(QStringLiteral("削除"))&&td_out->toPlainText().contains(QStringLiteral("追加")));
     td_view->setCurrentIndex(1);REQUIRE(td_out->toPlainText().contains(QStringLiteral("一致\t1\tA")));
+    td_view->setCurrentIndex(2);REQUIRE(td_out->toPlainText().contains(QStringLiteral("1対1の変化範囲\t3\t1\t1\tC"))&&td_out->toPlainText().contains(QStringLiteral("前後空白差")));
     td_b->clear();REQUIRE(!td_copy->isEnabled()&&td_out->toPlainText().isEmpty());
     nav_search->setText("measurement tolerance");REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==43);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==43);

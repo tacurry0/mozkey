@@ -1947,6 +1947,13 @@ TEST_F(RekeyCorrectionTest, InternalClausePreservesFollowingNativeTextExplicitly
   Add("いたたけますか","いたたけますか");Add("。","。");
   auto* stem=Add("おくり","送り");stem->lid=stem->rid=pos_.GetWeakCompoundVerbSuffixId();
   Add("まません","まません");Add("。","。");Add("かくにん","確認");
+  ASSERT_TRUE(Run("よんでいたたけますか。おくりまません。かくにん"));
+  const auto& multi=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(multi.value,"いただけますか。送りません。確認");
+  EXPECT_EQ(multi.effective_converted_segment_count(),6);
+  EXPECT_TRUE(multi.ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(multi.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(multi.attributes&converter::Attribute::NO_LEARNING);
   EXPECT_FALSE(Run("よんでいたたけますか。おくりまません。かくにん"));
   build("、");segments_.mutable_conversion_segment(3)->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
   EXPECT_FALSE(Run("よんでいたたけますか、かくにん"));
@@ -1997,8 +2004,8 @@ TEST_F(RekeyCorrectionTest, WholePunctuatedCompositionKeepsNativePredicateFamili
       }
     }
   }
-  // Repeated repairs in different clauses abstain, including the final one
-  // without a punctuation mark. A nominal look-alike is not a conjugation.
+  // Separate witnessed clauses compose only as an explicit candidate,
+  // including a final clause without punctuation. Nominal look-alikes remain protected.
   segments_.Clear();
   auto* past=Add("おくった","送った");
   past->lid=pos_.GetRekeyPastStemId();past->rid=pos_.GetRekeyPastMarkerId();
@@ -2006,7 +2013,12 @@ TEST_F(RekeyCorrectionTest, WholePunctuatedCompositionKeepsNativePredicateFamili
   auto* cond=Add("わかれば","分かれば");
   cond->lid=pos_.GetRekeyConditionalStemId();cond->rid=pos_.GetRekeyConditionalMarkerId();
   Add("おしえていただけまますか","おしえていただけまますか");
-  EXPECT_FALSE(Run("おくったことがありまました。わかればおしえていただけまますか"));
+  ASSERT_TRUE(Run("おくったことがありまました。わかればおしえていただけまますか"));
+  const auto& multi=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(multi.value,"ことがありました。分かればおしえていただけますか");
+  EXPECT_EQ(multi.effective_converted_segment_count(),4);
+  EXPECT_TRUE(multi.ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(multi.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
   segments_.Clear();
   Add("かくにん","確認");Add("。","。");
   cond=Add("わかれば","分かれば");

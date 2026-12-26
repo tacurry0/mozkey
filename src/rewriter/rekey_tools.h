@@ -3651,7 +3651,9 @@ inline ColumnMaskResult MaskTableColumns(std::string_view input,const ColumnMask
 // normalizes them). Whitespace folding is explicit and affects matching only.
 struct TextDiffOptions {bool ignore_edge_space=false;};
 struct TextDiffResult {
-  std::string full,changes,error;
+  std::string full,changes,changed_spans,error;
+  size_t span_pairs=0,span_unpaired=0,span_invalid=0;
+  bool span_over_limit=false,span_formula_like=false;
   size_t a_rows=0,b_rows=0,equal=0,space_only=0,removed=0,added=0;
   bool formula_like=false;
 };
@@ -3675,6 +3677,24 @@ inline std::string_view TextDiffKey(std::string_view s,bool trim){
   const auto first=s.find_first_not_of(" \t");if(first==s.npos)return {};
   return s.substr(first,s.find_last_not_of(" \t")-first+1);
 }
+// Validate Unicode scalars and return byte offsets. Offsets are scalar
+// positions, not UTF-8 byte counts or grapheme clusters; never split a
+// multibyte character. Invalid encoding falls back to whole-line evidence.
+inline std::optional<std::vector<size_t>> DiffScalarOffsets(std::string_view v){
+  std::vector<size_t> out{0};
+  for(size_t i=0;i<v.size();){
+    const auto a=static_cast<unsigned char>(v[i]);
+    size_t len=a<0x80?1:a>=0xc2&&a<=0xdf?2:a>=0xe0&&a<=0xef?3:a>=0xf0&&a<=0xf4?4:0;
+    if(!len||len>v.size()-i)return {};
+    for(size_t j=1;j<len;++j)if((static_cast<unsigned char>(v[i+j])&0xc0)!=0x80)return {};
+    if(len>=3){
+      const auto b=static_cast<unsigned char>(v[i+1]);
+      if((a==0xe0&&b<0xa0)||(a==0xed&&b>=0xa0)||(a==0xf0&&b<0x90)||(a==0xf4&&b>=0x90))return {};
+    }
+    i+=len;out.push_back(i);
+  }
+  return out;
+}
 inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,const TextDiffOptions& o={}){
   auto fail=[](std::string e){TextDiffResult r;r.error=std::move(e);return r;};
   const auto left=TextDiffLines(a),right=TextDiffLines(b);
@@ -3696,18 +3716,70 @@ inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,co
   for(size_t i=n;i-->0;)for(size_t j=m;j-->0;)
     lcs[i*stride+j]=x[i]==y[j]?static_cast<uint16_t>(1+lcs[(i+1)*stride+j+1]):
       std::max(lcs[(i+1)*stride+j],lcs[i*stride+j+1]);
-  auto append=[&](std::string& out,const TableRow& row){
+  auto append=[&](std::string& out,const TableRow& row,bool& formula_like){
     if(!out.empty())out+='\n';
     for(size_t k=0;k<row.size();++k){
       if(k)out+='\t';const auto& cell=row[k];const auto q=cell.find_first_not_of(" \t\r\n");
-      r.formula_like|=q!=cell.npos&&std::string_view("=+-@").find(cell[q])!=cell.npos;
+      formula_like|=q!=cell.npos&&std::string_view("=+-@").find(cell[q])!=cell.npos;
       const bool quoted=cell.find_first_of("\t\r\n\"")!=cell.npos;if(quoted)out+='"';
       for(char c:cell){if(c=='"')out+='"';out+=c;if(out.size()>1048576)return false;}
       if(quoted)out+='"';if(out.size()>1048576)return false;
     }return true;
   };
   const TableRow header={"判定","A行","A原文","A行末改行","B行","B原文","B行末改行"};
-  if(!append(r.full,header)||!append(r.changes,header))return fail("output_limit");
+  if(!append(r.full,header,r.formula_like)||!append(r.changes,header,r.formula_like))return fail("output_limit");
+  const TableRow span_header={"判定","A行","A開始位置","A文字数","A変化範囲","A行末改行",
+                              "B行","B開始位置","B文字数","B変化範囲","B行末改行"};
+  auto span_append=[&](const TableRow& row){
+    if(!r.span_over_limit&&!append(r.changed_spans,row,r.span_formula_like)){
+      r.changed_spans.clear();r.span_over_limit=true;
+    }
+  };
+  span_append(span_header);
+  // Only a single deletion and a single addition in the same unmatched
+  // block may be presented side by side. Never pair a multi-line block
+  // by similarity or imply that arbitrary lines share an identity.
+  std::vector<TableRow> block;
+  auto span_row=[&](const TableRow* l,const TableRow* rr,bool paired){
+    TableRow row(11);
+    if(l){row[1]=(*l)[1];row[4]=(*l)[2];row[5]=(*l)[3];}
+    if(rr){row[6]=(*rr)[4];row[9]=(*rr)[5];row[10]=(*rr)[6];}
+    const auto lo=l?DiffScalarOffsets(row[4]):std::optional<std::vector<size_t>>{};
+    const auto ro=rr?DiffScalarOffsets(row[9]):std::optional<std::vector<size_t>>{};
+    if(paired&&lo&&ro){
+      ++r.span_pairs;
+      const std::string_view lv=row[4],rv=row[9];
+      size_t prefix=0,suffix=0,ln=lo->size()-1,rn=ro->size()-1;
+      auto same=[&](size_t a,size_t b){
+        return lv.substr((*lo)[a],(*lo)[a+1]-(*lo)[a])==rv.substr((*ro)[b],(*ro)[b+1]-(*ro)[b]);
+      };
+      while(prefix<std::min(ln,rn)&&same(prefix,prefix))++prefix;
+      while(suffix<std::min(ln-prefix,rn-prefix)&&same(ln-suffix-1,rn-suffix-1))++suffix;
+      size_t lc=ln-prefix-suffix,rc=rn-prefix-suffix;
+      row[0]=lc==0&&rc==0?"行末改行差":(l==rr?"前後空白差":"1対1の変化範囲");
+      row[2]=std::to_string(prefix+1);row[3]=std::to_string(lc);
+      row[7]=std::to_string(prefix+1);row[8]=std::to_string(rc);
+      // Substrings are copied before mutating the backing original strings.
+      const std::string ltext(lv.substr((*lo)[prefix],(*lo)[prefix+lc]-(*lo)[prefix]));
+      const std::string rtext(rv.substr((*ro)[prefix],(*ro)[prefix+rc]-(*ro)[prefix]));
+      row[4]=ltext;row[9]=rtext;
+    }else{
+      ++r.span_unpaired;
+      if((l&&!lo)||(rr&&!ro)){++r.span_invalid;row[0]="文字位置不明・行全体";}
+      else row[0]=l?"行削除":"行追加";
+      if(paired)row[0]="文字位置不明・行全体";
+      if(lo){row[2]="1";row[3]=std::to_string(lo->size()-1);}
+      if(ro){row[7]="1";row[8]=std::to_string(ro->size()-1);}
+    }
+    span_append(row);
+  };
+  auto flush=[&]{
+    if(block.size()==2&&block[0][0]=="削除"&&block[1][0]=="追加")
+      span_row(&block[0],&block[1],true);
+    else for(const auto& row:block)
+      span_row(row[0]=="削除"?&row:nullptr,row[0]=="追加"?&row:nullptr,false);
+    block.clear();
+  };
   size_t i=0,j=0;
   while(i<n||j<m){
     TableRow row(7);bool changed;
@@ -3720,8 +3792,14 @@ inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,co
     }else if(i<n&&(j==m||lcs[(i+1)*stride+j]>=lcs[i*stride+j+1])){
       row[0]="削除";changed=true;++r.removed;set_left();
     }else{row[0]="追加";changed=true;++r.added;set_right();}
-    if(!append(r.full,row)||(changed&&!append(r.changes,row)))return fail("output_limit");
+    if(!append(r.full,row,r.formula_like)||(changed&&!append(r.changes,row,r.formula_like)))return fail("output_limit");
+    if(row[0]=="削除"||row[0]=="追加")block.push_back(std::move(row));
+    else{
+      flush();
+      if(changed)span_row(&row,&row,true);
+    }
   }
+  flush();
   return r;
 }
 
@@ -3809,7 +3887,8 @@ struct UpdateMatrixOptions {
   std::string complete_values,action_values;
 };
 struct UpdateMatrixResult {
-  std::string matrix,summary,observations,device_summary,error;
+  std::string matrix,summary,observations,device_summary,review,error;
+  size_t review_pairs=0;bool review_over_limit=false;
   size_t devices=0,kbs=0,pairs=0,missing=0,single=0,blank=0,repeated=0,conflict=0,
          outside=0,invalid=0,matched_rows=0,error_row=0;
   bool formula_like=false;
@@ -3858,7 +3937,7 @@ inline UpdateMatrixResult CheckUpdateMatrix(std::string_view device_list,std::st
   if(width+2>256||!o.device||!o.kb||!o.status||o.device>width||o.kb>width||o.status>width||
      o.device==o.kb||o.device==o.status||o.kb==o.status)return fail("columns");
   for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
-  struct Cell{size_t count=0;std::string first;bool conflict=false;};
+  struct Cell{size_t count=0;std::string first;bool conflict=false;std::string record_numbers;};
   std::vector<Cell> cells(device_ids.size()*kb_ids.size());
   std::vector<std::array<size_t,5>> totals(kb_ids.size());
   auto append=[&](std::string& out,const TableRow& row){
@@ -3887,6 +3966,8 @@ inline UpdateMatrixResult CheckUpdateMatrix(std::string_view device_list,std::st
         auto& cell=cells[d->second*kb_ids.size()+k->second];const auto& value=row[o.status-1];
         if(cell.count==0)cell.first=value;else if(cell.first!=value)cell.conflict=true;
         ++cell.count;
+        if(!cell.record_numbers.empty())cell.record_numbers+=',';
+        cell.record_numbers+=std::to_string(i+1);
       }
     }
     TableRow out={std::to_string(i+1),disposition};out.insert(out.end(),row.begin(),row.end());
@@ -3896,21 +3977,32 @@ inline UpdateMatrixResult CheckUpdateMatrix(std::string_view device_list,std::st
   TableRow matrix_head={"端末"};matrix_head.insert(matrix_head.end(),kb_ids.begin(),kb_ids.end());
   if(!append(r.matrix,matrix_head)||!append(r.summary,{"更新番号","対象端末","記録なし","単一記録あり","単一状態空欄","複数同一状態","複数異なる状態"}))return fail("limit");
   if(!append(r.device_summary,{"端末","対象KB","記録なし","単一の指定完了状態","単一の指定要対応状態","単一の未分類状態","単一状態空欄","複数同一状態","複数異なる状態","点検結果"}))return fail("limit");
+  if(!append(r.review,{"端末","更新番号","確認区分","記録件数","単一・同一状態の値","元レコード番号（カンマ区切り）"}))return fail("limit");
   for(size_t i=0;i<device_ids.size();++i){
     TableRow row={device_ids[i]};
     std::array<size_t,7> d{};
     for(size_t j=0;j<kb_ids.size();++j){
       const auto& x=cells[i*kb_ids.size()+j];auto& n=totals[j];
-      if(!x.count){row.push_back("記録なし");++r.missing;++n[0];++d[0];}
-      else if(x.count==1&&x.first.empty()){row.push_back("状態空欄");++r.blank;++n[2];++d[4];}
+      std::string review_category;
+      if(!x.count){review_category="記録なし";row.push_back("記録なし");++r.missing;++n[0];++d[0];}
+      else if(x.count==1&&x.first.empty()){review_category="状態空欄";row.push_back("状態空欄");++r.blank;++n[2];++d[4];}
       else if(x.count==1){
         row.push_back("記録: "+x.first);++r.single;++n[1];
         if(complete.contains(x.first))++d[1];
-        else if(action.contains(x.first))++d[2];
-        else ++d[3];
+        else if(action.contains(x.first)){++d[2];review_category="指定要対応状態";}
+        else{++d[3];review_category="未分類状態";}
       }
-      else if(x.conflict){row.push_back("複数異なる状態 ("+std::to_string(x.count)+")");++r.conflict;++n[4];++d[6];}
-      else{row.push_back("複数同一状態 ("+std::to_string(x.count)+"): "+(x.first.empty()?"状態空欄":x.first));++r.repeated;++n[3];++d[5];}
+      else if(x.conflict){review_category="複数異なる状態";row.push_back("複数異なる状態 ("+std::to_string(x.count)+")");++r.conflict;++n[4];++d[6];}
+      else{review_category="複数同一状態";row.push_back("複数同一状態 ("+std::to_string(x.count)+"): "+(x.first.empty()?"状態空欄":x.first));++r.repeated;++n[3];++d[5];}
+      // Only a single explicitly designated complete observation is excluded.
+      // Conflicts are never collapsed into a fabricated latest state.
+      if(!review_category.empty()){
+        ++r.review_pairs;
+        if(!r.review_over_limit&&!append(r.review,{device_ids[i],kb_ids[j],review_category,
+            std::to_string(x.count),x.conflict?std::string():x.first,x.record_numbers})){
+          r.review.clear();r.review_over_limit=true;
+        }
+      }
     }
     if(!append(r.matrix,row))return fail("limit");
     const bool unresolved=d[0]||d[3]||d[4]||d[5]||d[6];

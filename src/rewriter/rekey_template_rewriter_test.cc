@@ -1823,6 +1823,14 @@ TEST(RekeyToolsTest, PastedTextDiffPreservesOrderAndTerminalNewline) {
   EXPECT_EQ(r.equal,1);EXPECT_EQ(r.space_only,1);EXPECT_EQ(r.added,0);EXPECT_EQ(r.removed,0);
   EXPECT_NE(r.changes.find("前後空白差\t1\t  A\tあり\t1\tA"),std::string::npos);
   EXPECT_EQ(ComparePastedText("","\n").added,1);
+  r=ComparePastedText("確認🙂済み\n","確認🙂未確認\n");
+  EXPECT_EQ(r.span_pairs,1);EXPECT_EQ(r.span_unpaired,0);
+  EXPECT_NE(r.changed_spans.find("1対1の変化範囲\t1\t4\t2\t済み\tあり\t1\t4\t3\t未確認"),std::string::npos);
+  r=ComparePastedText("A","A\n");
+  EXPECT_NE(r.changed_spans.find("行末改行差\t1\t2\t0"),std::string::npos);
+  r=ComparePastedText("A\nB\n","X\nY\n");
+  EXPECT_EQ(r.span_pairs,0);EXPECT_EQ(r.span_unpaired,4);
+
   EXPECT_EQ(FindToolNavigation(0,"diff text line"),(std::vector<int>{42}));
 }
 
@@ -1875,6 +1883,10 @@ TEST(RekeyToolsTest, UpdateRecordMatrixDoesNotInferInstallation) {
   EXPECT_NE(classified.device_summary.find("001\t2\t0\t2\t0\t0\t0\t0\t0\t全KBが指定完了状態（観測）"),std::string::npos);
   EXPECT_NE(classified.device_summary.find("002\t2\t0\t0\t1\t0\t0\t1\t0\t指定要対応状態あり・未確認あり"),std::string::npos);
   EXPECT_NE(classified.device_summary.find("003\t2\t1\t0\t0\t1\t0\t0\t0\t未確認あり"),std::string::npos);
+  EXPECT_EQ(classified.review_pairs,4);
+  EXPECT_NE(classified.review.find("002\tKB1\t指定要対応状態\t1\tFailed\t4"),std::string::npos);
+  EXPECT_NE(classified.review.find("002\tKB2\t複数同一状態\t2\tInstalled\t5,6"),std::string::npos);
+  EXPECT_NE(classified.review.find("003\tKB2\t記録なし\t0\t\t"),std::string::npos) << "source-less row is not an uninstalled result";
   o.action_values="Installed";EXPECT_EQ(CheckUpdateMatrix("001","KB1","PC\tKB\t状態",o).error,"status_overlap");
   EXPECT_EQ(FindToolNavigation(3,"WSUS KB"),(std::vector<int>{39}));
 }

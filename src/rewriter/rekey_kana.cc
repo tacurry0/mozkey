@@ -3413,7 +3413,10 @@ std::optional<NativeClauseRepair> RepairInternalNativeClause(
     internal|=seen_mark;lexical_before=true;
   }
   if(!internal)return std::nullopt;
-  std::optional<NativeClauseRepair> answer;
+  // Independent fixes may be combined across verified punctuation only.
+  // Within one clause there must still be exactly one unambiguous scope.
+  struct ClauseEdit {size_t start,end;std::string value;};
+  std::vector<ClauseEdit> edits;
   size_t clause_start=0;
   // Include the final complete clause, not just clauses before a marker.
   // A terminal comma is not a completed sentence: leave it untouched.
@@ -3422,6 +3425,7 @@ std::optional<NativeClauseRepair> RepairInternalNativeClause(
     bool following=false;
     for(size_t j=end+1;j<units.size();++j)following|=!units[j].mark;
     if(end<units.size()&&!following&&units[end].reading=="、")break;
+    std::optional<ClauseEdit> edit;
     for(size_t start=clause_start+1;start<end;++start){
       const uint32_t flags=units[start-1].boundary_after;
       if(!flags)continue;
@@ -3461,14 +3465,26 @@ std::optional<NativeClauseRepair> RepairInternalNativeClause(
       if(mixed)fix=PreserveNativeGrammarSurfaces(typed,*fix,
           std::span<const NativeReadingSegment>(parts.data(),end-start));
       if(!fix||*fix==native)continue;
-      if(answer)return std::nullopt;  // more than one independent scope
-      for(size_t j=end;j<units.size();++j)fix->append(units[j].surface);
-      if(fix->size()>192)return std::nullopt;
-      answer=NativeClauseRepair{start,std::move(*fix)};
+      if(edit)return std::nullopt;  // multiple scopes within this clause
+      edit=ClauseEdit{start,end,std::move(*fix)};
     }
+    if(edit)edits.push_back(std::move(*edit));
     clause_start=end+1;
   }
-  return answer;
+  if(edits.empty())return std::nullopt;
+  // Preserve all original punctuation and every untouched converted surface.
+  // The existing rewriter publishes this bounded span as one explicit-only
+  // NO_TOP candidate, never an automatic rewrite or live preview.
+  std::string output;
+  size_t cursor=edits.front().start;
+  for(const auto& edit:edits){
+    for(;cursor<edit.start;++cursor)output.append(units[cursor].surface);
+    output.append(edit.value);cursor=edit.end;
+    if(output.size()>192)return std::nullopt;
+  }
+  for(;cursor<units.size();++cursor)output.append(units[cursor].surface);
+  if(output.size()>192)return std::nullopt;
+  return NativeClauseRepair{edits.front().start,std::move(output)};
 }
 
 std::optional<Suggestion> Suggest(const Input& input,
