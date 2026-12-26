@@ -295,7 +295,17 @@ TEST(DraftTest, OllamaExplicitCatalogTranslationAndBusinessModes) {
   for(const auto& task:kOllamaTasks){
     EXPECT_EQ(FindOllamaTask(task.id),&task);
     EXPECT_TRUE(OllamaInstruction(task.id).starts_with(task.instruction));
-    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(task.id.data()),QStringLiteral("明日の会議について。")));
+    const auto id=QString::fromUtf8(task.id.data());
+    const auto japanese=QStringLiteral("明日の会議について。");
+    if(OllamaTaskEnglishSource(task.id)){
+      EXPECT_FALSE(SafeRuleSelection(id,japanese));
+      EXPECT_TRUE(SafeRuleSelection(id,"Please review NAS-01 at 08:15."));
+      EXPECT_FALSE(SafeRuleSelection(id,"Please review the report."));
+      EXPECT_FALSE(SafeRuleSelection(id,"Please review the password for NAS-01."));
+      EXPECT_FALSE(SafeRuleSelection(id,"Please review NAS-01. 明日の会議。"));
+    }else{
+      EXPECT_TRUE(SafeRuleSelection(id,japanese));
+    }
     EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(task.id.data()),QStringLiteral("認証コードは１２３４です。")));
   }
   EXPECT_FALSE(FindOllamaTask("ollama-custom"));
