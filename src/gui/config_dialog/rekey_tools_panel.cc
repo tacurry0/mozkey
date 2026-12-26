@@ -677,6 +677,7 @@ class Tools final : public QDialog {
     BuildTextDiff(page(QStringLiteral("文章差分")));
     BuildNumericAudit(page(QStringLiteral("数値許容差")));
     BuildPortRanges(page(QStringLiteral("ポート範囲点検")));
+    BuildRelationDiff(page(QStringLiteral("所属・権限の差分")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -1394,6 +1395,68 @@ class Tools final : public QDialog {
     for(auto side:{a,b}){connect(side.text,&QPlainTextEdit::textChanged,this,clear);connect(side.keys,&QLineEdit::textChanged,this,[=](const QString&){clear();});for(auto* q:{side.format,side.zone})connect(q,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});connect(side.time,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});}
     for(auto* q:{early,late})connect(q,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
     v->addWidget(Hint(QStringLiteral("指定した時間幅の内側で両方が一意に対応する場合だけ照合します。時刻不正の同一キー・候補重複は保留。予定なし／実績なしは入力資料内の判定で、実行失敗や成功は断定しません。元の行と時刻は保持。保存・通信・設定変更なし。")));v->addStretch();
+  }
+
+  void BuildRelationDiff(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("ADグループ所属、共有フォルダのACL、担当者と設備など、1つの主体に複数の値がある一覧を2時点で比較します。指定した列の組み合わせだけを、重複を残して照合します。")));
+    struct Side {QPlainTextEdit* text;QComboBox* format;QLineEdit* group;QLineEdit* member;};
+    auto* sides=new QHBoxLayout;
+    auto build=[&](QString title,QString prefix){
+      auto* box=new QVBoxLayout;box->addWidget(new QLabel(title));
+      auto* format=new QComboBox;format->setObjectName(prefix+"Format");format->addItems({QStringLiteral("TSV（タブ区切り）"),QStringLiteral("CSV")});box->addWidget(format);
+      auto* source=new QPlainTextEdit;source->setObjectName(prefix+"Source");
+      source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+      source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setMinimumHeight(112);
+      source->setPlaceholderText(QStringLiteral("グループ\tユーザー\n情シス\t001\n情シス\t002"));box->addWidget(source,1);
+      auto* form=new QFormLayout;auto* group=new QLineEdit("1");group->setObjectName(prefix+"Group");
+      auto* member=new QLineEdit("2");member->setObjectName(prefix+"Member");
+      group->setPlaceholderText(QStringLiteral("例：1"));member->setPlaceholderText(QStringLiteral("例：2,3"));
+      for(auto* q:{group,member}){q->setMaxLength(128);q->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);}
+      form->addRow(QStringLiteral("主体の列"),group);form->addRow(QStringLiteral("関連値の列"),member);box->addLayout(form);
+      sides->addLayout(box,1);return Side{source,format,group,member};
+    };
+    const auto a=build(QStringLiteral("A：変更前・基準"),QStringLiteral("rekeyRelationA"));
+    const auto b=build(QStringLiteral("B：変更後・比較"),QStringLiteral("rekeyRelationB"));
+    v->addLayout(sides);
+    auto* header=new QCheckBox(QStringLiteral("両表の先頭レコードは見出し"));header->setObjectName("rekeyRelationHeader");header->setChecked(true);v->addWidget(header);
+    auto* view=new QComboBox;view->setObjectName("rekeyRelationView");
+    view->addItems({QStringLiteral("相違・重複・空欄のみ"),QStringLiteral("すべての組み合わせ"),QStringLiteral("主体別の件数集計")});v->addWidget(view);
+    auto* status=Hint(QString());status->setTextFormat(Qt::PlainText);status->setObjectName("rekeyRelationStatus");
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyRelationOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(132);
+    auto result=std::make_shared<rekey_tools::RelationDiffResult>();
+    auto show=[=]{const auto& text=view->currentIndex()==0?result->differences:view->currentIndex()==1?result->all:result->summary;output->setPlainText(QString::fromUtf8(text.data(),text.size()));};
+    auto* run=Action(v,QStringLiteral("所属・権限の差分を確認"),[=]{
+      rekey_tools::RelationDiffOptions o;o.csv_a=a.format->currentIndex()==1;o.csv_b=b.format->currentIndex()==1;o.header=header->isChecked();
+      o.group_a=a.group->text().toUtf8().toStdString();o.group_b=b.group->text().toUtf8().toStdString();
+      o.member_a=a.member->text().toUtf8().toStdString();o.member_b=b.member->text().toUtf8().toStdString();
+      *result=rekey_tools::CompareRelations(a.text->toPlainText().toUtf8().toStdString(),b.text->toPlainText().toUtf8().toStdString(),o);
+      auto n=[](size_t i){return static_cast<qulonglong>(i);};
+      if(!result->error.empty()){
+        status->setText(result->error.ends_with(":rectangle")?QStringLiteral("%1表の%2番目のレコードで列数が不一致。").arg(QString::fromStdString(result->error.substr(0,1))).arg(n(result->error_row)):
+          result->error=="columns"?QStringLiteral("A/Bの主体列数と関連値列数をそれぞれ揃え、重ならない実在列を指定してください。"):
+          QStringLiteral("入力形式・件数・容量を確認してください。空の表は見出しのみ入力できます。"));
+      }else{
+        QString summary=QStringLiteral("A %1行 / B %2行 / %3主体 / %4種類の関係\n共通 %5 / Aのみ %6 / Bのみ %7 / 重複関係 %8")
+          .arg(n(result->a_rows)).arg(n(result->b_rows)).arg(n(result->groups)).arg(n(result->relations))
+          .arg(n(result->shared)).arg(n(result->a_only)).arg(n(result->b_only)).arg(n(result->duplicate_relations));
+        summary+=QStringLiteral("\n余分な重複行 A %1 / B %2、空欄行 A %3 / B %4（主体不明 A %5 / B %6）")
+          .arg(n(result->duplicate_a)).arg(n(result->duplicate_b)).arg(n(result->blank_a)).arg(n(result->blank_b)).arg(n(result->ungrouped_a)).arg(n(result->ungrouped_b));
+        if(result->formula_like)summary+=QStringLiteral("\nExcelの貼り付け先は文字列形式にしてください。");
+        status->setText(summary);
+      }show();
+    });run->setObjectName("rekeyRelationRun");v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示内容をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    copy->setObjectName("rekeyRelationCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};status->clear();output->clear();};
+    for(auto side:{a,b}){
+      connect(side.text,&QPlainTextEdit::textChanged,this,clear);
+      for(auto* q:{side.group,side.member})connect(q,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+      connect(side.format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    }
+    connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    v->addWidget(Hint(QStringLiteral("例えばACL一覧は主体に共有パス、関連値にユーザーID・権限・許可/拒否・継承区分・適用先を明示。実際のSMBアクセスは別途確認。A/Bの列順は指定で合わせられます。先頭0・大文字小文字・空白を維持して完全一致で照合します。同一主体に複数の関係があっても正常に扱い、完全重複と空欄は元レコード番号付きで表示。Aのみ/Bのみは貼り付けた2表の差で、実際の付与・削除・有効権限とは断定しません。AD・NAS等への接続、権限変更、入力保存、通信は行いません。")));v->addStretch();
   }
 
   void BuildPortRanges(QVBoxLayout* v) {

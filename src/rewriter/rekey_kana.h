@@ -133,6 +133,15 @@ enum ClauseBoundary : uint32_t {
 // adverb ますます, alter tense/negation or collapse across punctuation.
 std::optional<std::string> RepairRepeatedCompletedAuxiliary(
     std::string_view typed,std::string_view native_tail,uint32_t flags);
+// Longer business compositions are handled only in explicit maximum-level
+// conversion, with at least one independently witnessed internal punctuation
+// mark. Each individual repair still has the original short-scope limits.
+inline constexpr size_t kShortClauseUnits=8;
+inline constexpr size_t kShortClauseReadingBytes=144;
+inline constexpr size_t kShortClauseSurfaceBytes=192;
+inline constexpr size_t kLongClauseUnits=24;
+inline constexpr size_t kLongClauseReadingBytes=432;
+inline constexpr size_t kLongClauseSurfaceBytes=576;
 struct NativeClauseUnit {
   std::string_view reading,surface;
   uint32_t boundary_after=0;

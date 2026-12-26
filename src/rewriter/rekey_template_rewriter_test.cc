@@ -1416,7 +1416,7 @@ TEST(RekeyToolsTest, ExplicitToolPinsKeepStableOrderAndBounds) {
 
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
-  EXPECT_EQ(FindToolNavigation(-1,"").size(),45);
+  EXPECT_EQ(FindToolNavigation(-1,"").size(),46);
   EXPECT_EQ(FindToolNavigation(3,"最新行抽出 latest"),(std::vector<int>{30}));
   EXPECT_EQ(FindToolNavigation(3,"path compare"),(std::vector<int>{29}));
   EXPECT_EQ(FindToolNavigation(3,"json records"),(std::vector<int>{28}));
@@ -1694,6 +1694,19 @@ TEST(RekeyToolsTest, PortRangesCompareOnlySameExplicitProtocol) {
   EXPECT_NE(r.audit.find("005\tANY\t80"),std::string::npos);
   EXPECT_FALSE(ParsePortRange("0"));EXPECT_FALSE(ParsePortRange("80,443"));EXPECT_FALSE(ParsePortRange("1024-1"));
   EXPECT_EQ(FindToolNavigation(4,"port range"),(std::vector<int>{44}));
+}
+
+TEST(RekeyToolsTest, NominalAttributionAndConnectivePrediction) {
+  using namespace rekey_tools;
+  InlinePhraseCollector a("せっていにかんす");
+  OfferNounReportConnectors("せっていにかんす","設定にかんす","せってい","設定",true,&a);
+  EXPECT_EQ(a.values(),(std::vector<std::string>{"設定に関する"}));
+  InlinePhraseCollector b("しょうがいにきいんし");
+  OfferNounReportConnectors("しょうがいにきいんし","障害にきいんし","しょうがい","障害",true,&b);
+  EXPECT_EQ(b.values(),(std::vector<std::string>{"障害に起因して、"}));
+  InlinePhraseCollector c("しょうがいにきいんし");
+  OfferNounReportConnectors("しょうがいにきいんし","障害にきいんし","しょうがい","障害",false,&c);
+  EXPECT_TRUE(c.values().empty());
 }
 
 TEST(RekeyToolsTest, OperationalPrerequisiteAndExceptionPrediction) {
@@ -2011,6 +2024,52 @@ TEST(RekeyToolsTest, PivotTablePreservesGroupsAndMissingValues) {
   o.column_col=1;EXPECT_EQ(PivotTable("A,B,C\nx,y,1",o).error,"columns");
 }
 
+
+TEST(RekeyToolsTest, ManyToManyRelationDiffKeepsExactTuplesAndWitnesses) {
+  using namespace mozc::rekey_tools;
+  RelationDiffOptions o;o.csv_b=true;o.member_a="2,3";o.group_b="3";o.member_b="1,2";
+  const auto r=CompareRelations("共有\tID\t権限\nDATA\t001\tR\nDATA\t001\tR\nDATA\t001\tW\nDATA\t002\tR\nDATA\t\tR\n\t003\tW",
+    "ID,権限,共有\n001,R,DATA\n002,R,DATA\n003,W,DATA",o);
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.relations,4);EXPECT_EQ(r.shared,2);EXPECT_EQ(r.a_only,1);EXPECT_EQ(r.b_only,1);
+  EXPECT_EQ(r.duplicate_relations,1);EXPECT_EQ(r.duplicate_a,1);EXPECT_EQ(r.blank_a,2);
+  EXPECT_EQ(r.ungrouped_a,1);EXPECT_EQ(r.groups,1);
+  EXPECT_NE(r.differences.find("共通\tA重複\tDATA\t001\tR\t2\t1\t2,3\t2"),std::string::npos);
+  EXPECT_NE(r.differences.find("Aのみ\t\tDATA\t001\tW"),std::string::npos);
+  EXPECT_NE(r.differences.find("Bのみ\t\tDATA\t003\tW"),std::string::npos);
+  EXPECT_EQ(r.differences.find("共通\t\tDATA\t002\tR"),std::string::npos);
+  const auto sum=ParseTable(r.summary,'\t');ASSERT_TRUE(sum.error.empty());ASSERT_EQ(sum.rows.size(),2);
+  EXPECT_EQ(sum.rows[1],(TableRow{"DATA","3","3","2","1","1","1","0","1","0","空欄・重複を確認"}));
+  EXPECT_EQ(FindToolNavigation(3,"membership relation"),(std::vector<int>{45}));
+  EXPECT_EQ(CompareRelations("A\tB","A\tB",{}).error,"empty");
+  EXPECT_EQ(CompareRelations("A\tB\n001\tR","A\tB",{}).a_only,1);
+  o.member_a="1,2";EXPECT_EQ(CompareRelations("A\tB\tC","A,B,C",o).error,"columns");
+  EXPECT_EQ(CompareRelations("A\tB\nx","A\tB",{}).error,"A:rectangle");
+}
+TEST(RekeyToolsTest, MembershipScopeChangesRequireAllExplicitColumns) {
+  using namespace mozc::rekey_tools;
+  const char* a="path\tprincipal\tright\ttype\tinheritance\tscope\nreview/demo\tGROUP-01\t読取\t許可\t継承\t子ファイルにも適用";
+  const char* b="path\tprincipal\tright\ttype\tinheritance\tscope\nreview/demo\tGROUP-01\t読取\t許可\t明示\tこのフォルダのみ";
+  RelationDiffOptions o;
+  auto narrow=CompareRelations(a,b,o);
+  ASSERT_TRUE(narrow.error.empty());EXPECT_EQ(narrow.shared,1);
+  o.member_a=o.member_b="2,3,4,5,6";
+  auto exact=CompareRelations(a,b,o);
+  ASSERT_TRUE(exact.error.empty());EXPECT_EQ(exact.shared,0);EXPECT_EQ(exact.a_only,1);EXPECT_EQ(exact.b_only,1);
+  EXPECT_NE(exact.differences.find("継承\t子ファイルにも適用\t1\t0\t2"),std::string::npos);
+  EXPECT_NE(exact.differences.find("明示\tこのフォルダのみ\t0\t1\t\t2"),std::string::npos);
+}
+TEST(RekeyToolsTest, ManyToManyRelationDiffNeverNormalizesOrMergesUnknownCells) {
+  using namespace mozc::rekey_tools;
+  RelationDiffOptions o;o.csv_a=true;o.csv_b=true;
+  const auto r=CompareRelations("Group,Member\n001,\"a,b\"\n01,\"line\nnext\"\n001,=X\n001,\n001,  \n001,John",
+      "Group,Member\n001,\"a,b\"\n1,\"line\nnext\"\n001,=X\n001,john",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.shared,2);EXPECT_EQ(r.a_only,2);EXPECT_EQ(r.b_only,2);
+  EXPECT_EQ(r.blank_a,2);EXPECT_TRUE(r.formula_like);
+  EXPECT_NE(r.all.find("Aのみ\t\t01\t\"line\nnext\""),std::string::npos);
+  EXPECT_NE(r.all.find("Bのみ\t\t1\t\"line\nnext\""),std::string::npos);
+  EXPECT_EQ(ParseTable(r.all,'\t').rows.size(),9);
+}
 
 TEST(RekeyToolsTest, CompoundKeyDiffPreservesScopeAndOriginalKeys) {
   using namespace rekey_tools;

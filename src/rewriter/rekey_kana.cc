@@ -2388,7 +2388,34 @@ std::optional<std::string> RepairNativeNounReportConnector(
     "をふまえ","をふまえて","をつうじて","をふくめ","をふくめて","をのぞき","をのぞいて",
     "をたいしょうとして","のいっかんとして","のかんてんから","のはんいないで",
     "のじょうきょうにおうじて","にさきだち","にくわえて","とくらべて","とのひかく",
+    "にむけて",
+    "にきいんして",
+    "にきいんする",
+    "をりゆうとして",
+    "をもとにして",
+    "のゆうむにかかわらず",
+    "にかかわらず",
+    "にかぎって",
+    "にかぎらず",
+    "だけではなく",
+    "をちゅうしんとして",
+    "をこうりょして",
+    "とへいこうして",
+    "のけっかをうけて",
+    "にあたって",
+    "にさいして",
+    "をきてんとして",
+    "をぜんていとして",
+    "をじょうけんとして",
   };
+  // Neighboring forms protect exact/unfinished readings but are not
+  // themselves added as repair targets.
+  constexpr View protected_neighbors[]={
+    "にむけ","にむけた","にきいんした","にかかわる","にかかわり","にかかわらない",
+    "にかぎり","にかぎる","にかぎらない","だけではない","をこうりょする",
+    "とへいこうする","にあたり","にあたる","にさいする","をぜんていとする","をじょうけんとする",
+  };
+  for(View form:protected_neighbors)if(typed==form||form.starts_with(typed))return std::nullopt;
   for(View form:forms)if(typed==form||form.starts_with(typed))return std::nullopt;
   std::optional<std::string> answer;
   bool preview=false;
@@ -3337,24 +3364,58 @@ std::optional<std::string> RepairRepeatedCompletedAuxiliary(
   return std::nullopt;
 }
 
+namespace {
+struct ClauseBatchBounds {
+  bool internal_mark=false,has_mark=false,extended=false;
+  size_t output_limit=kShortClauseSurfaceBytes;
+};
+std::optional<ClauseBatchBounds> ValidateClauseBatch(
+    std::span<const NativeClauseUnit> units) {
+  if(units.size()>kLongClauseUnits)return std::nullopt;
+  ClauseBatchBounds result;
+  size_t reading=0,surface=0;
+  bool lexical_before=false,mark_after_lexical=false;
+  for(const auto& unit:units){
+    if(unit.reading.empty()||unit.surface.empty()||
+       unit.reading.size()>kShortClauseReadingBytes)return std::nullopt;
+    reading+=unit.reading.size();
+    if(reading>kLongClauseReadingBytes)return std::nullopt;
+    // The native caller already checks each converted lexical surface.
+    // Keep this additional budget local to the extended composition only.
+    if(unit.surface.size()>kLongClauseSurfaceBytes||
+       surface>kLongClauseSurfaceBytes-unit.surface.size())
+      surface=kLongClauseSurfaceBytes+1;
+    else surface+=unit.surface.size();
+    if(unit.mark){
+      if(unit.reading!=unit.surface||
+         (unit.reading!="、"&&unit.reading!="。"&&unit.reading!="！"&&unit.reading!="？"))
+        return std::nullopt;
+      result.has_mark=true;
+      mark_after_lexical|=lexical_before;
+    }else{
+      if(!IsKana(unit.reading))return std::nullopt;
+      result.internal_mark|=mark_after_lexical;
+      lexical_before=true;
+    }
+  }
+  result.extended=units.size()>kShortClauseUnits||reading>kShortClauseReadingBytes;
+  if(result.extended){
+    if(!result.internal_mark||surface>kLongClauseSurfaceBytes)return std::nullopt;
+    result.output_limit=kLongClauseSurfaceBytes;
+  }
+  return result;
+}
+}  // namespace
+
 std::optional<NativeClauseRepair> RepairPersonalNativeClauses(
     std::span<const NativeClauseUnit> units,
     std::span<const PersonalReadingRule> rules,bool* blocked) {
   if(blocked)*blocked=false;
-  if(units.size()<2||units.size()>8||rules.empty()||rules.size()>300||
+  if(units.size()<2||rules.empty()||rules.size()>300||
      std::none_of(rules.begin(),rules.end(),[](const auto& r){return r.allow_segments;}))return std::nullopt;
   auto reject=[&]()->std::optional<NativeClauseRepair>{if(blocked)*blocked=true;return std::nullopt;};
-  bool mark_seen=false;size_t combined=0;
-  for(const auto& unit:units){
-    combined+=unit.reading.size();
-    if(combined>144||unit.reading.empty()||unit.surface.empty())return std::nullopt;
-    if(unit.mark){
-      if(unit.reading!=unit.surface||
-         (unit.reading!="、"&&unit.reading!="。"&&unit.reading!="！"&&unit.reading!="？"))return std::nullopt;
-      mark_seen=true;
-    }else if(!IsKana(unit.reading))return std::nullopt;
-  }
-  if(!mark_seen)return std::nullopt;
+  const auto bounds=ValidateClauseBatch(units);
+  if(!bounds||!bounds->has_mark)return std::nullopt;
   size_t first=units.size();
   std::string output;
   for(size_t i=0;i<units.size();){
@@ -3363,9 +3424,11 @@ std::optional<NativeClauseRepair> RepairPersonalNativeClauses(
     size_t clause_end=i;
     while(clause_end<units.size()&&!units[clause_end].mark)++clause_end;
     bool found=false;
-    for(size_t end=clause_end;end>i;--end){
+    // Preserve the original rule width even if a whole sentence is longer.
+    for(size_t end=std::min(clause_end,i+kShortClauseUnits);end>i;--end){
       std::string key;
       for(size_t j=i;j<end;++j)key.append(units[j].reading);
+      if(key.size()>kShortClauseReadingBytes)continue;
       const auto candidate=std::find_if(rules.begin(),rules.end(),[&](const auto& rule){
         return rule.allow_segments&&rule.typed==key;
       });
@@ -3385,7 +3448,7 @@ std::optional<NativeClauseRepair> RepairPersonalNativeClauses(
       i=end;found=true;break;
     }
     if(!found){if(first!=units.size())output.append(units[i].surface);++i;}
-    if(output.size()>192)return reject();
+    if(output.size()>bounds->output_limit)return reject();
   }
   if(first==units.size())return std::nullopt;
   return NativeClauseRepair{first,std::move(output)};
@@ -3393,26 +3456,9 @@ std::optional<NativeClauseRepair> RepairPersonalNativeClauses(
 
 std::optional<NativeClauseRepair> RepairInternalNativeClause(
     std::span<const NativeClauseUnit> units) {
-  if(units.size()<4||units.size()>8)return std::nullopt;
-  size_t combined=0;
-  for(const auto& unit:units){
-    if(unit.reading.empty()||unit.surface.empty())return std::nullopt;
-    combined+=unit.reading.size();
-    if(combined>144)return std::nullopt;
-    if(unit.mark){
-      if(unit.reading!=unit.surface||
-         (unit.reading!="、"&&unit.reading!="。"&&unit.reading!="！"&&unit.reading!="？"))
-        return std::nullopt;
-    }else if(!IsKana(unit.reading))return std::nullopt;
-  }
-  // This helper is only for a genuinely punctuated composition with
-  // lexical material on both sides of a native delimiter.
-  bool internal=false,lexical_before=false,seen_mark=false;
-  for(const auto& unit:units){
-    if(unit.mark){seen_mark|=lexical_before;continue;}
-    internal|=seen_mark;lexical_before=true;
-  }
-  if(!internal)return std::nullopt;
+  if(units.size()<4)return std::nullopt;
+  const auto bounds=ValidateClauseBatch(units);
+  if(!bounds||!bounds->internal_mark)return std::nullopt;
   // Independent fixes may be combined across verified punctuation only.
   // Within one clause there must still be exactly one unambiguous scope.
   struct ClauseEdit {size_t start,end;std::string value;};
@@ -3426,15 +3472,21 @@ std::optional<NativeClauseRepair> RepairInternalNativeClause(
     for(size_t j=end+1;j<units.size();++j)following|=!units[j].mark;
     if(end<units.size()&&!following&&units[end].reading=="、")break;
     std::optional<ClauseEdit> edit;
-    for(size_t start=clause_start+1;start<end;++start){
+    // Only suffixes of the original bounded repair size are eligible. A
+    // long clause may have an untouched lexical prefix; never guess there.
+    const size_t first=std::max(clause_start+1,
+        end>kShortClauseUnits?end-kShortClauseUnits:0);
+    for(size_t start=first;start<end;++start){
       const uint32_t flags=units[start-1].boundary_after;
       if(!flags)continue;
       std::string typed,native;
-      std::array<NativeReadingSegment,8> parts{};
+      std::array<NativeReadingSegment,kShortClauseUnits> parts{};
       for(size_t j=start;j<end;++j){
         typed+=units[j].reading;native+=units[j].surface;
         parts[j-start]={units[j].reading,units[j].surface};
       }
+      if(typed.size()>kShortClauseReadingBytes||
+         (bounds->extended&&native.size()>kShortClauseSurfaceBytes))continue;
       const bool mixed=native!=typed;
       const View witness=mixed?View(typed):View(native);
       std::optional<std::string> fix;bool ambiguous=false;
@@ -3480,10 +3532,10 @@ std::optional<NativeClauseRepair> RepairInternalNativeClause(
   for(const auto& edit:edits){
     for(;cursor<edit.start;++cursor)output.append(units[cursor].surface);
     output.append(edit.value);cursor=edit.end;
-    if(output.size()>192)return std::nullopt;
+    if(output.size()>bounds->output_limit)return std::nullopt;
   }
   for(;cursor<units.size();++cursor)output.append(units[cursor].surface);
-  if(output.size()>192)return std::nullopt;
+  if(output.size()>bounds->output_limit)return std::nullopt;
   return NativeClauseRepair{edits.front().start,std::move(output)};
 }
 

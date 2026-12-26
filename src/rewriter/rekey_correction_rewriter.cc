@@ -165,8 +165,19 @@ int RekeyCorrectionRewriter::capability(const ConversionRequest& request) const 
       request.composer().GetInputFieldType() != commands::Context::NORMAL ||
       options.used_in_predictor_realtime_conversion ||
       options.skip_slow_rewriters || request.request().rekey_app_style() >= 4 ||
-      request.key().empty() || request.key().size() > 144) {
+      request.key().empty() ||
+      request.key().size() > rekey::kLongClauseReadingBytes) {
     return NOT_AVAILABLE;
+  }
+  if(request.key().size()>rekey::kShortClauseReadingBytes){
+    // Longer input is admitted only for deliberate conversion at maximum
+    // strength. Actual punctuation and native spans are verified in Rewrite.
+    const auto key=request.key();
+    if(request.request_type()!=ConversionRequest::CONVERSION||
+       !rekey::Policy(config).aggressive_candidates()||
+       (key.find("、")==key.npos&&key.find("。")==key.npos&&
+        key.find("！")==key.npos&&key.find("？")==key.npos))
+      return NOT_AVAILABLE;
   }
   switch (request.request_type()) {
     case ConversionRequest::CONVERSION:
@@ -184,7 +195,7 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
                                       Segments* segments) const {
   if (segments == nullptr || capability(request) == NOT_AVAILABLE ||
       segments->resized() || segments->conversion_segments_size() == 0 ||
-      segments->conversion_segments_size() > 8) {
+      segments->conversion_segments_size() > rekey::kLongClauseUnits) {
     return false;
   }
   // A prediction query drops unresolved trailing romaji. Never let accepting
@@ -198,6 +209,9 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   const bool predict = request.request_type() != ConversionRequest::CONVERSION;
   const auto policy = rekey::Policy(request.config());
   const bool aggressive = !predict && policy.aggressive_candidates();
+  const bool extended = segments->conversion_segments_size()>rekey::kShortClauseUnits ||
+      request.key().size()>rekey::kShortClauseReadingBytes;
+  if(extended&&!aggressive)return false;
   const size_t full_last = segments->conversion_segments_size() - 1;
   // The earlier punctuation path only supports terminal marks. A separate
   // self-contained branch handles one complete clause anywhere in a
@@ -225,10 +239,11 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       for(size_t j=i+1;j<=full_last;++j)
         if(!TerminalMark(segments->conversion_segment(j),pos_,true))internal_mark=true;
     }
+    if(extended&&!internal_mark)return false;
     if(internal_mark||(personal_clause&&has_mark)){
-      std::array<rekey::NativeClauseUnit,8> units{};
-      std::array<rekey::NativeTeUnit,8> native{};
-      std::array<size_t,8> offsets{};
+      std::array<rekey::NativeClauseUnit,rekey::kLongClauseUnits> units{};
+      std::array<rekey::NativeTeUnit,rekey::kLongClauseUnits> native{};
+      std::array<size_t,rekey::kLongClauseUnits> offsets{};
       std::string all;
       for(size_t i=0;i<=full_last;++i){
         const auto& part=segments->conversion_segment(i);
@@ -325,6 +340,8 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       // existing native grammatical suffix path and its preview rules.
     }
   }
+  // None of the short preview/suggestion paths may run on a longer span.
+  if(extended)return false;
   size_t last=full_last;
   std::string terminal_marks;
   if(aggressive){

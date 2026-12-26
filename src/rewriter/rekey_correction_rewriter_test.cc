@@ -1463,6 +1463,18 @@ TEST_F(RekeyCorrectionTest, NounReportConnectorKeepsNativeHead) {
   EXPECT_FALSE(Run("しりょうをふままえて"));
 }
 
+TEST_F(RekeyCorrectionTest, NounAttributiveConnectorOnlyRepairsWitnessedTail) {
+  config_.set_rekey_correction_level(4);
+  auto* noun=Add("しょうがい","障害");noun->lid=noun->rid=pos_.GetGeneralNounId();
+  Add("にきいいんする","にきいいんする");
+  ASSERT_TRUE(Run("しょうがいにきいいんする"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"障害");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(1).value,"にきいんする");
+  EXPECT_TRUE(segments_.conversion_segment(1).candidate(1).attributes&converter::Attribute::NO_LEARNING);
+  segments_.Clear();noun=Add("しょうがい","障害");noun->lid=noun->rid=pos_.GetUniqueNounId();
+  Add("にきいいんする","にきいいんする");EXPECT_FALSE(Run("しょうがいにきいいんする"));
+}
+
 TEST_F(RekeyCorrectionTest, NounReportConnectorVettedDakuonAndSokuon) {
   config_.set_rekey_correction_level(4);
   auto* noun=Add("しりょう","資料");noun->lid=noun->rid=pos_.GetGeneralNounId();
@@ -2049,6 +2061,71 @@ TEST_F(RekeyCorrectionTest, WholePunctuatedCompositionKeepsNativePredicateFamili
   segments_.mutable_conversion_segment(3)->mutable_candidate(0)->attributes=0;
   context_.set_is_private_input(true);
   EXPECT_FALSE(Run("かくにん。わかればおしえていただけまますか"));
+}
+
+TEST_F(RekeyCorrectionTest, LongBusinessCompositionExplicitOnlyAndAllSurfacesPreserved) {
+  config_.set_rekey_correction_level(4);
+  std::string reading,expected;
+  const auto build=[&](int clauses,bool marks=true) {
+    segments_.Clear();reading.clear();expected.clear();
+    for(int i=0;i<clauses;++i){
+      const auto* noun=i%2?"せっていを":"しりょうを";
+      const auto* surface=i%2?"設定を":"資料を";
+      Add(noun,surface);reading+=noun;if(i)expected+=surface;
+      auto* head=Add("よんで","読んで");
+      head->lid=pos_.GetWeakCompoundVerbSuffixId();head->rid=pos_.GetVerbSuffixId();
+      head->content_key="よん";head->content_value="読ん";
+      reading+="よんで";if(i)expected+="読んで";
+      const auto* typed=i%2?"いただけますか":"いたたけますか";
+      Add(typed,typed);reading+=typed;expected+="いただけますか";
+      if(marks){const auto* mark=i%2?"、":"。";Add(mark,mark);reading+=mark;expected+=mark;}
+    }
+  };
+  build(6);
+  ASSERT_EQ(segments_.conversion_segments_size(),24);
+  ASSERT_GT(reading.size(),rekey::kShortClauseReadingBytes);
+  ASSERT_LE(reading.size(),rekey::kLongClauseReadingBytes);
+  ASSERT_TRUE(Run(reading));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料を");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(0).value,"読んで");
+  const auto& repaired=segments_.conversion_segment(2).candidate(1);
+  EXPECT_EQ(repaired.value,expected);
+  EXPECT_EQ(repaired.key,reading.substr(std::string("しりょうをよんで").size()));
+  EXPECT_EQ(repaired.effective_converted_segment_count(),22);
+  EXPECT_TRUE(repaired.ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(repaired.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(repaired.attributes&converter::Attribute::NO_LEARNING);
+  EXPECT_FALSE(Run(reading));
+  build(6);Add("かくにん","確認");reading+="かくにん";
+  EXPECT_FALSE(Run(reading));  // 25 units
+  build(6);config_.set_rekey_correction_level(3);EXPECT_FALSE(Run(reading));
+  config_.set_rekey_correction_level(4);build(6);options_.request_type=RequestType::PREDICTION;
+  EXPECT_FALSE(Run(reading));options_.request_type=RequestType::CONVERSION;
+  build(6);context_.set_is_private_input(true);EXPECT_FALSE(Run(reading));context_.Clear();
+  build(6);segments_.mutable_conversion_segment(21)->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run(reading));
+  build(6);segments_.mutable_conversion_segment(3)->mutable_candidate(0)->value="、";
+  EXPECT_FALSE(Run(reading)); // punctuation mismatch is not a witnessed delimiter
+  build(4,false);EXPECT_FALSE(Run(reading)); // no internal punctuation
+  build(6);EXPECT_FALSE(Run(reading+"あ")); // incomplete query witness
+}
+TEST_F(RekeyCorrectionTest, LongExplicitPersonalRulesKeepIndependentUnitsAndMarks) {
+  config_.set_rekey_correction_level(4);
+  auto* rule=config_.add_rekey_typo_rules();rule->set_typed("かくんに");rule->set_corrected("かくにん");
+  rule->set_surface("確認");rule->set_allow_segments(true);
+  std::string reading,expected;
+  for(int i=0;i<6;++i){
+    Add("しりょうを","資料を");Add("かくん","かくん");Add("に","に");Add("。","。");
+    reading+="しりょうをかくんに。";if(i)expected+="資料を";expected+="確認。";
+  }
+  ASSERT_EQ(segments_.conversion_segments_size(),24);
+  ASSERT_TRUE(Run(reading));
+  const auto& repaired=segments_.conversion_segment(1).candidate(1);
+  EXPECT_EQ(repaired.value,expected);
+  EXPECT_EQ(repaired.effective_converted_segment_count(),23);
+  EXPECT_TRUE(repaired.ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(repaired.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(repaired.attributes&converter::Attribute::NO_LEARNING);
 }
 
 TEST_F(RekeyCorrectionTest, NativeGrammarKeepsExactTerminalPunctuation) {

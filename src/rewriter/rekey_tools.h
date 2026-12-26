@@ -70,6 +70,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {0,"文章差分 テキスト差分 設定比較 行番号 順序 入れ替え diff text line"},
   {3,"数値許容差 基準値 実測値 増減 数値差 numeric tolerance measurement variance"},
   {4,"ポート範囲点検 tcp udp ポート番号 重複 port range overlap"},
+  {3,"所属・権限の差分 グループ メンバー アクセス リスト AD ACL 権限 所属 membership relation permissions"},
 };
 // Explicit pin preferences only. The page ids are stable; appending
 // a tool never changes the meaning of existing pins. No use/visit history.
@@ -732,6 +733,33 @@ inline void OfferNounReportConnectors(std::string_view typed,
     {"とくら","とくらべて","と比べて、"},{"とくらべ","とくらべて","と比べて、"},
     {"とのひ","とのひかく","との比較、"},{"とのひか","とのひかく","との比較、"},
     {"につきまし","につきましては","につきましては、"},
+    // Distinguish connective and attributive forms: the user has typed
+    // the actual unique grammatical opening. No invented conclusion.
+    {"にかんす","にかんする","に関する"},
+    {"にたいす","にたいする","に対する"},
+    {"におけ","における","における"},
+    {"にもとづい","にもとづいて","に基づいて、"},
+    {"にともなっ","にともなって","に伴って、"},
+    {"にしたがっ","にしたがって","に従って、"},
+    {"にむけ","にむけて","に向けて、"},
+    {"にきいんし","にきいんして","に起因して、"},
+    {"にきいんす","にきいんする","に起因する"},
+    {"をりゆうとし","をりゆうとして","を理由として、"},
+    {"をもとにし","をもとにして","を元にして、"},
+    {"のゆうむにかかわ","のゆうむにかかわらず","の有無にかかわらず、"},
+    {"にかかわら","にかかわらず","にかかわらず、"},
+    {"にかぎっ","にかぎって","に限って、"},
+    {"にかぎら","にかぎらず","に限らず、"},
+    {"だけではな","だけではなく","だけではなく、"},
+    {"をちゅうしんとし","をちゅうしんとして","を中心として、"},
+    {"をこうりょし","をこうりょして","を考慮して、"},
+    {"とへいこうし","とへいこうして","と並行して、"},
+    {"のけっかをう","のけっかをうけて","の結果を受けて、"},
+    {"にあたっ","にあたって","にあたって、"},
+    {"にさいし","にさいして","に際して、"},
+    {"をきてんとし","をきてんとして","を起点として、"},
+    {"をぜんていとし","をぜんていとして","を前提として、"},
+    {"をじょうけんとし","をじょうけんとして","を条件として、"},
   };
   for(const auto& row:rows){
     if(partial!=row.prefix||!row.reading.starts_with(partial)||row.reading.size()<=partial.size())continue;
@@ -4329,6 +4357,132 @@ inline TableReconcileResult ReconcileTable(std::string_view a,std::string_view b
   }
   for(const auto& rec:blanks)
     if(!append_record(rec,rec.lines[0].empty()?"B空白キー":"A空白キー"))return fail("limit");
+  return r;
+}
+
+// Compare explicitly selected many-to-many relationship tuples, not unique
+// entities. Repeated exact tuples remain one observed relation with counts
+// and source record IDs. A-only/B-only describe the supplied tables only.
+struct RelationDiffOptions {
+  bool csv_a=false,csv_b=false,header=true;
+  std::string group_a="1",group_b="1",member_a="2",member_b="2";
+};
+struct RelationDiffResult {
+  std::string differences,all,summary,error;
+  size_t a_rows=0,b_rows=0,groups=0,relations=0,shared=0,a_only=0,b_only=0,
+      duplicate_relations=0,duplicate_a=0,duplicate_b=0,blank_a=0,blank_b=0,
+      ungrouped_a=0,ungrouped_b=0,error_row=0;
+  bool formula_like=false;
+};
+inline RelationDiffResult CompareRelations(std::string_view a,std::string_view b,
+                                           const RelationDiffOptions& o) {
+  auto fail=[](std::string why,size_t row=0) {
+    RelationDiffResult f;f.error=std::move(why);f.error_row=row;return f;
+  };
+  RelationDiffResult r;
+  const auto x=ParseTable(a,o.csv_a?',':'\t'),y=ParseTable(b,o.csv_b?',':'\t');
+  if(!x.error.empty())return fail("A:"+x.error);
+  if(!y.error.empty())return fail("B:"+y.error);
+  const size_t wa=x.rows.front().size(),wb=y.rows.front().size(),first=o.header?1:0;
+  for(size_t i=0;i<x.rows.size();++i)if(x.rows[i].size()!=wa)return fail("A:rectangle",i+1);
+  for(size_t i=0;i<y.rows.size();++i)if(y.rows[i].size()!=wb)return fail("B:rectangle",i+1);
+  const auto ga=LookupColumns(o.group_a,wa,8),gb=LookupColumns(o.group_b,wb,8),
+      ma=LookupColumns(o.member_a,wa,8),mb=LookupColumns(o.member_b,wb,8);
+  if(!ga||!gb||!ma||!mb||ga->size()!=gb->size()||ma->size()!=mb->size())
+    return fail("columns");
+  auto disjoint=[](const auto& g,const auto& m){
+    for(auto k:g)if(std::find(m.begin(),m.end(),k)!=m.end())return false;
+    return true;
+  };
+  if(!disjoint(*ga,*ma)||!disjoint(*gb,*mb))return fail("columns");
+  if(x.rows.size()==first&&y.rows.size()==first)return fail("empty");
+  struct Counts {
+    size_t shared=0,a_only=0,b_only=0,dup_a=0,dup_b=0,blank_a=0,blank_b=0;
+  };
+  struct Relation {
+    TableRow group,member;std::array<std::vector<size_t>,2> refs;
+    bool blank=false;
+  };
+  std::map<TableRow,Counts> groups;
+  std::map<std::pair<TableRow,TableRow>,size_t> by_relation;
+  std::vector<Relation> relations,blanks;
+  auto component=[](const TableRow& row,const std::vector<size_t>& columns) {
+    TableRow result;bool blank=false;
+    for(size_t c:columns){const auto& v=row[c];result.push_back(v);blank|=v.find_first_not_of(" \t\r\n")==v.npos;}
+    return std::pair{std::move(result),blank};
+  };
+  auto add=[&](const ParsedTable& p,const std::vector<size_t>& gc,const std::vector<size_t>& mc,size_t side){
+    for(size_t i=first;i<p.rows.size();++i){
+      auto [g,g_blank]=component(p.rows[i],gc);
+      auto [m,m_blank]=component(p.rows[i],mc);
+      if(g_blank||m_blank){
+        Relation rel{g,m,{},true};rel.refs[side].push_back(i+1);blanks.push_back(std::move(rel));
+        if(side==0)++r.blank_a;else ++r.blank_b;
+        if(g_blank){if(side==0)++r.ungrouped_a;else ++r.ungrouped_b;}
+        else {auto& c=groups[g];if(side==0)++c.blank_a;else ++c.blank_b;}
+      } else {
+        groups.try_emplace(g);
+        const auto [it,inserted]=by_relation.emplace(std::pair{g,m},relations.size());
+        if(inserted)relations.push_back({std::move(g),std::move(m),{},false});
+        relations[it->second].refs[side].push_back(i+1);
+      }
+    }
+  };
+  r.a_rows=x.rows.size()-first;r.b_rows=y.rows.size()-first;
+  add(x,*ga,*ma,0);add(y,*gb,*mb,1);
+  r.relations=relations.size();r.groups=groups.size();
+  auto append=[&](std::string& dest,const TableRow& row){
+    if(!dest.empty())dest+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)dest+='\t';
+      const auto& v=row[i];const auto pos=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=pos!=v.npos&&std::string_view("=+-@").find(v[pos])!=v.npos;
+      const bool quote=v.find_first_of("\t\r\n\"")!=v.npos;
+      if(quote)dest+='"';
+      for(char c:v){if(c=='"')dest+='"';dest+=c;if(dest.size()>1048576)return false;}
+      if(quote)dest+='"';
+      if(dest.size()>1048576)return false;
+    }
+    return true;
+  };
+  auto ids=[](const std::vector<size_t>& rows){std::string s;for(auto i:rows){if(!s.empty())s+=',';s+=std::to_string(i);}return s;};
+  TableRow h={"区分","重複"};
+  for(size_t i=0;i<ga->size();++i)h.push_back("主体"+std::to_string(i+1));
+  for(size_t i=0;i<ma->size();++i)h.push_back("関連値"+std::to_string(i+1));
+  h.insert(h.end(),{"A件数","B件数","Aレコード","Bレコード"});
+  if(!append(r.all,h)||!append(r.differences,h))return fail("limit");
+  auto render=[&](const Relation& rec){
+    const auto na=rec.refs[0].size(),nb=rec.refs[1].size();
+    const bool dup=na>1||nb>1;
+    const char* status=rec.blank?(na?"A空欄・要確認":"B空欄・要確認"):na&&nb?"共通":na?"Aのみ":"Bのみ";
+    const char* d=na>1&&nb>1?"A/B重複":na>1?"A重複":nb>1?"B重複":"";
+    if(!rec.blank){
+      auto& c=groups[rec.group];
+      if(na&&nb){++c.shared;++r.shared;}else if(na){++c.a_only;++r.a_only;}else{++c.b_only;++r.b_only;}
+      if(dup)++r.duplicate_relations;
+      if(na>1){c.dup_a+=na-1;r.duplicate_a+=na-1;}
+      if(nb>1){c.dup_b+=nb-1;r.duplicate_b+=nb-1;}
+    }
+    TableRow row={status,d};
+    row.insert(row.end(),rec.group.begin(),rec.group.end());row.insert(row.end(),rec.member.begin(),rec.member.end());
+    row.insert(row.end(),{std::to_string(na),std::to_string(nb),ids(rec.refs[0]),ids(rec.refs[1])});
+    return append(r.all,row)&&((!rec.blank&&na&&nb&&!dup)||append(r.differences,row));
+  };
+  for(const auto& rec:relations)if(!render(rec))return fail("limit");
+  for(const auto& rec:blanks)if(!render(rec))return fail("limit");
+  TableRow sh;
+  for(size_t i=0;i<ga->size();++i)sh.push_back("主体"+std::to_string(i+1));
+  sh.insert(sh.end(),{"A関連数","B関連数","共通","Aのみ","Bのみ","A余分な重複行","B余分な重複行","A空欄行","B空欄行","確認"});
+  if(!append(r.summary,sh))return fail("limit");
+  for(const auto& [g,c]:groups){
+    TableRow row=g;
+    const bool issue=c.dup_a||c.dup_b||c.blank_a||c.blank_b;
+    row.insert(row.end(),{std::to_string(c.shared+c.a_only),std::to_string(c.shared+c.b_only),
+      std::to_string(c.shared),std::to_string(c.a_only),std::to_string(c.b_only),
+      std::to_string(c.dup_a),std::to_string(c.dup_b),std::to_string(c.blank_a),
+      std::to_string(c.blank_b),issue?"空欄・重複を確認":c.a_only||c.b_only?"入力差あり":"入力上一致"});
+    if(!append(r.summary,row))return fail("limit");
+  }
   return r;
 }
 
