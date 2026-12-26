@@ -863,6 +863,7 @@ class Tools final : public QDialog {
     BuildPortRanges(page(QStringLiteral("ポート範囲点検")));
     BuildRelationDiff(page(QStringLiteral("所属・権限の差分")));
     BuildEventXml(page(QStringLiteral("WindowsイベントXML")));
+    BuildSchemaMapping(page(QStringLiteral("表の標準化")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -2283,6 +2284,49 @@ class Tools final : public QDialog {
     for(auto* item:{header,skip})connect(item,&QCheckBox::toggled,this,[=](bool){clear();});
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
     v->addWidget(status);v->addWidget(Hint(QStringLiteral("キーの重複、列名の重複、先頭ゼロ、空欄をそのまま保持します。元レコードは見出しを含む1始まりのレコード番号で、引用符内の改行は数えません。空欄除外は明示選択時のみ。元データの変更・保存・通信はしません。")));
+  }
+
+  void BuildSchemaMapping(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("CSV・TSVの列名を基準に、毎回同じ提出用の列順・列名に整えます。元表の行順・セル内容を保持。列がない場合と元の空欄は監査表で区別します。")));
+    auto* format=new QComboBox;format->setObjectName("rekeySchemaFormat");format->addItems({QStringLiteral("TSV"),QStringLiteral("CSV")});v->addWidget(format);
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeySchemaSource");source->setAccessibleName(QStringLiteral("元表（先頭行は列名）"));source->setPlaceholderText(QStringLiteral("元表を貼り付け：端末名\t資産番号\tIP\nPC-01\t0001\t192.0.2.1"));source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setMinimumHeight(100);v->addWidget(source,1);
+    auto* rules=new QPlainTextEdit;rules->setObjectName("rekeySchemaRules");rules->setAccessibleName(QStringLiteral("列対応表（TSV）"));rules->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);rules->setLineWrapMode(QPlainTextEdit::NoWrap);rules->setMinimumHeight(115);
+    rules->setPlainText(QStringLiteral("出力列名\t種別\t元列名または固定値\n管理番号\t列\t資産番号\nPC名\t列\t端末名\nIPアドレス\t任意列\tIP\n備考\t空欄\t"));
+    v->addWidget(Hint(QStringLiteral("列対応表（タブ区切り）：列＝必須、任意列＝無い場合だけ空欄、候補列／任意候補列＝別名を | で区切る（2列以上該当は中止）、固定＝全行に指定文字、空欄＝明示空欄。完全一致・大文字小文字区別。出力列名は一意。")));v->addWidget(rules,1);
+    auto* status=Hint(QString());status->setObjectName("rekeySchemaStatus");status->setTextFormat(Qt::PlainText);
+    auto* view=new QComboBox;view->setObjectName("rekeySchemaView");view->addItems({QStringLiteral("標準化した表"),QStringLiteral("列対応・欠落・未使用監査")});v->addWidget(view);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeySchemaOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(100);
+    auto result=std::make_shared<rekey_tools::TableSchemaResult>();
+    auto show=[=]{const auto& text=view->currentIndex()==0?result->text:result->audit;output->setPlainText(QString::fromUtf8(text.data(),text.size()));};
+    auto* run=Action(v,QStringLiteral("標準化する"),[=]{
+      *result=rekey_tools::StandardizeTable(source->toPlainText().toUtf8().toStdString(),rules->toPlainText().toUtf8().toStdString(),format->currentIndex()==1);
+      show();auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!result->error.empty()){
+        QString message=QStringLiteral("入力形式・列名・上限を確認してください。");
+        if(result->error=="missing_required")message=QStringLiteral("対応表の必須元列がありません。出力を停止しました。");
+        else if(result->error=="ambiguous_alias")message=QStringLiteral("候補列が複数存在します。どの元列を使うか決めてください。出力を停止しました。");
+        else if(result->error=="alias_names")message=QStringLiteral("候補列名は1〜8個、空欄・重複なしで指定してください。");
+        else if(result->error=="source_header")message=QStringLiteral("元表の列名が空欄または重複しています。");
+        else if(result->error=="mapping_header")message=QStringLiteral("対応表の見出しは指定の3列にしてください。");
+        else if(result->error=="rectangle")message=QStringLiteral("元表の列数が一致しません。");
+        status->setText(message+QStringLiteral("（%1 / %2行）").arg(QChar::fromLatin1(result->error_input)).arg(n(result->error_row)));return;
+      }
+      status->setText(QStringLiteral("%1行 / %2列 / 任意列の欠落 %3列（%4セル） / 未使用元列 %5列\nExcelへの貼り付け先は文字列形式に設定してください。").arg(n(result->rows)).arg(n(result->cols)).arg(n(result->missing_columns)).arg(n(result->missing_cells)).arg(n(result->unused)));
+    });run->setObjectName("rekeySchemaRun");
+    auto* starter=Action(v,QStringLiteral("元表の列名から対応表ひな形を作る"),[=]{
+      *result=rekey_tools::SchemaTemplateFromTable(source->toPlainText().toUtf8().toStdString(),format->currentIndex()==1);
+      view->setCurrentIndex(0);show();
+      if(!result->error.empty()){status->setText(QStringLiteral("ひな形を作成できません。元表の列名・列数・形式を確認してください。"));return;}
+      status->setText(QStringLiteral("対応表ひな形 %1列。既存対応表は変更していません。表示をコピーし、必要な部分を編集して対応表に貼り付けてください。").arg(static_cast<qulonglong>(result->cols)));
+    });starter->setObjectName("rekeySchemaStarter");
+    v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示中の表をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeySchemaCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    connect(source,&QPlainTextEdit::textChanged,this,clear);connect(rules,&QPlainTextEdit::textChanged,this,clear);
+    connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    v->addWidget(Hint(QStringLiteral("元表と対応表は変更・保存・通信しません。定型の対応表は自分で控えて再利用できます。空欄・先頭ゼロ・長いID・引用セルをそのまま保持し、数式は実行しません。")));v->addStretch();
   }
 
   void BuildColumnTransform(QVBoxLayout* v) {

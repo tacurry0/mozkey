@@ -219,6 +219,162 @@ std::optional<InnerPredicateWitness> FindInnerPredicate(
   return witness;
 }
 
+// The ordinary native predictor often exposes part of a connector as a
+// second inner unit, e.g. 設定 | に関し. Read all exact lengths first,
+// then require a system dictionary noun witness immediately before a
+// known converted partial. No fuzzy match or borrowing a leading POS.
+void OfferInnerConvertedNounConnector(const ConversionRequest& request,
+    const converter::Candidate& base,dictionary::PosMatcher pos,
+    const dictionary::DictionaryInterface& dictionary,
+    rekey_tools::InlinePhraseCollector* picks,
+    size_t suffix_key_at,size_t suffix_value_at){
+  struct Unit {size_t ka,va,ck,cv;};
+  std::vector<Unit> units;
+  size_t ka=0,va=0;
+  bool suffix_boundary=false;
+  for(auto encoded:base.inner_segment_boundary){
+    const auto len=converter::DecodeLengths(encoded);
+    if(!len.key_len||!len.value_len||len.content_key_len>len.key_len||
+       len.content_value_len>len.value_len||ka+len.key_len>base.key.size()||
+       va+len.value_len>base.value.size()||
+       (len.content_key_len==0)!=(len.content_value_len==0))return;
+    const auto key=std::string_view(base.key).substr(ka,len.key_len);
+    const auto value=std::string_view(base.value).substr(va,len.value_len);
+    if(!Util::IsValidUtf8(key)||!Util::IsValidUtf8(value)||
+       (len.content_key_len&&!Util::IsValidUtf8(key.substr(0,len.content_key_len)))||
+       (len.content_value_len&&!Util::IsValidUtf8(value.substr(0,len.content_value_len))))return;
+    if(ka==suffix_key_at&&va==suffix_value_at)suffix_boundary=true;
+    units.push_back({ka,va,len.content_key_len,len.content_value_len});
+    ka+=len.key_len;va+=len.value_len;
+  }
+  if(!suffix_boundary||ka!=base.key.size()||va!=base.value.size())return;
+  for(auto i=units.rbegin();i!=units.rend();++i){
+    if(i->ka<suffix_key_at||i->va<suffix_value_at||i->ck<6||!i->cv)continue;
+    const size_t ke=i->ka+i->ck,ve=i->va+i->cv;
+    const auto tail_key=std::string_view(base.key).substr(ke);
+    const auto tail_value=std::string_view(base.value).substr(ve);
+    if(!rekey_tools::FindConvertedNounConnector(tail_key,tail_value))continue;
+    // One exact lexical unit and exact explicitly typed suffix. The prefix
+    // inside this uncommitted candidate is retained byte-for-byte.
+    const auto lexical_key=std::string_view(base.key).substr(i->ka,i->ck);
+    const auto lexical_value=std::string_view(base.value).substr(i->va,i->cv);
+    if(Util::GetScriptType(lexical_key)!=Util::HIRAGANA)continue;
+    const auto witness=FindInnerPredicate(dictionary,pos,lexical_key,lexical_value,request.options());
+    if(!witness||!witness->profile.noun_connector)continue;
+    const auto n=picks->values().size();
+    rekey_tools::OfferConvertedNounConnector(
+        std::string_view(base.key).substr(suffix_key_at),
+        std::string_view(base.value).substr(suffix_value_at),
+        std::string_view(base.key).substr(suffix_key_at,ke-suffix_key_at),
+        std::string_view(base.value).substr(suffix_value_at,ve-suffix_value_at),
+        true,picks);
+    if(picks->values().size()!=n)return;
+  }
+}
+
+void OfferSplitRawPredicate(const ConversionRequest& request,
+    const converter::Candidate& base,dictionary::PosMatcher pos,
+    const dictionary::DictionaryInterface& dictionary,
+    rekey_tools::InlinePhraseCollector* picks,size_t suffix_key_at,size_t suffix_value_at){
+  size_t ka=0,va=0;
+  std::vector<rekey_tools::RawTailUnit> units;
+  for(const auto encoded:base.inner_segment_boundary){
+    const auto len=converter::DecodeLengths(encoded);
+    if(!len.key_len||!len.value_len||len.content_key_len>len.key_len||
+       len.content_value_len>len.value_len||ka+len.key_len>base.key.size()||
+       va+len.value_len>base.value.size())return;
+    const auto key=std::string_view(base.key).substr(ka,len.key_len);
+    const auto value=std::string_view(base.value).substr(va,len.value_len);
+    const auto ck=key.substr(0,len.content_key_len),cv=value.substr(0,len.content_value_len);
+    if(!Util::IsValidUtf8(key)||!Util::IsValidUtf8(value)||
+       (!ck.empty()&&!Util::IsValidUtf8(ck))||(!cv.empty()&&!Util::IsValidUtf8(cv)))return;
+    units.push_back({key,value,ck,cv});ka+=len.key_len;va+=len.value_len;
+  }
+  const auto b=rekey_tools::FindSplitRawTail(base.key,base.value,units,suffix_key_at,suffix_value_at);
+  if(!b)return;
+  const auto lexical_key=std::string_view(base.key).substr(b->key_at,b->content_key_size);
+  const auto lexical_value=std::string_view(base.value).substr(b->value_at,b->content_value_size);
+  const auto tail=std::string_view(base.key).substr(b->key_at+b->content_key_size);
+  const auto witness=FindInnerPredicate(dictionary,pos,lexical_key,lexical_value,request.options());
+  if(!witness)return;
+  converter::Candidate final;
+  final.key=std::string(std::string_view(base.key).substr(b->key_at));
+  final.value=std::string(std::string_view(base.value).substr(b->value_at));
+  final.content_key=std::string(lexical_key);final.content_value=std::string(lexical_value);
+  final.lid=witness->lid;
+  const auto evidence=ResolveIStemVoicing(&dictionary,pos,final,final.key,request.options());
+  rekey_tools::OfferWitnessedInnerPredicate(
+      std::string_view(base.key).substr(suffix_key_at),
+      std::string_view(base.value).substr(suffix_value_at),
+      std::string_view(base.key).substr(suffix_key_at,b->key_at-suffix_key_at),
+      std::string_view(base.value).substr(suffix_value_at,b->value_at-suffix_value_at),
+      lexical_key,lexical_value,tail,witness->profile,evidence,picks,true);
+}
+
+void OfferConvertedFormalUnit(const ConversionRequest& request,
+    const converter::Candidate& base,dictionary::PosMatcher pos,
+    const dictionary::DictionaryInterface& dictionary,
+    rekey_tools::InlinePhraseCollector* picks,size_t suffix_key_at,size_t suffix_value_at){
+  struct Unit{size_t ka,va,ck,cv;};
+  std::vector<Unit> units;
+  size_t ka=0,va=0;bool suffix_boundary=false;
+  if(base.inner_segment_boundary.empty()){
+    if(suffix_key_at||suffix_value_at)return;
+    if(base.content_key.empty()||base.content_value.empty()||
+       !base.key.starts_with(base.content_key)||!base.value.starts_with(base.content_value)||
+       !Util::IsValidUtf8(base.content_key)||!Util::IsValidUtf8(base.content_value))return;
+    units.push_back({0,0,base.content_key.size(),base.content_value.size()});
+    ka=base.key.size();va=base.value.size();suffix_boundary=true;
+  }else{
+    for(const auto encoded:base.inner_segment_boundary){
+      const auto len=converter::DecodeLengths(encoded);
+      if(!len.key_len||!len.value_len||len.content_key_len>len.key_len||
+         len.content_value_len>len.value_len||ka+len.key_len>base.key.size()||
+         va+len.value_len>base.value.size()||
+         (len.content_key_len==0)!=(len.content_value_len==0))return;
+      const auto key=std::string_view(base.key).substr(ka,len.key_len);
+      const auto value=std::string_view(base.value).substr(va,len.value_len);
+      if(!Util::IsValidUtf8(key)||!Util::IsValidUtf8(value)||
+         (len.content_key_len&&!Util::IsValidUtf8(key.substr(0,len.content_key_len)))||
+         (len.content_value_len&&!Util::IsValidUtf8(value.substr(0,len.content_value_len)))||
+         (!len.content_key_len&&key!=value))return;
+      if(ka==suffix_key_at&&va==suffix_value_at)suffix_boundary=true;
+      units.push_back({ka,va,len.content_key_len,len.content_value_len});
+      ka+=len.key_len;va+=len.value_len;
+    }
+  }
+  if(!suffix_boundary||ka!=base.key.size()||va!=base.value.size())return;
+  // Probe at most four recent independently converted lexical units.
+  // A candidate is accepted only if its already-converted tail exactly
+  // matches a complete canonical grammar prefix, including every byte
+  // of any intervening native unit. No guessed segmentation or rewrites.
+  size_t tried=0;
+  for(auto i=units.rbegin();i!=units.rend()&&tried<4;++i){
+    if(i->ka<suffix_key_at||i->va<suffix_value_at||i->ck<6||!i->cv)continue;
+    const auto lk=std::string_view(base.key).substr(i->ka,i->ck);
+    const auto lv=std::string_view(base.value).substr(i->va,i->cv);
+    const auto tail=std::string_view(base.key).substr(i->ka+i->ck);
+    const auto value_tail=std::string_view(base.value).substr(i->va+i->cv);
+    if(lk==lv||tail==value_tail||value_tail.empty()||
+       !rekey_tools::InlineKanaReading(tail,6)||Util::GetScriptType(lk)!=Util::HIRAGANA)continue;
+    ++tried;
+    const auto witness=FindInnerPredicate(dictionary,pos,lk,lv,request.options());
+    if(!witness)continue;
+    converter::Candidate raw;
+    raw.key=std::string(lk)+std::string(tail);raw.value=std::string(lv)+std::string(tail);
+    raw.content_key=std::string(lk);raw.content_value=std::string(lv);raw.lid=witness->lid;
+    const auto evidence=ResolveIStemVoicing(&dictionary,pos,raw,raw.key,request.options());
+    const auto before=picks->values().size();
+    rekey_tools::OfferPreservedConvertedPredicate(
+        std::string_view(base.key).substr(suffix_key_at),
+        std::string_view(base.value).substr(suffix_value_at),
+        std::string_view(base.key).substr(suffix_key_at,i->ka-suffix_key_at),
+        std::string_view(base.value).substr(suffix_value_at,i->va-suffix_value_at),
+        lk,lv,witness->profile,evidence,picks);
+    if(picks->values().size()!=before)return;
+  }
+}
+
 void OfferNativeInnerPredicate(const ConversionRequest& request,
     const converter::Candidate& base,dictionary::PosMatcher pos,
     const dictionary::DictionaryInterface* dictionary,
@@ -226,6 +382,13 @@ void OfferNativeInnerPredicate(const ConversionRequest& request,
     size_t suffix_key_at=0,size_t suffix_value_at=0,bool long_punctuated=false){
   if(!dictionary||!picks||base.inner_segment_boundary.size()<2||
      base.inner_segment_boundary.size()>(long_punctuated?rekey_tools::kLongInlineUnits:8)||base.key!=request.key())return;
+  const size_t before_converted=picks->values().size();
+  OfferInnerConvertedNounConnector(request,base,pos,*dictionary,picks,suffix_key_at,suffix_value_at);
+  if(picks->values().size()!=before_converted)return;
+  OfferSplitRawPredicate(request,base,pos,*dictionary,picks,suffix_key_at,suffix_value_at);
+  if(picks->values().size()!=before_converted)return;
+  OfferConvertedFormalUnit(request,base,pos,*dictionary,picks,suffix_key_at,suffix_value_at);
+  if(picks->values().size()!=before_converted)return;
   size_t key_at=0,value_at=0,key_prefix=0,value_prefix=0;
   size_t content_key_size=0,content_value_size=0;
   bool suffix_boundary=false;
@@ -520,6 +683,8 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
                 compatible_past,pos->IsRekeyTeGenericTaStem(base.lid),
                 pos->IsRekeyConditionalStem(base.lid),&picks,evidence);
           }
+          if(picks.values().size()==before&&dictionary)
+            OfferConvertedFormalUnit(request,base,*pos,*dictionary,&picks,0,0);
         }
       }
       if (picks.values().size() > before || picks.values().size() == 3) break;

@@ -43,8 +43,8 @@ REVISION = 100
 # User-facing Mozkey release version.  This is shown in the About dialog and
 # should match the GitHub release tag without the leading "v".
 MOZKEY_RELEASE_VERSION_MAJOR = 0
-MOZKEY_RELEASE_VERSION_MINOR = 6
-MOZKEY_RELEASE_VERSION_PATCH = 96
+MOZKEY_RELEASE_VERSION_MINOR = 7
+MOZKEY_RELEASE_VERSION_PATCH = 2
 
 # macOS bundle and installer versions must advance beyond existing Mozc builds
 # (such as 3.33.6153.101) while retaining the user-visible Mozkey version.

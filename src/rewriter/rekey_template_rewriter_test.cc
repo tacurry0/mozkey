@@ -582,6 +582,128 @@ TEST(RekeyTemplateRewriterTest, InnerClauseUsesFinalDictionaryPredicate) {
 }
 
 
+TEST(RekeyTemplateRewriterTest, SplitRawFunctionalTailUsesNearestDictionaryStem) {
+  testing::MockDataManager data;
+  const dictionary::PosMatcher pos(data.GetPosMatcherData());
+  IStemDictionary dict;
+  const auto polite=pos.GetRekeyDesireVerbStemId();
+  const auto neg=pos.GetRekeyNegativeVerbStemId();
+  const auto terminal=pos.GetRekeyTerminalVerbId();
+  const auto adjective=pos.GetRekeyContinuativeAdjectiveId();
+  dict.tokens.emplace_back("おくり","送り",500,polite,polite,dictionary::Token::NONE);
+  dict.tokens.emplace_back("おくら","送ら",500,neg,neg,dictionary::Token::NONE);
+  dict.tokens.emplace_back("しらべる","調べる",500,terminal,terminal,dictionary::Token::NONE);
+  dict.tokens.emplace_back("むずかしく","難しく",500,adjective,adjective,dictionary::Token::NONE);
+  RekeyTemplateRewriter rewriter(pos,dict);
+  config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  commands::Context ctx;commands::Request style;
+  const auto check=[&](std::string stem,std::string converted,std::string tail1,std::string tail2,
+                       std::vector<std::string> expected,bool malformed=false,uint32_t attrs=0,
+                       bool prefix=true,bool punctuated=false,bool occupied=false){
+    const std::string pk=punctuated?"かくにんしました、":"",pv=punctuated?"確認しました、":"";
+    const std::string sk=prefix?"しりょうを":"",sv=prefix?"資料を":"";
+    const std::string key=pk+sk+stem+tail1+tail2,value=pv+sv+converted+tail1+tail2;
+    Segments s;AddSegment(&s,key);
+    auto* top=s.mutable_conversion_segment(0)->mutable_candidate(0);
+    top->value=value;top->content_key=key;top->content_value=value;
+    top->lid=pos.GetGeneralNounId();top->rid=pos.GetFunctionalId();top->attributes=attrs;
+    const auto add=[&](size_t ks,size_t vs,size_t ck,size_t cv){
+      const auto lens=converter::EncodeLengths(ks,vs,ck,cv);
+      EXPECT_TRUE(lens);
+      if(lens)top->inner_segment_boundary.push_back(*lens);
+    };
+    if(punctuated)add(pk.size(),pv.size(),pk.size(),pv.size());
+    if(prefix)add(sk.size(),sv.size(),sk.size(),sv.size());
+    add(stem.size(),converted.size(),stem.size(),converted.size());
+    add(tail1.size(),tail1.size(),occupied?tail1.size():0,occupied?tail1.size():0);
+    if(!tail2.empty())add(tail2.size()-(malformed?1:0),tail2.size(),0,0);
+    auto req=ConversionRequestBuilder().SetConfig(cfg).SetContext(ctx).SetRequest(style)
+       .SetRequestType(ConversionRequest::SUGGESTION).SetKey(key).Build();
+    rewriter.Rewrite(req,&s);
+    const auto& seg=s.conversion_segment(0);
+    ASSERT_EQ(seg.candidates_size(),expected.size()+1)<<key;
+    EXPECT_EQ(seg.candidate(0).value,value);
+    for(size_t i=0;i<expected.size();++i){
+      const auto& c=seg.candidate(i+1);
+      EXPECT_EQ(c.value,value+expected[i]);EXPECT_EQ(c.key,key);
+      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+    }
+  };
+  check("おくり","送り","たい","と",{"思います。","考えています。"});
+  check("おくり","送り","たい","と",{"思います。","考えています。"},false,0,false);
+  check("おくり","送り","たい","と",{"思います。","考えています。"},false,0,true,true);
+  check("おくり","送り","たい","と",{"思います。","考えています。"},false,0,true,false,true);
+  check("おくら","送ら","なければ","なりま",{"せん。"});
+  check("しらべる","調べる","ことに","しま",{"す。","した。"});
+  check("むずかしく","難しく","なり","ま",{"す。","した。","せん。"});
+  check("おくり","贈り","たい","と",{});
+  check("おくり","送り","たい","と",{},true);
+  check("おくり","送り","たい","と",{},false,converter::Attribute::USER_DICTIONARY);
+  ctx.set_is_private_input(true);check("おくり","送り","たい","と",{});ctx.set_is_private_input(false);
+  style.set_rekey_app_style(2);check("おくり","送り","たい","と",{});style.set_rekey_app_style(0);
+  dict.tokens.emplace_back("おくり","送り",500,polite,polite,dictionary::Token::USER_DICTIONARY);
+  check("おくり","送り","たい","と",{});dict.tokens.pop_back();
+  dict.tokens.emplace_back("おくり","送り",500,neg,neg,dictionary::Token::NONE);
+  check("おくり","送り","たい","と",{});
+}
+
+TEST(RekeyTemplateRewriterTest, ConvertedFormalTailPreservesEntireNativeCandidate) {
+  testing::MockDataManager data;
+  const dictionary::PosMatcher pos(data.GetPosMatcherData());
+  IStemDictionary dict;
+  const auto terminal=pos.GetRekeyTerminalVerbId(), negative=pos.GetRekeyNegativeVerbStemId();
+  const auto adjective=pos.GetRekeyContinuativeAdjectiveId();
+  dict.tokens.emplace_back("しらべる","調べる",500,terminal,terminal,dictionary::Token::NONE);
+  dict.tokens.emplace_back("おくら","送ら",500,negative,negative,dictionary::Token::NONE);
+  dict.tokens.emplace_back("むずかしく","難しく",500,adjective,adjective,dictionary::Token::NONE);
+  RekeyTemplateRewriter rewriter(pos,dict);
+  config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  commands::Context ctx;commands::Request style;
+  const auto check=[&](std::string stem,std::string value,uint16_t lid,std::string tail,
+                       std::string written,std::vector<std::string> expected,bool split,
+                       bool marked=false,bool malformed=false,uint32_t attrs=0){
+    std::string pk=marked?"かくにんしました、":"",pv=marked?"確認しました、":"";
+    const std::string key=pk+stem+tail,native=pv+value+written;
+    Segments s;AddSegment(&s,key);
+    auto* top=s.mutable_conversion_segment(0)->mutable_candidate(0);
+    top->value=native;top->content_key=stem;top->content_value=value;
+    top->lid=lid;top->rid=pos.GetFunctionalId();top->attributes=attrs;
+    auto add=[&](size_t ks,size_t vs,size_t ck,size_t cv){
+      auto encoded=converter::EncodeLengths(ks,vs,ck,cv);EXPECT_TRUE(encoded);
+      if(encoded)top->inner_segment_boundary.push_back(*encoded);
+    };
+    if(marked)add(pk.size(),pv.size(),pk.size(),pv.size());
+    if(split){add(stem.size(),value.size(),stem.size(),value.size());
+      add(tail.size()-(malformed?1:0),written.size(),tail.size()-(malformed?1:0),written.size());}
+    auto req=ConversionRequestBuilder().SetConfig(cfg).SetContext(ctx).SetRequest(style)
+       .SetRequestType(ConversionRequest::SUGGESTION).SetKey(key).Build();
+    rewriter.Rewrite(req,&s);
+    const auto& seg=s.conversion_segment(0);ASSERT_EQ(seg.candidates_size(),expected.size()+1)<<key;
+    EXPECT_EQ(seg.candidate(0).value,native);
+    for(size_t i=0;i<expected.size();++i){
+      const auto& c=seg.candidate(i+1);
+      EXPECT_EQ(c.value,native+expected[i]);EXPECT_EQ(c.key,key);
+      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+    }
+  };
+  for(bool split:{false,true}){
+    check("しらべる","調べる",terminal,"ばあいに","場合に",{"は、"},split);
+    check("しらべる","調べる",terminal,"ことをぜんていとし","ことを前提とし",{"て、"},split);
+    check("おくら","送ら",negative,"ないばあ","ない場",{"合、"},split);
+    check("むずかしく","難しく",adjective,"ないばあ","ない場",{"合、"},split);
+    check("しらべる","調べる",terminal,"ばあいに","場愛に",{},split);
+    check("しらべる","調べる",terminal,"ばあいに","場合に",{},split,false,false,converter::Attribute::USER_DICTIONARY);
+  }
+  check("しらべる","調べる",terminal,"ばあいに","場合に",{"は、"},true,true);
+  check("しらべる","調べる",terminal,"ばあいに","場合に",{},true,false,true);
+  ctx.set_is_private_input(true);check("しらべる","調べる",terminal,"ばあいに","場合に",{},true);ctx.set_is_private_input(false);
+  style.set_rekey_app_style(2);check("しらべる","調べる",terminal,"ばあいに","場合に",{},true);style.set_rekey_app_style(0);
+  dict.tokens.emplace_back("しらべる","調べる",500,terminal,terminal,dictionary::Token::USER_DICTIONARY);
+  check("しらべる","調べる",terminal,"ばあいに","場合に",{},true);
+}
+
 TEST(RekeyTemplateRewriterTest, PredictsITInsideExactNativeSentence) {
   RekeyTemplateRewriter rewriter;
   config::Config cfg;cfg.set_rekey_correction_level(4);
@@ -715,6 +837,78 @@ TEST(RekeyTemplateRewriterTest, PunctuatedLastClauseKeepsExactNativePrefix) {
   const auto bad=converter::EncodeLengths(9,9,9,6);
   ASSERT_TRUE(a&&bad);top->inner_segment_boundary={*a,*bad};
   EXPECT_FALSE(rewriter.Rewrite(req,&s));
+}
+
+TEST(RekeyTemplateRewriterTest, ConvertedConnectorUsesIndependentNativeNoun) {
+  testing::MockDataManager data;
+  const dictionary::PosMatcher pos(data.GetPosMatcherData());
+  const auto noun=pos.GetGeneralNounId();
+  ASSERT_TRUE(pos.IsContentNoun(noun));
+  IStemDictionary dict;
+  dict.tokens.emplace_back("せってい","設定",500,noun,noun,dictionary::Token::NONE);
+  dict.tokens.emplace_back("しょうがい","障害",500,noun,noun,dictionary::Token::NONE);
+  RekeyTemplateRewriter rewriter(pos,dict);
+  config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  commands::Context context;commands::Request style;
+  const auto check=[&](std::string key,std::string value,std::string head_key,std::string head_value,
+      std::string reading_tail,std::string converted_tail,std::string expected,
+      bool split,bool malformed=false,uint32_t attrs=0){
+    Segments s;AddSegment(&s,key);
+    auto* top=s.mutable_conversion_segment(0)->mutable_candidate(0);
+    top->value=value;top->content_key=head_key;top->content_value=head_value;
+    top->lid=noun;top->rid=pos.GetFunctionalId();top->attributes=attrs;
+    if(split){
+      const auto a=converter::EncodeLengths(head_key.size(),head_value.size(),head_key.size(),head_value.size());
+      const auto b=converter::EncodeLengths(reading_tail.size()-(malformed?3:0),
+          converted_tail.size(),0,0);
+      ASSERT_TRUE(a&&b);top->inner_segment_boundary={*a,*b};
+    }
+    const auto request=ConversionRequestBuilder().SetConfig(cfg).SetRequest(style)
+        .SetContext(context).SetKey(key).SetRequestType(ConversionRequest::SUGGESTION).Build();
+    rewriter.Rewrite(request,&s);
+    const auto& seg=s.conversion_segment(0);
+    ASSERT_EQ(seg.candidates_size(),expected.empty()?1:2)<<key;
+    EXPECT_EQ(seg.candidate(0).value,value);
+    if(!expected.empty()){
+      EXPECT_EQ(seg.candidate(1).value,expected);
+      EXPECT_EQ(seg.candidate(1).key,key);
+      EXPECT_TRUE(seg.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(seg.candidate(1).attributes&converter::Attribute::NO_LEARNING);
+    }
+  };
+  check("せっていにかんし","設定に関し","せってい","設定","にかんし","に関し","設定に関して、",false);
+  check("せっていにかんし","設定に関し","せってい","設定","にかんし","に関し","設定に関して、",true);
+  check("しょうがいにきいんし","障害に起因し","しょうがい","障害","にきいんし","に起因し","障害に起因して、",true);
+  check("せっていにかんし","設定に関し","せってい","設定","にかんし","に関し","",true,true);
+  check("せっていにかんし","設定に監視","せってい","設定","にかんし","に監視","",true);
+  check("せっていにかんし","設定に関し","せってい","設定","にかんし","に関し","",true,false,converter::Attribute::USER_DICTIONARY);
+  context.set_is_private_input(true);
+  check("せっていにかんし","設定に関し","せってい","設定","にかんし","に関し","",true);
+  context.set_is_private_input(false);style.set_rekey_app_style(2);
+  check("せっていにかんし","設定に関し","せってい","設定","にかんし","に関し","",true);
+  style.set_rekey_app_style(0);
+  check("みかくにんにかんし","未確認に関し","みかくにん","未確認","にかんし","に関し","",true);
+  cfg.set_rekey_correction_level(4);
+  // Long marked composition still retains the native preceding clauses.
+  std::string prefix_key,prefix_value;
+  std::vector<uint32_t> boundaries;
+  for(int i=0;i<6;++i){
+    const std::string k="しりょうをかくにんしました",v="資料を確認しました";
+    prefix_key+=k+"。";prefix_value+=v+"。";
+    const auto a=converter::EncodeLengths(k.size(),v.size(),k.size(),v.size());
+    const auto mark=converter::EncodeLengths(3,3,3,3);
+    ASSERT_TRUE(a&&mark);boundaries.push_back(*a);boundaries.push_back(*mark);
+  }
+  const std::string key=prefix_key+"せっていにかんし",value=prefix_value+"設定に関し";
+  ASSERT_GT(key.size(),192);
+  Segments s;AddSegment(&s,key);auto* top=s.mutable_conversion_segment(0)->mutable_candidate(0);
+  top->value=value;top->content_value=value;top->lid=noun;top->rid=pos.GetFunctionalId();
+  const auto n=converter::EncodeLengths(12,6,12,6),t=converter::EncodeLengths(12,9,12,9);
+  ASSERT_TRUE(n&&t);boundaries.push_back(*n);boundaries.push_back(*t);top->inner_segment_boundary=boundaries;
+  ASSERT_TRUE(rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).SetKey(key)
+      .SetRequestType(ConversionRequest::SUGGESTION).Build(),&s));
+  ASSERT_GE(s.conversion_segment(0).candidates_size(),2);
+  EXPECT_EQ(s.conversion_segment(0).candidate(1).value,value+"て、");
 }
 
 TEST(RekeyTemplateRewriterTest, LongPunctuatedPredictionKeepsEveryNativeClause) {
@@ -1491,10 +1685,50 @@ TEST(RekeyToolsTest, ExplicitToolPinsKeepStableOrderAndBounds) {
   EXPECT_EQ(full.size(),kMaxToolPins);
 }
 
+TEST(RekeyToolsTest, StandardizeTablePreservesSourceAndAuditsMissing) {
+  using namespace rekey_tools;
+  const std::string schema="出力列名\t種別\t元列名または固定値\n"
+      "ID\t列\t番号\n名前\t列\t端末\nIP\t任意列\tIP\n備考\t空欄\t\n地域\t固定\t東京";
+  const auto r=StandardizeTable("端末,番号,余分\nPC,0001,unused",schema,true);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.rows,1);EXPECT_EQ(r.cols,5);
+  EXPECT_EQ(r.missing_columns,1);EXPECT_EQ(r.missing_cells,1);EXPECT_EQ(r.unused,1);
+  EXPECT_EQ(ParseTable(r.text,'\t').rows[1],(TableRow{"0001","PC","","","東京"}));
+  EXPECT_NE(r.audit.find("元列なし・空欄"),std::string::npos);
+  EXPECT_NE(r.audit.find("未使用元列"),std::string::npos);
+  const auto e=StandardizeTable("番号\t端末\tIP\n0001\t=TEXT\t",schema,false);
+  EXPECT_TRUE(e.error.empty());EXPECT_EQ(e.missing_cells,0);EXPECT_TRUE(e.formula_like);
+  EXPECT_NE(e.audit.find("IP\t任意列\tIP\t元列あり\t3\t1\t0"),std::string::npos);
+  const auto bad=StandardizeTable("番号\t番号\n001\t002",schema,false);
+  EXPECT_EQ(bad.error,"source_header");EXPECT_TRUE(bad.text.empty());EXPECT_TRUE(bad.audit.empty());
+  const auto missing=StandardizeTable("番号\n001",schema,false);
+  EXPECT_EQ(missing.error,"missing_required");EXPECT_TRUE(missing.text.empty());
+}
+
+TEST(RekeyToolsTest, SchemaAliasesAndTemplateAreExplicit) {
+  using namespace rekey_tools;
+  const std::string m="出力列名\t種別\t元列名または固定値\nID\t候補列\t資産番号|AssetID\nPC\t候補列\t端末名|ComputerName\nIP\t任意候補列\tIP|Address";
+  const auto r=StandardizeTable("ComputerName,AssetID,Address\nPC-01,000012,",m,true);
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(ParseTable(r.text,'\t').rows[1],(TableRow{"000012","PC-01",""}));
+  EXPECT_EQ(r.missing_columns,0);
+  EXPECT_NE(r.audit.find("採用元列: Address\t3\t1\t0"),std::string::npos);
+  const auto absent=StandardizeTable("端末名\t資産番号\nPC-01\t000012",m,false);
+  EXPECT_EQ(absent.text,r.text);EXPECT_EQ(absent.missing_columns,1);
+  EXPECT_NE(absent.audit.find("元列なし・空欄"),std::string::npos);
+  const auto ambiguous=StandardizeTable("端末名,ComputerName,AssetID\nPC,PC,01",m,true);
+  EXPECT_EQ(ambiguous.error,"ambiguous_alias");EXPECT_TRUE(ambiguous.text.empty());EXPECT_TRUE(ambiguous.audit.empty());
+  const auto recipe=SchemaTemplateFromTable("\"A\"\"B\",AssetID\nprivate,0001",true);
+  ASSERT_TRUE(recipe.error.empty());EXPECT_EQ(recipe.text.find("private"),std::string::npos);
+  const auto roundtrip=StandardizeTable("\"A\"\"B\",AssetID\nprivate,0001",recipe.text,true);
+  ASSERT_TRUE(roundtrip.error.empty());EXPECT_EQ(ParseTable(roundtrip.text,'\t').rows[0],(TableRow{"A\"B","AssetID"}));
+  EXPECT_EQ(SchemaTemplateFromTable("ID,ID\n1,2",true).error,"source_header");
+}
+
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
-  EXPECT_EQ(FindToolNavigation(-1,"").size(),47);
+  EXPECT_EQ(FindToolNavigation(-1,"").size(),48);
   EXPECT_EQ(FindToolNavigation(2,"windows event xml"),(std::vector<int>{46}));
+  EXPECT_EQ(FindToolNavigation(3,"schema mapping"),(std::vector<int>{47}));
   EXPECT_EQ(FindToolNavigation(3,"最新行抽出 latest"),(std::vector<int>{30}));
   EXPECT_EQ(FindToolNavigation(3,"path compare"),(std::vector<int>{29}));
   EXPECT_EQ(FindToolNavigation(3,"json records"),(std::vector<int>{28}));

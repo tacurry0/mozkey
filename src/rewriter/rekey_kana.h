@@ -260,6 +260,16 @@ bool NativeHonorificVerbBoundary(const NativeTeUnit& current,
 std::optional<std::string> RepairNativeHonorificAuxiliary(
     std::string_view typed, std::string_view native_tail,
     bool* reversible_preview=nullptr);
+// A conversion candidate can contain several exact native inner units even
+// when the converter exposes one outer segment. Flags are supplied only
+// after an independent exact system-dictionary lexical witness.
+struct CollapsedGrammarUnit {
+  std::string_view reading,surface,content_reading,content_surface;
+  uint32_t flags=0;
+};
+std::optional<Suggestion> RepairCollapsedNativeGrammar(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units);
 std::optional<Suggestion> Suggest(const Input& input,
                                   const StemDictionary& dictionary);
 

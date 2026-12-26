@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <utility>
 #include <vector>
 
 namespace mozc::rekey {
@@ -3787,6 +3788,62 @@ std::optional<Suggestion> Suggest(const Input& input,
     }
   }
   return std::nullopt;
+}
+
+std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
+    std::span<const CollapsedGrammarUnit> units){
+  if(units.size()<2||units.size()>kShortClauseUnits||typed.size()>kShortClauseReadingBytes||
+     native.empty()||native.size()>kShortClauseSurfaceBytes||!IsKana(typed))return std::nullopt;
+  size_t ka=0,va=0;
+  std::vector<std::pair<size_t,size_t>> offsets;
+  for(const auto& u:units){
+    if(u.reading.empty()||u.surface.empty()||u.reading.size()>typed.size()-ka||
+       u.surface.size()>native.size()-va||typed.substr(ka,u.reading.size())!=u.reading||
+       native.substr(va,u.surface.size())!=u.surface||
+       !u.reading.starts_with(u.content_reading)||!u.surface.starts_with(u.content_surface)||
+       u.content_reading.empty()!=u.content_surface.empty()||
+       (u.content_reading.empty()&&u.reading!=u.surface))return std::nullopt;
+    offsets.emplace_back(ka,va);ka+=u.reading.size();va+=u.surface.size();
+  }
+  if(ka!=typed.size()||va!=native.size())return std::nullopt;
+  // All separate following units must be entirely raw kana. Never skip a
+  // converted later unit or reinterpret an already converted grammatical word.
+  size_t end=units.size();
+  while(end>0){
+    const auto& u=units[end-1];if(u.reading!=u.surface||!IsKana(u.reading))break;
+    --end;
+  }
+  if(end==0||end==units.size())return std::nullopt;
+  const auto& u=units[end-1];const auto [head_key,head_value]=offsets[end-1];
+  constexpr uint32_t allowed=kClausePolite|kClauseNegative|kClauseDesire|
+      kClauseTerminal|kClauseAdjective|kClauseAdjectiveKu;
+  const uint32_t flags=u.flags&allowed;
+  if(!flags||u.content_reading.size()<2*kKana||u.content_surface.empty()||
+     u.content_reading==u.content_surface||!IsKana(u.content_reading))return std::nullopt;
+  const size_t key_end=head_key+u.content_reading.size();
+  const size_t value_end=head_value+u.content_surface.size();
+  const auto tail=typed.substr(key_end);
+  if(tail.empty()||native.substr(value_end)!=tail||!IsKana(tail))return std::nullopt;
+  std::optional<std::string> chosen;bool preview=true,ambiguous=false;
+  auto offer=[&](auto repair){
+    bool reversible=false;auto candidate=repair(&reversible);
+    if(!candidate||*candidate==tail)return;
+    if(chosen&&*chosen!=*candidate){ambiguous=true;return;}
+    if(!chosen)chosen=std::move(candidate);
+    // The original raw-tail grammar helpers already prove their reversible
+    // subset, including the witnessed fixed connective dakuten correction.
+    preview&=reversible;
+  };
+  if(flags&kClausePolite)offer([&](bool* p){return RepairNativePoliteAuxiliary(tail,tail,p);});
+  if(flags&kClauseNegative)offer([&](bool* p){return RepairNativeNegativeAuxiliary(tail,tail,p);});
+  if(flags&kClauseDesire)offer([&](bool* p){return RepairNativeDesireAuxiliary(tail,tail,p);});
+  if(flags&kClauseTerminal)offer([&](bool* p){return RepairNativeTerminalClause(tail,tail,p);});
+  if(flags&(kClauseTerminal|kClauseAdjective))offer([&](bool* p){return RepairNativeJudgementClause(tail,tail,(flags&kClauseAdjective)!=0,p);});
+  if(flags&kClauseAdjectiveKu)offer([&](bool* p){return RepairNativeAdjectiveKu(tail,tail,p);});
+  if(ambiguous||!chosen||chosen->empty())return std::nullopt;
+  std::string output(native.substr(0,value_end));output+=*chosen;
+  if(output.size()>kShortClauseSurfaceBytes||output==native)return std::nullopt;
+  return Suggestion{Kind::kReading,std::move(output),false,preview};
 }
 
 }  // namespace mozc::rekey

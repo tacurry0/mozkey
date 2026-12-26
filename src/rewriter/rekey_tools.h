@@ -72,6 +72,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {4,"ポート範囲点検 tcp udp ポート番号 重複 port range overlap"},
   {3,"所属・権限の差分 グループ メンバー アクセス リスト AD ACL 権限 所属 membership relation permissions"},
   {2,"WindowsイベントXML イベントビューアー XML ログ イベント ID システム EventData Provider windows event xml"},
+  {3,"表の標準化 列対応 列名 変換 提出形式 スキーマ 別名 ひな形 schema mapping normalize export alias template"},
 };
 // Explicit pin preferences only. The page ids are stable; appending
 // a tool never changes the meaning of existing pins. No use/visit history.
@@ -300,12 +301,15 @@ class InlinePhraseCollector {
     }
     if (std::find(values_.begin(), values_.end(), value) == values_.end()) {
       values_.emplace_back(value);
+      readings_.emplace_back(reading);
     }
   }
   const std::vector<std::string>& values() const { return values_; }
+  const std::vector<std::string>& readings() const { return readings_; }
  private:
   std::string typed_;
   std::vector<std::string> values_;
+  std::vector<std::string> readings_;
 };
 
 // Productive continuation of unfinished grammatical endings. Unlike fixed
@@ -745,6 +749,9 @@ inline void OfferPredicateContinuations(std::string_view typed,
 // an explicitly started distinguishing particle+reading; a bare noun or
 // particle cannot invent the relationship. Convert just the unfinished
 // grammatical tail, leaving the lexical native candidate byte-identical.
+inline void OfferConvertedNounConnector(std::string_view typed,
+    std::string_view native,std::string_view prefix_key,std::string_view prefix_value,
+    bool noun_witness,InlinePhraseCollector* collector);
 inline void OfferNounReportConnectors(std::string_view typed,
     std::string_view native,std::string_view content_key,std::string_view content_value,
     bool content_noun,InlinePhraseCollector* collector){
@@ -752,7 +759,11 @@ inline void OfferNounReportConnectors(std::string_view typed,
      native.size()>=216||content_key.size()<6||content_value.empty()||
      !typed.starts_with(content_key)||!native.starts_with(content_value))return;
   const auto partial=typed.substr(content_key.size());
-  if(partial.size()<6||native.substr(content_value.size())!=partial)return;
+  if(partial.size()<6)return;
+  if(native.substr(content_value.size())!=partial){
+    OfferConvertedNounConnector(typed,native,content_key,content_value,content_noun,collector);
+    return;
+  }
   struct Item{std::string_view prefix,reading,value;};
   constexpr Item rows[]={
     {"によ","により","により、"},{"によ","によって","によって、"},
@@ -816,6 +827,78 @@ inline void OfferNounReportConnectors(std::string_view typed,
     std::string value(content_value);value+=row.value;
     collector->Offer(key,value);
   }
+}
+
+// A native candidate may already render the partly typed grammar in
+// kanji, e.g. 設定に関し. Complete only exact, reviewed partial surfaces;
+// no re-conversion of the already typed lexical prefix or functional
+// surface. This is distinct from the raw-kana connector path above.
+struct ConvertedConnector {
+  std::string_view partial_key,partial_value,full_key,full_value;
+};
+inline constexpr ConvertedConnector kConvertedNounConnectors[]={
+  {"にかんし","に関し","にかんして","に関して、"},
+  {"にかんす","に関す","にかんする","に関する"},
+  {"にたいし","に対し","にたいして","に対して、"},
+  {"にたいす","に対す","にたいする","に対する"},
+  {"にもとづ","に基づ","にもとづき","に基づき、"},
+  {"にもとづい","に基づい","にもとづいて","に基づいて、"},
+  {"にともなっ","に伴っ","にともなって","に伴って、"},
+  {"にしたがっ","に従っ","にしたがって","に従って、"},
+  {"におうじ","に応じ","におうじて","に応じて、"},
+  {"にあわせ","に合わせ","にあわせて","に合わせて、"},
+  {"をふま","を踏ま","をふまえ","を踏まえ、"},
+  {"をつうじ","を通じ","をつうじて","を通じて、"},
+  {"をふくめ","を含め","をふくめて","を含めて、"},
+  {"をのぞい","を除い","をのぞいて","を除いて、"},
+  {"をたいしょうと","を対象と","をたいしょうとして","を対象として、"},
+  {"のいっかんと","の一環と","のいっかんとして","の一環として、"},
+  {"のかんてんか","の観点か","のかんてんから","の観点から、"},
+  {"のはんいない","の範囲内","のはんいないで","の範囲内で、"},
+  {"のじょうきょうにおう","の状況に応","のじょうきょうにおうじて","の状況に応じて、"},
+  {"にさきだ","に先立","にさきだち","に先立ち、"},
+  {"にくわえ","に加え","にくわえて","に加えて、"},
+  {"とくらべ","と比べ","とくらべて","と比べて、"},
+  {"とのひか","との比","とのひかく","との比較、"},
+  {"にむけ","に向け","にむけて","に向けて、"},
+  {"にきいんし","に起因し","にきいんして","に起因して、"},
+  {"にきいんす","に起因す","にきいんする","に起因する"},
+  {"をりゆうとし","を理由とし","をりゆうとして","を理由として、"},
+  {"をもとにし","を元にし","をもとにして","を元にして、"},
+  {"のゆうむにかかわ","の有無にかかわ","のゆうむにかかわらず","の有無にかかわらず、"},
+  {"にかぎっ","に限っ","にかぎって","に限って、"},
+  {"にかぎら","に限ら","にかぎらず","に限らず、"},
+  {"をちゅうしんとし","を中心とし","をちゅうしんとして","を中心として、"},
+  {"をこうりょし","を考慮し","をこうりょして","を考慮して、"},
+  {"とへいこうし","と並行し","とへいこうして","と並行して、"},
+  {"のけっかをう","の結果を受","のけっかをうけて","の結果を受けて、"},
+  {"にさいし","に際し","にさいして","に際して、"},
+  {"をきてんとし","を起点とし","をきてんとして","を起点として、"},
+  {"をぜんていとし","を前提とし","をぜんていとして","を前提として、"},
+  {"をじょうけんとし","を条件とし","をじょうけんとして","を条件として、"},
+};
+inline const ConvertedConnector* FindConvertedNounConnector(
+    std::string_view key,std::string_view value){
+  if(key==value)return nullptr;
+  for(const auto& row:kConvertedNounConnectors){
+    if(key==row.partial_key&&value==row.partial_value&&
+       row.full_key.starts_with(key)&&row.full_key.size()>key.size()&&
+       row.full_value.starts_with(value)&&row.full_value.size()>value.size())return &row;
+  }
+  return nullptr;
+}
+inline void OfferConvertedNounConnector(std::string_view typed,
+    std::string_view native,std::string_view prefix_key,std::string_view prefix_value,
+    bool noun_witness,InlinePhraseCollector* collector){
+  if(!collector||!noun_witness||!InlineReading(typed)||native.empty()||
+     native.size()>=216||prefix_key.size()<6||prefix_value.empty()||
+     !typed.starts_with(prefix_key)||!native.starts_with(prefix_value))return;
+  const auto* row=FindConvertedNounConnector(typed.substr(prefix_key.size()),
+      native.substr(prefix_value.size()));
+  if(!row)return;
+  std::string reading(typed);reading+=row->full_key.substr(row->partial_key.size());
+  std::string value(native);value+=row->full_value.substr(row->partial_value.size());
+  collector->Offer(reading,value);
 }
 
 // Independent nominal and i-adjective polite endings from exact native
@@ -1252,6 +1335,91 @@ inline void OfferWitnessedInnerPredicate(
     OfferClauseContinuations(typed,native,content_key,content_value,
         profile.terminal,profile.adjective,profile.past,profile.generic,
         profile.conditional,collector,evidence);
+}
+
+// Existing productive grammar already knows the canonical written forms.
+// If the native predictor has converted part of the grammatical tail,
+// allow a continuation only when that canonical output begins with the
+// entire original native candidate, byte for byte. The temporary raw-tail
+// probe is never displayed; it yields exact longer reading+surface pairs.
+inline void OfferPreservedConvertedPredicate(
+    std::string_view typed,std::string_view native,
+    std::string_view prefix_key,std::string_view prefix_value,
+    std::string_view lexical_key,std::string_view lexical_value,
+    PredicateProfile profile,IStemVoicing evidence,InlinePhraseCollector* collector){
+  if(!collector||!InlineReading(typed)||native.empty()||native.size()>=216||
+     prefix_key.empty()!=prefix_value.empty()||
+     lexical_key.size()<6||lexical_value.empty()||lexical_key==lexical_value)return;
+  profile.noun_connector=false;profile.nominal=false;
+  if(!profile.Any())return;
+  const std::string content_key=std::string(prefix_key)+std::string(lexical_key);
+  const std::string content_value=std::string(prefix_value)+std::string(lexical_value);
+  if(!typed.starts_with(content_key)||!native.starts_with(content_value))return;
+  const auto tail=typed.substr(content_key.size());
+  const auto converted_tail=native.substr(content_value.size());
+  if(!InlineKanaReading(tail,6)||converted_tail.empty()||converted_tail==tail)return;
+  const std::string raw=content_value+std::string(tail);
+  InlinePhraseCollector probe(typed);
+  OfferWitnessedInnerPredicate(typed,raw,prefix_key,prefix_value,lexical_key,
+      lexical_value,tail,profile,evidence,&probe,true);
+  for(size_t i=0;i<probe.values().size();++i){
+    const auto& value=probe.values()[i];
+    if(value.size()>native.size()&&value.starts_with(native))
+      collector->Offer(probe.readings()[i],value);
+  }
+}
+
+// Native real-time prediction can split a converted independent predicate
+// from one or more still-raw functional units, e.g. 送り | たい | と.
+// Recover the exact lexical/content boundary without borrowing a leading
+// POS, guessing a grammar token, or rewriting any preceding native surface.
+struct RawTailUnit {
+  std::string_view key,value,content_key,content_value;
+};
+struct RawTailBoundary {
+  size_t key_at,value_at,content_key_size,content_value_size;
+};
+inline std::optional<RawTailBoundary> FindSplitRawTail(
+    std::string_view key,std::string_view value,std::span<const RawTailUnit> units,
+    size_t suffix_key_at=0,size_t suffix_value_at=0){
+  if(units.size()<2||units.size()>kLongInlineUnits||
+     suffix_key_at>=key.size()||suffix_value_at>=value.size()||
+     !InlineReading(key.substr(suffix_key_at)))return std::nullopt;
+  size_t ka=0,va=0;bool suffix_boundary=false;
+  std::vector<RawTailBoundary> boundaries;
+  for(const auto& unit:units){
+    if(unit.key.empty()||unit.value.empty()||
+       unit.key.size()>key.size()-ka||unit.value.size()>value.size()-va||
+       key.substr(ka,unit.key.size())!=unit.key||
+       value.substr(va,unit.value.size())!=unit.value||
+       !unit.key.starts_with(unit.content_key)||!unit.value.starts_with(unit.content_value)||
+       unit.content_key.empty()!=unit.content_value.empty()||
+       (unit.content_key.empty()&&unit.key!=unit.value))return std::nullopt;
+    if(ka==suffix_key_at&&va==suffix_value_at)suffix_boundary=true;
+    boundaries.push_back({ka,va,unit.content_key.size(),unit.content_value.size()});
+    ka+=unit.key.size();va+=unit.value.size();
+  }
+  if(ka!=key.size()||va!=value.size()||!suffix_boundary)return std::nullopt;
+  size_t end=units.size();
+  while(end>0){
+    const auto& u=units[end-1];
+    const auto& b=boundaries[end-1];
+    if(b.key_at<suffix_key_at||b.value_at<suffix_value_at||u.key!=u.value||
+       !InlineKanaReading(u.key,3)||
+       !(u.content_key.empty()||(u.content_key==u.key&&u.content_value==u.value)))break;
+    --end;
+  }
+  if(end==0||end==units.size())return std::nullopt;
+  const auto& u=units[end-1];const auto& b=boundaries[end-1];
+  // The nearest independently converted unit must itself carry a lexical
+  // surface. Never skip a conflicting converted unit to guess an older word.
+  if(b.key_at<suffix_key_at||b.value_at<suffix_value_at||
+     u.content_key==u.content_value||u.content_key.size()<6||
+     !InlineKanaReading(u.content_key,6))return std::nullopt;
+  const auto tail=key.substr(b.key_at+b.content_key_size);
+  if(!InlineKanaReading(tail,3)||value.substr(b.value_at+b.content_value_size)!=tail)
+    return std::nullopt;
+  return b;
 }
 
 // Original compact picker catalog. Does not replace the full Mozc rewriters.
@@ -4248,6 +4416,143 @@ inline TableStackResult StackTables(std::string_view a,std::string_view b,
       }
       if(!append(out))return fail("limit",side,i+1);
     }
+  }
+  return r;
+}
+
+// Map an exported inventory to a repeatable report schema by exact column
+// names, not changing numbers/row order. Only explicitly optional columns
+// may be absent; audit separates absent columns from present empty cells.
+struct TableSchemaResult {
+  std::string text,audit,error;
+  size_t rows=0,cols=0,unused=0,missing_columns=0,missing_cells=0,error_row=0;
+  char error_input='-';
+  bool formula_like=false;
+};
+inline bool ValidSchemaColumn(std::string_view name) {
+  return !name.empty()&&name.size()<=512&&
+    name.find_first_not_of(" \t\r\n")!=name.npos&&name.find_first_of("\t\r\n")==name.npos;
+}
+// Produce an editable mapping starter, with headings only. Never copy any
+// source data cells into the recipe or overwrite an existing mapping.
+inline TableSchemaResult SchemaTemplateFromTable(std::string_view input,bool csv) {
+  auto fail=[](std::string why,size_t row=0){TableSchemaResult r;r.error=std::move(why);r.error_input='A';r.error_row=row;return r;};
+  const auto src=ParseTable(input,csv?',':'\t');
+  if(!src.error.empty())return fail(src.error);
+  const auto& heads=src.rows.front();
+  std::set<std::string> names;
+  if(heads.size()>256)return fail("limit",1);
+  for(const auto& name:heads)if(!ValidSchemaColumn(name)||!names.insert(name).second)return fail("source_header",1);
+  for(size_t i=1;i<src.rows.size();++i)if(src.rows[i].size()!=heads.size())return fail("rectangle",i+1);
+  TableSchemaResult r;r.rows=src.rows.size()-1;r.cols=heads.size();
+  r.text="出力列名\t種別\t元列名または固定値";
+  for(const auto& name:heads){
+    std::string cell;
+    if(name.find('"')!=name.npos){
+      cell+='"';for(char c:name){if(c=='"')cell+='"';cell+=c;}cell+='"';
+    }else cell=name;
+    r.text+="\n"+cell+"\t列\t"+cell;
+    if(r.text.size()>262144)return fail("limit");
+    const auto q=name.find_first_not_of(" \t\r\n");
+    r.formula_like|=q!=name.npos&&std::string_view("=+-@").find(name[q])!=name.npos;
+  }
+  return r;
+}
+inline TableSchemaResult StandardizeTable(std::string_view input,
+    std::string_view mapping,bool csv) {
+  constexpr size_t kMaxOutput=524288,kMaxCells=65536;
+  auto fail=[](std::string why,char side='-',size_t row=0){
+    TableSchemaResult r;r.error=std::move(why);r.error_input=side;r.error_row=row;return r;};
+  const auto src=ParseTable(input,csv?',':'\t'), rules=ParseTable(mapping,'\t');
+  if(!src.error.empty())return fail(src.error,'A');
+  if(!rules.error.empty())return fail(rules.error,'M');
+  const auto& heads=src.rows.front();
+  std::map<std::string,size_t> index;
+  for(size_t i=0;i<heads.size();++i)
+    if(!ValidSchemaColumn(heads[i])||!index.emplace(heads[i],i).second)return fail("source_header",'A',1);
+  for(size_t i=1;i<src.rows.size();++i)
+    if(src.rows[i].size()!=heads.size())return fail("rectangle",'A',i+1);
+  if(rules.rows.front()!=TableRow{"出力列名","種別","元列名または固定値"})
+    return fail("mapping_header",'M',1);
+  if(rules.rows.size()<2||rules.rows.size()>257)return fail("mapping_count",'M');
+  TableSchemaResult r;r.rows=src.rows.size()-1;r.cols=rules.rows.size()-1;
+  if(src.rows.size()>kMaxCells/r.cols)return fail("limit");
+  struct Rule{std::string name,mode,value;size_t source;};
+  std::vector<Rule> plan;
+  std::set<std::string> outputs,used;
+  for(size_t i=1;i<rules.rows.size();++i){
+    const auto& row=rules.rows[i];
+    if(row.size()!=3||!ValidSchemaColumn(row[0])||!outputs.insert(row[0]).second)
+      return fail("mapping_row",'M',i+1);
+    Rule rule{row[0],row[1],row[2],heads.size()};
+    if(rule.mode=="列"||rule.mode=="任意列"){
+      if(!ValidSchemaColumn(rule.value))return fail("source_name",'M',i+1);
+      const auto it=index.find(rule.value);
+      if(it==index.end()){
+        if(rule.mode=="列")return fail("missing_required",'M',i+1);
+        ++r.missing_columns;r.missing_cells+=r.rows;
+      }else{rule.source=it->second;used.insert(rule.value);}
+    }else if(rule.mode=="候補列"||rule.mode=="任意候補列"){
+      // Alternatives are explicit, case-sensitive headings. Do not choose
+      // the first when two headings coexist (even if their values agree).
+      std::set<std::string> aliases;size_t begin=0;
+      while(true){
+        const auto end=rule.value.find('|',begin);
+        const auto name=rule.value.substr(begin,end==rule.value.npos?rule.value.size()-begin:end-begin);
+        if(!ValidSchemaColumn(name)||!aliases.insert(name).second||aliases.size()>8)
+          return fail("alias_names",'M',i+1);
+        const auto it=index.find(name);
+        if(it!=index.end()){
+          if(rule.source<heads.size())return fail("ambiguous_alias",'M',i+1);
+          rule.source=it->second;
+        }
+        if(end==rule.value.npos)break;
+        begin=end+1;
+      }
+      if(rule.source==heads.size()){
+        if(rule.mode=="候補列")return fail("missing_required",'M',i+1);
+        ++r.missing_columns;r.missing_cells+=r.rows;
+      }else used.insert(heads[rule.source]);
+    }else if(rule.mode=="空欄"){
+      if(!rule.value.empty())return fail("blank_value",'M',i+1);
+    }else if(rule.mode!="固定")return fail("mode",'M',i+1);
+    plan.push_back(std::move(rule));
+  }
+  auto append=[&](std::string& dest,const TableRow& row){
+    if(!dest.empty())dest+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)dest+='\t';
+      const auto& value=row[j];const auto q=value.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=value.npos&&std::string_view("=+-@").find(value[q])!=value.npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      if(quote)dest+='"';
+      for(char c:value){if(c=='"')dest+='"';dest+=c;if(dest.size()>kMaxOutput)return false;}
+      if(quote)dest+='"';
+      if(dest.size()>kMaxOutput)return false;
+    }return true;
+  };
+  TableRow out_heads;for(const auto& rule:plan)out_heads.push_back(rule.name);
+  if(!append(r.text,out_heads)||!append(r.audit,{"出力列名","種別","元列名または固定値","状態","元列番号","既存空欄数","明示補完セル数"}))return fail("limit");
+  std::vector<size_t> empty(plan.size());
+  for(size_t i=1;i<src.rows.size();++i){
+    TableRow row;
+    for(size_t j=0;j<plan.size();++j){
+      const auto& rule=plan[j];
+      if(rule.source<heads.size()){row.push_back(src.rows[i][rule.source]);if(row.back().empty())++empty[j];}
+      else row.push_back(rule.mode=="固定"?rule.value:"");
+    }
+    if(!append(r.text,row))return fail("limit",'A',i+1);
+  }
+  for(size_t j=0;j<plan.size();++j){
+    const auto& q=plan[j];const bool found=q.source<heads.size();
+    const bool alternative=q.mode=="候補列"||q.mode=="任意候補列";
+    const std::string status=found?(alternative?"採用元列: "+heads[q.source]:"元列あり"):
+      (q.mode=="任意列"||q.mode=="任意候補列")?"元列なし・空欄":q.mode=="固定"?"固定値":"明示空欄";
+    if(!append(r.audit,{q.name,q.mode,q.value,status,found?std::to_string(q.source+1):"",found?std::to_string(empty[j]):"",found?"0":std::to_string(r.rows)}))return fail("limit");
+  }
+  for(size_t i=0;i<heads.size();++i)if(!used.contains(heads[i])){
+    ++r.unused;
+    if(!append(r.audit,{"","",heads[i],"未使用元列",std::to_string(i+1),"",""}))return fail("limit");
   }
   return r;
 }

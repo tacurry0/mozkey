@@ -252,11 +252,11 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 47);
+    REQUIRE(tabs && tabs->count() == 48);
     auto* category=w->findChild<QComboBox*>("rekeyToolCategory");
     auto* nav_search=w->findChild<QLineEdit*>("rekeyToolSearch");
     auto* nav_choose=w->findChild<QComboBox*>("rekeyToolSelect");
-    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==48);
+    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==49);
     auto* tool_pin=w->findChild<QPushButton*>("rekeyToolPin");
     REQUIRE(tool_pin&&tool_pin->text()==QStringLiteral("☆"));
     tool_pin->click();REQUIRE(tool_pin->text()==QStringLiteral("★"));
@@ -264,7 +264,7 @@ int main(int argc, char** argv) {
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==0);
     tool_pin->click();REQUIRE(nav_choose->count()==1&&!nav_choose->isEnabled());
     category->setCurrentIndex(category->findData(-1));
-    REQUIRE(nav_choose->count()==48);
+    REQUIRE(nav_choose->count()==49);
 
     category->setCurrentIndex(category->findData(4));
     REQUIRE(nav_choose->count()==9&&tabs->currentIndex()==0);  // Eight network tools plus placeholder.
@@ -275,7 +275,7 @@ int main(int argc, char** argv) {
     nav_search->setText("notfound");
     REQUIRE(!nav_choose->isEnabled()&&tabs->currentIndex()==17);
     nav_search->clear();category->setCurrentIndex(0);
-    REQUIRE(nav_choose->count()==48&&nav_choose->currentData().toInt()==17);
+    REQUIRE(nav_choose->count()==49&&nav_choose->currentData().toInt()==17);
     nav_search->setText(QStringLiteral("最新行抽出"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==30);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==30);
@@ -607,6 +607,29 @@ int main(int argc, char** argv) {
 
 
     nav_search->clear();
+    nav_search->setText("schema mapping");
+    REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==47);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==47);
+    auto* schema_source=w->findChild<QPlainTextEdit*>("rekeySchemaSource");auto* schema_rules=w->findChild<QPlainTextEdit*>("rekeySchemaRules");
+    auto* schema_run=w->findChild<QPushButton*>("rekeySchemaRun");auto* schema_output=w->findChild<QPlainTextEdit*>("rekeySchemaOutput");
+    auto* schema_view=w->findChild<QComboBox*>("rekeySchemaView");auto* schema_copy=w->findChild<QPushButton*>("rekeySchemaCopy");
+    REQUIRE(schema_source&&schema_rules&&schema_run&&schema_output&&schema_view&&schema_copy);
+    schema_source->setPlainText(QStringLiteral("備考\t端末名\t資産番号\n001\tPC-01\t0001\n002\tPC-02\t0002"));
+    schema_run->click();REQUIRE(schema_copy->isEnabled()&&schema_output->toPlainText().contains("0001\tPC-01\t\t"));
+    schema_view->setCurrentIndex(1);REQUIRE(schema_output->toPlainText().contains(QStringLiteral("元列なし・空欄"))&&schema_output->toPlainText().contains(QStringLiteral("未使用元列")));
+    schema_source->setPlainText(QStringLiteral("備考\t端末名\n001\tPC-01"));REQUIRE(!schema_copy->isEnabled());schema_run->click();REQUIRE(!schema_copy->isEnabled()&&schema_output->toPlainText().isEmpty());
+    auto* schema_starter=w->findChild<QPushButton*>("rekeySchemaStarter");REQUIRE(schema_starter);
+    schema_source->setPlainText(QStringLiteral("ComputerName\tAssetID\tAddress\nPC-01\t000012\t"));
+    const auto before_recipe=schema_rules->toPlainText();schema_starter->click();
+    REQUIRE(schema_copy->isEnabled()&&schema_output->toPlainText().contains(QStringLiteral("AssetID\t列\tAssetID"))&&!schema_output->toPlainText().contains("PC-01")&&schema_rules->toPlainText()==before_recipe);
+    schema_rules->setPlainText(QStringLiteral("出力列名\t種別\t元列名または固定値\nID\t候補列\t資産番号|AssetID\nPC\t候補列\t端末名|ComputerName\nIP\t任意候補列\tIP|Address"));
+    REQUIRE(!schema_copy->isEnabled());schema_run->click();
+    REQUIRE(schema_copy->isEnabled()&&schema_output->toPlainText().contains("000012\tPC-01\t"));
+    schema_view->setCurrentIndex(1);
+    REQUIRE(schema_output->toPlainText().contains(QStringLiteral("採用元列: Address\t3\t1\t0")));
+    schema_source->setPlainText(QStringLiteral("ComputerName\t端末名\tAssetID\nPC-01\tPC-01\t000012"));
+    schema_run->click();REQUIRE(!schema_copy->isEnabled()&&schema_output->toPlainText().isEmpty());
+    schema_view->setCurrentIndex(0);nav_search->clear();
     tabs->setCurrentIndex(22);
     auto* column_input=w->findChild<QPlainTextEdit*>("rekeyColumnSource");
     auto* column_output=w->findChild<QPlainTextEdit*>("rekeyColumnOutput");

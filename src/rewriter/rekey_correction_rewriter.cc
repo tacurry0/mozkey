@@ -17,6 +17,7 @@
 #include "composer/composer.h"
 #include "converter/attribute.h"
 #include "converter/candidate.h"
+#include "converter/inner_segment.h"
 #include "converter/segments.h"
 #include "dictionary/dictionary_interface.h"
 #include "dictionary/dictionary_token.h"
@@ -151,6 +152,67 @@ bool SafeTop(const converter::Candidate& candidate,
     }
   }
   return true;
+}
+
+// This one outer segment is a real-time conversion result with validated
+// inner boundaries. Look up only the independent lexical unit immediately
+// before the raw auxiliary tail; the outer candidate's lid may belong to a
+// subject/object instead. Existing native flags must not be guessed.
+std::optional<rekey::Suggestion> RepairCollapsedTop(
+    const converter::Candidate& top,std::string_view reading,
+    const DictionaryInterface& dictionary,dictionary::PosMatcher pos,
+    ConversionOptions options){
+  if(top.key!=reading||top.inner_segment_boundary.size()<2||
+     top.inner_segment_boundary.size()>rekey::kShortClauseUnits)return std::nullopt;
+  size_t ka=0,va=0;
+  std::vector<rekey::CollapsedGrammarUnit> units;
+  for(auto encoded:top.inner_segment_boundary){
+    const auto len=converter::DecodeLengths(encoded);
+    if(!len.key_len||!len.value_len||len.content_key_len>len.key_len||
+       len.content_value_len>len.value_len||ka+len.key_len>top.key.size()||
+       va+len.value_len>top.value.size())return std::nullopt;
+    const auto key=std::string_view(top.key).substr(ka,len.key_len);
+    const auto value=std::string_view(top.value).substr(va,len.value_len);
+    const auto ck=key.substr(0,len.content_key_len),cv=value.substr(0,len.content_value_len);
+    if(!Util::IsValidUtf8(key)||!Util::IsValidUtf8(value)||
+       (!ck.empty()&&!Util::IsValidUtf8(ck))||(!cv.empty()&&!Util::IsValidUtf8(cv))||
+       ck.empty()!=cv.empty()||(ck.empty()&&key!=value))return std::nullopt;
+    units.push_back({key,value,ck,cv,0});ka+=len.key_len;va+=len.value_len;
+  }
+  if(ka!=top.key.size()||va!=top.value.size())return std::nullopt;
+  size_t end=units.size();
+  while(end>0&&units[end-1].reading==units[end-1].surface&&
+      Util::GetScriptType(units[end-1].reading)==Util::HIRAGANA)--end;
+  if(end==0||end==units.size())return std::nullopt;
+  auto& stem=units[end-1];
+  if(stem.content_reading.size()<6||stem.content_surface.empty()||
+     stem.content_reading==stem.content_surface||
+     Util::GetScriptType(stem.content_reading)!=Util::HIRAGANA)return std::nullopt;
+  options.kana_modifier_insensitive_conversion=false;
+  options.enable_hyphenless_zipcode_alias=false;
+  size_t seen=0;bool ambiguous=false;std::optional<uint32_t> flags;
+  dictionary::InlineCallback callback;
+  callback.OnToken([&](absl::string_view key,absl::string_view actual,const dictionary::Token& token){
+    if(++seen>96){ambiguous=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
+    if(key!=stem.content_reading||actual!=stem.content_reading||token.key!=stem.content_reading||token.value!=stem.content_surface)
+      return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+    if(token.attributes!=dictionary::Token::NONE||token.lid!=token.rid||
+       pos.IsUniqueNoun(token.lid)||pos.IsUniqueNoun(token.rid)){
+      ambiguous=true;return DictionaryInterface::Callback::TRAVERSE_DONE;
+    }
+    uint32_t f=0;
+    if(pos.IsRekeyDesireVerbStem(token.lid))f|=rekey::kClausePolite|rekey::kClauseDesire;
+    if(pos.IsRekeyNegativeVerbStem(token.lid))f|=rekey::kClauseNegative;
+    if(pos.IsRekeyTerminalVerb(token.lid))f|=rekey::kClauseTerminal;
+    if(pos.IsRekeyTerminalAdjective(token.lid))f|=rekey::kClauseAdjective;
+    if(pos.IsRekeyContinuativeAdjective(token.lid))f|=rekey::kClauseAdjectiveKu;
+    if(flags&&*flags!=f){ambiguous=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
+    flags=f;return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+  });
+  dictionary.LookupExact(stem.content_reading,options,&callback);
+  if(ambiguous||!flags||!*flags)return std::nullopt;
+  stem.flags=*flags;
+  return rekey::RepairCollapsedNativeGrammar(reading,top.value,units);
 }
 
 }  // namespace
@@ -441,6 +503,10 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
     suggestion = rekey::Suggest(
         {reading, policy, predict,
          request.request().rekey_app_style(), polite, action_top}, dictionary);
+  }
+  if(!suggestion&&!punctuated&&aggressive&&last==0&&exact_native_keys){
+    suggestion=RepairCollapsedTop(segments->conversion_segment(0).candidate(0),
+        reading,dictionary_,pos_,request.options());
   }
   bool after_subject = false;
   if (!suggestion && !punctuated && subject_start != 0) {

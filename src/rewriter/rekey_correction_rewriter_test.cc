@@ -3,10 +3,12 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "absl/strings/string_view.h"
 #include "converter/attribute.h"
 #include "converter/candidate.h"
+#include "converter/inner_segment.h"
 #include "converter/segments.h"
 #include "data_manager/testing/mock_data_manager.h"
 #include "dictionary/dictionary_interface.h"
@@ -31,6 +33,7 @@ class TestDictionary final : public dictionary::DictionaryInterface {
     ++lookups;
     EXPECT_FALSE(options.kana_modifier_insensitive_conversion);
     EXPECT_FALSE(options.enable_hyphenless_zipcode_alias);
+    for(const auto& token:extra_tokens)if(token.key==key&&callback->OnToken(key,key,token)==Callback::TRAVERSE_DONE)return;
     if (key == "かくにん" || key == "ていしゅつ") {
       callback->OnToken(key, key, dictionary::Token(
           key, key == "かくにん" ? "確認" : "提出", 2300, action_, action_,
@@ -48,6 +51,7 @@ class TestDictionary final : public dictionary::DictionaryInterface {
       }
     }
   }
+  std::vector<dictionary::Token> extra_tokens;
   mutable int lookups = 0;
   bool auxiliary_fixtures = false;
   bool conflicting_proper = false;
@@ -1170,6 +1174,58 @@ TEST_F(RekeyCorrectionTest, NativeVerbPoliteAuxiliaryKeepsLexicalHead) {
   Add("まません","まません");
   context_.set_is_private_input(true);
   EXPECT_FALSE(Run("おくりまません"));
+}
+
+TEST_F(RekeyCorrectionTest, CollapsedNativeGrammarUsesIndependentDictionaryWitness) {
+  config_.set_rekey_correction_level(4);
+  const auto polite=pos_.GetRekeyDesireVerbStemId(), negative=pos_.GetRekeyNegativeVerbStemId();
+  const auto terminal=pos_.GetRekeyTerminalVerbId(), adjective=pos_.GetRekeyContinuativeAdjectiveId();
+  dictionary_.extra_tokens.emplace_back("おくり","送り",500,polite,polite,dictionary::Token::NONE);
+  dictionary_.extra_tokens.emplace_back("おくら","送ら",500,negative,negative,dictionary::Token::NONE);
+  dictionary_.extra_tokens.emplace_back("おくる","送る",500,terminal,terminal,dictionary::Token::NONE);
+  dictionary_.extra_tokens.emplace_back("むずかしく","難しく",500,adjective,adjective,dictionary::Token::NONE);
+  const auto check=[&](std::string stem,std::string surface,std::string first,std::string second,
+      std::string corrected,bool preview,bool malformed=false,uint32_t attrs=0){
+    segments_.Clear();
+    const std::string prefix="しりょうを",converted="資料を";
+    const std::string key=prefix+stem+first+second,native=converted+surface+first+second;
+    auto* top=Add(key,native);
+    top->lid=pos_.GetGeneralNounId();top->rid=pos_.GetFunctionalId();top->attributes=attrs;
+    const auto add=[&](size_t k,size_t v,size_t ck,size_t cv){
+      auto len=converter::EncodeLengths(k,v,ck,cv);EXPECT_TRUE(len);
+      if(len)top->inner_segment_boundary.push_back(*len);
+    };
+    add(prefix.size(),converted.size(),prefix.size(),converted.size());
+    add(stem.size(),surface.size(),stem.size(),surface.size());
+    add(first.size(),first.size(),first.size(),first.size());
+    add(second.size()-(malformed?1:0),second.size(),0,0);
+    const bool result=Run(key);
+    EXPECT_EQ(result,!corrected.empty())<<key;
+    const auto& seg=segments_.conversion_segment(0);
+    EXPECT_EQ(seg.candidate(0).value,native);
+    if(corrected.empty()){EXPECT_EQ(seg.candidates_size(),1);return;}
+    ASSERT_EQ(seg.candidates_size(),2);
+    const auto& c=seg.candidate(1);
+    EXPECT_EQ(c.value,converted+surface+corrected);
+    EXPECT_EQ(c.key,key);EXPECT_EQ(c.effective_converted_segment_count(),1);
+    EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_EQ(bool(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW),preview);
+    EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+  };
+  check("おくり","送り","ませんでした","のて","ませんでしたので",true);
+  check("おくら","送ら","なか","かった","なかった",true);
+  check("おくる","送る","ようにして","いただけまませんか","ようにしていただけませんか",true);
+  check("むずかしく","難しく","ありません","ででした","ありませんでした",true);
+  check("おくり","送り","ませんでした","ので","",false);
+  check("おくり","贈り","ませんでした","のて","",false);
+  check("おくり","送り","ませんでした","のて","",false,true);
+  check("おくり","送り","ませんでした","のて","",false,false,converter::Attribute::USER_DICTIONARY);
+  context_.set_is_private_input(true);
+  check("おくり","送り","ませんでした","のて","",false);context_.set_is_private_input(false);
+  options_.request_type=RequestType::SUGGESTION;
+  check("おくり","送り","ませんでした","のて","",false);options_.request_type=RequestType::CONVERSION;
+  dictionary_.extra_tokens.emplace_back("おくり","送り",500,polite,polite,dictionary::Token::USER_DICTIONARY);
+  check("おくり","送り","ませんでした","のて","",false);
 }
 
 TEST_F(RekeyCorrectionTest, NativePoliteDependentClauseKeepsTenseNegationAndVerb) {
