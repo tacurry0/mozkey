@@ -425,6 +425,20 @@ TEST_F(RekeyCorrectionTest, ValidLocativeHearingDoesNotUseSubjectPath) {
   EXPECT_EQ(last.candidate(0).value, "聞きました");
 }
 
+TEST(RekeyCorrectionRewriterTest, ExactRepeatedGrammaticalOpening) {
+  bool preview=false;
+  auto r=rekey::RepairNativeTerminalClause("かどうかをかどうかをかくにんします","かどうかをかどうかをかくにんします",&preview);
+  ASSERT_TRUE(r);EXPECT_EQ(*r,"かどうかをかくにんします");EXPECT_TRUE(preview);
+  r=rekey::RepairNativeNegativeAuxiliary("ないことをことをほうこくしました","ないことをことをほうこくしました",&preview);
+  ASSERT_TRUE(r);EXPECT_EQ(*r,"ないことをほうこくしました");EXPECT_TRUE(preview);
+  EXPECT_FALSE(rekey::RepairNativeTerminalClause("かどうかをかどうかをかくにんし","かどうかをかどうかをかくにんし"));
+  EXPECT_FALSE(rekey::RepairNativeTerminalClause("ことをことがかくにんします","ことをことがかくにんします"));
+  EXPECT_FALSE(rekey::RepairNativeTerminalClause("ことをことをかくにんします","別の読み"));
+  EXPECT_FALSE(rekey::RepairNativeTerminalClause("ことをことをことをかくにんします","ことをことをことをかくにんします"));
+  r=rekey::RepairTeFormAuxiliary("いただけいただけますでしょうか","いただけいただけますでしょうか",&preview);
+  ASSERT_TRUE(r);EXPECT_EQ(*r,"いただけますでしょうか");EXPECT_TRUE(preview);
+}
+
 TEST(RekeyCorrectionRewriterTest, EarlyAdjacentKanaSwapAfterNativePredicate) {
   bool preview=false;
   auto r=rekey::RepairNativeTerminalClause("どかうかをかくにんします","どかうかをかくにんします",&preview);
@@ -438,6 +452,14 @@ TEST(RekeyCorrectionRewriterTest, EarlyAdjacentKanaSwapAfterNativePredicate) {
   EXPECT_FALSE(r);
   r=rekey::RepairTeFormAuxiliary("たいだけますでしょうか","たいだけますでしょうか",&preview);
   ASSERT_TRUE(r);EXPECT_EQ(*r,"いただけますでしょうか");EXPECT_TRUE(preview);
+}
+
+TEST(RekeyCorrectionRewriterTest, OperationalConstraintRepairRetainsScope) {
+  EXPECT_EQ(rekey::RepairNativeTerminalClause("ばあいにかぎぎり","ばあいにかぎぎり"),"ばあいにかぎり");
+  EXPECT_EQ(rekey::RepairNativeNegativeAuxiliary("ないばあいをのぞぞき","ないばあいをのぞぞき"),"ないばあいをのぞき");
+  EXPECT_EQ(rekey::RepairNativePastClause("ことをぜんていいとして","ことをぜんていいとして"),"ことをぜんていとして");
+  EXPECT_FALSE(rekey::RepairNativeTerminalClause("ばあいにかぎ","ばあいにかぎ"));
+  EXPECT_FALSE(rekey::RepairNativeTerminalClause("ばあいにかぎり","ばあいにかぎり"));
 }
 
 TEST(RekeyCorrectionRewriterTest, QualifiedConclusionRepairPreservesNegation) {

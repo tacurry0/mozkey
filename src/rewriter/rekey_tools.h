@@ -32,7 +32,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {2,"計算 変換 電卓 日付 容量 時間 calculator"},
   {3,"表データ csv tsv 転置 重複 変換 table"},
   {3,"リスト照合 一覧 突合 差分 list"},
-  {3,"台帳差分 比較 差分 資産 複合キー セル変更 diff"},
+  {3,"台帳差分 比較 差分 資産 複合キー セル変更 列別集計 行別集計 diff"},
   {0,"補正ルール 誤字 辞書 キー 読み typo"},
   {4,"アドレス抽出 ip ipv4 ipv6 mac アドレス extract"},
   {4,"cidr照合 ip ipv4 ipv6 ネットワーク subnet 判定"},
@@ -64,7 +64,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {2,"バックアップ計測一覧 容量比 削減率 転送速度 件数 所要時間 backup metrics throughput capacity batch"},
   {4,"ip台帳分類 cidr ip ipv4 ipv6 ネットワーク 台帳 所属分類 最長一致 inventory subnet classify"},
   {3,"複数値の行展開 csv tsv セル分割 一覧 複数値 行展開 正規化 件数 explode split rows"},
-  {3,"更新プログラム記録点検 wsus kb パッチ 端末 適用記録 update inventory matrix"},
+  {3,"更新プログラム記録点検 wsus kb パッチ 端末 適用記録 状態別 端末別 対応候補 update inventory matrix"},
   {2,"定期記録の欠落点検 スナップショット バックアップ 間隔 予定枠 時刻 観測 snapshot cadence gap"},
   {3,"台帳の列伏字 csv tsv 個人情報 ホスト名 氏名 列削除 pseudonym column redact mask"},
   {0,"文章差分 テキスト差分 設定比較 行番号 順序 入れ替え diff text line"},
@@ -411,6 +411,22 @@ inline bool OfferFormalClauseNoun(std::string_view typed,std::string_view lexica
     {all,"ばあい","ばあいは","場合は、"},
     {all,"ばあい","ばあいには","場合には、"},
     {all,"ばあいに","ばあいには","場合には、"},
+    // Explicitly started operational prerequisites and exceptions. The
+    // user supplies the predicate and the distinguishing condition phrase;
+    // never invent the condition's consequence or invert its scope.
+    {all,"ばあいにか","ばあいにかぎり","場合に限り、"},
+    {all,"ばあいにかぎ","ばあいにかぎり","場合に限り、"},
+    {all,"ばあいにの","ばあいにのみ","場合にのみ"},
+    {all,"ばあいをの","ばあいをのぞき","場合を除き、"},
+    {all,"ばあいをの","ばあいをのぞいて","場合を除いて、"},
+    {all,"ばあいをのぞ","ばあいをのぞき","場合を除き、"},
+    {all,"ばあいをのぞ","ばあいをのぞいて","場合を除いて、"},
+    {all,"ことをぜんて","ことをぜんてい","ことを前提"},
+    {all,"ことをぜんていと","ことをぜんていとして","ことを前提として、"},
+    {all,"ことをぜんていとし","ことをぜんていとして","ことを前提として、"},
+    {all,"ことをじょうけ","ことをじょうけん","ことを条件"},
+    {all,"ことをじょうけんと","ことをじょうけんとして","ことを条件として、"},
+    {all,"ことをじょうけんとし","ことをじょうけんとして","ことを条件として、"},
     {all,"かのうせ","かのうせいがあります","可能性があります。"},
     {all,"かのうせ","かのうせいがありますか","可能性がありますか。"},
     {all,"かのうせいが","かのうせいがあります","可能性があります。"},
@@ -3788,9 +3804,12 @@ inline RowExplodeResult ExplodeRows(std::string_view input,const RowExplodeOptio
 struct UpdateMatrixOptions {
   bool csv=false,header=true;
   size_t device=1,kb=2,status=3;
+  // User-supplied exact state labels only. Never infer success from words
+  // such as Installed, a recorded row, or a missing observation.
+  std::string complete_values,action_values;
 };
 struct UpdateMatrixResult {
-  std::string matrix,summary,observations,error;
+  std::string matrix,summary,observations,device_summary,error;
   size_t devices=0,kbs=0,pairs=0,missing=0,single=0,blank=0,repeated=0,conflict=0,
          outside=0,invalid=0,matched_rows=0,error_row=0;
   bool formula_like=false;
@@ -3808,6 +3827,19 @@ inline UpdateMatrixResult CheckUpdateMatrix(std::string_view device_list,std::st
   if(!devices.error.empty()||!kbs.error.empty()||!obs.error.empty())return fail("format");
   if(devices.rows.empty()||kbs.rows.empty()||devices.rows.size()>1024||kbs.rows.size()>128||
      devices.rows.size()*kbs.rows.size()>4096||obs.rows.size()>2048)return fail("limit");
+  std::set<std::string> complete,action;
+  auto labels=[](std::string_view text,std::set<std::string>* out){
+    if(text.empty())return true;
+    auto p=ParseTable(text,'\t');
+    if(!p.error.empty()||p.rows.size()>64)return false;
+    for(const auto& row:p.rows){
+      if(row.size()!=1||row[0].size()>256||row[0].find_first_not_of(" \t\r\n")==std::string::npos||
+         row[0].find_first_of("\t\r\n")!=std::string::npos||!out->insert(row[0]).second)return false;
+    }
+    return true;
+  };
+  if(!labels(o.complete_values,&complete)||!labels(o.action_values,&action))return fail("status_values");
+  for(const auto& v:complete)if(action.contains(v))return fail("status_overlap");
   std::vector<std::string> device_ids,kb_ids;std::map<std::string,size_t> device_index,kb_index;
   for(size_t i=0;i<devices.rows.size();++i){
     const auto& row=devices.rows[i];if(row.size()!=1||row[0].empty()||row[0].size()>256||
@@ -3863,17 +3895,35 @@ inline UpdateMatrixResult CheckUpdateMatrix(std::string_view device_list,std::st
   r.devices=device_ids.size();r.kbs=kb_ids.size();r.pairs=cells.size();
   TableRow matrix_head={"端末"};matrix_head.insert(matrix_head.end(),kb_ids.begin(),kb_ids.end());
   if(!append(r.matrix,matrix_head)||!append(r.summary,{"更新番号","対象端末","記録なし","単一記録あり","単一状態空欄","複数同一状態","複数異なる状態"}))return fail("limit");
+  if(!append(r.device_summary,{"端末","対象KB","記録なし","単一の指定完了状態","単一の指定要対応状態","単一の未分類状態","単一状態空欄","複数同一状態","複数異なる状態","点検結果"}))return fail("limit");
   for(size_t i=0;i<device_ids.size();++i){
     TableRow row={device_ids[i]};
+    std::array<size_t,7> d{};
     for(size_t j=0;j<kb_ids.size();++j){
       const auto& x=cells[i*kb_ids.size()+j];auto& n=totals[j];
-      if(!x.count){row.push_back("記録なし");++r.missing;++n[0];}
-      else if(x.count==1&&x.first.empty()){row.push_back("状態空欄");++r.blank;++n[2];}
-      else if(x.count==1){row.push_back("記録: "+x.first);++r.single;++n[1];}
-      else if(x.conflict){row.push_back("複数異なる状態 ("+std::to_string(x.count)+")");++r.conflict;++n[4];}
-      else{row.push_back("複数同一状態 ("+std::to_string(x.count)+"): "+(x.first.empty()?"状態空欄":x.first));++r.repeated;++n[3];}
+      if(!x.count){row.push_back("記録なし");++r.missing;++n[0];++d[0];}
+      else if(x.count==1&&x.first.empty()){row.push_back("状態空欄");++r.blank;++n[2];++d[4];}
+      else if(x.count==1){
+        row.push_back("記録: "+x.first);++r.single;++n[1];
+        if(complete.contains(x.first))++d[1];
+        else if(action.contains(x.first))++d[2];
+        else ++d[3];
+      }
+      else if(x.conflict){row.push_back("複数異なる状態 ("+std::to_string(x.count)+")");++r.conflict;++n[4];++d[6];}
+      else{row.push_back("複数同一状態 ("+std::to_string(x.count)+"): "+(x.first.empty()?"状態空欄":x.first));++r.repeated;++n[3];++d[5];}
     }
     if(!append(r.matrix,row))return fail("limit");
+    const bool unresolved=d[0]||d[3]||d[4]||d[5]||d[6];
+    std::string judgment="状態指定なし";
+    if(!complete.empty()||!action.empty()){
+      if(d[1]==kb_ids.size())judgment="全KBが指定完了状態（観測）";
+      else if(d[2])judgment=unresolved?"指定要対応状態あり・未確認あり":"指定要対応状態あり";
+      else judgment="未確認あり";
+    }
+    TableRow device_row={device_ids[i],std::to_string(kb_ids.size())};
+    for(size_t count:d)device_row.push_back(std::to_string(count));
+    device_row.push_back(std::move(judgment));
+    if(!append(r.device_summary,device_row))return fail("limit");
   }
   for(size_t j=0;j<kb_ids.size();++j){
     const auto& n=totals[j];if(!append(r.summary,{kb_ids[j],std::to_string(r.devices),std::to_string(n[0]),std::to_string(n[1]),std::to_string(n[2]),std::to_string(n[3]),std::to_string(n[4])}))return fail("limit");
@@ -5508,7 +5558,8 @@ struct KeyedTableOptions {
   std::string keys_a = {}, keys_b = {};
 };
 struct KeyedTableResult {
-  std::array<std::string, 5> outputs;  // Changed cells, A only, B only, duplicates, blank keys.
+  std::array<std::string, 7> outputs;  // Existing five, column summary, matched-row summary.
+  std::array<bool,2> summary_limited{};
   std::array<size_t, 5> counts{};
   std::array<size_t, 2> rows{}, blank{}, duplicate_rows{}, usable{};
   std::array<std::string, 2> key_labels;
@@ -5613,8 +5664,10 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   // Own output encoding: quote fields exactly, warn about formula-like values
   // and bound the aggregate output before returning anything for copy.
   size_t total=0;
+  std::array<size_t,2> summary_bytes{};
   auto append_encoded_row=[&](size_t index,const TableRow& row) {
     auto& out=result.outputs[index];
+    size_t& used=index<5?total:summary_bytes[index-5];
     size_t before=out.size();
     if (!out.empty()) out+='\n';
     for(size_t i=0;i<row.size();++i) {
@@ -5626,11 +5679,11 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
       if(i)out+='\t';
       const bool quote=value.find_first_of("\t\r\n\"")!=value.npos || (row.size()==1&&value.empty());
       if(quote)out+='"';
-      for(char c:value){if(c=='"')out+='"';out+=c;if(out.size()-before>kMaxOutput-total)return false;}
+      for(char c:value){if(c=='"')out+='"';out+=c;if(out.size()-before>kMaxOutput-used)return false;}
       if(quote)out+='"';
-      if(out.size()-before>kMaxOutput-total)return false;
+      if(out.size()-before>kMaxOutput-used)return false;
     }
-    total+=out.size()-before;
+    used+=out.size()-before;
     return true;
   };
   std::array<TableRow,5> output_headers = {{{"Aキー","Bキー","列名","A（基準）","B（比較先）"},ha,hb,{"キー","A件数","B件数"},{"側","元の行番号"}}};
@@ -5647,6 +5700,19 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
     if(!append_encoded_row(category,row))return false;
     ++result.counts[category];return true;
   };
+  // Separate bounded summary outputs preserve the original five results
+  // even if an unusually large summary would exceed its own cap.
+  auto summary=[&](size_t index,const TableRow& row){
+    if(result.summary_limited[index-5])return;
+    if(!append_encoded_row(index,row)){
+      result.summary_limited[index-5]=true;
+      result.outputs[index].clear();
+    }
+  };
+  TableRow row_header=output_headers[0];
+  row_header.resize(ka.size()+kb.size());
+  row_header.insert(row_header.end(),{"A元行","B元行","比較列数","変更列数","空欄から入力","入力から空欄","その他変更","結果"});
+  std::vector<std::array<size_t,3>> by_column(pairs.size());
   auto index=[&](const ParsedTable& t, const std::vector<size_t>& ki, Index& indexes,size_t side) {
     for(size_t row=offset;row<t.rows.size();++row) {
       const auto k=composite(t.rows[row],ki);
@@ -5682,19 +5748,42 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
         const auto& l=left.rows[li.at(k).front()];
         const auto& r=right.rows[ri.at(k).front()];
         bool changed=false;
-        for(const auto& [x,y]:pairs) if(l[x]!=r[y]) {
+        std::array<size_t,3> row_changes{};
+        for(size_t j=0;j<pairs.size();++j) {
+          const auto [x,y]=pairs[j];
+          if(l[x]==r[y])continue;
           changed=true;
+          const size_t type=l[x].empty()?0:(r[y].empty()?1:2);
+          ++row_changes[type];++by_column[j][type];
           auto values=raw_key(l,ka);const auto rkey=raw_key(r,kb);
           values.insert(values.end(),rkey.begin(),rkey.end());
           values.insert(values.end(),{ha[x],l[x],r[y]});
           if(!append(0,values))return false;
         }
         if(changed)++result.changed_keys;else ++result.unchanged;
+        if(result.matched()==1)summary(6,row_header);
+        auto row=raw_key(l,ka);const auto rk=raw_key(r,kb);
+        row.insert(row.end(),rk.begin(),rk.end());
+        row.insert(row.end(),{std::to_string(li.at(k).front()+1),std::to_string(ri.at(k).front()+1),
+            std::to_string(pairs.size()),std::to_string(row_changes[0]+row_changes[1]+row_changes[2]),
+            std::to_string(row_changes[0]),std::to_string(row_changes[1]),std::to_string(row_changes[2]),
+            changed?"変更あり":"変更なし"});
+        summary(6,row);
       }
     }
     return true;
   };
   if(!compare(left,ka,true)||!compare(right,kb,false))return fail("output_limit");
+  if(!pairs.empty()){
+    summary(5,{"列名","A列番号","B列番号","照合済みキー","変更","変更なし","空欄から入力","入力から空欄","その他変更","結果"});
+    for(size_t i=0;i<pairs.size();++i){
+      const auto [x,y]=pairs[i];const auto& c=by_column[i];
+      const size_t changed=c[0]+c[1]+c[2],matched=result.matched();
+      summary(5,{ha[x],std::to_string(x+1),std::to_string(y+1),std::to_string(matched),
+          std::to_string(changed),std::to_string(matched-changed),std::to_string(c[0]),
+          std::to_string(c[1]),std::to_string(c[2]),matched?(changed?"変更あり":"変更なし"):"照合対象なし"});
+    }
+  }
   return result;
 }
 

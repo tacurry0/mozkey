@@ -1696,6 +1696,22 @@ TEST(RekeyToolsTest, PortRangesCompareOnlySameExplicitProtocol) {
   EXPECT_EQ(FindToolNavigation(4,"port range"),(std::vector<int>{44}));
 }
 
+TEST(RekeyToolsTest, OperationalPrerequisiteAndExceptionPrediction) {
+  using namespace rekey_tools;
+  InlinePhraseCollector a("うごくばあいにかぎ");
+  OfferClauseContinuations("うごくばあいにかぎ","動くばあいにかぎ","うごく","動く",true,false,false,false,false,&a);
+  EXPECT_EQ(a.values(),(std::vector<std::string>{"動く場合に限り、"}));
+  InlinePhraseCollector b("うごかないばあいをのぞ");
+  OfferPredicateContinuations("うごかないばあいをのぞ","動かないばあいをのぞ","うごか","動か",false,true,&b);
+  EXPECT_EQ(b.values(),(std::vector<std::string>{"動かない場合を除き、","動かない場合を除いて、"}));
+  InlinePhraseCollector c("うごくことをぜんていとし");
+  OfferClauseContinuations("うごくことをぜんていとし","動くことをぜんていとし","うごく","動く",false,false,false,false,false,&c);
+  EXPECT_TRUE(c.values().empty());
+  InlinePhraseCollector d("うごくばあいにかぎり");
+  OfferClauseContinuations("うごくばあいにかぎり","動くばあいにかぎり","うごく","動く",true,false,false,false,false,&d);
+  EXPECT_TRUE(d.values().empty());
+}
+
 TEST(RekeyToolsTest, QualifiedConclusionKeepsOriginalPolarity) {
   using namespace rekey_tools;
   InlinePhraseCollector a("うごくとはかぎりませ");
@@ -1852,6 +1868,14 @@ TEST(RekeyToolsTest, UpdateRecordMatrixDoesNotInferInstallation) {
   EXPECT_EQ(r.matrix,"端末\tKB1\tKB2\n001\t複数異なる状態 (2)\t状態空欄\n002\t記録なし\t記録なし");
   EXPECT_EQ(CheckUpdateMatrix("001\n001","KB1","PC\tKB\t状態",o).error,"duplicate_device");
   EXPECT_EQ(CheckUpdateMatrix("001","KB1\nkb1","PC\tKB\t状態",o).error,"duplicate_kb");
+  o.complete_values="Installed";o.action_values="Failed";
+  auto classified=CheckUpdateMatrix("001\n002\n003","KB1\nKB2",
+      "PC\tKB\t状態\n001\tKB1\tInstalled\n001\tKB2\tInstalled\n002\tKB1\tFailed\n002\tKB2\tInstalled\n002\tKB2\tInstalled\n003\tKB1\tinstalled",o);
+  ASSERT_TRUE(classified.error.empty());
+  EXPECT_NE(classified.device_summary.find("001\t2\t0\t2\t0\t0\t0\t0\t0\t全KBが指定完了状態（観測）"),std::string::npos);
+  EXPECT_NE(classified.device_summary.find("002\t2\t0\t0\t1\t0\t0\t1\t0\t指定要対応状態あり・未確認あり"),std::string::npos);
+  EXPECT_NE(classified.device_summary.find("003\t2\t1\t0\t0\t1\t0\t0\t0\t未確認あり"),std::string::npos);
+  o.action_values="Installed";EXPECT_EQ(CheckUpdateMatrix("001","KB1","PC\tKB\t状態",o).error,"status_overlap");
   EXPECT_EQ(FindToolNavigation(3,"WSUS KB"),(std::vector<int>{39}));
 }
 
@@ -2064,6 +2088,20 @@ TEST(RekeyKeyedTableDiffTest, KeyWitnessAndZeroOverlapAreNotErrors) {
   EXPECT_EQ(r.usable[0], 0);
   EXPECT_EQ(r.matched(), 0);
   EXPECT_EQ(r.blank[0], 1);
+}
+
+TEST(RekeyKeyedTableDiffTest, ColumnAndRowChangeSummaryOnlyUniqueMatches) {
+  using namespace rekey_tools;
+  KeyedTableOptions o;o.key_b=2;
+  auto r=CompareKeyedTables("ID\t状態\tIP\n001\t\tx\n002\tOK\t\n003\tOK\ty\n004\tA\tx\n004\tB\tz","IP\t状態\tID\nx\tOK\t001\nz\t\t002\ny\tOK\t003\nq\tC\t004",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.matched(),3);EXPECT_EQ(r.changed_keys,2);
+  EXPECT_NE(r.outputs[5].find("状態\t2\t2\t3\t2\t1\t1\t1\t0\t変更あり"),std::string::npos);
+  EXPECT_NE(r.outputs[5].find("IP\t3\t1\t3\t1\t2\t1\t0\t0\t変更あり"),std::string::npos);
+  EXPECT_NE(r.outputs[6].find("002\t002\t3\t3\t2\t2\t1\t1\t0\t変更あり"),std::string::npos);
+  EXPECT_NE(r.outputs[6].find("003\t003\t4\t4\t2\t0\t0\t0\t0\t変更なし"),std::string::npos);
+  EXPECT_EQ(r.outputs[6].find("004"),std::string::npos);
+  o={};r=CompareKeyedTables("ID\tV\n001\tX","ID\tV\n002\tY",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_NE(r.outputs[5].find("照合対象なし"),std::string::npos);EXPECT_TRUE(r.outputs[6].empty());
 }
 
 TEST(RekeyKeyedTableDiffTest, ReorderedHeadersPreserveIdsAndRejectDuplicateJoins) {

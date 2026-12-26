@@ -1590,13 +1590,24 @@ class Tools final : public QDialog {
     auto* form=new QFormLayout;
     auto field=[=](const QString& label,int n){auto* box=new QSpinBox;box->setRange(1,254);box->setValue(n);form->addRow(label,box);return box;};
     auto* device=field(QStringLiteral("端末ID列"),1);auto* kb=field(QStringLiteral("KB列"),2);auto* state=field(QStringLiteral("状態列"),3);v->addLayout(form);
-    auto* view=new QComboBox;view->setObjectName("rekeyUpdateView");view->addItems({QStringLiteral("端末×KB一覧"),QStringLiteral("KB別の記録件数"),QStringLiteral("元の記録と対象判定")});v->addWidget(view);
+    auto* state_form=new QFormLayout;
+    auto state_values=[=](const QString& title,const char* name,const QString& hint){
+      auto* entry=new QPlainTextEdit;entry->setObjectName(name);entry->setPlaceholderText(hint);
+      entry->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);entry->setMaximumHeight(64);entry->setMinimumHeight(40);
+      state_form->addRow(title,entry);return entry;
+    };
+    auto* complete=state_values(QStringLiteral("完了扱いの状態名（任意・1行1値）"),"rekeyUpdateComplete",QStringLiteral("例：実際の状態名 Installed"));
+    auto* action_values=state_values(QStringLiteral("要対応扱いの状態名（任意・1行1値）"),"rekeyUpdateAction",QStringLiteral("例：実際の状態名 Failed"));
+    v->addLayout(state_form);
+    auto* view=new QComboBox;view->setObjectName("rekeyUpdateView");view->addItems({QStringLiteral("端末×KB一覧"),QStringLiteral("KB別の記録件数"),QStringLiteral("元の記録と対象判定"),QStringLiteral("端末別の状態点検")});v->addWidget(view);
     auto* status=Hint(QString());status->setTextFormat(Qt::PlainText);v->addWidget(status);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyUpdateOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
     auto result=std::make_shared<rekey_tools::UpdateMatrixResult>();
-    auto show=[=]{output->clear();if(!result->error.empty())return;const auto& data=view->currentIndex()==0?result->matrix:(view->currentIndex()==1?result->summary:result->observations);output->setPlainText(QString::fromUtf8(data.data(),data.size()));};
+    auto show=[=]{output->clear();if(!result->error.empty())return;const auto& data=view->currentIndex()==0?result->matrix:(view->currentIndex()==1?result->summary:(view->currentIndex()==2?result->observations:result->device_summary));output->setPlainText(QString::fromUtf8(data.data(),data.size()));};
     auto* run=Action(v,QStringLiteral("記録を点検"),[=]{
       rekey_tools::UpdateMatrixOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();o.device=device->value();o.kb=kb->value();o.status=state->value();
+      o.complete_values=complete->toPlainText().toUtf8().toStdString();
+      o.action_values=action_values->toPlainText().toUtf8().toStdString();
       *result=rekey_tools::CheckUpdateMatrix(devices->toPlainText().toUtf8().toStdString(),kbs->toPlainText().toUtf8().toStdString(),source->toPlainText().toUtf8().toStdString(),o);
       const auto& t=*result;auto n=[](size_t x){return static_cast<qulonglong>(x);};
       if(!t.error.empty())status->setText(QStringLiteral("点検を停止：対象・列・形式を確認（%1 / %2行）").arg(QString::fromStdString(t.error)).arg(n(t.error_row)));
@@ -1607,11 +1618,11 @@ class Tools final : public QDialog {
     connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
     connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
     auto clear=[=]{*result={};output->clear();status->clear();};
-    for(auto* t:{devices,kbs,source})connect(t,&QPlainTextEdit::textChanged,this,clear);
+    for(auto* t:{devices,kbs,source,complete,action_values})connect(t,&QPlainTextEdit::textChanged,this,clear);
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
     for(auto* col:{device,kb,state})connect(col,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
     connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
-    v->addWidget(Hint(QStringLiteral("端末IDは大文字小文字・先頭ゼロを含め完全一致。KBの英字のみ大小を統一。重複状態・空欄・対象外を残し、実際の適用成功や失敗は推定しません。端末・WSUSへの通信や設定変更・自動保存なし。")));v->addStretch();
+    v->addWidget(Hint(QStringLiteral("端末IDは大文字小文字・先頭ゼロを含め完全一致。KBの英字のみ大小を統一。重複状態・空欄・対象外を残し、実際の適用成功や失敗は推定しません。 状態名を指定した場合のみ端末別に単一観測を分類します。複数記録や未分類は確認対象で、実機の適用保証ではありません。端末・WSUSへの通信や設定変更・自動保存なし。")));v->addStretch();
   }
 
   void BuildRowExplode(QVBoxLayout* v) {
@@ -2493,7 +2504,7 @@ class Tools final : public QDialog {
     status->setTextFormat(Qt::PlainText);
     auto* category=new QComboBox;category->setObjectName("rekeyKeyedCategory");
     category->setAccessibleName(QStringLiteral("表示する台帳差分"));
-    for(const char* label: {"変更項目（旧値 / 新値）","Aだけの行","Bだけの行","重複キー（要確認）","空白キー（要確認）"})
+    for(const char* label: {"変更項目（旧値 / 新値）","Aだけの行","Bだけの行","重複キー（要確認）","空白キー（要確認）","列別の変更集計","照合済み行の変更集計"})
       category->addItem(Str(label));
     auto* output=new QPlainTextEdit;
     output->setObjectName("rekeyKeyedOutput");
@@ -2549,6 +2560,7 @@ class Tools final : public QDialog {
         msg.prepend(QStringLiteral("注意：片側に有効な一意キーがありません。キー列と空白・重複を確認してください。\n"));
       else if(!result->matched())
         msg.prepend(QStringLiteral("注意：一致したIDが0件です。キー列と抽出対象の範囲を確認してください。別々の対象を比較した場合はこの結果を使用できます。\n"));
+      if(result->summary_limited[0]||result->summary_limited[1])msg+=QStringLiteral("\n一部の集計はサイズ上限を超えたため出力しません。既存の差分は確認できます。");
       if(result->formula_like)msg+=QStringLiteral("\n注意：式に見える値はExcelで文字列として貼り付けてください。");
       status->setText(msg);
     };
@@ -2569,7 +2581,7 @@ class Tools final : public QDialog {
     }
     for(auto* option:{headers,ignore_case,trim})connect(option,&QCheckBox::toggled,this,[clear](bool){clear();});
     v->addWidget(Hint(QStringLiteral("結果はTSVでコピーします。いずれかのキー項目が空白、または同じ複合キーが重複した行は別一覧にします。"
-        "先頭ゼロのあるIDは貼り付け先を文字列に設定してください。引用符・改行を含むセルは、貼り付け先で列のずれがないか確認してください。")));
+        "列別・行別集計は両方に一意に存在するキーだけ（空欄は完全な空文字のみ）を対象とします。先頭ゼロのあるIDは貼り付け先を文字列に設定してください。引用符・改行を含むセルは、貼り付け先で列のずれがないか確認してください。")));
     v->addStretch();
   }
   void BuildNetworkMatch(QVBoxLayout* v) {

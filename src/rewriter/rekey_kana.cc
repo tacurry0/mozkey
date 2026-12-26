@@ -1217,6 +1217,32 @@ bool FixedAuxiliaryEarlySwap(View typed,View target) {
   return false;
 }
 
+// An IME/input retry can duplicate an entire particle phrase, not only
+// an adjacent kana. Correct one exact repeated fixed grammar opening (optionally
+// after an unchanged negative marker) only when the rest is a long, identical
+// complete ending. Never drop arbitrary repeated words or infer polarity.
+bool FixedAuxiliaryRepeatedOpening(View typed,View target) {
+  if(!IsKana(typed)||!IsKana(target)||typed.size()<=target.size()||
+     typed.size()-target.size()<2*kKana||typed.size()-target.size()>8*kKana)
+    return false;
+  constexpr View fragments[]={"かどうかを","ことを","ことが","ことに",
+    "ように","わけでは","とは","とだんてい",
+    "いただけ","いただき","くださいますよう","ことは"};
+  for(View prefix:{View(""),View("ない"),View("なかった")}){
+    if(!target.starts_with(prefix)||!typed.starts_with(prefix))continue;
+    const size_t at=prefix.size();
+    for(View fragment:fragments){
+      if(typed.size()-target.size()!=fragment.size()||
+         target.size()<at+fragment.size()+5*kKana||
+         !target.substr(at).starts_with(fragment))continue;
+      // Prefix, two identical copies and every other kana must match.
+      if(typed.substr(at,fragment.size())==fragment&&
+         typed.substr(at+fragment.size())==target.substr(at))return true;
+    }
+  }
+  return false;
+}
+
 // A missing doubled consonant can remove a small っ, or leave a full
 // つ. Only a vetted fixed grammatical fragment with unchanged initial
 // two kana and final one qualifies. Preserve tense/negative suffix;
@@ -1673,6 +1699,42 @@ std::optional<std::string> RepairTeFormAuxiliary(
       {"いるとだんていできません","いるとだんていできません"},
       {"いるとはいいきれません","いるとはいいきれません"},
       {"いるとはいえません","いるとはいえません"},
+      {"いるばあいにかぎり","いるばあいにかぎり"},
+      {"いるばあいにのみ","いるばあいにのみ"},
+      {"いるばあいをのぞき","いるばあいをのぞき"},
+      {"いるばあいをのぞいて","いるばあいをのぞいて"},
+      {"いることをぜんていとして","いることをぜんていとして"},
+      {"いることをじょうけんとして","いることをじょうけんとして"},
+      {"いたばあいにかぎり","いたばあいにかぎり"},
+      {"いたばあいにのみ","いたばあいにのみ"},
+      {"いたばあいをのぞき","いたばあいをのぞき"},
+      {"いたばあいをのぞいて","いたばあいをのぞいて"},
+      {"いたことをぜんていとして","いたことをぜんていとして"},
+      {"いたことをじょうけんとして","いたことをじょうけんとして"},
+      {"いないばあいにかぎり","いないばあいにかぎり"},
+      {"いないばあいにのみ","いないばあいにのみ"},
+      {"いないばあいをのぞき","いないばあいをのぞき"},
+      {"いないばあいをのぞいて","いないばあいをのぞいて"},
+      {"いないことをぜんていとして","いないことをぜんていとして"},
+      {"いないことをじょうけんとして","いないことをじょうけんとして"},
+      {"いなかったばあいにかぎり","いなかったばあいにかぎり"},
+      {"いなかったばあいにのみ","いなかったばあいにのみ"},
+      {"いなかったばあいをのぞき","いなかったばあいをのぞき"},
+      {"いなかったばあいをのぞいて","いなかったばあいをのぞいて"},
+      {"いなかったことをぜんていとして","いなかったことをぜんていとして"},
+      {"いなかったことをじょうけんとして","いなかったことをじょうけんとして"},
+      {"あるばあいにかぎり","あるばあいにかぎり"},
+      {"あるばあいにのみ","あるばあいにのみ"},
+      {"あるばあいをのぞき","あるばあいをのぞき"},
+      {"あるばあいをのぞいて","あるばあいをのぞいて"},
+      {"あることをぜんていとして","あることをぜんていとして"},
+      {"あることをじょうけんとして","あることをじょうけんとして"},
+      {"あったばあいにかぎり","あったばあいにかぎり"},
+      {"あったばあいにのみ","あったばあいにのみ"},
+      {"あったばあいをのぞき","あったばあいをのぞき"},
+      {"あったばあいをのぞいて","あったばあいをのぞいて"},
+      {"あったことをぜんていとして","あったことをぜんていとして"},
+      {"あったことをじょうけんとして","あったことをじょうけんとして"},
       {"いるとはかぎりません","いるとはかぎりません"},
       {"いるとはんだんすることはできません","いるとはんだんすることはできません"},
       {"いるとみられました","いるとみられました"},
@@ -1794,12 +1856,13 @@ std::optional<std::string> RepairTeFormAuxiliary(
     }
     const bool dakuten=FixedAuxiliaryDakutenEdit(typed,tail);
     const bool early_swap=FixedAuxiliaryEarlySwap(typed,tail);
-    if(dakuten||early_swap)cost=std::min(cost,2);
+    const bool repeated_opening=FixedAuxiliaryRepeatedOpening(typed,tail);
+    if(dakuten||early_swap||repeated_opening)cost=std::min(cost,2);
     const bool compound=cost>2&&(FixedAuxiliaryCompoundEdit(typed,tail)||FixedAuxiliarySokuonEdit(typed,tail));
     if(compound)cost=std::min(cost,4);
     if (cost<kNoMatch) {
       const bool eligible=surface==tail&&
-          (known_request_preview||dakuten||early_swap||(cost<=2&&IsReversibleLiveReadingEdit(typed,tail)));
+          (known_request_preview||dakuten||early_swap||repeated_opening||(cost<=2&&IsReversibleLiveReadingEdit(typed,tail)));
       repair.Offer(cost,std::string(surface),eligible);
     }
   }
@@ -1960,6 +2023,12 @@ constexpr auto JoinFormalEndings(const View (&...sets)[N]){
   return joined;
 }
 constexpr View kFormalCommon[]={
+    "ばあいにかぎり",
+    "ばあいにのみ",
+    "ばあいをのぞき",
+    "ばあいをのぞいて",
+    "ことをぜんていとして",
+    "ことをじょうけんとして",
     "とかんがえられました",
     "とかんがえられます",
     "とすいそくされました",
@@ -2094,6 +2163,18 @@ constexpr View kFormalState[]={
     "ままのじょうたいで",
 };
 constexpr View kFormalNegative[]={
+    "ないばあいにかぎり",
+    "ないばあいにのみ",
+    "ないばあいをのぞき",
+    "ないばあいをのぞいて",
+    "ないことをぜんていとして",
+    "ないことをじょうけんとして",
+    "なかったばあいにかぎり",
+    "なかったばあいにのみ",
+    "なかったばあいをのぞき",
+    "なかったばあいをのぞいて",
+    "なかったことをぜんていとして",
+    "なかったことをじょうけんとして",
     "ないとかんがえられました",
     "ないとかんがえられます",
     "ないとすいそくされました",
@@ -2240,10 +2321,11 @@ std::optional<std::string> RepairNativeAnchoredAuxiliary(
       EditCost(typed,ending,false)<=2&&IsReversibleLiveReadingEdit(typed,ending);
     const bool dakuten=FixedAuxiliaryDakutenEdit(typed,ending);
     const bool early_swap=FixedAuxiliaryEarlySwap(typed,ending);
-    if(repeat||inside||dakuten||early_swap){
+    const bool repeated_opening=FixedAuxiliaryRepeatedOpening(typed,ending);
+    if(repeat||inside||dakuten||early_swap||repeated_opening){
       // Short or first-kana repetitions are explicit-only. Do not silently
       // rewrite a minimal or incomplete ending during live input.
-      const bool preview=(internal&&ending.size()>=4*kKana)||inside||dakuten||early_swap;
+      const bool preview=(internal&&ending.size()>=4*kKana)||inside||dakuten||early_swap||repeated_opening;
       repair.Offer(2,std::string(ending),preview);
     }else if(FixedAuxiliaryCompoundEdit(typed,ending)||FixedAuxiliarySokuonEdit(typed,ending)){
       repair.Offer(4,std::string(ending),false);
@@ -2735,6 +2817,30 @@ std::optional<std::string> RepairNativeAdjectiveKu(View typed,View native_tail,b
     "なったかどうかをけんしょうしたいです",
     "なったかどうかをけんしょうしますか",
     "なったかどうかをけんしょうしましたか",
+    "ないばあいにかぎり",
+    "ないばあいにのみ",
+    "ないばあいをのぞき",
+    "ないばあいをのぞいて",
+    "ないことをぜんていとして",
+    "ないことをじょうけんとして",
+    "なかったばあいにかぎり",
+    "なかったばあいにのみ",
+    "なかったばあいをのぞき",
+    "なかったばあいをのぞいて",
+    "なかったことをぜんていとして",
+    "なかったことをじょうけんとして",
+    "なるばあいにかぎり",
+    "なるばあいにのみ",
+    "なるばあいをのぞき",
+    "なるばあいをのぞいて",
+    "なることをぜんていとして",
+    "なることをじょうけんとして",
+    "なったばあいにかぎり",
+    "なったばあいにのみ",
+    "なったばあいをのぞき",
+    "なったばあいをのぞいて",
+    "なったことをぜんていとして",
+    "なったことをじょうけんとして",
     "ないじょうたいがつづいていました",
     "ないじょうたいがつづいています",
     "ないままのじょうたい",
