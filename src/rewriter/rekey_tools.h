@@ -5205,6 +5205,10 @@ struct TableQueryCondition {
   size_t col=1;
   std::string term;
 };
+struct TableQuerySortCriterion {
+  QuerySort mode=QuerySort::kNone;
+  size_t col=1;
+};
 struct TableQueryOptions {
   bool csv=false, header=true;
   std::string columns;
@@ -5215,12 +5219,13 @@ struct TableQueryOptions {
   size_t sort_col=1;
   std::vector<TableQueryCondition> conditions;
   bool any_condition=false;  // false: AND; true: OR
+  std::vector<TableQuerySortCriterion> additional_sort;  // up to 3, in priority order
 };
 struct TableQueryResult {
   std::string text,error,audit;
   size_t rows=0,input_rows=0,cols=0,error_row=0;
   bool formula_like=false,audit_formula_like=false,audit_limited=false;
-  size_t error_condition=0;
+  size_t error_condition=0,error_sort=0;
 };
 struct ExactDecimalSortKey {
   bool negative=false,blank=false;
@@ -5285,7 +5290,20 @@ inline TableQueryResult QueryTable(std::string_view input,const TableQueryOption
   }
   r.cols=columns.size();
   if(o.filter!=QueryFilter::kNone&&(o.filter_col<1||o.filter_col>width))return fail("filter_col");
-  if(o.sort!=QuerySort::kNone&&(o.sort_col<1||o.sort_col>width))return fail("sort_col");
+  if(o.additional_sort.size()>3)return fail("sort_limit");
+  std::vector<TableQuerySortCriterion> sorts={{o.sort,o.sort_col}};
+  sorts.insert(sorts.end(),o.additional_sort.begin(),o.additional_sort.end());
+  std::set<size_t> seen_sort_cols;
+  std::array<bool,4> numeric_sort{};
+  size_t active_sorts=0;
+  for(size_t k=0;k<sorts.size();++k){
+    const auto& sort=sorts[k];const int mode=static_cast<int>(sort.mode);
+    if(mode<0||mode>4){r.error_sort=k+1;return fail("sort_mode");}
+    if(mode==0)continue;
+    if(sort.col<1||sort.col>width){r.error_sort=k+1;return fail("sort_col");}
+    if(!seen_sort_cols.insert(sort.col).second){r.error_sort=k+1;return fail("sort_duplicate");}
+    numeric_sort[k]=mode>=3;++active_sorts;
+  }
   if(o.term.size()>4096)return fail("term");
   if(o.conditions.size()>4 ||
       (o.filter!=QueryFilter::kNone&&o.conditions.size()==4))return fail("condition_limit");
@@ -5309,8 +5327,7 @@ inline TableQueryResult QueryTable(std::string_view input,const TableQueryOption
     }
   }
   std::vector<size_t> rows;
-  const bool numeric=o.sort==QuerySort::kDecimalAsc||o.sort==QuerySort::kDecimalDesc;
-  std::vector<ExactDecimalSortKey> keys(table.size());
+  std::vector<std::array<ExactDecimalSortKey,4>> keys(table.size());
   // Each active criterion is evaluated exactly once, independently of AND/OR.
   // 0 disabled, 1 matches, 2 does not match, 3 numeric blank.
   std::vector<std::array<uint8_t,4>> decisions(table.size());
@@ -5335,20 +5352,31 @@ inline TableQueryResult QueryTable(std::string_view input,const TableQueryOption
       if(o.any_condition)keep=keep||match;else keep=keep&&match;
     }
     if(!keep)continue;
-    if(numeric){
-      auto key=DecimalSortKey(table[i][o.sort_col-1]);if(!key)return fail("number",i+1);keys[i]=*key;
+    for(size_t k=0;k<sorts.size();++k)if(numeric_sort[k]){
+      auto key=DecimalSortKey(table[i][sorts[k].col-1]);
+      if(!key){r.error_sort=k+1;return fail("number",i+1);}
+      keys[i][k]=*key;
     }
     rows.push_back(i);
   }
-  if(o.sort!=QuerySort::kNone){
-    const bool desc=o.sort==QuerySort::kTextDesc||o.sort==QuerySort::kDecimalDesc;
+  if(active_sorts){
     std::stable_sort(rows.begin(),rows.end(),[&](size_t a,size_t b){
-      if(numeric){
-        if(keys[a].blank!=keys[b].blank)return !keys[a].blank;
-        if(keys[a].blank)return false;
-        int cmp=CompareDecimalSortKey(keys[a],keys[b]);return desc?cmp>0:cmp<0;
+      for(size_t k=0;k<sorts.size();++k){
+        const auto& sort=sorts[k];if(sort.mode==QuerySort::kNone)continue;
+        const bool desc=sort.mode==QuerySort::kTextDesc||sort.mode==QuerySort::kDecimalDesc;
+        int cmp=0;
+        if(numeric_sort[k]){
+          const auto& x=keys[a][k];const auto& y=keys[b][k];
+          if(x.blank!=y.blank)return !x.blank; // missing always last per numeric tier
+          if(x.blank)continue;
+          cmp=CompareDecimalSortKey(x,y);
+        }else{
+          const auto& x=table[a][sort.col-1];const auto& y=table[b][sort.col-1];
+          cmp=x<y?-1:x>y?1:0;
+        }
+        if(cmp)return desc?cmp>0:cmp<0;
       }
-      const auto& x=table[a][o.sort_col-1];const auto& y=table[b][o.sort_col-1];return desc?x>y:x<y;
+      return false; // all active tiers equal; preserve exact input order
     });
   }
   r.rows=rows.size();
@@ -5418,9 +5446,10 @@ struct TableGroupMember {
   std::vector<size_t> rows;  // original zero-based records in input order
 };
 struct TableGroupResult {
-  std::string text,error;
+  std::string text,error,shares,distribution;
   size_t input_rows=0,groups=0,error_row=0;
-  bool formula_like=false,header=true;
+  bool formula_like=false,header=true,share_limited=false,share_formula_like=false,distribution_limited=false,distribution_formula_like=false;
+  std::string numeric_share_note;
   std::vector<TableRow> source_rows;
   std::vector<TableGroupMember> members;
 };
@@ -5502,6 +5531,50 @@ inline std::string GroupFormat(const GroupDecimal& d) {
   if(s.back()=='.')s.pop_back();
   if(d.negative&&s!="0")s.insert(0,1,'-');
   return s;
+}
+// Divide the exact scaled integer magnitude by a bounded record count.
+// Round at 6 fractional digits, with ties away from zero; no floating
+// point or loss of the integer part even for a 100-digit input.
+inline GroupDecimal GroupDivideRounded(const GroupDecimal& value,size_t count){
+  if(!count||count>1000000)return {};
+  size_t rem=0;std::string quotient;
+  for(char c:value.digits){
+    rem=rem*10+static_cast<size_t>(c-'0');
+    quotient.push_back(static_cast<char>('0'+rem/count));rem%=count;
+  }
+  auto first=quotient.find_first_not_of('0');
+  quotient=first==quotient.npos?"0":quotient.substr(first);
+  if(rem*2>=count){
+    size_t i=quotient.size();
+    while(i&&quotient[i-1]=='9'){quotient[i-1]='0';--i;}
+    if(i)++quotient[i-1];else quotient.insert(0,1,'1');
+  }
+  return {value.negative&&quotient!="0",std::move(quotient)};
+}
+// Exact positive integer multiplication for proportion rounding. The
+// grouped decimal values share a scale, so no floating point conversion.
+inline std::string GroupMultiplySmall(std::string_view digits,unsigned factor){
+  if(!factor||digits=="0")return "0";
+  std::string result;unsigned carry=0;
+  for(size_t i=digits.size();i>0;--i){
+    const unsigned n=static_cast<unsigned>(digits[i-1]-'0')*factor+carry;
+    result.push_back(static_cast<char>('0'+n%10));carry=n/10;
+  }
+  while(carry){result.push_back(static_cast<char>('0'+carry%10));carry/=10;}
+  std::reverse(result.begin(),result.end());return result;
+}
+inline std::string GroupSharePercent(std::string_view part,std::string_view whole){
+  if(whole=="0"||GroupMagnitude(part,whole)>0)return {};
+  // Half-up to two decimal places: k is the largest basis-point value
+  // whose midpoint threshold (2*k-1)*whole <= 20000*part.
+  unsigned low=0,high=10000;
+  const std::string scaled=GroupMultiplySmall(part,20000);
+  while(low<high){
+    const unsigned mid=(low+high+1)/2;
+    if(GroupMagnitude(scaled,GroupMultiplySmall(whole,2*mid-1))>=0)low=mid;
+    else high=mid-1;
+  }
+  return std::to_string(low/100)+"."+std::string(low%100<10?"0":"")+std::to_string(low%100);
 }
 // Compare two selected columns in one explicitly aligned table. Exactly
 // signed decimal arithmetic at scale six, no rounding or guessed unit
@@ -5702,14 +5775,15 @@ inline TableGroupResult GroupTable(std::string_view input,const TableGroupOption
         std::find(keys.begin(),keys.end(),col-1)!=keys.end())return fail("keys");
     keys.push_back(col-1);if(comma==std::string_view::npos)break;rest.remove_prefix(comma+1);
   }
-  struct Group {TableRow key;size_t count=0,values=0;GroupDecimal sum,min,max;};
+  struct Group {TableRow key;size_t count=0,values=0;GroupDecimal sum,min,max;std::vector<GroupDecimal> observations;};
   std::map<TableRow,size_t> indices;std::vector<Group> groups;
+  GroupDecimal overall_sum;bool negative_value=false;size_t overall_values=0;
   for(size_t i=first;i<rows.size();++i){
     TableRow key;for(size_t c:keys)key.push_back(rows[i][c]);
     auto [it,fresh]=indices.emplace(key,groups.size());
     if(fresh){
       r.members.push_back({key,{}});
-      groups.push_back(Group{std::move(key),0,0,{},{},{}});
+      groups.push_back(Group{std::move(key),0,0,{},{},{},{}});
     }
     r.members[it->second].rows.push_back(i);
     auto& g=groups[it->second];++g.count;
@@ -5719,7 +5793,8 @@ inline TableGroupResult GroupTable(std::string_view input,const TableGroupOption
     auto val=GroupDecimalParse(v);if(!val)return fail("number",i+1);
     if(!g.values){g.min=*val;g.max=*val;}
     else {if(GroupCompare(*val,g.min)<0)g.min=*val;if(GroupCompare(*val,g.max)>0)g.max=*val;}
-    g.sum=GroupAdd(std::move(g.sum),*val);++g.values;
+    g.sum=GroupAdd(std::move(g.sum),*val);++g.values;g.observations.push_back(*val);
+    negative_value|=val->negative;overall_sum=GroupAdd(std::move(overall_sum),*val);++overall_values;
   }
   r.groups=groups.size();
   std::vector<TableRow> output;TableRow heading;
@@ -5750,6 +5825,78 @@ inline TableGroupResult GroupTable(std::string_view input,const TableGroupOption
       if(r.text.size()>524288)return fail("limit");
     }
   }
+  // Separate proportion view; existing aggregate and source rows stay
+  // unchanged. Negative values or a zero denominator are not pie shares.
+  bool numeric_share=o.measure_col&&overall_values>0&&!negative_value&&overall_sum.digits!="0";
+  if(o.measure_col&&!numeric_share)r.numeric_share_note=negative_value?"負数を含むため数値構成比なし":overall_values==0?"数値なし":"合計0のため数値構成比なし";
+  auto append_share=[&](const TableRow& row){
+    if(!r.shares.empty())r.shares+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)r.shares+='\t';const auto& f=row[j];
+      const auto pos=f.find_first_not_of(" \t\r\n");
+      r.share_formula_like|=pos!=f.npos&&std::string_view("=+-@").find(f[pos])!=std::string_view::npos;
+      const bool quote=f.find_first_of("\t\r\n\"")!=f.npos;
+      if(quote)r.shares+='\"';
+      for(char c:f){if(c=='\"')r.shares+='\"';r.shares+=c;if(r.shares.size()>524288)return false;}
+      if(quote)r.shares+='\"';
+      if(r.shares.size()>524288)return false;
+    }return true;
+  };
+  TableRow share_header=output.front();share_header.resize(keys.size());
+  share_header.insert(share_header.end(),{"件数","件数構成比(%)"});
+  if(o.measure_col)share_header.insert(share_header.end(),{"数値件数","空欄件数","合計","数値合計構成比(%)"});
+  bool share_ok=append_share(share_header);
+  for(const auto& g:groups){
+    if(!share_ok)break;
+    TableRow row=g.key;row.push_back(std::to_string(g.count));
+    row.push_back(GroupSharePercent(std::to_string(g.count),std::to_string(r.input_rows)));
+    if(o.measure_col){
+      row.push_back(std::to_string(g.values));row.push_back(std::to_string(g.count-g.values));
+      row.push_back(g.values?GroupFormat(g.sum):"");
+      row.push_back(numeric_share&&g.values?GroupSharePercent(g.sum.digits,overall_sum.digits):"");
+    }
+    share_ok=append_share(row);
+  }
+  if(!share_ok){r.shares.clear();r.share_limited=true;r.share_formula_like=false;}
+  // Distribution is a separate bounded view, preserving previous
+  // summary, proportion and every original-group record. Empty numeric
+  // groups remain empty, not zero. P90/P95 use the observed nearest rank.
+  if(o.measure_col){
+    auto append_distribution=[&](const TableRow& row){
+      if(!r.distribution.empty())r.distribution+='\n';
+      for(size_t j=0;j<row.size();++j){
+        if(j)r.distribution+='\t';const auto& field=row[j];
+        const auto pos=field.find_first_not_of(" \t\r\n");
+        r.distribution_formula_like|=pos!=field.npos&&std::string_view("=+-@").find(field[pos])!=field.npos;
+        const bool quote=field.find_first_of("\t\r\n\"")!=field.npos;
+        if(quote)r.distribution+='\"';
+        for(char c:field){if(c=='\"')r.distribution+='\"';r.distribution+=c;if(r.distribution.size()>524288)return false;}
+        if(quote)r.distribution+='\"';
+        if(r.distribution.size()>524288)return false;
+      }
+      return true;
+    };
+    TableRow heading=output.front();heading.resize(keys.size());
+    heading.insert(heading.end(),{"数値件数","空欄件数","平均","中央値","P90","P95"});
+    bool ok=append_distribution(heading);
+    for(auto& g:groups){
+      if(!ok)break;
+      TableRow row=g.key;row.push_back(std::to_string(g.values));row.push_back(std::to_string(g.count-g.values));
+      if(!g.values)row.insert(row.end(),4,"");
+      else{
+        auto& xs=g.observations;
+        std::sort(xs.begin(),xs.end(),[](const GroupDecimal& x,const GroupDecimal& y){return GroupCompare(x,y)<0;});
+        row.push_back(GroupFormat(GroupDivideRounded(g.sum,g.values)));
+        const size_t n=xs.size(),mid=n/2;
+        auto median=n%2?xs[mid]:GroupDivideRounded(GroupAdd(xs[mid-1],xs[mid]),2);
+        row.push_back(GroupFormat(median));
+        row.push_back(GroupFormat(xs[(n*90+99)/100-1]));
+        row.push_back(GroupFormat(xs[(n*95+99)/100-1]));
+      }
+      ok=append_distribution(row);
+    }
+    if(!ok){r.distribution.clear();r.distribution_limited=true;r.distribution_formula_like=false;}
+  }
   r.header=o.header;r.source_rows=std::move(p.rows);
   return r;
 }
@@ -5764,17 +5911,22 @@ struct TablePivotOptions {
 struct TablePivotResult {
   std::string text,error;
   size_t input_rows=0,row_groups=0,column_groups=0,values=0,missing=0,error_row=0;
-  bool formula_like=false;
+  bool formula_like=false,header=true;
+  size_t measure_col=0;
+  std::vector<std::string> row_names,column_names;
+  std::vector<TableRow> source_rows;
+  std::vector<std::pair<size_t,size_t>> membership;  // data records, exact original order
 };
 inline TablePivotResult PivotTable(std::string_view input,const TablePivotOptions& o) {
   TablePivotResult r;
   auto fail=[&](std::string error,size_t row=0){
-    r.text.clear();r.error=std::move(error);r.error_row=row;return r;
+    r={};r.error=std::move(error);r.error_row=row;return r;
   };
   auto p=ParseTable(input,o.csv?',':'\t');if(!p.error.empty())return fail(p.error);
   const auto& rows=p.rows;const size_t width=rows.front().size(),first=o.header?1:0;
   if(rows.size()<=first)return fail("empty");
-  r.input_rows=rows.size()-first;
+  r.input_rows=rows.size()-first;r.header=o.header;r.measure_col=o.measure_col;
+  r.membership.reserve(r.input_rows);
   if(!o.row_col||o.row_col>width||!o.column_col||o.column_col>width||
      o.row_col==o.column_col||o.measure_col>width||
      (o.measure_col&&(o.measure_col==o.row_col||o.measure_col==o.column_col)))
@@ -5808,6 +5960,7 @@ inline TablePivotResult PivotTable(std::string_view input,const TablePivotOption
       if(!raw.empty()){value=GroupDecimalParse(raw);if(!value)return fail("number",i+1);}
       if(value)++r.values;else ++r.missing;
     }
+    r.membership.emplace_back(ri->second,ci->second);
     cells[{ri->second,ci->second}].Add(value);
     row_totals[ri->second].Add(value);col_totals[ci->second].Add(value);total.Add(value);
   }
@@ -5842,7 +5995,52 @@ inline TablePivotResult PivotTable(std::string_view input,const TablePivotOption
   TableRow footer={"総計",""};
   for(const auto& c:col_totals)footer.push_back(c.Text(measure));
   footer.push_back(total.Text(measure));if(!append_row(footer))return fail("limit");
+  r.row_names=std::move(row_names);r.column_names=std::move(col_names);
+  r.source_rows=std::move(p.rows);
   return r;
+}
+
+// Audit actual inputs behind a single cell, a row/column subtotal or the grand
+// total. Zero means all groups; positive indexes refer to the exact first-seen
+// labels, not a possibly abbreviated GUI string.
+struct PivotDetail {
+  std::string text,error;
+  size_t rows=0,values=0,missing=0;
+  bool formula_like=false;
+};
+inline PivotDetail ExtractPivotDetail(const TablePivotResult& source,size_t row,size_t column){
+  PivotDetail out;
+  const size_t first=source.header?1:0;
+  if(!source.error.empty()||source.source_rows.empty()||row>source.row_names.size()||
+     column>source.column_names.size()||source.source_rows.size()!=source.membership.size()+first||
+     source.membership.size()!=source.input_rows){out.error="selection";return out;}
+  auto append=[&](const TableRow& record){
+    if(!out.text.empty())out.text+='\n';
+    for(size_t j=0;j<record.size();++j){
+      if(j)out.text+='\t';const auto& value=record[j];
+      auto pos=value.find_first_not_of(" \t\r\n");
+      out.formula_like|=pos!=value.npos&&std::string_view("=+-@").find(value[pos])!=value.npos;
+      const bool quoted=value.find_first_of("\t\r\n\"")!=value.npos||(record.size()==1&&value.empty());
+      if(quoted)out.text+='\"';
+      for(char c:value){if(c=='\"')out.text+='\"';out.text+=c;}
+      if(quoted)out.text+='\"';
+      if(out.text.size()>524288)return false;
+    }
+    return true;
+  };
+  if(source.header&&!append(source.source_rows.front())){out={};out.error="limit";return out;}
+  for(size_t i=0;i<source.membership.size();++i){
+    const auto [ri,ci]=source.membership[i];
+    if((row&&ri!=row-1)||(column&&ci!=column-1))continue;
+    const auto& record=source.source_rows[i+first];
+    if(source.measure_col){
+      if(record.size()<source.measure_col){out={};out.error="selection";return out;}
+      if(record[source.measure_col-1].empty())++out.missing;else ++out.values;
+    }
+    if(!append(record)){out={};out.error="limit";return out;}
+    ++out.rows;
+  }
+  return out;
 }
 
 // Explicit start/end intervals, distinct elapsed union and sum of work

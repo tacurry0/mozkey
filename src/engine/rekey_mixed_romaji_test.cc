@@ -125,13 +125,42 @@ TEST(RekeyMixedRomajiTest, ProductiveTailRequiresCleanSplit) {
 
 TEST(RekeyMixedRomajiTest, ProductivePlansAndPermissionPreservePolarity) {
   const View prefix="しりょうをけんさく";
-  for(const auto& [tail,raw,expected]:std::array<std::array<View,3>,6>{{
+  for(const auto& [tail,raw,expected]:std::array<std::array<View,3>,11>{{
     {"するよていdす","suruyoteidsu","する予定です"},
     {"するひつようがありmす","suruhitsuyougaarimsu","する必要があります"},
     {"するひつようはありmせん","suruhitsuyouhaarimsen","する必要はありません"},
     {"することができまsんでした","surukotogadekimasndeshita","することができませんでした"},
     {"してもよろしいdしょうか","shitemoyoroshiidshouka","してもよろしいでしょうか"},
-    {"しておりまsた","shiteorimasta","しておりました"}
+    {"しておりまsた","shiteorimasta","しておりました"},
+    {"しなければなりmせん","shinakerebanarimsen","しなければなりません"},
+    {"してはいけmせん","shitehaikemsen","してはいけません"},
+    {"しなくてもだいじょうぶdす","shinakutemodaijoubudsu","しなくても大丈夫です"},
+    {"するようにしてくdさい","suruyounishitekudsai","するようにしてください"},
+    {"してしまいもうしわけありmせん","shiteshimaimoushiwakearimsen","してしまい申し訳ありません"}
+  }}){
+    const auto reading=std::string(prefix)+std::string(tail),physical="shiryouwokensaku"+std::string(raw);
+    auto got=FindGrammarTailAtBoundary(reading,physical,prefix.size());
+    ASSERT_TRUE(got)<<tail;EXPECT_EQ(got->surface,expected);
+    EXPECT_FALSE(FindGrammarTailAtBoundary(reading,physical,prefix.size()-1));
+    EXPECT_FALSE(FindGrammarTailAtBoundary(reading,physical+"0",prefix.size()));
+    EXPECT_FALSE(FindGrammarTailAtBoundary(reading,physical,prefix.size(),true));
+  }
+}
+TEST(RekeyMixedRomajiTest, ProductiveHumbleDecisionsAndOngoingWork) {
+  const View prefix="しりょうをけんさく";
+  for(const auto& [tail,raw,expected]:std::array<std::array<View,3>,12>{{
+    {"させていただきmす","saseteitadakimsu","させていただきます"},
+    {"させていただきまsた","saseteitadakimasta","させていただきました"},
+    {"させていただいておりmす","saseteitadaiteorimsu","させていただいております"},
+    {"させていただければさいわいdす","saseteitadakerebasaiwaidsu","させていただければ幸いです"},
+    {"させていただいてもよろしいdしょうか","saseteitadaitemoyoroshiidshouka","させていただいてもよろしいでしょうか"},
+    {"することになりまsた","surukotoninarimasta","することになりました"},
+    {"することにしまsた","surukotonishimasta","することにしました"},
+    {"することはできmせん","surukotohadekimsen","することはできません"},
+    {"してまいりmす","shitemairimsu","してまいります"},
+    {"していくよていdす","shiteikuyoteidsu","していく予定です"},
+    {"していきたいとおもいmす","shiteikitaitoomoimsu","していきたいと思います"},
+    {"していただいておりmす","shiteitadaiteorimsu","していただいております"},
   }}){
     const auto reading=std::string(prefix)+std::string(tail),physical="shiryouwokensaku"+std::string(raw);
     auto got=FindGrammarTailAtBoundary(reading,physical,prefix.size());

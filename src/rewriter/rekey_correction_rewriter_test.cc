@@ -452,18 +452,52 @@ TEST(RekeyCorrectionRewriterTest, ProductiveWorkPlanKanaSlipsAndExactForms) {
       return key=="けんさく"?rekey::Stem{true,"検索",2300}:rekey::Stem{};
     }
   } dict;
-  for(const auto& [bad,good,expected]:std::array<std::array<std::string_view,3>,5>{{
+  for(const auto& [bad,good,expected]:std::array<std::array<std::string_view,3>,10>{{
     {"するよてていです","するよていです","する予定です"},
     {"するひつようはありりません","するひつようはありません","する必要はありません"},
     {"することができきませんでした","することができませんでした","することができませんでした"},
     {"してもよろろしいでしょうか","してもよろしいでしょうか","してもよろしいでしょうか"},
-    {"しておききます","しておきます","しておきます"}
+    {"しておききます","しておきます","しておきます"},
+    {"しなければなりりません","しなければなりません","しなければなりません"},
+    {"してはいけけません","してはいけません","してはいけません"},
+    {"しなくてもだいじょうぶぶです","しなくてもだいじょうぶです","しなくても大丈夫です"},
+    {"するよようにしてください","するようにしてください","するようにしてください"},
+    {"してしまいもうしわけありりません","してしまいもうしわけありません","してしまい申し訳ありません"}
   }}){
     const std::string typed="けんさく"+std::string(bad),correct="けんさく"+std::string(good);
     const auto result=rekey::Suggest({typed,{true,4},false,0,false,{}},dict);
     ASSERT_TRUE(result);EXPECT_EQ(result->value,"検索"+std::string(expected));
     const auto after=rekey::Suggest({"しりょうを"+typed,{true,4},false,0,false,"検索"+std::string(bad)},dict);
     ASSERT_TRUE(after);EXPECT_TRUE(after->after_object);EXPECT_EQ(after->value,result->value);
+    const auto exact=rekey::Suggest({correct,{true,4},false,0,false,{}},dict);
+    EXPECT_FALSE(exact&&exact->kind==rekey::Kind::kReading);
+    EXPECT_FALSE(rekey::Suggest({typed,{true,4},false,4,false,{}},dict));
+  }
+}
+TEST(RekeyCorrectionRewriterTest, ProductiveHumbleDecisionsAndOngoingKana) {
+  class Dict : public rekey::StemDictionary {
+   public:
+    rekey::Stem Lookup(std::string_view key)const override{
+      return key=="けんさく"?rekey::Stem{true,"検索",2300}:rekey::Stem{};
+    }
+  } dict;
+  for(const auto& [bad,good,expected]:std::array<std::array<std::string_view,3>,12>{{
+    {"させていただききます","させていただきます","させていただきます"},
+    {"させていただききました","させていただきました","させていただきました"},
+    {"させていただいておりります","させていただいております","させていただいております"},
+    {"させていただければささいわいです","させていただければさいわいです","させていただければ幸いです"},
+    {"させていただいてもよろろしいでしょうか","させていただいてもよろしいでしょうか","させていただいてもよろしいでしょうか"},
+    {"することになりりました","することになりました","することになりました"},
+    {"することにししました","することにしました","することにしました"},
+    {"することはでききません","することはできません","することはできません"},
+    {"してまいりります","してまいります","してまいります"},
+    {"していくよてていです","していくよていです","していく予定です"},
+    {"していきたいとおももいます","していきたいとおもいます","していきたいと思います"},
+    {"していただいておりります","していただいております","していただいております"},
+  }}){
+    const std::string typed="けんさく"+std::string(bad),correct="けんさく"+std::string(good);
+    const auto got=rekey::Suggest({typed,{true,4},false,0,false,{}},dict);
+    ASSERT_TRUE(got)<<bad;EXPECT_EQ(got->value,"検索"+std::string(expected));
     const auto exact=rekey::Suggest({correct,{true,4},false,0,false,{}},dict);
     EXPECT_FALSE(exact&&exact->kind==rekey::Kind::kReading);
     EXPECT_FALSE(rekey::Suggest({typed,{true,4},false,4,false,{}},dict));
@@ -1179,6 +1213,48 @@ TEST_F(RekeyCorrectionTest, NativeTeFormRecoveryMergedAndSplitPreview) {
   connector=Add("で","で");connector->lid=connector->rid=pos_.GetVerbSuffixId();
   Add("くたさい","くたさい");
   EXPECT_FALSE(Run("かいぎでくたさい"));
+}
+TEST_F(RekeyCorrectionTest, NativeTeReceiptPreparationProgressAndPermission) {
+  config_.set_rekey_correction_level(4);
+  for(const auto& [good,bad]:std::array<std::array<std::string_view,2>,16>{{
+    {"いただいております","いただいておりります"},
+    {"いただいていました","いただいていまました"},
+    {"いただいていません","いただいていまません"},
+    {"いただいてもよろしいでしょうか","いただいてもよろろしいでしょうか"},
+    {"いただきたいです","いただききたいです"},
+    {"いただけるとありがたいです","いただけるとありががたいです"},
+    {"おくひつようがあります","おくひつようがありります"},
+    {"おくひつようはありません","おくひつようはありりません"},
+    {"おくことができます","おくことができきます"},
+    {"おくことができません","おくことができきません"},
+    {"いくよていです","いくよてていです"},
+    {"いきたいとおもいます","いきたいとおももいます"},
+    {"いるところです","いるとところです"},
+    {"いるさいちゅうです","いるさいちゅううです"},
+    {"もよろしいでしょうか","もよろろしいでしょうか"},
+    {"もかまいませんか","もかままいませんか"},
+  }}){
+    segments_.Clear();
+    auto* verb=Add("おくって","送って");
+    verb->lid=pos_.GetWeakCompoundVerbSuffixId();verb->rid=pos_.GetTeSuffixId();
+    Add(std::string(bad),std::string(bad));
+    ASSERT_TRUE(Run("おくって"+std::string(bad)))<<bad;
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"送って");
+    const auto& repair=segments_.conversion_segment(1).candidate(1);
+    EXPECT_EQ(repair.value,good);
+    EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(repair.attributes & converter::Attribute::NO_LEARNING);
+    bool preview=false;EXPECT_FALSE(rekey::RepairTeFormAuxiliary(good,good,&preview));
+    EXPECT_FALSE(rekey::RepairTeFormAuxiliary(bad,"別の読み",&preview));
+  }
+  segments_.Clear();
+  auto* verb=Add("よん","読ん");verb->lid=verb->rid=pos_.GetWeakCompoundVerbSuffixId();
+  auto* connector=Add("で","で");connector->lid=connector->rid=pos_.GetVerbSuffixId();
+  Add("おくひつようがありります","おくひつようがありります");
+  ASSERT_TRUE(Run("よんでおくひつようがありります"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"読ん");
+  EXPECT_EQ(segments_.conversion_segment(2).candidate(1).value,"おくひつようがあります");
 }
 TEST_F(RekeyCorrectionTest, NativeTeRecoveryRespectsProtectedAndWeakChoices) {
   config_.set_rekey_correction_level(4);

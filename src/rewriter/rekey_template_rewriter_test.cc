@@ -1577,6 +1577,21 @@ TEST(RekeyTableToolsTest, GroupExactTotalsAndBlanks) {
   o.keys="1,1";EXPECT_EQ(GroupTable("A,B\nx,y",o).error,"keys");
 }
 
+TEST(RekeyTableToolsTest, GroupSharesExactAndNoMisleadingNegativeOrBlank) {
+  using namespace rekey_tools;
+  TableGroupOptions o;o.measure_col=2;
+  const auto r=GroupTable("ID\tN\n001\t0.1\n001\t0.2\n002\t",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_TRUE(r.numeric_share_note.empty());
+  const auto t=ParseTable(r.shares,'\t');
+  ASSERT_TRUE(t.error.empty());ASSERT_EQ(t.rows.size(),3);
+  EXPECT_EQ(t.rows[1],(TableRow{"001","2","66.67","2","0","0.3","100.00"}));
+  EXPECT_EQ(t.rows[2],(TableRow{"002","1","33.33","0","1","",""}));
+  EXPECT_EQ(GroupSharePercent("1","32"),"3.13");
+  EXPECT_EQ(GroupSharePercent("99999999999999999999999999999999","999999999999999999999999999999990"),"10.00");
+  const auto neg=GroupTable("ID\tN\n001\t-1\n002\t2",o);
+  ASSERT_TRUE(neg.error.empty());EXPECT_FALSE(neg.numeric_share_note.empty());
+  EXPECT_TRUE(ParseTable(neg.shares,'\t').rows[1].back().empty());
+}
 TEST(RekeyTableToolsTest, GroupDetailRetainsOriginalRowsAndCellStrings) {
   using namespace rekey_tools;
   TableGroupOptions o;o.keys="1,2";
@@ -2387,6 +2402,33 @@ TEST(RekeyToolsTest, IntervalWindowShowsEvidenceNotOutages) {
   EXPECT_EQ(IntervalBatch("unixms:0\tunixms:1",0,"unixms:0","").error,"window");
   EXPECT_EQ(FindToolNavigation(2,"期間集計 coverage"),(std::vector<int>{19}));
 }
+TEST(RekeyToolsTest, QueryMultipleSortTiersPreserveExactValuesAndAudit) {
+  using namespace rekey_tools;
+  TableQueryOptions o;o.sort=QuerySort::kTextAsc;o.sort_col=2;
+  o.additional_sort={{QuerySort::kDecimalDesc,3},{QuerySort::kTextAsc,4}};
+  const std::string table="ID\t部署\t容量\t状態\n0001\tB\t-5\tX\n0002\tA\t2.00\tY\n0003\tA\t\tZ\n0004\tA\t2\tX\n0005\tA\t2.000\tX";
+  auto r=QueryTable(table,o);ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.text,"ID\t部署\t容量\t状態\n0004\tA\t2\tX\n0005\tA\t2.000\tX\n0002\tA\t2.00\tY\n0003\tA\t\tZ\n0001\tB\t-5\tX");
+  EXPECT_NE(r.audit.find("5\t抽出\t2\t0004"),std::string::npos);
+  EXPECT_EQ(QueryTable(table+"\n0006\tA\t1e3\tX",o).error_sort,2);
+  o.additional_sort[1].col=2;r=QueryTable(table,o);EXPECT_EQ(r.error,"sort_duplicate");EXPECT_EQ(r.error_sort,3);
+}
+
+TEST(RekeyToolsTest, GroupNumericDistributionExactAndMissing) {
+  using namespace rekey_tools;
+  TableGroupOptions o;o.measure_col=2;
+  auto r=GroupTable("ID\t数値\n001\t-0.000001\n001\t0\n002\t\n003\t1\n003\t2\n003\t100",o);
+  ASSERT_TRUE(r.error.empty());
+  const auto t=ParseTable(r.distribution,'\t').rows;
+  ASSERT_EQ(t.size(),4);
+  EXPECT_EQ(t[1],(TableRow{"001","2","0","-0.000001","-0.000001","0","0"}));
+  EXPECT_EQ(t[2],(TableRow{"002","0","1","","","",""}));
+  EXPECT_EQ(t[3],(TableRow{"003","3","0","34.333333","2","100","100"}));
+  EXPECT_EQ(GroupFormat(GroupDivideRounded(*GroupDecimalParse("9999999999999999999999999999.999999"),2)),
+            "5000000000000000000000000000");
+  o.measure_col=0;EXPECT_TRUE(GroupTable("ID\tN\n001\t1",o).distribution.empty());
+}
+
 TEST(RekeyToolsTest, PivotTablePreservesGroupsAndMissingValues) {
   using namespace rekey_tools;
   TablePivotOptions o;o.csv=true;
@@ -2400,6 +2442,22 @@ TEST(RekeyToolsTest, PivotTablePreservesGroupsAndMissingValues) {
   o.column_col=1;EXPECT_EQ(PivotTable("A,B,C\nx,y,1",o).error,"columns");
 }
 
+
+TEST(RekeyToolsTest, PivotDetailsPreserveOriginalRecordsAndMissing) {
+  using namespace rekey_tools;
+  TablePivotOptions o;o.csv=true;o.measure_col=3;
+  auto r=PivotTable("部署,状態,量,端末\n001,未適用,0.1,=A1\n002,済,,0007\n001,済,-2,\"複数\n行\"\n001,未適用,0.2,0009",o);
+  ASSERT_TRUE(r.error.empty());
+  auto d=ExtractPivotDetail(r,1,1);
+  EXPECT_EQ(d.text,"部署\t状態\t量\t端末\n001\t未適用\t0.1\t=A1\n001\t未適用\t0.2\t0009");
+  EXPECT_EQ(d.rows,2);EXPECT_EQ(d.values,2);EXPECT_TRUE(d.formula_like);
+  EXPECT_EQ(ExtractPivotDetail(r,1,0).rows,3);
+  EXPECT_EQ(ExtractPivotDetail(r,0,2).missing,1);
+  EXPECT_EQ(ExtractPivotDetail(r,2,1).rows,0);
+  EXPECT_EQ(ExtractPivotDetail(r,0,0).rows,4);
+  EXPECT_EQ(ExtractPivotDetail(r,3,1).error,"selection");
+  EXPECT_TRUE(ExtractPivotDetail(PivotTable("部署,状態,量\n001,済,1e3",o),0,0).text.empty());
+}
 
 TEST(RekeyToolsTest, ManyToManyRelationDiffKeepsExactTuplesAndWitnesses) {
   using namespace mozc::rekey_tools;
