@@ -914,6 +914,8 @@ message Config {
   optional bool rekey_local_typing_stats = 11011 [default = false];
   // Bounded picker preferences; only catalog symbols, not composed text.
   optional string rekey_picker_preferences = 11012;
+  // Explicit local tool page IDs, not inferred usage history. Stable order.
+  repeated uint32 rekey_pinned_tool_ids = 11013;
   message RekeyPhrase {
     optional string reading = 1;
     optional string phrase = 2;

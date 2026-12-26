@@ -20,6 +20,7 @@ struct RekeyToolsDraft {
   bool context_symbols = false;
   bool typing_stats = false;
   QJsonArray typo_rules;
+  QJsonArray pinned_tools;
   void Set(QPlainTextEdit* edit) const;
   static RekeyToolsDraft Get(const QPlainTextEdit* edit);
 };

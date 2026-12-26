@@ -425,6 +425,63 @@ TEST_F(RekeyCorrectionTest, ValidLocativeHearingDoesNotUseSubjectPath) {
   EXPECT_EQ(last.candidate(0).value, "聞きました");
 }
 
+TEST(RekeyCorrectionRewriterTest, EarlyAdjacentKanaSwapAfterNativePredicate) {
+  bool preview=false;
+  auto r=rekey::RepairNativeTerminalClause("どかうかをかくにんします","どかうかをかくにんします",&preview);
+  ASSERT_TRUE(r);EXPECT_EQ(*r,"かどうかをかくにんします");EXPECT_TRUE(preview);
+  r=rekey::RepairNativeTerminalClause("かうどかをけんしょうしました","かうどかをけんしょうしました",&preview);
+  ASSERT_TRUE(r);EXPECT_EQ(*r,"かどうかをけんしょうしました");EXPECT_TRUE(preview);
+  EXPECT_FALSE(rekey::RepairNativeTerminalClause("どかうかをかくにんし","どかうかをかくにんし"));
+  EXPECT_FALSE(rekey::RepairNativeTerminalClause("どかうかをかくにんします","別の変換"));
+  EXPECT_FALSE(rekey::RepairNativeTerminalClause("かどうかをかくにんします","かどうかをかくにんします"));
+  r=rekey::RepairTeFormAuxiliary("いただけますでしょうか","いただけますでしょうか",&preview);
+  EXPECT_FALSE(r);
+  r=rekey::RepairTeFormAuxiliary("たいだけますでしょうか","たいだけますでしょうか",&preview);
+  ASSERT_TRUE(r);EXPECT_EQ(*r,"いただけますでしょうか");EXPECT_TRUE(preview);
+}
+
+TEST(RekeyCorrectionRewriterTest, QualifiedConclusionRepairPreservesNegation) {
+  auto a=rekey::RepairTeFormAuxiliary("いるとはかぎりませせん","いるとはかぎりませせん");
+  ASSERT_TRUE(a);EXPECT_EQ(*a,"いるとはかぎりません");
+  EXPECT_FALSE(rekey::RepairTeFormAuxiliary("いるとはかぎりませ","いるとはかぎりませ"));
+}
+TEST(RekeyCorrectionRewriterTest, TemporalStateRepairDoesNotChangeTiming) {
+  auto a=rekey::RepairTeFormAuxiliary("いないままのじょうたたいで","いないままのじょうたたいで");
+  ASSERT_TRUE(a);EXPECT_EQ(*a,"いないままのじょうたいで");
+  EXPECT_FALSE(rekey::RepairTeFormAuxiliary("いないままのじょうた","いないままのじょうた"));
+}
+TEST(RekeyCorrectionRewriterTest, IndirectQuestionActionNoAssertedTruth) {
+  auto a=rekey::RepairTeFormAuxiliary("いないかどうかをちょうさししました","いないかどうかをちょうさししました");
+  ASSERT_TRUE(a);EXPECT_EQ(*a,"いないかどうかをちょうさしました");
+  EXPECT_FALSE(rekey::RepairTeFormAuxiliary("いるかどうかをけんしょうしま","いるかどうかをけんしょうしま"));
+  EXPECT_FALSE(rekey::RepairTeFormAuxiliary("いるかどうかをけんしょうしました","いるかどうかをけんしょうしました"));
+}
+
+TEST(RekeyCorrectionRewriterTest, AspectTemporalRepairNoGuess) {
+  auto a=rekey::RepairTeFormAuxiliary("いることをかくにんししました","いることをかくにんししました");
+  ASSERT_TRUE(a);EXPECT_EQ(*a,"いることをかくにんしました");
+  EXPECT_FALSE(rekey::RepairTeFormAuxiliary("いないかどうか","いないかどうか"));
+  EXPECT_FALSE(rekey::RepairTeFormAuxiliary("いたことをほうこくしま","いたことをほうこくしま"));
+}
+
+TEST(RekeyCorrectionRewriterTest, AdjectiveFormalNegationAndTransitionRepair) {
+  auto a=rekey::RepairNativeAdjectiveKu("ないかのうせいがああります","ないかのうせいがああります");
+  ASSERT_TRUE(a);EXPECT_EQ(*a,"ないかのうせいがあります");
+  EXPECT_FALSE(rekey::RepairNativeAdjectiveKu("なったことをかくにんしま","なったことをかくにんしま"));
+  EXPECT_FALSE(rekey::RepairNativeAdjectiveKu("ないかのうせいがありますか","ないかのうせいがありますか"));
+}
+
+TEST(RekeyCorrectionRewriterTest, WitnessedReportActionGrammarRepair) {
+  bool preview=false;
+  auto a=rekey::RepairNativeTerminalClause("ことをかくにんししま","ことをかくにんししま",&preview);
+  EXPECT_FALSE(a);  // incomplete action is not automatically finished
+  a=rekey::RepairNativeTerminalClause("ことをかくにんししました","ことをかくにんししました",&preview);
+  ASSERT_TRUE(a);EXPECT_EQ(*a,"ことをかくにんしました");
+  EXPECT_TRUE(preview);
+  EXPECT_FALSE(rekey::RepairNativeTerminalClause("ことをかくにんしました","ことをかくにんしました"));
+  EXPECT_FALSE(rekey::RepairNativeTerminalClause("ことをかくにんししました","ことを確認しました"));
+}
+
 TEST(RekeyPotentialAuxiliaryTest, AllowsOnlyAnInternalExactRepetition) {
   EXPECT_EQ(rekey::RepairRepeatedPotentialAuxiliary("でできました"),
             "できました");

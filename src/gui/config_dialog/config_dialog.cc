@@ -117,6 +117,7 @@
 #include "base/process_mutex.h"
 #include "gui/config_dialog/rekey_tools_panel.h"
 #include "rewriter/rekey_stats.h"
+#include "rewriter/rekey_tools.h"
 #include "base/hash.h"
 #include "base/version.h"
 #include "client/client.h"
@@ -6515,6 +6516,10 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   }
   tools.picker = QJsonDocument::fromJson(
       QByteArray::fromStdString(config.rekey_picker_preferences())).object();
+  for (const uint32_t id : config.rekey_pinned_tool_ids()) {
+    if (id < std::size(rekey_tools::kToolNavigation))
+      tools.pinned_tools.append(static_cast<int>(id));
+  }
   tools.context_symbols = config.rekey_context_symbols();
   tools.typing_stats = config.rekey_local_typing_stats();
   rekeyPhrasesEdit->setProperty("rekeyLearning",
@@ -6981,6 +6986,15 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
     config->set_rekey_context_symbols(tools.context_symbols);
   if (config->rekey_local_typing_stats() != tools.typing_stats)
     config->set_rekey_local_typing_stats(tools.typing_stats);
+  config->clear_rekey_pinned_tool_ids();
+  std::vector<int> pinned_tool_ids;
+  for (const auto& id : tools.pinned_tools) {
+    if (id.isDouble() && id.toInt(-1) >= 0 &&
+        id.toDouble() == id.toInt(-1))
+      pinned_tool_ids.push_back(id.toInt());
+  }
+  for (const int id : rekey_tools::NormalizeToolPins(pinned_tool_ids))
+    config->add_rekey_pinned_tool_ids(static_cast<uint32_t>(id));
   if (tools.picker.isEmpty()) {
     config->clear_rekey_picker_preferences();
   } else {
