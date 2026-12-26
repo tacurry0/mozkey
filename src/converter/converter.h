@@ -238,6 +238,8 @@ class Converter final : public ConverterInterface {
   bool ConfirmRekeyNativePast(const Segment& current,const Segment* before) const override;
 
   bool ConfirmRekeyNativeConditional(const Segment& current,const Segment* before) const override;
+  bool ConfirmRekeyNativeTopic(const Segment& current,const Segment* before) const override;
+  bool ConfirmRekeyNativePredicate(const Segment& stem,bool adjective) const override;
 
   void LookupUserDictionaryPrefixEntries(
       absl::string_view key,

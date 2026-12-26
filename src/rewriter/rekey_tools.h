@@ -5918,7 +5918,9 @@ struct TableGroupComparisonMember {
   std::array<std::optional<size_t>,2> index;
 };
 struct TableGroupComparison {
-  std::string text,changed,error;
+  std::string text,changed,error,value_delta;
+  size_t value_differences=0,value_difference_groups=0;
+  bool value_delta_available=false,value_delta_limited=false,value_delta_formula_like=false,text_values=false;
   size_t error_row=0,error_side=0,a_rows=0,b_rows=0,both=0,a_only=0,b_only=0,differences=0;
   bool formula_like=false,changed_formula_like=false;
   // Preserve independently parsed sources and group membership. No attempt
@@ -5935,14 +5937,20 @@ inline TableGroupDetail ExtractComparedTableGroup(const TableGroupComparison& so
   return ExtractTableGroup(source.sources[side],*i);
 }
 inline TableGroupComparison CompareTableGroups(std::string_view a,std::string_view b,
-    const TableGroupOptions& ao,const TableGroupOptions& bo) {
+    const TableGroupOptions& ao,const TableGroupOptions& bo,bool text_values=false) {
   auto fail=[](std::string why,size_t side=0,size_t row=0){
     TableGroupComparison x;x.error=std::move(why);x.error_side=side;x.error_row=row;return x;};
-  if(bool(ao.measure_col)!=bool(bo.measure_col))return fail("measure_pair");
-  auto x=GroupTable(a,ao);if(!x.error.empty())return fail(x.error,1,x.error_row);
-  auto y=GroupTable(b,bo);if(!y.error.empty())return fail(y.error,2,y.error_row);
+  if(bool(ao.measure_col)!=bool(bo.measure_col)||(text_values&&(!ao.measure_col||!bo.measure_col)))return fail("measure_pair");
+  auto a_options=ao,b_options=bo;
+  if(text_values){a_options.measure_col=0;b_options.measure_col=0;}
+  auto x=GroupTable(a,a_options);if(!x.error.empty())return fail(x.error,1,x.error_row);
+  auto y=GroupTable(b,b_options);if(!y.error.empty())return fail(y.error,2,y.error_row);
+  if(text_values){
+    if(x.source_rows.empty()||ao.measure_col>x.source_rows.front().size())return fail("measure",1);
+    if(y.source_rows.empty()||bo.measure_col>y.source_rows.front().size())return fail("measure",2);
+  }
   if(x.key_headings.size()!=y.key_headings.size()||x.key_headings.empty())return fail("key_pair");
-  TableGroupComparison r;r.a_rows=x.input_rows;r.b_rows=y.input_rows;
+  TableGroupComparison r;r.a_rows=x.input_rows;r.b_rows=y.input_rows;r.text_values=text_values;
   using Pair=std::array<std::optional<size_t>,2>;
   std::map<TableRow,size_t> positions;std::vector<std::pair<TableRow,Pair>> pairs;
   for(size_t side=0;side<2;++side){
@@ -5970,7 +5978,7 @@ inline TableGroupComparison CompareTableGroups(std::string_view a,std::string_vi
     head.push_back(x.key_headings[i]==y.key_headings[i]?x.key_headings[i]:
        "A:"+x.key_headings[i]+" / B:"+y.key_headings[i]);
   head.insert(head.end(),{"分類の対応","A件数","B件数","件数差(B-A)"});
-  if(ao.measure_col)head.insert(head.end(),{"A数値件数","B数値件数","A空欄件数","B空欄件数","A合計","B合計","合計差(B-A)"});
+  if(ao.measure_col&&!text_values)head.insert(head.end(),{"A数値件数","B数値件数","A空欄件数","B空欄件数","A合計","B合計","合計差(B-A)"});
   if(!append(r.text,r.formula_like,head)||!append(r.changed,r.changed_formula_like,head))return fail("limit");
   const TableGroupAggregate absent{};
   for(const auto& [key,match]:pairs){
@@ -5982,7 +5990,7 @@ inline TableGroupComparison CompareTableGroups(std::string_view a,std::string_vi
     const auto delta=static_cast<int64_t>(by.count)-static_cast<int64_t>(ax.count);
     TableRow row=key;
     row.insert(row.end(),{joint?"両方":match[0]?"Aのみ":"Bのみ",std::to_string(ax.count),std::to_string(by.count),std::to_string(delta)});
-    if(ao.measure_col){
+    if(ao.measure_col&&!text_values){
       const bool av=ax.values>0,bv=by.values>0;
       const GroupDecimal as{ax.sum_negative,av?ax.sum_digits:"0"},bs{by.sum_negative,bv?by.sum_digits:"0"};
       const std::string at=av?GroupFormat(as):"",bt=bv?GroupFormat(bs):"";
@@ -5993,6 +6001,76 @@ inline TableGroupComparison CompareTableGroups(std::string_view a,std::string_vi
     }
     if(!append(r.text,r.formula_like,row))return fail("limit");
     if(difference){++r.differences;if(!append(r.changed,r.changed_formula_like,row))return fail("limit");}
+  }
+  // Compare exact numeric multisets within each group. A changed distribution
+  // can hide behind identical count and sum; never infer a row-to-row match.
+  // Numerically equivalent strings share a bucket. Missing is separate from 0.
+  if(text_values){
+    // Categorical values (OS versions, patch status, device classes) are
+    // compared byte-for-byte. No case folding, trimming or numeric coercion.
+    r.value_delta_available=true;
+    TableRow heading(head.begin(),head.begin()+x.key_headings.size());
+    heading.insert(heading.end(),{"値区分","文字列","A件数","B件数","件数差(B-A)"});
+    bool ok=append(r.value_delta,r.value_delta_formula_like,heading);
+    for(const auto& [key,match]:pairs){
+      if(!ok)break;
+      std::map<std::string,std::array<size_t,2>> counts;
+      for(size_t side=0;side<2;++side){
+        if(!match[side])continue;
+        const auto& source=side?y:x;
+        const size_t column=(side?bo.measure_col:ao.measure_col)-1;
+        for(size_t i:source.members[*match[side]].rows)++counts[source.source_rows[i][column]][side];
+      }
+      bool changed=false;
+      for(const auto& [value,c]:counts){
+        if(c[0]==c[1])continue;
+        changed=true;++r.value_differences;
+        TableRow row=key;
+        row.insert(row.end(),{value.empty()?"空欄":"文字列",value,std::to_string(c[0]),
+          std::to_string(c[1]),std::to_string(static_cast<int64_t>(c[1])-static_cast<int64_t>(c[0]))});
+        if(!append(r.value_delta,r.value_delta_formula_like,row)){ok=false;break;}
+      }
+      if(changed)++r.value_difference_groups;
+    }
+    if(!ok){r.value_delta.clear();r.value_delta_limited=true;r.value_delta_formula_like=false;
+      r.value_differences=0;r.value_difference_groups=0;}
+  }else if(ao.measure_col){
+    r.value_delta_available=true;
+    TableRow heading(head.begin(),head.begin()+x.key_headings.size());
+    heading.insert(heading.end(),{"値区分","数値","A件数","B件数","件数差(B-A)"});
+    bool ok=append(r.value_delta,r.value_delta_formula_like,heading);
+    auto less=[](const std::optional<GroupDecimal>& left,const std::optional<GroupDecimal>& right){
+      if(!left||!right)return !left&&bool(right);
+      return GroupCompare(*left,*right)<0;
+    };
+    for(const auto& [key,match]:pairs){
+      if(!ok)break;
+      std::map<std::optional<GroupDecimal>,std::array<size_t,2>,decltype(less)> counts(less);
+      for(size_t side=0;side<2;++side){
+        if(!match[side])continue;
+        const auto& source=side?y:x;
+        const size_t column=(side?bo.measure_col:ao.measure_col)-1;
+        for(size_t i:source.members[*match[side]].rows){
+          const auto& value=source.source_rows[i][column];
+          const auto number=value.empty()?std::optional<GroupDecimal>{}:GroupDecimalParse(value);
+          if(!value.empty()&&!number)return fail("number",side+1,i+1);
+          ++counts[number][side];
+        }
+      }
+      bool group_diff=false;
+      for(const auto& [value,c]:counts){
+        if(c[0]==c[1])continue;
+        group_diff=true;++r.value_differences;
+        TableRow row=key;
+        row.insert(row.end(),{value?"数値":"空欄",value?GroupFormat(*value):"",
+          std::to_string(c[0]),std::to_string(c[1]),
+          std::to_string(static_cast<int64_t>(c[1])-static_cast<int64_t>(c[0]))});
+        if(!append(r.value_delta,r.value_delta_formula_like,row)){ok=false;break;}
+      }
+      if(group_diff)++r.value_difference_groups;
+    }
+    if(!ok){r.value_delta.clear();r.value_delta_limited=true;r.value_delta_formula_like=false;
+      r.value_differences=0;r.value_difference_groups=0;}
   }
   r.members.reserve(pairs.size());
   for(auto& [key,match]:pairs)r.members.push_back({std::move(key),match});
@@ -6787,14 +6865,17 @@ struct KeyedTableOptions {
   std::string keys_a = {}, keys_b = {};
   // Optional A-side columns explicitly containing same-unit measurements.
   std::string numeric_columns_a = {}, numeric_tolerance = "0";
+  // Explicit categorical columns plus optional before/after group column.
+  std::string transition_columns_a = {}, transition_group_a = {};
 };
 struct KeyedTableResult {
-  std::array<std::string, 12> outputs;  // Existing eleven plus complete unresolved source rows.
-  std::array<bool,7> summary_limited{};
+  std::array<std::string, 14> outputs;  // Existing twelve plus categorical transition summary and per-ID evidence.
+  std::array<bool,9> summary_limited{};
   std::array<size_t, 5> counts{};
   std::array<size_t, 2> rows{}, blank{}, duplicate_rows{}, usable{};
   std::array<std::string, 2> key_labels;
   size_t changed_keys = 0, unchanged = 0;
+  size_t transition_keys = 0, transition_changed = 0;
   size_t matched() const { return changed_keys + unchanged; }
   bool formula_like = false;
   std::string error;
@@ -6886,6 +6967,33 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
     }
     numeric_stats.resize(numeric_pairs.size());
   }
+  std::vector<size_t> transition_pairs;
+  std::optional<size_t> transition_group;
+  auto transition_index=[&](size_t col)->std::optional<size_t>{
+    auto it=std::find_if(pairs.begin(),pairs.end(),[&](auto pair){return pair.first==col;});
+    if(it==pairs.end())return std::nullopt;
+    return static_cast<size_t>(it-pairs.begin());
+  };
+  if(!o.transition_columns_a.empty()){
+    const auto cols=LookupColumns(o.transition_columns_a,wa,8);
+    if(!cols)return fail("transition_columns");
+    for(size_t col:*cols){
+      auto i=transition_index(col);
+      if(!i)return fail("transition_columns");
+      transition_pairs.push_back(*i);
+    }
+  }
+  if(!o.transition_group_a.empty()){
+    const auto cols=LookupColumns(o.transition_group_a,wa,1);
+    if(!cols||transition_pairs.empty())return fail("transition_group");
+    transition_group=transition_index(cols->front());
+    if(!transition_group||std::find(transition_pairs.begin(),transition_pairs.end(),*transition_group)!=transition_pairs.end())
+      return fail("transition_group");
+  }
+  // A bounded multiset of exact directional values, not a guessed pairing.
+  using TransitionKey=std::array<std::string,4>;
+  std::vector<std::map<TransitionKey,size_t>> transitions(transition_pairs.size());
+  size_t transition_buckets=0,transition_bytes=0;
   result.rows={left.rows.size()-offset,right.rows.size()-offset};
   if (!result.rows[0] && !result.rows[1]) return fail("empty");
   using Key=std::vector<std::string>;
@@ -6913,7 +7021,7 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   // Own output encoding: quote fields exactly, warn about formula-like values
   // and bound the aggregate output before returning anything for copy.
   size_t total=0;
-  std::array<size_t,7> summary_bytes{};
+  std::array<size_t,9> summary_bytes{};
   auto append_encoded_row=[&](size_t index,const TableRow& row) {
     auto& out=result.outputs[index];
     size_t& used=index<5?total:summary_bytes[index-5];
@@ -6965,6 +7073,11 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   numeric_header.resize(ka.size()+kb.size());
   numeric_header.insert(numeric_header.end(),{"A元行","B元行","列名","A列番号","B列番号","A（基準）","B（比較先）","差（B-A）","絶対差","A状態","B状態","判定"});
   if(!numeric_pairs.empty())summary(7,numeric_header);
+  if(!transition_pairs.empty()){
+    TableRow h=output_headers[0];h.resize(ka.size()+kb.size());
+    h.insert(h.end(),{"A元行","B元行","列名","A列番号","B列番号","A分類","B分類","A値","B値","判定"});
+    summary(13,h);
+  }
   // Side-by-side copies of complete matched rows, with original key
   // spellings, source row numbers, and column correspondence. Do not
   // flatten keys into a string or invent missing/duplicate partners.
@@ -7083,6 +7196,38 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
               ha[x],std::to_string(x+1),std::to_string(y+1),l[x],r[y],diff,absolute,as,bs,status});
           summary(7,values);
         }
+        if(!transition_pairs.empty()){
+          ++result.transition_keys;
+          bool changed_value=false;
+          std::string ag,bg;
+          if(transition_group){const auto [gx,gy]=pairs[*transition_group];ag=l[gx];bg=r[gy];}
+          for(size_t j=0;j<transition_pairs.size();++j){
+            const auto [x,y]=pairs[transition_pairs[j]];
+            changed_value=changed_value||l[x]!=r[y];
+            const std::string status=l[x]==r[y]?"変更なし":l[x].empty()?"空欄から入力":r[y].empty()?"入力から空欄":"変更あり";
+            if(!result.summary_limited[7]){
+              auto& buckets=transitions[j];
+              TransitionKey key={ag,bg,l[x],r[y]};
+              auto found=buckets.find(key);
+              if(found!=buckets.end())++found->second;
+              else{
+                size_t bytes=0;for(const auto& k:key)bytes+=k.size();
+                if(transition_buckets>=20000||bytes>kMaxOutput-transition_bytes){
+                  result.summary_limited[7]=true;
+                  for(auto& b:transitions)b.clear();
+                }else{++transition_buckets;transition_bytes+=bytes;buckets.emplace(std::move(key),1);}
+              }
+            }
+            if(!result.summary_limited[8]){
+              auto values=raw_key(l,ka);const auto rk=raw_key(r,kb);
+              values.insert(values.end(),rk.begin(),rk.end());
+              values.insert(values.end(),{std::to_string(li.at(k).front()+1),std::to_string(ri.at(k).front()+1),
+                ha[x],std::to_string(x+1),std::to_string(y+1),ag,bg,l[x],r[y],status});
+              summary(13,values);
+            }
+          }
+          if(changed_value)++result.transition_changed;
+        }
         if(changed)++result.changed_keys;else ++result.unchanged;
         if(result.matched()==1)summary(6,row_header);
         auto row=raw_key(l,ka);const auto rk=raw_key(r,kb);
@@ -7131,6 +7276,18 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
           std::to_string(n.comparable),std::to_string(n.equal),std::to_string(n.within),std::to_string(n.up),std::to_string(n.down),
           std::to_string(n.missing),std::to_string(n.invalid),n.comparable?GroupFormat(n.before):"",
           n.comparable?GroupFormat(n.after):"",n.comparable?GroupFormat(n.delta):"",GroupFormat(*threshold)});
+    }
+  }
+  if(!transition_pairs.empty()&&!result.summary_limited[7]){
+    summary(12,{"列名","A列番号","B列番号","分類列名","A分類","B分類","A値","B値","判定","キー件数"});
+    for(size_t j=0;j<transition_pairs.size();++j){
+      const auto [x,y]=pairs[transition_pairs[j]];
+      for(const auto& [k,n]:transitions[j]){
+        const auto& [ag,bg,av,bv]=k;
+        summary(12,{ha[x],std::to_string(x+1),std::to_string(y+1),transition_group?ha[pairs[*transition_group].first]:"",
+          ag,bg,av,bv,av==bv?"変更なし":av.empty()?"空欄から入力":bv.empty()?"入力から空欄":"変更あり",std::to_string(n)});
+        if(result.summary_limited[7])break;
+      }
     }
   }
   return result;

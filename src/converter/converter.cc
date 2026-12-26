@@ -1599,6 +1599,61 @@ bool Converter::ConfirmRekeyNativeConditional(const Segment& current,const Segme
   return ConfirmRekeyVerbToken(key,value,false,false,false,false,true);
 }
 
+bool Converter::ConfirmRekeyNativeTopic(const Segment& current,const Segment* before) const {
+  auto native=[&](const Segment& seg)->std::optional<rekey::NativeTopicUnit>{
+    if(seg.segment_type()!=Segment::FREE||seg.candidates_size()==0)return std::nullopt;
+    const auto& top=seg.candidate(0);
+    if(top.key!=seg.key()||top.effective_converted_segment_count()!=1||top.value.empty()||
+       !Util::IsValidUtf8(top.value)||!top.proper_noun_spans.empty())return std::nullopt;
+    // The existing acceptable-particle class includes は/が/も; exclude
+    // conjunctive が and all verb/auxiliary suffixes, not just by spelling.
+    const auto particle=[&](uint16_t id){return pos_matcher_.IsAcceptableParticleAtBeginOfSegment(id)&&!pos_matcher_.IsVerbSuffix(id);};
+    return rekey::NativeTopicUnit{
+      std::string_view(seg.key().data(),seg.key().size()),top.value,top.content_key,top.content_value,
+      pos_matcher_.IsRekeyCopulaNominal(top.lid),pos_matcher_.IsRekeyCopulaNominal(top.rid),particle(top.lid),particle(top.rid)};
+  };
+  const auto now=native(current),prior=before?native(*before):std::nullopt;
+  return now&&rekey::NativeTopicBoundary(*now,prior?&*prior:nullptr);
+}
+
+bool Converter::ConfirmRekeyNativePredicate(const Segment& stem,bool adjective) const {
+  if(stem.segment_type()!=Segment::FREE||stem.candidates_size()==0)return false;
+  const auto& top=stem.candidate(0);
+  if(top.key!=stem.key()||top.effective_converted_segment_count()!=1||top.value.empty()||
+     !Util::IsValidUtf8(top.value)||!top.proper_noun_spans.empty()||top.key.size()>39)return false;
+  const auto pos=[&](uint16_t id){
+    return adjective?pos_matcher_.IsRekeyTerminalAdjective(id):pos_matcher_.IsRekeyCopulaNominal(id);
+  };
+  const rekey::NativeTeUnit unit{std::string_view(stem.key().data(),stem.key().size()),
+    top.value,top.content_key,top.content_value,false,false,
+    pos_matcher_.IsTeSuffix(top.lid),pos_matcher_.IsTeSuffix(top.rid),
+    pos_matcher_.IsVerbSuffix(top.lid),pos_matcher_.IsVerbSuffix(top.rid)};
+  if(!(adjective?rekey::NativeTerminalAdjectiveBoundary(unit,pos(top.lid),pos(top.rid)):
+                 rekey::NativeCopulaBoundary(unit,pos(top.lid),pos(top.rid))))return false;
+  // Independent exact native token; no unverified compound or user override.
+  ConversionOptions options;
+  options.kana_modifier_insensitive_conversion=false;options.enable_hyphenless_zipcode_alias=false;
+  using Callback=dictionary::DictionaryInterface::Callback;
+  bool verified=false,blocked=false;size_t seen=0;
+  dictionary::InlineCallback cb;
+  cb.OnToken([&](absl::string_view k,absl::string_view actual,const dictionary::Token& token){
+    if(++seen>96){blocked=true;return Callback::TRAVERSE_DONE;}
+    if(k!=top.key||actual!=top.key||token.key!=top.key)return Callback::TRAVERSE_CONTINUE;
+    if(token.attributes&dictionary::Token::USER_DICTIONARY){blocked=true;return Callback::TRAVERSE_DONE;}
+    if(token.value==top.value&&token.attributes==dictionary::Token::NONE&&pos(token.lid)&&pos(token.rid))verified=true;
+    return Callback::TRAVERSE_CONTINUE;
+  });
+  dictionary::InlineCallback user;
+  user.OnToken([&](absl::string_view,absl::string_view,const dictionary::Token& token){
+    if(token.key==top.key){blocked=true;return Callback::TRAVERSE_DONE;}
+    return Callback::TRAVERSE_CONTINUE;
+  });
+  user_dictionary_.LookupPrefix(top.key,&user);
+  if(blocked)return false;
+  modules().GetDictionary().LookupExact(top.key,options,&cb);
+  return verified&&!blocked;
+}
+
 bool Converter::ConfirmRekeyVerbToken(absl::string_view key,absl::string_view value,
                                      bool polite,bool negative,bool terminal,bool past,bool conditional) const {
   ConversionOptions options;

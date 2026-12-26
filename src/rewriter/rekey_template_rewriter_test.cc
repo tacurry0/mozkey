@@ -2685,6 +2685,25 @@ TEST(RekeyKeyedTableDiffTest, NumericDeltaOnlyExplicitUniqueComparablePairs) {
   EXPECT_EQ(CompareKeyedTables(a,b,o).error,"numeric_tolerance");
 }
 
+TEST(RekeyKeyedTableDiffTest, CategoricalTransitionDirectionOnlyUniqueKeys) {
+  using namespace rekey_tools;
+  KeyedTableOptions o;o.keys_a="1";o.keys_b="2";o.transition_columns_a="3";o.transition_group_a="2";
+  const auto a="ID\t部署\t状態\n001\t東\t未適用\n002\t東\t未適用\n003\t東\t適用\n004\t西\t\n005\t西\t未適用\n005\t西\t適用";
+  const auto b="状態\tID\t部署\n適用\t002\t東\n適用\t001\t東\n未適用\t003\t西\n0\t004\t西\n適用\t005\t西";
+  auto r=CompareKeyedTables(a,b,o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.transition_keys,4);EXPECT_EQ(r.transition_changed,4);
+  EXPECT_NE(r.outputs[12].find("東\t東\t未適用\t適用\t変更あり\t2"),std::string::npos);
+  EXPECT_NE(r.outputs[12].find("東\t西\t適用\t未適用\t変更あり\t1"),std::string::npos);
+  EXPECT_NE(r.outputs[12].find("西\t西\t\t0\t空欄から入力\t1"),std::string::npos);
+  EXPECT_NE(r.outputs[13].find("001\t001\t2\t3\t状態"),std::string::npos);
+  EXPECT_EQ(r.outputs[13].find("005"),std::string::npos);
+  o.transition_columns_a.clear();o.transition_group_a.clear();
+  const auto old=CompareKeyedTables(a,b,o);
+  for(size_t i=0;i<12;++i)EXPECT_EQ(r.outputs[i],old.outputs[i]);
+  o.transition_columns_a="3";o.transition_group_a="3";
+  EXPECT_EQ(CompareKeyedTables(a,b,o).error,"transition_group");
+}
+
 TEST(RekeyKeyedTableDiffTest, ReorderedHeadersPreserveIdsAndRejectDuplicateJoins) {
   using rekey_tools::CompareKeyedTables;
   using rekey_tools::KeyedTableOptions;

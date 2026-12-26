@@ -2144,6 +2144,21 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
         converter::Attribute::RERANKED | converter::Attribute::NO_LEARNING |
         converter::Attribute::PARTIALLY_KEY_CONSUMED |
         converter::Attribute::NUMBER | converter::Attribute::ENGLISH;
+  const auto at_particle=[&](absl::string_view prefix){
+    if(prefix.empty()||prefix.ends_with("を")||prefix.ends_with("に")||
+       prefix.ends_with("で")||prefix.ends_with("へ"))return true;
+    if(prefix.size()<6||!(prefix.ends_with("は")||prefix.ends_with("が")||prefix.ends_with("も")))return false;
+    size_t stop=0;
+    for(size_t index=0;index<count;++index){
+      const auto& seg=segments_.conversion_segment(index);
+      stop+=seg.key().size();
+      if(stop>prefix.size())return false;
+      if(stop!=prefix.size())continue;
+      const Segment* before=index?&segments_.conversion_segment(index-1):nullptr;
+      return converter_->ConfirmRekeyNativeTopic(seg,before);
+    }
+    return false;
+  };
   // Productive suffix fallback: the native segment immediately before the
   // tail must be an exact, complete, independently proven verbal noun.
   // All earlier text must end at an explicit particle boundary. No edit to
@@ -2154,10 +2169,6 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
       const auto& segment=segments_.conversion_segment(i);
       const size_t end=start+segment.key().size();
       if(end>=reading.size())break;
-      const auto at_particle=[](absl::string_view prefix){
-        return prefix.empty()||prefix.ends_with("を")||prefix.ends_with("に")||
-               prefix.ends_with("で")||prefix.ends_with("へ");
-      };
       const absl::string_view prefix=reading.substr(0,start);
       if(segment.segment_type()==Segment::FREE&&segment.candidates_size()>0&&
          reading.substr(start,segment.key().size())==segment.key()){
@@ -2221,8 +2232,7 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
         size_t prefix_end=start;
         if(prior){if(prior->key().size()>start){start=end;continue;}prefix_end-=prior->key().size();}
         const auto prefix=reading.substr(0,prefix_end);
-        if(prefix.empty()||prefix.ends_with("を")||prefix.ends_with("に")||
-           prefix.ends_with("で")||prefix.ends_with("へ")){
+        if(at_particle(prefix)){
           auto candidate=rekey_mixed::FindGrammarTailAtBoundary(
               std::string_view(reading.data(),reading.size()),
               std::string_view(exact_raw.data(),exact_raw.size()),end,false,true);
@@ -2250,8 +2260,7 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
         size_t prefix_end=start;
         if(prior){if(prior->key().size()>start){start=end;continue;}prefix_end-=prior->key().size();}
         const auto prefix=reading.substr(0,prefix_end);
-        if(prefix.empty()||prefix.ends_with("を")||prefix.ends_with("に")||
-           prefix.ends_with("で")||prefix.ends_with("へ")){
+        if(at_particle(prefix)){
           auto candidate=rekey_mixed::FindGrammarTailAtBoundary(
               std::string_view(reading.data(),reading.size()),
               std::string_view(exact_raw.data(),exact_raw.size()),end,false,false,false,false,false,true);
@@ -2279,8 +2288,7 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
         size_t prefix_end=start;
         if(prior){if(prior->key().size()>start){start=end;continue;}prefix_end-=prior->key().size();}
         const auto prefix=reading.substr(0,prefix_end);
-        if(prefix.empty()||prefix.ends_with("を")||prefix.ends_with("に")||
-           prefix.ends_with("で")||prefix.ends_with("へ")){
+        if(at_particle(prefix)){
           auto candidate=rekey_mixed::FindGrammarTailAtBoundary(
               std::string_view(reading.data(),reading.size()),
               std::string_view(exact_raw.data(),exact_raw.size()),end,false,false,false,false,false,false,true);
@@ -2303,8 +2311,7 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
       const size_t end=start+segment.key().size();
       if(end>=reading.size())break;
       const auto prefix=reading.substr(0,start);
-      if((prefix.empty()||prefix.ends_with("を")||prefix.ends_with("に")||
-          prefix.ends_with("で")||prefix.ends_with("へ"))&&
+      if(at_particle(prefix)&&
          segment.segment_type()==Segment::FREE&&segment.candidates_size()>0&&
          reading.substr(start,segment.key().size())==segment.key()){
         auto candidate=rekey_mixed::FindGrammarTailAtBoundary(
@@ -2330,6 +2337,16 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
         if(terminal&&converter_->ConfirmRekeyNativeTerminal(segment)){
           if(mixed)return {};
           mixed=std::move(terminal);mixed_prefix_segments=i+1;
+        }
+        for(bool adjective:{false,true}){
+          auto predicate=rekey_mixed::FindGrammarTailAtBoundary(
+              std::string_view(reading.data(),reading.size()),
+              std::string_view(exact_raw.data(),exact_raw.size()),end,false,false,false,false,false,false,false,
+              adjective?rekey_mixed::NativePredicateTail::kAdjective:rekey_mixed::NativePredicateTail::kNominal);
+          if(predicate&&converter_->ConfirmRekeyNativePredicate(segment,adjective)){
+            if(mixed)return {};
+            mixed=std::move(predicate);mixed_prefix_segments=i+1;
+          }
         }
       }
       start=end;

@@ -193,6 +193,26 @@ struct NativeTeUnit {
 };
 bool NativeTeFormBoundary(const NativeTeUnit& current,
                           const NativeTeUnit* before = nullptr);
+// An explicit, already-converted topic/subject/additive particle. Unlike a
+// spelling suffix, its native POS and nominal boundary must agree.
+struct NativeTopicUnit {
+  std::string_view key,value,content_key,content_value;
+  bool nominal_left=false,nominal_right=false,particle_left=false,particle_right=false;
+};
+inline bool NativeTopicMarker(std::string_view text){
+  return text=="は"||text=="が"||text=="も";
+}
+inline bool NativeTopicBoundary(const NativeTopicUnit& now,const NativeTopicUnit* before=nullptr){
+  if(now.key.size()<3||now.value.empty())return false;
+  const auto mark=now.key.substr(now.key.size()-3);
+  if(!NativeTopicMarker(mark)||!now.value.ends_with(mark)||!now.particle_right)return false;
+  if(now.key==mark){
+    return now.value==mark&&now.particle_left&&before&&before->nominal_left&&before->nominal_right&&
+      !before->key.empty()&&!before->value.empty()&&before->content_key==before->key&&before->content_value==before->value;
+  }
+  return now.nominal_left&&!now.content_key.empty()&&!now.content_value.empty()&&
+    now.content_key==now.key.substr(0,now.key.size()-3)&&now.content_value==now.value.substr(0,now.value.size()-3);
+}
 // Exact native hiragana tail only. Reversible preedit is more conservative
 // than the explicit candidate, and requires the strongest live policy.
 std::optional<std::string> RepairTeFormAuxiliary(

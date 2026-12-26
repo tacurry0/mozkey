@@ -1276,6 +1276,7 @@ class Tools final : public QDialog {
     auto* bheader=new QCheckBox(QStringLiteral("Bの先頭行は列名"));bheader->setObjectName("rekeyGroupBHeader");bheader->setChecked(true);bform->addWidget(bheader);
     auto* bkeys=new QLineEdit("1");bkeys->setObjectName("rekeyGroupBKeys");bkeys->setAccessibleName(QStringLiteral("Bの対応する分類列番号"));bkeys->setPlaceholderText(QStringLiteral("B分類列（Aと同じ意味・順序）"));bform->addWidget(bkeys);
     auto* bmeasure=new QSpinBox;bmeasure->setObjectName("rekeyGroupBMeasure");bmeasure->setRange(0,256);bmeasure->setSpecialValueText(QStringLiteral("B: 件数だけ"));bmeasure->setPrefix(QStringLiteral("B数値列 "));bform->addWidget(bmeasure);
+    auto* category=new QCheckBox(QStringLiteral("指定した列を文字列として比較（状態・OS版など）"));category->setObjectName("rekeyGroupCategory");bform->addWidget(category);
     auto* status=Hint(QString());status->setObjectName("rekeyGroupStatus");
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyGroupOutput");output->setAccessibleName(QStringLiteral("集計結果または分類別の原表"));output->setReadOnly(true);
     output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
@@ -1287,6 +1288,13 @@ class Tools final : public QDialog {
       if(compare->isChecked()){
         const auto& c=*group_comparison;if(!c.error.empty()||c.text.empty()){output->clear();return;}
         const int selected=group_view->currentIndex();
+        if(c.value_delta_available&&selected==static_cast<int>(2+2*c.members.size())){
+          output->setPlainText(QString::fromUtf8(c.value_delta.data(),c.value_delta.size()));
+          QString msg=(c.text_values?QStringLiteral("文字列の内訳差：%1分類 / %2種類（原文の完全一致。空欄・先頭ゼロを区別）"):QStringLiteral("数値の内訳差：%1分類 / %2種類（同じ数値の件数変化。空欄は0と別扱い）")).arg(static_cast<qulonglong>(c.value_difference_groups)).arg(static_cast<qulonglong>(c.value_differences));
+          if(c.value_delta_limited)msg=QStringLiteral("内訳差の出力上限を超えました。既存の集計・原表は表示できます。");
+          else if(c.value_delta_formula_like)msg+=QStringLiteral("\n式に見える値があります。Excelでは文字列として貼り付けてください。");
+          status->setText(msg);return;
+        }
         if(selected>=2){
           const size_t group=static_cast<size_t>(selected-2)/2,side=static_cast<size_t>(selected-2)%2;
           const auto detail=rekey_tools::ExtractComparedTableGroup(c,group,side);
@@ -1335,9 +1343,9 @@ class Tools final : public QDialog {
       if(compare->isChecked()){
         rekey_tools::TableGroupOptions bo;bo.csv=bformat->currentIndex()==1;bo.header=bheader->isChecked();bo.keys=bkeys->text().toUtf8().toStdString();bo.measure_col=static_cast<size_t>(bmeasure->value());
         auto bb=bsource->toPlainText().toUtf8();
-        *group_comparison=rekey_tools::CompareTableGroups(std::string_view(bytes.constData(),bytes.size()),std::string_view(bb.constData(),bb.size()),o,bo);const auto& c=*group_comparison;
+        *group_comparison=rekey_tools::CompareTableGroups(std::string_view(bytes.constData(),bytes.size()),std::string_view(bb.constData(),bb.size()),o,bo,category->isChecked());const auto& c=*group_comparison;
         if(!c.error.empty()){
-          if(c.error=="key_pair"||c.error=="measure_pair"){status->setText(QStringLiteral("A・Bの分類列数と数値集計の有無を揃えてください。"));return;}
+          if(c.error=="key_pair"||c.error=="measure_pair"){status->setText(category->isChecked()?QStringLiteral("A・Bの分類列数を揃え、両方の比較列番号を指定してください。"):QStringLiteral("A・Bの分類列数と数値集計の有無を揃えてください。"));return;}
           status->setText(QStringLiteral("%1の集計を停止：%2（%3行目）。列番号、引用符、数値、入力上限をご確認ください。").arg(c.error_side==1?QStringLiteral("A"):c.error_side==2?QStringLiteral("B"):QStringLiteral("比較")).arg(QString::fromStdString(c.error)).arg(static_cast<qulonglong>(c.error_row)));return;
         }
         {
@@ -1356,6 +1364,7 @@ class Tools final : public QDialog {
               group_view->addItem(QStringLiteral("%1：%2の原表 %3 (%4件)").arg(static_cast<qulonglong>(i+1)).arg(side?QStringLiteral("B"):QStringLiteral("A")).arg(parts.join(QStringLiteral(" / "))).arg(static_cast<qulonglong>(count)));
             }
           }
+          if(c.value_delta_available)group_view->addItem(c.text_values?QStringLiteral("文字列の内訳差（同じ値の件数変化）"):QStringLiteral("数値の内訳差（同じ値の件数変化）"));
           group_view->setEnabled(true);
         }
         show();return;
@@ -1395,10 +1404,12 @@ class Tools final : public QDialog {
     connect(header,&QCheckBox::toggled,this,[=](bool){reset();});
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){reset();});
     connect(measure,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){reset();});
-    connect(compare,&QCheckBox::toggled,this,[=](bool on){bpanel->setVisible(on);run->setText(on?QStringLiteral("A・Bの分類集計を比較する"):QStringLiteral("分類ごとに集計する"));reset();});
+    auto update_measure_labels=[=]{const bool text=compare->isChecked()&&category->isChecked();measure->setPrefix(text?QStringLiteral("A比較列 "):QStringLiteral("数値列 "));bmeasure->setPrefix(text?QStringLiteral("B比較列 "):QStringLiteral("B数値列 "));reset();};
+    connect(compare,&QCheckBox::toggled,this,[=](bool on){bpanel->setVisible(on);run->setText(on?QStringLiteral("A・Bの分類集計を比較する"):QStringLiteral("分類ごとに集計する"));update_measure_labels();});
+    connect(category,&QCheckBox::toggled,this,[=](bool){update_measure_labels();});
     connect(bsource,&QPlainTextEdit::textChanged,this,reset);connect(bkeys,&QLineEdit::textChanged,this,[=](const QString&){reset();});
     connect(bheader,&QCheckBox::toggled,this,[=](bool){reset();});connect(bformat,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){reset();});connect(bmeasure,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){reset();});
-    v->addWidget(Hint(QStringLiteral("比較では同じ意味の分類列をA/Bで指定。片側にない分類は件数0、数値合計は空欄。両時点に数値がある場合だけ合計差を算出します。各分類のA/B原表を別々に表示して明細を確認できます。集計が同じでも個々の元レコードが一致するとは限りません。")));
+    v->addWidget(Hint(QStringLiteral("比較では同じ意味の分類列をA/Bで指定。片側にない分類は件数0、数値合計は空欄。両時点に数値がある場合だけ合計差を算出します。各分類のA/B原表を確認でき、内訳差では同じ値ごとの件数変化も分かります。状態・OS版などは文字列比較を選びます。集計が同じでも個々の元レコードが一致するとは限りません。")));
     v->addWidget(status);v->addWidget(Hint(QStringLiteral("分類は元の文字列で完全一致（空欄、先頭ゼロも保持）。各分類の原表を選ぶと、全列・元の行順・見出し（指定した場合）を維持してTSVでコピーできます。数値は空欄以外を厳密に合計。構成比は正の合計で負数がない場合のみ数値比を表示し、空欄だけの分類には数値比を出しません。分布表示では平均・中央値・P90・P95を空欄と区別して確認できます。元の表は変更・保存・通信しません。")));v->addStretch();
   }
   void BuildLatestRows(QVBoxLayout* v) {
@@ -3341,13 +3352,19 @@ class Tools final : public QDialog {
     numeric_columns->setMaxLength(64);numeric_columns->setPlaceholderText(QStringLiteral("任意：例 3,5"));
     auto* numeric_tolerance=new QLineEdit("0");numeric_tolerance->setObjectName("rekeyKeyedNumericTolerance");numeric_tolerance->setMaxLength(64);
     number_form->addRow(QStringLiteral("数値差分のA列"),numeric_columns);
-    number_form->addRow(QStringLiteral("許容差（同じ単位）"),numeric_tolerance);v->addLayout(number_form);
+    number_form->addRow(QStringLiteral("許容差（同じ単位）"),numeric_tolerance);
+    auto* transition_columns=new QLineEdit;transition_columns->setObjectName("rekeyKeyedTransitionColumns");
+    transition_columns->setMaxLength(64);transition_columns->setPlaceholderText(QStringLiteral("任意：状態・OSなどのA列 例 2,4"));
+    auto* transition_group=new QLineEdit;transition_group->setObjectName("rekeyKeyedTransitionGroup");
+    transition_group->setMaxLength(8);transition_group->setPlaceholderText(QStringLiteral("任意：部署などのA列 例 3"));
+    number_form->addRow(QStringLiteral("状態推移のA列"),transition_columns);
+    number_form->addRow(QStringLiteral("状態推移の分類列"),transition_group);v->addLayout(number_form);
     v->addWidget(Hint(QStringLiteral("列名なしの場合、ID以外の列は順番を揃えてください。ID以外の値は完全一致で比較します。")));
     auto* status=Hint(QString());status->setObjectName("rekeyKeyedStatus");
     status->setTextFormat(Qt::PlainText);
     auto* category=new QComboBox;category->setObjectName("rekeyKeyedCategory");
     category->setAccessibleName(QStringLiteral("表示する台帳差分"));
-    for(const char* label: {"変更項目（旧値 / 新値）","Aだけの行","Bだけの行","重複キー（要確認）","空白キー（要確認）","列別の変更集計","照合済み行の変更集計","数値差分（照合済み）","数値差分の列別集計","変更行の新旧横並び","照合済み全行の新旧横並び","片側・重複・空白キーの全元行"})
+    for(const char* label: {"変更項目（旧値 / 新値）","Aだけの行","Bだけの行","重複キー（要確認）","空白キー（要確認）","列別の変更集計","照合済み行の変更集計","数値差分（照合済み）","数値差分の列別集計","変更行の新旧横並び","照合済み全行の新旧横並び","片側・重複・空白キーの全元行","状態推移の件数（旧値→新値）","状態推移のID別明細"})
       category->addItem(Str(label));
     auto* output=new QPlainTextEdit;
     output->setObjectName("rekeyKeyedOutput");
@@ -3359,7 +3376,7 @@ class Tools final : public QDialog {
       const auto& value=result->outputs[category->currentIndex()];
       output->setPlainText(QString::fromUtf8(value.data(),value.size()));
     };
-    auto compare=[a,b,headers,ignore_case,trim,numeric_columns,numeric_tolerance,status,result,show] {
+    auto compare=[a,b,headers,ignore_case,trim,numeric_columns,numeric_tolerance,transition_columns,transition_group,status,result,show] {
       const auto x=a.text->toPlainText().toUtf8(), y=b.text->toPlainText().toUtf8();
       rekey_tools::KeyedTableOptions o;
       o.csv_a=a.format->currentIndex()==1;o.csv_b=b.format->currentIndex()==1;
@@ -3367,6 +3384,8 @@ class Tools final : public QDialog {
       o.keys_a=a.key->text().toUtf8().toStdString();o.keys_b=b.key->text().toUtf8().toStdString();
       o.numeric_columns_a=numeric_columns->text().toUtf8().toStdString();
       o.numeric_tolerance=numeric_tolerance->text().toUtf8().toStdString();
+      o.transition_columns_a=transition_columns->text().toUtf8().toStdString();
+      o.transition_group_a=transition_group->text().toUtf8().toStdString();
       // Empty UI fields must not silently fall back to the first column.
       if(o.keys_a.empty())o.keys_a=" ";
       if(o.keys_b.empty())o.keys_b=" ";
@@ -3378,11 +3397,13 @@ class Tools final : public QDialog {
         QString msg=QStringLiteral("表の形式・大きさを確認してください。");
         if(e=="empty")msg=QStringLiteral("比較するデータ行がありません。");
         else if(e=="headers_missing")msg=QStringLiteral("列名ありの場合、A・B両方の列名が必要です。");
-        else if(e=="headers_duplicate")msg=QStringLiteral("列名に空欄または重複があります。");
+        else if(e=="headers_duplicate")msg=QStringLiteral("列名に空欄または重複があります。必要な列を確認したコピーを作り、A・Bそれぞれ一意な列名にして貼り付けてください。列順が違う場合は列名設定を解除しないでください。");
         else if(e=="headers_mismatch")msg=QStringLiteral("ID以外の列名が一致しません。列の対応を推定せず停止しました。");
         else if(e=="keys")msg=QStringLiteral("A・Bで対応するキー列を1～8個、同じ個数・順番で重複なく指定してください。");
         else if(e=="key_column")msg=QStringLiteral("キー列（例 1,3）が表の列数を超えています。");
         else if(e=="numeric_columns")msg=QStringLiteral("数値差分にはAの非キー列を1～8個、重複なく指定してください。");
+        else if(e=="transition_columns")msg=QStringLiteral("状態推移にはAの非キー列を1～8個、重複なく指定してください。");
+        else if(e=="transition_group")msg=QStringLiteral("分類列は状態推移列とは異なるAの非キー列を1つ指定してください。");
         else if(e=="numeric_tolerance")msg=QStringLiteral("許容差は0以上の小数（小数6桁まで）を指定してください。");
         else if(e=="columns")msg=QStringLiteral("A・Bの列数が異なります。");
         else if(e.ends_with(":rectangle"))msg=(e.starts_with("A:")?QStringLiteral("A"):QStringLiteral("B"))+QStringLiteral("：行によって列数が異なります。");
@@ -3401,6 +3422,7 @@ class Tools final : public QDialog {
           .arg(n(result->rows[0])).arg(n(result->rows[1])).arg(n(result->usable[0])).arg(n(result->usable[1]))
           .arg(n(result->matched())).arg(n(result->changed_keys)).arg(n(result->counts[0])).arg(n(result->unchanged))
           .arg(n(result->counts[1])).arg(n(result->counts[2])).arg(n(result->counts[3])).arg(n(result->counts[4]));
+      if(!o.transition_columns_a.empty())msg+=QStringLiteral("\n状態推移：照合済み %1件 / 指定列の値が変化 %2件").arg(n(result->transition_keys)).arg(n(result->transition_changed));
       if(!result->rows[0] || !result->rows[1])
         msg.prepend(QStringLiteral("注意：片側にデータ行がありません。貼り付け・列名設定を確認してください。\n"));
       else if(!result->usable[0] || !result->usable[1])
@@ -3427,8 +3449,9 @@ class Tools final : public QDialog {
       connect(side.key,&QLineEdit::textChanged,this,[clear](const QString&){clear();});
     }
     for(auto* option:{headers,ignore_case,trim})connect(option,&QCheckBox::toggled,this,[clear](bool){clear();});
-    for(auto* field:{numeric_columns,numeric_tolerance})connect(field,&QLineEdit::textChanged,this,[clear](const QString&){clear();});
+    for(auto* field:{numeric_columns,numeric_tolerance,transition_columns,transition_group})connect(field,&QLineEdit::textChanged,this,[clear](const QString&){clear();});
     v->addWidget(Hint(QStringLiteral("新旧横並びは一意に照合できた行の元行番号・変更列数と、全列のA/B値を並べます。変更行だけ、または照合済み全行を選択できます。各結果の上限は独立しています。「片側・重複・空白キーの全元行」は両側の未照合レコードを全列付きでまとめ、元行番号と照合できない理由を表示します。Bの列は確定した対応に合わせます。")));
+    v->addWidget(Hint(QStringLiteral("状態推移は一意に照合できたIDの指定列だけ、旧値→新値を件数集計。分類列を指定するとA/Bの部署なども別々に残します。値は完全一致で比較し、空欄・先頭ゼロも区別。片側・重複・空白キーは推移に含めず未照合一覧へ。ID別明細で根拠を追跡できます。")));
     v->addWidget(Hint(QStringLiteral("数値差分は明示した同じ単位の列だけで、B-Aを小数6桁まで正確に算出。空欄・不正値・片側のみ・重複キーは合計に含めません。文字列差分と数値一致は別判定です。")));
     v->addWidget(Hint(QStringLiteral("結果はTSVでコピーします。いずれかのキー項目が空白、または同じ複合キーが重複した行は別一覧にします。"
         "列別・行別集計は両方に一意に存在するキーだけ（空欄は完全な空文字のみ）を対象とします。先頭ゼロのあるIDは貼り付け先を文字列に設定してください。引用符・改行を含むセルは、貼り付け先で列のずれがないか確認してください。")));

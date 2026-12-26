@@ -235,6 +235,14 @@ class ConverterInterface {
     return false;
   }
 
+  virtual bool ConfirmRekeyNativeTopic(const Segment& current,const Segment* before) const {
+    return false;
+  }
+
+  virtual bool ConfirmRekeyNativePredicate(const Segment& stem,bool adjective) const {
+    return false;
+  }
+
   // Clear segments and keep the context
   virtual void CancelConversion(Segments* segments) const = 0;
 

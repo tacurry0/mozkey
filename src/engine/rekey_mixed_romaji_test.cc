@@ -250,6 +250,15 @@ TEST(RekeyMixedRomajiTest, NativeConditionalRequiresExplicitBaWitness) {
   EXPECT_FALSE(FindGrammarTailAtBoundary("おくるよろしいdしょうか","okuruyoroshiidshouka",View("おくる").size(),false,false,false,false,false,false,true));
   EXPECT_FALSE(FindGrammarTailAtBoundary("おくればよろしいdしょうか","okurebayoroshiideshouka",View("おくれば").size(),false,false,false,false,false,false,true));
 }
+TEST(RekeyMixedRomajiTest, NativePredicateTailOnlyWithIndependentWholePredicate) {
+  auto r=FindGrammarTailAtBoundary("ひつようdす","hitsuyoudsu",View("ひつよう").size(),false,false,false,false,false,false,false,NativePredicateTail::kNominal);
+  ASSERT_TRUE(r);EXPECT_EQ(r->surface,"です");
+  auto a=FindGrammarTailAtBoundary("むずかしいとおもいmす","muzukashiitoomoimsu",View("むずかしい").size(),false,false,false,false,false,false,false,NativePredicateTail::kAdjective);
+  ASSERT_TRUE(a);EXPECT_EQ(a->surface,"と思います");
+  EXPECT_FALSE(Find("dす","dsu"));
+  EXPECT_FALSE(Find("dす","dsu",false,false,false,false,false,false,false,false,NativePredicateTail::kNominal));
+  EXPECT_FALSE(FindGrammarTailAtBoundary("むずかしいdした","muzukashiidshita",View("むずかしい").size(),false,false,false,false,false,false,false,NativePredicateTail::kAdjective));
+}
 TEST(RekeyMixedRomajiTest, NoGuessOnPartialOrProtectedReading) {
   EXPECT_FALSE(Find("yろしく","yoroshiku"));
   EXPECT_FALSE(Find("よろしk","yoroshik"));

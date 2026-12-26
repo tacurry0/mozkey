@@ -453,6 +453,72 @@ inline std::string NativeConditionalTail(View key){
   for(const auto& e:kNativeConditionalEndings)if(e.reading==key)return std::string(e.surface);
   return {};
 }
+// Independently witnessed native nominal or terminal i-adjective predicates.
+enum class NativePredicateTail { kNone,kNominal,kAdjective };
+inline constexpr Phrase kNativeNominalEndings[]={
+    {"です","です"},
+    {"ですか","ですか"},
+    {"ですね","ですね"},
+    {"ですよね","ですよね"},
+    {"でしょう","でしょう"},
+    {"でしょうか","でしょうか"},
+    {"でしょうね","でしょうね"},
+    {"ですので","ですので"},
+    {"ですが","ですが"},
+    {"ですから","ですから"},
+    {"でしたか","でしたか"},
+    {"でした","でした"},
+    {"でございます","でございます"},
+    {"でございました","でございました"},
+    {"ではありません","ではありません"},
+    {"ではありませんでした","ではありませんでした"},
+    {"ではないです","ではないです"},
+    {"ではないでしょうか","ではないでしょうか"},
+    {"ではなかったです","ではなかったです"},
+    {"じゃありません","じゃありません"},
+    {"じゃありませんでした","じゃありませんでした"},
+    {"じゃないです","じゃないです"},
+    {"だとおもいます","だと思います"},
+    {"だとおもいました","だと思いました"},
+    {"だったとおもいます","だったと思います"},
+    {"だとおもいません","だと思いません"},
+    {"かもしれません","かもしれません"},
+    {"だったかもしれません","だったかもしれません"},
+};
+inline constexpr Phrase kNativeAdjectiveEndings[]={
+    {"です","です"},
+    {"ですか","ですか"},
+    {"ですね","ですね"},
+    {"ですよね","ですよね"},
+    {"でしょう","でしょう"},
+    {"でしょうか","でしょうか"},
+    {"でしょうね","でしょうね"},
+    {"ですので","ですので"},
+    {"ですが","ですが"},
+    {"ですから","ですから"},
+    {"とおもいます","と思います"},
+    {"とおもいました","と思いました"},
+    {"とはおもいません","とは思いません"},
+    {"とおもっています","と思っています"},
+    {"とおもっております","と思っております"},
+    {"かもしれません","かもしれません"},
+    {"かもしれないです","かもしれないです"},
+    {"かもしれないでしょうか","かもしれないでしょうか"},
+    {"のではないでしょうか","のではないでしょうか"},
+    {"のではありませんか","のではありませんか"},
+    {"のではないかとおもいます","のではないかと思います"},
+    {"のですか","のですか"},
+    {"のですが","のですが"},
+    {"のでしょうか","のでしょうか"},
+};
+inline std::string NativePredicateSurface(View key,NativePredicateTail type){
+  if(type==NativePredicateTail::kNominal){
+    for(const auto& e:kNativeNominalEndings)if(e.reading==key)return std::string(e.surface);
+  }else if(type==NativePredicateTail::kAdjective){
+    for(const auto& e:kNativeAdjectiveEndings)if(e.reading==key)return std::string(e.surface);
+  }
+  return {};
+}
 struct ActionStemWitness {View reading,value;bool honorific=false;};
 inline std::optional<ActionStemWitness> ProductiveActionStem(
     View key,View value,View previous_key={},View previous_value={}){
@@ -468,13 +534,15 @@ inline std::optional<ActionStemWitness> ProductiveActionStem(
   if(key.size()<9||key.size()>27||value.empty())return std::nullopt;
   return ActionStemWitness{key,value,honorific};
 }
-inline std::optional<Repair> Find(View reading,View raw,bool grammar_tail=false,bool honorific_tail=false,bool native_te_tail=false,bool native_polite_tail=false,bool native_negative_tail=false,bool native_terminal_tail=false,bool native_past_tail=false,bool native_conditional_tail=false) {
+inline std::optional<Repair> Find(View reading,View raw,bool grammar_tail=false,bool honorific_tail=false,bool native_te_tail=false,bool native_polite_tail=false,bool native_negative_tail=false,bool native_terminal_tail=false,bool native_past_tail=false,bool native_conditional_tail=false,NativePredicateTail native_predicate=NativePredicateTail::kNone) {
+  const bool predicate=native_predicate!=NativePredicateTail::kNone;
+  if(predicate&&(!grammar_tail||honorific_tail||native_te_tail||native_polite_tail||native_negative_tail||native_terminal_tail||native_past_tail||native_conditional_tail))return std::nullopt;
   if((native_te_tail)&&(!grammar_tail||honorific_tail))return std::nullopt;
   if((native_polite_tail||native_negative_tail||native_terminal_tail||native_past_tail||native_conditional_tail)&&
      (!grammar_tail||honorific_tail||native_te_tail||
       (static_cast<int>(native_polite_tail)+static_cast<int>(native_negative_tail)+
        static_cast<int>(native_terminal_tail)+static_cast<int>(native_past_tail)+static_cast<int>(native_conditional_tail)>1)))return std::nullopt;
-  if(raw.size()<(native_polite_tail?3:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?4:6))||raw.size()>96||reading.size()>145||
+  if(raw.size()<((native_polite_tail||predicate)?3:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?4:6))||raw.size()>96||reading.size()>145||
      raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=View::npos)return std::nullopt;
   struct Run{size_t begin,end;};
   std::array<Run,2> runs{};
@@ -487,7 +555,7 @@ inline std::optional<Repair> Find(View reading,View raw,bool grammar_tail=false,
     if(end-i>2||!AllowedOnset(reading.substr(i,end-i)))return std::nullopt;
     runs[count++]={i,end};previous=end;i=end;
   }
-  if(count==0||reading.size()<(native_polite_tail?4:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?7:10))||reading.size()-previous<3||
+  if(count==0||reading.size()<((native_polite_tail||predicate)?4:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?7:10))||reading.size()-previous<3||
      !Hiragana(reading.substr(previous)))return std::nullopt;
   // Two missed vowels need a substantial complete phrase and separated
   // settled kana. Short words, adjacent fragments and partial input abstain.
@@ -518,7 +586,7 @@ inline std::optional<Repair> Find(View reading,View raw,bool grammar_tail=false,
       key+=reading.substr(runs[0].end,runs[1].begin-runs[0].end);key+=b;
       key+=reading.substr(runs[1].end);
     }else key+=reading.substr(runs[0].end);
-    auto surface=grammar_tail?(native_conditional_tail?NativeConditionalTail(key):(native_past_tail?NativePastTail(key):(native_terminal_tail?NativeTerminalTail(key):(native_negative_tail?NativeNegativeTail(key):(native_polite_tail?NativePoliteTail(key):(native_te_tail?NativeTeTail(key):(honorific_tail?HonorificTail(key):ProductiveTail(key)))))))):Surface(key);
+    auto surface=grammar_tail?(predicate?NativePredicateSurface(key,native_predicate):(native_conditional_tail?NativeConditionalTail(key):(native_past_tail?NativePastTail(key):(native_terminal_tail?NativeTerminalTail(key):(native_negative_tail?NativeNegativeTail(key):((native_polite_tail||predicate)?NativePoliteTail(key):(native_te_tail?NativeTeTail(key):(honorific_tail?HonorificTail(key):ProductiveTail(key))))))))):Surface(key);
     std::string preserved_head;
     if(surface.empty()){
       if(grammar_tail)continue;
@@ -566,17 +634,18 @@ inline std::optional<Repair> FindSuffixAtBoundary(View reading,View raw,size_t p
 // The prefix includes the entire verified native verbal-noun segment.
 // It is retained verbatim. The tail may repair only physical omitted onsets;
 // require the unique split and leave all unproved/partial input untouched.
-inline std::optional<Repair> FindGrammarTailAtBoundary(View reading,View raw,size_t prefix_bytes,bool honorific_tail=false,bool native_te_tail=false,bool native_polite_tail=false,bool native_negative_tail=false,bool native_terminal_tail=false,bool native_past_tail=false,bool native_conditional_tail=false){
-  if(raw.size()<(native_polite_tail?5:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?6:9))||raw.size()>96||reading.size()>145||prefix_bytes<((native_polite_tail||native_negative_tail)?3:((native_te_tail||native_terminal_tail||native_past_tail||native_conditional_tail)?6:9))||
+inline std::optional<Repair> FindGrammarTailAtBoundary(View reading,View raw,size_t prefix_bytes,bool honorific_tail=false,bool native_te_tail=false,bool native_polite_tail=false,bool native_negative_tail=false,bool native_terminal_tail=false,bool native_past_tail=false,bool native_conditional_tail=false,NativePredicateTail native_predicate=NativePredicateTail::kNone){
+  const bool predicate=native_predicate!=NativePredicateTail::kNone;
+  if(raw.size()<((native_polite_tail||predicate)?5:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?6:9))||raw.size()>96||reading.size()>145||prefix_bytes<((native_polite_tail||native_negative_tail||predicate)?3:((native_te_tail||native_terminal_tail||native_past_tail||native_conditional_tail)?6:9))||
      prefix_bytes>=reading.size()||raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=raw.npos)
     return std::nullopt;
   const View prefix=reading.substr(0,prefix_bytes),tail=reading.substr(prefix_bytes);
   if(!Hiragana(prefix)||(native_te_tail&&(!prefix.ends_with("て")&&!prefix.ends_with("で")))||(native_past_tail&&(!prefix.ends_with("た")&&!prefix.ends_with("だ")))||(native_conditional_tail&&!prefix.ends_with("ば")))return std::nullopt;
   const auto ends=RawEndpoints(raw,prefix);
   std::optional<Repair> result;
-  for(size_t split=1;split+(native_polite_tail?3:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?4:6))<=raw.size();++split){
+  for(size_t split=1;split+((native_polite_tail||predicate)?3:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?4:6))<=raw.size();++split){
     if(!ends[split])continue;
-    auto found=Find(tail,raw.substr(split),true,honorific_tail,native_te_tail,native_polite_tail,native_negative_tail,native_terminal_tail,native_past_tail,native_conditional_tail);
+    auto found=Find(tail,raw.substr(split),true,honorific_tail,native_te_tail,native_polite_tail,native_negative_tail,native_terminal_tail,native_past_tail,native_conditional_tail,native_predicate);
     if(!found)continue;
     if(result)return std::nullopt;
     result=std::move(found);
