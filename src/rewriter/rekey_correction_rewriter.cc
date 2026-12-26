@@ -233,12 +233,14 @@ int RekeyCorrectionRewriter::capability(const ConversionRequest& request) const 
   }
   if(request.key().size()>rekey::kShortClauseReadingBytes){
     // Longer input is admitted only for deliberate conversion at maximum
-    // strength. Actual punctuation and native spans are verified in Rewrite.
+    // strength. Actual punctuation or final native object spans are verified
+    // in Rewrite. Long object repairs remain explicit-only.
     const auto key=request.key();
     if(request.request_type()!=ConversionRequest::CONVERSION||
        !rekey::Policy(config).aggressive_candidates()||
        (key.find("、")==key.npos&&key.find("。")==key.npos&&
-        key.find("！")==key.npos&&key.find("？")==key.npos))
+        key.find("！")==key.npos&&key.find("？")==key.npos&&
+        key.find("を")==key.npos))
       return NOT_AVAILABLE;
   }
   switch (request.request_type()) {
@@ -300,6 +302,58 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       if(!TerminalMark(segments->conversion_segment(i),pos_,true))continue;
       for(size_t j=i+1;j<=full_last;++j)
         if(!TerminalMark(segments->conversion_segment(j),pos_,true))internal_mark=true;
+    }
+    if(extended&&!has_mark){
+      // A long unpunctuated composition can still contain an independently
+      // converted final object. Verify every native unit before attempting
+      // only the short action at that boundary. Never preview this span.
+      std::array<rekey::NativeReadingSegment,rekey::kLongClauseUnits> units{};
+      std::array<rekey::NativeParticleUnit,rekey::kLongClauseUnits> cases{};
+      auto particle=[&](uint16_t id){return pos_.IsAdverbSegmentSuffix(id)||pos_.IsAcceptableParticleAtBeginOfSegment(id);};
+      auto predicate=[&](uint16_t id){return pos_.IsWeakCompoundVerbSuffix(id)||pos_.IsUnknown(id);};
+      std::array<size_t,rekey::kLongClauseUnits> offsets{};
+      std::string all;
+      for(size_t i=0;i<=full_last;++i){
+        const auto& part=segments->conversion_segment(i);
+        if(part.segment_type()!=Segment::FREE||part.candidates_size()==0||
+           part.key().empty()||part.candidate(0).key!=part.key()||
+           !SafeTop(part.candidate(0),pos_))return false;
+        for(size_t j=0;j<part.candidates_size();++j)
+          if(part.candidate(j).attributes&(Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION))return false;
+        offsets[i]=all.size();all.append(part.key());
+        const auto& top=part.candidate(0);
+        units[i]={std::string_view(part.key().data(),part.key().size()),top.value};
+        cases[i]={units[i].reading,top.value,top.content_key,top.content_value,
+          pos_.IsRekeyCopulaNominal(top.lid),pos_.IsRekeyCopulaNominal(top.rid),
+          particle(top.lid),particle(top.rid),predicate(top.lid),predicate(top.rid)};
+      }
+      if(all!=request.key())return false;
+      const MozcStems stems(dictionary_,pos_,request.options());
+      auto repaired=rekey::RepairLongNativeCaseAction(
+          std::span<const rekey::NativeParticleUnit>(cases.data(),full_last+1),
+          policy,request.request().rekey_app_style(),stems);
+      if(!repaired)repaired=rekey::RepairLongNativeObjectTail(
+          std::span<const rekey::NativeReadingSegment>(units.data(),full_last+1),
+          policy,request.request().rekey_app_style(),stems);
+      if(!repaired)return false;
+      Segment* target=segments->mutable_conversion_segment(repaired->start);
+      const size_t span=full_last-repaired->start+1;
+      for(size_t i=0;i<target->candidates_size();++i){
+        const auto& current=target->candidate(i);
+        if(current.value==repaired->value&&current.effective_converted_segment_count()==span)return false;
+      }
+      const auto lid=target->candidate(0).lid,rid=target->candidate(0).rid;
+      const int cost=target->candidate(0).cost;
+      auto* candidate=target->insert_candidate(1);if(!candidate)return false;
+      candidate->lid=lid;candidate->rid=rid;candidate->cost=cost;
+      candidate->key=all.substr(offsets[repaired->start]);candidate->content_key=candidate->key;
+      candidate->converted_segment_count=static_cast<uint32_t>(span);
+      candidate->value=std::move(repaired->value);candidate->content_value=candidate->value;
+      candidate->category=converter::Candidate::OTHER;
+      candidate->ranking_constraints|=converter::RankingConstraint::NO_TOP;
+      candidate->attributes|=Attribute::NO_LEARNING|Attribute::NO_VARIANTS_EXPANSION|Attribute::NO_EXTRA_DESCRIPTION;
+      candidate->description="Rekey 読み補正";
+      return true;
     }
     if(extended&&!internal_mark)return false;
     if(internal_mark||(personal_clause&&has_mark)){
@@ -504,6 +558,15 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
         {reading, policy, predict,
          request.request().rekey_app_style(), polite, action_top}, dictionary);
   }
+  if (!suggestion && !personal && !punctuated && aggressive &&
+      exact_native_keys && action_start != 0 && !action_top.empty()) {
+    // The loop above remembers the final native を boundary. If earlier
+    // clauses also contain を, keep all of those native segments verbatim
+    // and repair only the final verified action with the same scoped rules.
+    suggestion = rekey::SuggestAfterMultipleObjects(
+        {reading, policy, predict, request.request().rekey_app_style(),
+         polite, action_top}, action_offset, dictionary);
+  }
   if(!suggestion&&!punctuated&&aggressive&&last==0&&exact_native_keys){
     suggestion=RepairCollapsedTop(segments->conversion_segment(0).candidate(0),
         reading,dictionary_,pos_,request.options());
@@ -573,6 +636,9 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       match=rekey::RepairNativeRepeatedAction(
           std::span<const rekey::NativeParticleUnit>(units.data(),last+1));
     }
+    if(!match&&!punctuated)match=rekey::RepairNativeCaseAction(
+        std::span<const rekey::NativeParticleUnit>(units.data(),last+1),
+        policy,request.request().rekey_app_style(),dictionary);
     if(match){
       auto it=std::find(native_offsets.begin(),native_offsets.begin()+last+1,match->offset);
       if(it==native_offsets.begin()+last+1)return false;
@@ -722,7 +788,7 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   if (preview_qualified && !suggestion->live_preview_required_prefix.empty()) {
     // The witness describes the repaired action, not an earlier object
     // segment. Check the actual native scope, while leaving the prefix intact.
-    const size_t witness_start = suggestion->after_object ? action_start : 0;
+    const size_t witness_start = native_te ? te_start : suggestion->after_object ? action_start : 0;
     if (suggestion->after_object && witness_start == 0) {
       preview_qualified = false;
     } else {

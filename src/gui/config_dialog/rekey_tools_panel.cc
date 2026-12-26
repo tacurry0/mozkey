@@ -1222,12 +1222,30 @@ class Tools final : public QDialog {
     auto* measure=new QSpinBox;measure->setObjectName("rekeyGroupMeasure");measure->setRange(0,256);measure->setSpecialValueText(QStringLiteral("件数だけ集計"));
     measure->setPrefix(QStringLiteral("数値列 "));v->addWidget(measure);
     auto* status=Hint(QString());status->setObjectName("rekeyGroupStatus");
-    auto* output=new QPlainTextEdit;output->setObjectName("rekeyGroupOutput");output->setAccessibleName(QStringLiteral("集計結果"));output->setReadOnly(true);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyGroupOutput");output->setAccessibleName(QStringLiteral("集計結果または分類別の原表"));output->setReadOnly(true);
     output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
+    auto* group_view=new QComboBox;group_view->setObjectName("rekeyGroupView");group_view->setAccessibleName(QStringLiteral("集計表または分類別の原表"));group_view->addItem(QStringLiteral("全分類の集計"));group_view->setEnabled(false);v->addWidget(group_view);
+    auto result=std::make_shared<rekey_tools::TableGroupResult>();
+    auto reset=[=]{const QSignalBlocker blocker(group_view);*result={};group_view->clear();group_view->addItem(QStringLiteral("全分類の集計"));group_view->setEnabled(false);output->clear();status->clear();};
+    auto show=[=]{
+      if(!result->error.empty()||result->text.empty()){output->clear();return;}
+      const int selected=group_view->currentIndex();
+      auto n=[](size_t v){return static_cast<qulonglong>(v);};
+      QString msg;bool formula=false;std::string value;
+      if(selected<=0){value=result->text;formula=result->formula_like;msg=QStringLiteral("%1件 → %2グループ").arg(n(result->input_rows)).arg(n(result->groups));}
+      else{
+        const auto d=rekey_tools::ExtractTableGroup(*result,static_cast<size_t>(selected-1));
+        if(!d.error.empty()){output->clear();status->setText(QStringLiteral("分類別の出力上限を超えたか選択が無効です。"));return;}
+        value=d.text;formula=d.formula_like;msg=QStringLiteral("分類 %1：元の行順で %2件（%3）").arg(selected).arg(n(d.rows)).arg(result->header?QStringLiteral("見出しあり"):QStringLiteral("見出しなし"));
+      }
+      output->setPlainText(QString::fromUtf8(value.data(),value.size()));
+      if(formula)msg+=QStringLiteral("\n式に見える値があります。Excelでは文字列として貼り付けてください。");
+      status->setText(msg);
+    };
     auto* run=Action(v,QStringLiteral("分類ごとに集計する"),[=]{
-      output->clear();rekey_tools::TableGroupOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();
+      reset();rekey_tools::TableGroupOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();
       o.keys=keys->text().toUtf8().toStdString();o.measure_col=static_cast<size_t>(measure->value());
-      auto bytes=input->toPlainText().toUtf8();auto r=rekey_tools::GroupTable(std::string_view(bytes.constData(),bytes.size()),o);
+      auto bytes=input->toPlainText().toUtf8();*result=rekey_tools::GroupTable(std::string_view(bytes.constData(),bytes.size()),o);const auto& r=*result;
       if(!r.error.empty()){
         QString msg=QStringLiteral("集計できません。引用符・入力上限を確認してください。");
         if(r.error=="rectangle")msg=QStringLiteral("%1行目の列数が一致しません。").arg(static_cast<qulonglong>(r.error_row));
@@ -1235,21 +1253,32 @@ class Tools final : public QDialog {
         if(r.error=="keys")msg=QStringLiteral("分類列は1～8個、実在する列番号を重複なく指定してください。");
         if(r.error=="measure")msg=QStringLiteral("数値列が表にありません。");status->setText(msg);return;
       }
-      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
-      QString msg=QStringLiteral("%1件 → %2グループ").arg(static_cast<qulonglong>(r.input_rows)).arg(static_cast<qulonglong>(r.groups));
-      if(r.formula_like)msg+=QStringLiteral("\n式に見える値があります。Excelでは文字列として貼り付けてください。");
-      status->setText(msg);
+      {
+        const QSignalBlocker blocker(group_view);
+        for(size_t i=0;i<r.members.size();++i){
+          QStringList parts;
+          for(const auto& key:r.members[i].key){
+            auto label=QString::fromStdString(key);
+            if(label.isEmpty())label=QStringLiteral("（空欄）");
+            else {label.replace('\n',QStringLiteral("↵"));label.replace('\t',QStringLiteral("⇥"));label=QStringLiteral("「")+label.left(48)+QStringLiteral("」");}
+            parts<<label;
+          }
+          group_view->addItem(QStringLiteral("%1：%2 (%3件)").arg(static_cast<qulonglong>(i+1)).arg(parts.join(QStringLiteral(" / "))).arg(static_cast<qulonglong>(r.members[i].rows.size())));
+        }
+        group_view->setCurrentIndex(0);group_view->setEnabled(!r.members.empty());
+      }
+      show();
     });run->setObjectName("rekeyGroupRun");v->addWidget(output,1);
-    auto* copy=Action(v,QStringLiteral("集計結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
+    auto* copy=Action(v,QStringLiteral("表示中の表をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});
     copy->setObjectName("rekeyGroupCopy");copy->setEnabled(false);
     connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
-    auto clear=[=]{output->clear();status->clear();};
-    connect(input,&QPlainTextEdit::textChanged,this,clear);
-    connect(keys,&QLineEdit::textChanged,this,[=](const QString&){clear();});
-    connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
-    connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
-    connect(measure,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
-    v->addWidget(status);v->addWidget(Hint(QStringLiteral("分類は元の文字列で完全一致（空欄、先頭ゼロも保持）。数値は空欄以外を厳密に合計し、元の表は変更・保存・通信しません。")));v->addStretch();
+    connect(group_view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    connect(input,&QPlainTextEdit::textChanged,this,reset);
+    connect(keys,&QLineEdit::textChanged,this,[=](const QString&){reset();});
+    connect(header,&QCheckBox::toggled,this,[=](bool){reset();});
+    connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){reset();});
+    connect(measure,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){reset();});
+    v->addWidget(status);v->addWidget(Hint(QStringLiteral("分類は元の文字列で完全一致（空欄、先頭ゼロも保持）。各分類の原表を選ぶと、全列・元の行順・見出し（指定した場合）を維持してTSVでコピーできます。数値は空欄以外を厳密に合計し、元の表は変更・保存・通信しません。")));v->addStretch();
   }
   void BuildLatestRows(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral("端末名・資産IDなどが重複するCSV/TSVから、キーごとに最終更新・最終接続が最新の1行を抽出します。最大値の抽出にも対応。比較値の欠落や同順位があるキーは自動採用せず、監査結果で確認できます。")));
@@ -2450,32 +2479,40 @@ class Tools final : public QDialog {
     auto* zone=new QComboBox;zone->setObjectName("rekeyRecoveryZone");zone->addItems({QStringLiteral("時差指定必須"),QStringLiteral("時差なしはJST"),QStringLiteral("時差なしはUTC")});zone->setCurrentIndex(1);form->addRow(QStringLiteral("時差の扱い"),zone);
     auto* max_a=new QSpinBox;max_a->setObjectName("rekeyRecoveryMaxA");max_a->setRange(0,527040);max_a->setValue(1440);form->addRow(QStringLiteral("A 記録との差の上限（分）"),max_a);
     auto* max_b=new QSpinBox;max_b->setObjectName("rekeyRecoveryMaxB");max_b->setRange(0,527040);max_b->setValue(60);form->addRow(QStringLiteral("B 記録との差の上限（分）"),max_b);
+    auto role_input=[=](const char* id,const QString& label){
+      auto* role=new QComboBox;role->setObjectName(id);
+      for(auto x:rekey_tools::kRecoveryClockRoles)role->addItem(QString::fromUtf8(x.data(),x.size()));
+      form->addRow(label,role);return role;
+    };
+    auto* role_a=role_input("rekeyRecoveryRoleA",QStringLiteral("A 時刻の種類"));
+    auto* role_b=role_input("rekeyRecoveryRoleB",QStringLiteral("B 時刻の種類"));
     v->addLayout(form);
-    auto* view=new QComboBox;view->setObjectName("rekeyRecoveryView");view->addItems({QStringLiteral("希望時刻と候補記録の比較"),QStringLiteral("全元記録の確認")});v->addWidget(view);
+    auto* view=new QComboBox;view->setObjectName("rekeyRecoveryView");view->addItems({QStringLiteral("希望時刻と候補記録の比較"),QStringLiteral("全元記録の確認"),QStringLiteral("共有用の候補時刻説明文")});v->addWidget(view);
     auto* status=Hint(QString());status->setObjectName("rekeyRecoveryStatus");status->setTextFormat(Qt::PlainText);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyRecoveryOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(100);
     auto result=std::make_shared<rekey_tools::RecoveryPointResult>();
-    auto show=[=]{const auto& s=view->currentIndex()==0?result->text:result->audit;output->setPlainText(QString::fromUtf8(s.data(),s.size()));};
+    auto show=[=]{const auto& s=view->currentIndex()==0?result->text:(view->currentIndex()==1?result->audit:result->report);output->setPlainText(QString::fromUtf8(s.data(),s.size()));};
     auto* run=Action(v,QStringLiteral("各希望時刻の直前記録を照合"),[=]{
       rekey_tools::RecoveryPointOptions o;o.zone=zone->currentIndex();o.max_age_minutes={max_a->value(),max_b->value()};
+      o.clock_roles={role_a->currentIndex(),role_b->currentIndex()};
       *result=rekey_tools::CompareRecoveryPoints(targets->toPlainText().toUtf8().toStdString(),a->toPlainText().toUtf8().toStdString(),b->toPlainText().toUtf8().toStdString(),o);
       const auto& r=*result;show();
       auto n=[](size_t v){return static_cast<qulonglong>(v);};
       if(!r.error.empty()){status->setText(QStringLiteral("照合を停止：1行1時刻・上限をご確認ください（%1 / %2行）").arg(QString::fromStdString(r.error)).arg(n(r.error_row)));return;}
       QString text=QStringLiteral("希望 %1件 / 時刻不正 %2件。貼付記録だけの照合です。").arg(n(r.targets)).arg(n(r.invalid_targets));
       for(size_t k=0;k<2;++k)text+=QStringLiteral("\n%1：記録 %2 / 不正 %3 / 同時刻重複 %4 / 指定差以内 %5 / 超過 %6 / 以前なし %7 / 複数候補 %8")
-        .arg(k?QStringLiteral("B"):QStringLiteral("A")).arg(n(r.valid[k])).arg(n(r.invalid[k])).arg(n(r.duplicates[k])).arg(n(r.within[k])).arg(n(r.older[k])).arg(n(r.missing[k])).arg(n(r.ties[k]));
+        .arg(QString::fromStdString(rekey_tools::RecoveryClockLabel(k,o.clock_roles[k]))).arg(n(r.valid[k])).arg(n(r.invalid[k])).arg(n(r.duplicates[k])).arg(n(r.within[k])).arg(n(r.older[k])).arg(n(r.missing[k])).arg(n(r.ties[k]));
       if(r.formula_like)text+=QStringLiteral("\n貼り付け先を文字列形式にしてください。");
       status->setText(text);
     });run->setObjectName("rekeyRecoveryRun");v->addWidget(status);v->addWidget(output,1);
-    auto* copy=Action(v,QStringLiteral("表示中の表をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyRecoveryCopy");copy->setEnabled(false);
+    auto* copy=Action(v,QStringLiteral("表示中の結果をコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyRecoveryCopy");copy->setEnabled(false);
     connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
     connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
     auto clear=[=]{*result={};output->clear();status->clear();};
     for(auto* t:{targets,a,b})connect(t,&QPlainTextEdit::textChanged,this,clear);
     for(auto* t:{max_a,max_b})connect(t,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
-    connect(zone,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
-    v->addWidget(Hint(QStringLiteral("希望より後の記録は候補にしません。元時刻、差、元行、同時刻重複、不正行を確認できます。記録なしは復元不可と断定しません。実際に現在残っている世代・バックアップの内容・復元検証は別途確認してください。入力の自動保存・通信・復元操作なし。")));
+    for(auto* t:{zone,role_a,role_b})connect(t,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    v->addWidget(Hint(QStringLiteral("A/Bの種類は利用者が明示選択します。バックアップ保存先のスナップショットは保存先の保護時点であり、元データの版の時刻や実際の復元可能時刻とは別です。希望より後の記録は候補にしません。元時刻、差、元行、同時刻重複、不正行を確認できます。記録なしは復元不可と断定しません。実際に現在残っている世代・バックアップの内容・復元検証は別途確認してください。入力の自動保存・通信・復元操作なし。")));
     v->addStretch();
   }
 
@@ -2789,11 +2826,28 @@ class Tools final : public QDialog {
     auto* sc=new QSpinBox;sc->setObjectName("rekeyQuerySortColumn");sc->setRange(1,256);sc->setPrefix(QStringLiteral("順序列 "));
     auto* srow=new QHBoxLayout;srow->addWidget(sc);srow->addWidget(sort,1);v->addLayout(srow);
     auto* status=Hint(QString());status->setObjectName("rekeyQueryStatus");
+    auto* view=new QComboBox;view->setObjectName("rekeyQueryView");
+    view->setAccessibleName(QStringLiteral("抽出結果の表示"));
+    view->addItems({QStringLiteral("条件で抽出した表"),QStringLiteral("全元行の条件判定・出力先")});
+    v->addWidget(view);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyQueryOutput");
     output->setAccessibleName(QStringLiteral("抽出結果"));output->setReadOnly(true);
     output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(110);
-    auto* run=Action(v,QStringLiteral("条件で抽出する"),[source,format,header,columns,filter,fc,term,sort,sc,output,status,more,logic,others]{
-      output->clear();rekey_tools::TableQueryOptions o;
+    auto result=std::make_shared<rekey_tools::TableQueryResult>();
+    auto ready=std::make_shared<bool>(false);
+    auto show=[result,ready,view,output,status]{
+      if(!*ready)return;
+      const bool audit=view->currentIndex()==1;
+      const auto& value=audit?result->audit:result->text;
+      output->setPlainText(QString::fromUtf8(value.data(),value.size()));
+      QString msg=QStringLiteral("データ %1行 → %2行 / %3列").arg(static_cast<qulonglong>(result->input_rows)).arg(static_cast<qulonglong>(result->rows)).arg(static_cast<qulonglong>(result->cols));
+      if(result->rows==0)msg+=QStringLiteral("\n条件に一致するデータ行はありません。");
+      if(audit&&result->audit_limited)msg+=QStringLiteral("\n判定表が上限を超えました。抽出結果は表示できます。");
+      if(audit?result->audit_formula_like:result->formula_like)msg+=QStringLiteral("\n式に見える値があります。Excelでは文字列として貼り付けてください。");
+      status->setText(msg);
+    };
+    auto* run=Action(v,QStringLiteral("条件で抽出する"),[source,format,header,columns,filter,fc,term,sort,sc,output,status,more,logic,others,result,ready,show]{
+      output->clear();*ready=false;*result={};rekey_tools::TableQueryOptions o;
       o.csv=format->currentIndex()==1;o.header=header->isChecked();o.columns=columns->text().toUtf8().toStdString();
       auto condition=[](QComboBox* mode,QSpinBox* col,QLineEdit* val){
         return rekey_tools::TableQueryCondition{static_cast<rekey_tools::QueryConditionMode>(mode->currentIndex()),
@@ -2816,11 +2870,7 @@ class Tools final : public QDialog {
         else if(r.error=="filter_col"||r.error=="sort_col")msg=QStringLiteral("条件列または順序列が表にありません。");
         status->setText(msg);return;
       }
-      output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
-      QString msg=QStringLiteral("データ %1行 → %2行 / %3列").arg(static_cast<qulonglong>(r.input_rows)).arg(static_cast<qulonglong>(r.rows)).arg(static_cast<qulonglong>(r.cols));
-      if(r.rows==0)msg+=QStringLiteral("\n条件に一致するデータ行はありません。");
-      if(r.formula_like)msg+=QStringLiteral("\n式に見える値があります。Excelでは文字列として貼り付けてください。");
-      status->setText(msg);
+      *result=std::move(r);*ready=true;show();
     });
     run->setObjectName("rekeyQueryRun");v->addWidget(output,1);
     auto* copy=Action(v,QStringLiteral("抽出結果をTSVでコピー"),[this,output]{
@@ -2828,8 +2878,9 @@ class Tools final : public QDialog {
     });
     copy->setObjectName("rekeyQueryCopy");copy->setEnabled(false);
     connect(output,&QPlainTextEdit::textChanged,copy,[copy,output]{copy->setEnabled(!output->toPlainText().isEmpty());});
-    auto clear=[output,status,filter,fc,term,sort,sc,more,extra,others]{
-      output->clear();status->clear();fc->setEnabled(filter->currentIndex()!=0);
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[show](int){show();});
+    auto clear=[output,status,filter,fc,term,sort,sc,more,extra,others,result,ready]{
+      *ready=false;*result={};output->clear();status->clear();fc->setEnabled(filter->currentIndex()!=0);
       const int mode=filter->currentIndex();term->setEnabled((mode>=1&&mode<=3)||mode>=6);sc->setEnabled(sort->currentIndex()!=0);
       extra->setVisible(more->isChecked());
       for(const auto& c:others){
@@ -2848,7 +2899,7 @@ class Tools final : public QDialog {
       connect(c.term,&QLineEdit::textChanged,this,[clear](const QString&){clear();});
     }
     clear();v->addWidget(status);
-    v->addWidget(Hint(QStringLiteral("条件・数値順は符号付き10進数（小数対応）を厳密比較。数値条件では空欄を除外し、不正数値は処理を停止。数値順の空欄は末尾・同値は元の順序。出力はTSV。元のデータを変えず、自動保存・通信はありません。")));v->addStretch();
+    v->addWidget(Hint(QStringLiteral("条件・数値順は符号付き10進数（小数対応）を厳密比較。数値条件では空欄を除外し、不正数値は処理を停止。数値順の空欄は末尾・同値は元の順序。出力はTSV。全元行の判定では元の行番号・個々の条件・並べ替え後の出力行番号を確認できます。元のデータを変えず、自動保存・通信はありません。")));v->addStretch();
   }
   void BuildPersonalTypos(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
@@ -3110,7 +3161,7 @@ class Tools final : public QDialog {
     status->setTextFormat(Qt::PlainText);
     auto* category=new QComboBox;category->setObjectName("rekeyKeyedCategory");
     category->setAccessibleName(QStringLiteral("表示する台帳差分"));
-    for(const char* label: {"変更項目（旧値 / 新値）","Aだけの行","Bだけの行","重複キー（要確認）","空白キー（要確認）","列別の変更集計","照合済み行の変更集計","数値差分（照合済み）","数値差分の列別集計"})
+    for(const char* label: {"変更項目（旧値 / 新値）","Aだけの行","Bだけの行","重複キー（要確認）","空白キー（要確認）","列別の変更集計","照合済み行の変更集計","数値差分（照合済み）","数値差分の列別集計","変更行の新旧横並び","照合済み全行の新旧横並び","片側・重複・空白キーの全元行"})
       category->addItem(Str(label));
     auto* output=new QPlainTextEdit;
     output->setObjectName("rekeyKeyedOutput");
@@ -3191,6 +3242,7 @@ class Tools final : public QDialog {
     }
     for(auto* option:{headers,ignore_case,trim})connect(option,&QCheckBox::toggled,this,[clear](bool){clear();});
     for(auto* field:{numeric_columns,numeric_tolerance})connect(field,&QLineEdit::textChanged,this,[clear](const QString&){clear();});
+    v->addWidget(Hint(QStringLiteral("新旧横並びは一意に照合できた行の元行番号・変更列数と、全列のA/B値を並べます。変更行だけ、または照合済み全行を選択できます。各結果の上限は独立しています。「片側・重複・空白キーの全元行」は両側の未照合レコードを全列付きでまとめ、元行番号と照合できない理由を表示します。Bの列は確定した対応に合わせます。")));
     v->addWidget(Hint(QStringLiteral("数値差分は明示した同じ単位の列だけで、B-Aを小数6桁まで正確に算出。空欄・不正値・片側のみ・重複キーは合計に含めません。文字列差分と数値一致は別判定です。")));
     v->addWidget(Hint(QStringLiteral("結果はTSVでコピーします。いずれかのキー項目が空白、または同じ複合キーが重複した行は別一覧にします。"
         "列別・行別集計は両方に一意に存在するキーだけ（空欄は完全な空文字のみ）を対象とします。先頭ゼロのあるIDは貼り付け先を文字列に設定してください。引用符・改行を含むセルは、貼り付け先で列のずれがないか確認してください。")));

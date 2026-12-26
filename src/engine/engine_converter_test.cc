@@ -1096,6 +1096,28 @@ TEST_F(EngineConverterTest, RekeyProductiveMixedTailNeedsDictionaryProof) {
   EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(0).value,"資料を");
   EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(1).value,"資料を検索してください");
 }
+TEST_F(EngineConverterTest, RekeyProductivePlanPreservesNegativeAndNativeHead) {
+  auto backend=std::make_shared<MockConverter>();
+  EngineConverter converter(backend,request_,config_);
+  const std::string reading="しりょうをけんさくするひつようはありmせん";
+  const std::string raw="shiryouwokensakusuruhitsuyouhaarimsen";
+  composer_->SetPreeditTextForTestOnly(reading);
+  Segments segments;
+  AddSegmentWithSingleCandidate(&segments,"しりょうを","資料を");
+  AddSegmentWithSingleCandidate(&segments,"けんさく","検索");
+  AddSegmentWithSingleCandidate(&segments,"するひつようはあり","する必要はあり");
+  AddSegmentWithSingleCandidate(&segments,"mせん","mせん");
+  EXPECT_CALL(*backend,StartConversion(_,_))
+      .WillOnce(DoAll(SetArgPointee<1>(segments),Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  EXPECT_CALL(*backend,ConfirmRekeyNativeAction("けんさく","検索")).WillOnce(Return(false));
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+  EXPECT_CALL(*backend,ConfirmRekeyNativeAction("けんさく","検索")).WillRepeatedly(Return(true));
+  EXPECT_EQ(converter.GetRekeyReversibleLivePreview(reading,raw),"資料を検索する必要はありません");
+  ASSERT_TRUE(converter.OfferRekeyMixedReadingCandidate(reading,raw));
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(0).value,"資料を");
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(1).value,"資料を検索する必要はありません");
+}
 TEST_F(EngineConverterTest, RekeyProductiveHonorificUsesActualNativeMarker) {
   auto backend=std::make_shared<MockConverter>();
   EngineConverter converter(backend,request_,config_);

@@ -173,6 +173,12 @@ std::optional<PersonalSuffixMatch> RepairNativeRepeatedAction(
     std::span<const NativeParticleUnit> units);
 std::optional<PersonalSuffixMatch> RepairNativeDuplicateParticle(
     std::span<const NativeParticleUnit> units);
+// Verified native noun + case particle に/へ/で/と, followed by a
+// dictionary-proven, reversible action-ending repair. The case phrase
+// itself never enters the candidate span. No guessed case boundaries.
+std::optional<PersonalSuffixMatch> RepairNativeCaseAction(
+    std::span<const NativeParticleUnit> units, CorrectionPolicy policy,
+    uint32_t app_style, const StemDictionary& dictionary);
 bool PoliteContext(std::string_view previous);
 // Correct exactly one repeated internal hiragana in a complete polite
 // potential auxiliary. Call only after verifying a grammatical native prefix.
@@ -270,6 +276,24 @@ struct CollapsedGrammarUnit {
 std::optional<Suggestion> RepairCollapsedNativeGrammar(
     std::string_view typed,std::string_view native,
     std::span<const CollapsedGrammarUnit> units);
+// Only the last complete, independently witnessed native object boundary
+// may scope an existing repair in a composition containing several を.
+// The returned candidate consumes only the last action, never earlier clauses.
+// The caller must validate all native keys, privacy and the offset's segment.
+std::optional<Suggestion> SuggestAfterMultipleObjects(
+    const Input& input, size_t native_action_offset,
+    const StemDictionary& dictionary);
+// Explicit-only repair of the final native object/action in a longer
+// unpunctuated composition. Caller proves all native keys/POS/privacy;
+// preceding segments remain untouched and the original short-action cap
+// remains in force. Never qualify for reversible live preview.
+std::optional<NativeClauseRepair> RepairLongNativeObjectTail(
+    std::span<const NativeReadingSegment> units, CorrectionPolicy policy,
+    uint32_t app_style, const StemDictionary& dictionary);
+// Explicit-only final case-phrase action in a longer native composition.
+std::optional<NativeClauseRepair> RepairLongNativeCaseAction(
+    std::span<const NativeParticleUnit> units, CorrectionPolicy policy,
+    uint32_t app_style, const StemDictionary& dictionary);
 std::optional<Suggestion> Suggest(const Input& input,
                                   const StemDictionary& dictionary);
 

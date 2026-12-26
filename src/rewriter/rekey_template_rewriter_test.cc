@@ -1479,6 +1479,20 @@ TEST(RekeyTableToolsTest, QueryMultipleConditionsExactDecimalAndOr) {
   EXPECT_EQ(invalid.error_condition,2);EXPECT_TRUE(invalid.text.empty());
   o.conditions[1].term="";EXPECT_EQ(QueryTable(table,o).error,"condition_term");
 }
+TEST(RekeyTableToolsTest, QueryAuditPreservesOriginalRowsAndSortedOutputRecord) {
+  using namespace rekey_tools;
+  TableQueryOptions o;o.csv=true;o.columns="3,1";o.conditions={{QueryConditionMode::kEqual,3,"未適用"},{QueryConditionMode::kDecimalGe,2,"5"}};
+  o.sort=QuerySort::kDecimalDesc;o.sort_col=2;o.any_condition=true;
+  const auto r=QueryTable("ID,N,状態,備考\n0007,10,未適用,\"x\ny\"\n0002,2,未適用,=3\n0001,20,済,\n0003,,済, z ",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.rows,3);EXPECT_TRUE(r.audit_formula_like);
+  const auto audit=ParseTable(r.audit,'\t');
+  ASSERT_TRUE(audit.error.empty());ASSERT_EQ(audit.rows.size(),5);
+  EXPECT_EQ(audit.rows[1],(TableRow{"2","抽出","3","一致","一致","0007","10","未適用","x\ny"}));
+  EXPECT_EQ(audit.rows[3],(TableRow{"4","抽出","2","不一致","一致","0001","20","済",""}));
+  EXPECT_EQ(audit.rows[4],(TableRow{"5","対象外","","不一致","空欄（数値対象外）","0003","","済"," z "}));
+  const auto invalid=QueryTable("ID,N,状態,備考\n001,1e3,済,x",o);
+  EXPECT_EQ(invalid.error,"condition_number");EXPECT_TRUE(invalid.audit.empty());EXPECT_TRUE(invalid.text.empty());
+}
 TEST(RekeyTableToolsTest, RecoveredQueryFilterProjectionExactSort) {
   using namespace rekey_tools;
   TableQueryOptions o;o.csv=true;o.columns="3,1";o.filter=QueryFilter::kEqual;o.filter_col=3;o.term="未適用";o.sort=QuerySort::kDecimalAsc;o.sort_col=2;
@@ -1563,6 +1577,17 @@ TEST(RekeyTableToolsTest, GroupExactTotalsAndBlanks) {
   o.keys="1,1";EXPECT_EQ(GroupTable("A,B\nx,y",o).error,"keys");
 }
 
+TEST(RekeyTableToolsTest, GroupDetailRetainsOriginalRowsAndCellStrings) {
+  using namespace rekey_tools;
+  TableGroupOptions o;o.keys="1,2";
+  auto r=GroupTable("部門\t状態\t端末\t備考\n001\t未適用\t0007\t\"複数\n行\"\n01\t未適用\t0020\t保留\n001\t未適用\t0012\t=未確認\n001\t済\t0001\t",o);
+  ASSERT_TRUE(r.error.empty());ASSERT_EQ(r.members.size(),3);
+  auto a=ExtractTableGroup(r,0);EXPECT_EQ(a.rows,2);EXPECT_TRUE(a.formula_like);
+  EXPECT_EQ(a.text,"部門\t状態\t端末\t備考\n001\t未適用\t0007\t\"複数\n行\"\n001\t未適用\t0012\t=未確認");
+  EXPECT_EQ(ExtractTableGroup(r,1).rows,1);EXPECT_EQ(ExtractTableGroup(r,3).error,"group");
+  o.header=false;o.keys="1";auto q=GroupTable("\"\"\n001\n\"\"",o);
+  ASSERT_TRUE(q.error.empty());EXPECT_EQ(ExtractTableGroup(q,0).text,"\"\"\n\"\"");
+}
 TEST(RekeyToolsTest, LedgerReconciliationDetectsBothDirectionsWithoutCoercingIds) {
   using namespace rekey_tools;
   const auto a="端末ID\t備考\n0007\ta\n007\tb\n0011\tc\n0007\td\n1234567890123456\te\n\tblank";
@@ -2526,6 +2551,38 @@ TEST(RekeyKeyedTableDiffTest, ColumnAndRowChangeSummaryOnlyUniqueMatches) {
   ASSERT_TRUE(r.error.empty());EXPECT_NE(r.outputs[5].find("照合対象なし"),std::string::npos);EXPECT_TRUE(r.outputs[6].empty());
 }
 
+TEST(RekeyKeyedTableDiffTest, CompletePairedRowsPreserveOriginalKeysAndValues) {
+  using namespace rekey_tools;
+  KeyedTableOptions o;o.keys_a="1,2";o.keys_b="4,2";
+  o.trim_ascii_spaces=true;o.ignore_ascii_case=true;
+  auto r=CompareKeyedTables("拠点\tID\t状態\t備考\n東\t001\t未\t\"a\nb\"\n西\t002\t済\t x \n東\t003\t未\tD\n東\t003\t済\tE",
+                            "備考\tID\t状態\t拠点\n x \t002\t済\t西\n\"a\nb\"\t001\t済\t東\nF\t003\t済\t東",o);
+  ASSERT_TRUE(r.error.empty());ASSERT_EQ(r.matched(),2);ASSERT_EQ(r.changed_keys,1);
+  const auto changed=ParseTable(r.outputs[9],'\t');
+  const auto all=ParseTable(r.outputs[10],'\t');
+  ASSERT_TRUE(changed.error.empty()&&all.error.empty());
+  ASSERT_EQ(changed.rows.size(),2);ASSERT_EQ(all.rows.size(),3);
+  EXPECT_EQ(changed.rows[1],(TableRow{"2","3","1","変更あり","東","東","001","001","未","済","a\nb","a\nb"}));
+  EXPECT_EQ(all.rows[2],(TableRow{"3","2","0","変更なし","西","西","002","002","済","済"," x "," x "}));
+  EXPECT_EQ(all.rows[0],(TableRow{"A元行","B元行","変更列数","結果","A:拠点","B:拠点","A:ID","B:ID","A:状態","B:状態","A:備考","B:備考"}));
+  EXPECT_EQ(r.outputs[10].find("003"),std::string::npos);
+}
+TEST(RekeyKeyedTableDiffTest, FullUnresolvedRowsIncludeUniquePartnerOfDuplicates) {
+  using namespace rekey_tools;
+  KeyedTableOptions o;o.keys_a="1,2";o.keys_b="4,2";
+  const auto r=CompareKeyedTables("site\tid\tstatus\tnote\nA\t001\tOK\tx\nB\t003\tX\tx\nB\t003\tY\ty\n\t004\tZ\t=42\nC\t005\tW\tB",
+      "note\tid\tstatus\tsite\nx\t001\tOK\tA\nz\t003\tQ\tB\nD\t006\tW\tD",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.matched(),1);
+  const auto out=ParseTable(r.outputs[11],'\t');
+  ASSERT_TRUE(out.error.empty());ASSERT_EQ(out.rows.size(),7);
+  EXPECT_EQ(out.rows[0],(TableRow{"側","元行","判定","A件数","B件数","site","id","status","note"}));
+  EXPECT_EQ(out.rows[1],(TableRow{"A","3","重複キー","2","1","B","003","X","x"}));
+  EXPECT_EQ(out.rows[3],(TableRow{"A","5","空白キー","","","","004","Z","=42"}));
+  EXPECT_EQ(out.rows[4],(TableRow{"A","6","Aのみ","1","0","C","005","W","B"}));
+  EXPECT_EQ(out.rows[5],(TableRow{"B","3","重複キー","2","1","B","003","Q","z"}));
+  EXPECT_EQ(out.rows[6],(TableRow{"B","4","Bのみ","0","1","D","006","W","D"}));
+  EXPECT_TRUE(r.formula_like);
+}
 TEST(RekeyKeyedTableDiffTest, NumericDeltaOnlyExplicitUniqueComparablePairs) {
   using namespace rekey_tools;
   KeyedTableOptions o;o.keys_a="1";o.keys_b="2";o.numeric_columns_a="2";o.numeric_tolerance="0.1";
@@ -2677,6 +2734,24 @@ TEST(RekeyTemplateRewriterTest, RecoveryRecordsUseOnlyPriorTimes) {
   EXPECT_EQ(CompareRecoveryPoints("x\ty","","",o).error,"target_column");
   EXPECT_EQ(CompareRecoveryPoints("x","a\tb","",o).error,"source_a_column");
   o.zone=0;EXPECT_EQ(CompareRecoveryPoints("2026-12-24 16:35:00","","",o).invalid_targets,1);
+}
+
+TEST(RekeyTemplateRewriterTest, RecoveryRecordClocksRemainIndependent) {
+  using namespace rekey_tools;
+  RecoveryPointOptions options;options.clock_roles={1,3};
+  auto r=CompareRecoveryPoints("2026-12-26T12:35:00+09:00",
+      "2026-12-26T07:00:00+09:00\n2026-12-26T19:00:00+09:00",
+      "2026-12-26T12:00:00+09:00\n2026-12-26T13:00:00+09:00",options);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.within[0],1);EXPECT_EQ(r.within[1],1);
+  auto rows=ParseTable(r.text,'\t').rows;
+  EXPECT_EQ(rows[1][5],"5:35:00");EXPECT_EQ(rows[1][10],"0:35:00");
+  EXPECT_NE(r.text.find("A（バックアップの版）"),std::string::npos);
+  EXPECT_NE(r.audit.find("B（バックアップ保存先のスナップショット）"),std::string::npos);
+  EXPECT_NE(r.report.find("スナップショット内のバックアップ版と、実際に復元できるかは未確認"),std::string::npos);
+  EXPECT_EQ(r.report.find("19:00:00"),std::string::npos);
+  EXPECT_EQ(r.report.find("13:00:00"),std::string::npos);
+  options.clock_roles={1,4};
+  EXPECT_EQ(CompareRecoveryPoints("x","","",options).error,"limits");
 }
 
 TEST(RekeyTemplateRewriterTest, TerminologyPreservesIdentifiersAndConflicts) {

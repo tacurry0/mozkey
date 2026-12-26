@@ -123,6 +123,24 @@ TEST(RekeyMixedRomajiTest, ProductiveTailRequiresCleanSplit) {
   ASSERT_TRUE(negative);EXPECT_EQ(negative->surface,"していませんでした");
 }
 
+TEST(RekeyMixedRomajiTest, ProductivePlansAndPermissionPreservePolarity) {
+  const View prefix="しりょうをけんさく";
+  for(const auto& [tail,raw,expected]:std::array<std::array<View,3>,6>{{
+    {"するよていdす","suruyoteidsu","する予定です"},
+    {"するひつようがありmす","suruhitsuyougaarimsu","する必要があります"},
+    {"するひつようはありmせん","suruhitsuyouhaarimsen","する必要はありません"},
+    {"することができまsんでした","surukotogadekimasndeshita","することができませんでした"},
+    {"してもよろしいdしょうか","shitemoyoroshiidshouka","してもよろしいでしょうか"},
+    {"しておりまsた","shiteorimasta","しておりました"}
+  }}){
+    const auto reading=std::string(prefix)+std::string(tail),physical="shiryouwokensaku"+std::string(raw);
+    auto got=FindGrammarTailAtBoundary(reading,physical,prefix.size());
+    ASSERT_TRUE(got)<<tail;EXPECT_EQ(got->surface,expected);
+    EXPECT_FALSE(FindGrammarTailAtBoundary(reading,physical,prefix.size()-1));
+    EXPECT_FALSE(FindGrammarTailAtBoundary(reading,physical+"0",prefix.size()));
+    EXPECT_FALSE(FindGrammarTailAtBoundary(reading,physical,prefix.size(),true));
+  }
+}
 TEST(RekeyMixedRomajiTest, ProductiveHonorificAndObjectRequestTail) {
   const auto fused=ProductiveActionStem("ごそうだん","ご相談");
   ASSERT_TRUE(fused);EXPECT_TRUE(fused->honorific);EXPECT_EQ(fused->reading,"そうだん");EXPECT_EQ(fused->value,"相談");

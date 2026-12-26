@@ -1,8 +1,10 @@
 // Licensed under the same terms as Mozc.
 #include "rewriter/rekey_correction_rewriter.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "absl/strings/string_view.h"
@@ -443,6 +445,30 @@ TEST(RekeyCorrectionRewriterTest, ExactRepeatedGrammaticalOpening) {
   ASSERT_TRUE(r);EXPECT_EQ(*r,"いただけますでしょうか");EXPECT_TRUE(preview);
 }
 
+TEST(RekeyCorrectionRewriterTest, ProductiveWorkPlanKanaSlipsAndExactForms) {
+  class PlanDictionary : public rekey::StemDictionary {
+   public:
+    rekey::Stem Lookup(std::string_view key)const override{
+      return key=="けんさく"?rekey::Stem{true,"検索",2300}:rekey::Stem{};
+    }
+  } dict;
+  for(const auto& [bad,good,expected]:std::array<std::array<std::string_view,3>,5>{{
+    {"するよてていです","するよていです","する予定です"},
+    {"するひつようはありりません","するひつようはありません","する必要はありません"},
+    {"することができきませんでした","することができませんでした","することができませんでした"},
+    {"してもよろろしいでしょうか","してもよろしいでしょうか","してもよろしいでしょうか"},
+    {"しておききます","しておきます","しておきます"}
+  }}){
+    const std::string typed="けんさく"+std::string(bad),correct="けんさく"+std::string(good);
+    const auto result=rekey::Suggest({typed,{true,4},false,0,false,{}},dict);
+    ASSERT_TRUE(result);EXPECT_EQ(result->value,"検索"+std::string(expected));
+    const auto after=rekey::Suggest({"しりょうを"+typed,{true,4},false,0,false,"検索"+std::string(bad)},dict);
+    ASSERT_TRUE(after);EXPECT_TRUE(after->after_object);EXPECT_EQ(after->value,result->value);
+    const auto exact=rekey::Suggest({correct,{true,4},false,0,false,{}},dict);
+    EXPECT_FALSE(exact&&exact->kind==rekey::Kind::kReading);
+    EXPECT_FALSE(rekey::Suggest({typed,{true,4},false,4,false,{}},dict));
+  }
+}
 TEST(RekeyCorrectionRewriterTest, EarlyAdjacentKanaSwapAfterNativePredicate) {
   bool preview=false;
   auto r=rekey::RepairNativeTerminalClause("どかうかをかくにんします","どかうかをかくにんします",&preview);
@@ -1014,6 +1040,42 @@ TEST_F(RekeyCorrectionTest, MaximumPreservesObjectsAndOnlyCoversAction) {
               converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
 }
 
+TEST_F(RekeyCorrectionTest, LastNativeObjectKeepsEarlierClausesVerbatim) {
+  config_.set_rekey_correction_level(4);
+  const std::string key="ろぐをしゅとくしてしりょうをかくにんしてくたさい";
+  auto* first=Add("ろぐを","ログを");
+  Add("しゅとくして","取得して");
+  auto* object=Add("しりょうを","資料を");
+  auto* action=Add("かくにんして","確認して");
+  Add("くたさい","くたさい");
+  object->value="資料";
+  EXPECT_FALSE(Run(key));  // Native final object was not verified.
+  object->value="資料を";
+  action->key="かくにん";
+  EXPECT_FALSE(Run(key));  // Exact native segment keys are required.
+  action->key="かくにんして";
+  first->attributes=converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run(key));
+  first->attributes=0;
+  config_.set_rekey_correction_level(3);
+  EXPECT_FALSE(Run(key));
+  config_.set_rekey_correction_level(4);
+  ASSERT_TRUE(Run(key));
+  for(size_t i=0;i<3;++i)
+    EXPECT_EQ(segments_.conversion_segment(i).candidates_size(),1);
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"ログを");
+  EXPECT_EQ(segments_.conversion_segment(1).candidate(0).value,"取得して");
+  EXPECT_EQ(segments_.conversion_segment(2).candidate(0).value,"資料を");
+  const auto& repaired=segments_.conversion_segment(3);
+  ASSERT_EQ(repaired.candidates_size(),2);
+  EXPECT_EQ(repaired.candidate(0).value,"確認して");
+  EXPECT_EQ(repaired.candidate(1).key,"かくにんしてくたさい");
+  EXPECT_EQ(repaired.candidate(1).value,"確認してください");
+  EXPECT_EQ(repaired.candidate(1).effective_converted_segment_count(),2);
+  EXPECT_TRUE(repaired.candidate(1).ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(repaired.candidate(1).ranking_constraints & converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(repaired.candidate(1).attributes & converter::Attribute::NO_LEARNING);
+}
 TEST_F(RekeyCorrectionTest, MaximumRejectsUnverifiedOrCorrectNativeAction) {
   config_.set_rekey_correction_level(4);
   const std::string key = "しりょうをていしゅつしてくたさい";
@@ -2164,6 +2226,89 @@ TEST_F(RekeyCorrectionTest, LongBusinessCompositionExplicitOnlyAndAllSurfacesPre
   EXPECT_FALSE(Run(reading)); // punctuation mismatch is not a witnessed delimiter
   build(4,false);EXPECT_FALSE(Run(reading)); // no internal punctuation
   build(6);EXPECT_FALSE(Run(reading+"あ")); // incomplete query witness
+}
+TEST_F(RekeyCorrectionTest, NativeCaseActionKeepsDestinationAndQualifiesPreview) {
+  config_.set_rekey_correction_level(4);
+  auto* noun=Add("かいぎで","会議で");
+  noun->lid=pos_.GetGeneralNounId();noun->rid=pos_.GetAdverbSegmentSuffixId();
+  noun->content_key="かいぎ";noun->content_value="会議";
+  Add("かくにんして","確認して");
+  Add("くたさい","くたさい");
+  const std::string key="かいぎでかくにんしてくたさい";
+  noun->rid=pos_.GetGeneralNounId();EXPECT_FALSE(Run(key));
+  noun->rid=pos_.GetAdverbSegmentSuffixId();
+  context_.set_is_private_input(true);EXPECT_FALSE(Run(key));context_.Clear();
+  config_.set_rekey_correction_level(3);EXPECT_FALSE(Run(key));
+  config_.set_rekey_correction_level(4);ASSERT_TRUE(Run(key));
+  EXPECT_EQ(segments_.conversion_segment(0).candidates_size(),1);
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"会議で");
+  const auto& repaired=segments_.conversion_segment(1);
+  ASSERT_EQ(repaired.candidates_size(),2);
+  EXPECT_EQ(repaired.candidate(1).value,"確認してください");
+  EXPECT_EQ(repaired.candidate(1).key,"かくにんしてくたさい");
+  EXPECT_EQ(repaired.candidate(1).effective_converted_segment_count(),2);
+  EXPECT_TRUE(repaired.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(repaired.candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(repaired.candidate(1).attributes&converter::Attribute::NO_LEARNING);
+}
+TEST_F(RekeyCorrectionTest, LongUnpunctuatedCaseActionExplicitOnly) {
+  config_.set_rekey_correction_level(4);
+  std::string key;
+  auto put=[&](absl::string_view reading,absl::string_view value){
+    key.append(reading.data(),reading.size());return Add(reading,value);
+  };
+  put("きのうの","昨日の");put("さぎょうで","作業で");put("ろぐを","ログを");
+  put("しゅとくして","取得して");put("ないようを","内容を");put("せいりして","整理して");
+  put("きょうの","今日の");auto* noun=put("かいぎで","会議で");
+  noun->lid=pos_.GetGeneralNounId();noun->rid=pos_.GetAdverbSegmentSuffixId();
+  noun->content_key="かいぎ";noun->content_value="会議";
+  put("かくにんして","確認して");put("くたさい","くたさい");
+  ASSERT_GT(segments_.conversion_segments_size(),rekey::kShortClauseUnits);
+  noun->rid=pos_.GetGeneralNounId();EXPECT_FALSE(Run(key));
+  noun->rid=pos_.GetAdverbSegmentSuffixId();
+  config_.set_rekey_correction_level(3);EXPECT_FALSE(Run(key));
+  config_.set_rekey_correction_level(4);context_.set_is_private_input(true);EXPECT_FALSE(Run(key));context_.Clear();
+  segments_.mutable_conversion_segment(0)->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run(key));segments_.mutable_conversion_segment(0)->mutable_candidate(0)->attributes=0;
+  ASSERT_TRUE(Run(key));
+  for(size_t i=0;i<8;++i)EXPECT_EQ(segments_.conversion_segment(i).candidates_size(),1);
+  const auto& target=segments_.conversion_segment(8);
+  ASSERT_EQ(target.candidates_size(),2);
+  EXPECT_EQ(target.candidate(1).key,"かくにんしてくたさい");
+  EXPECT_EQ(target.candidate(1).value,"確認してください");
+  EXPECT_EQ(target.candidate(1).effective_converted_segment_count(),2);
+  EXPECT_TRUE(target.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(target.candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(target.candidate(1).attributes&converter::Attribute::NO_LEARNING);
+  EXPECT_FALSE(Run(key));
+}
+TEST_F(RekeyCorrectionTest, LongUnpunctuatedObjectTailExplicitOnly) {
+  config_.set_rekey_correction_level(4);
+  std::string key;
+  auto put=[&](absl::string_view reading,absl::string_view value){
+    key.append(reading.data(),reading.size());return Add(reading,value);
+  };
+  put("きのうの","昨日の");put("さぎょうで","作業で");put("ろぐを","ログを");
+  put("しゅとくして","取得して");put("ないようを","内容を");put("せいりして","整理して");
+  put("きょうの","今日の");auto* object=put("しりょうを","資料を");
+  put("かくにんして","確認して");put("くたさい","くたさい");
+  ASSERT_GT(segments_.conversion_segments_size(),rekey::kShortClauseUnits);
+  object->value="資料";EXPECT_FALSE(Run(key));object->value="資料を";
+  config_.set_rekey_correction_level(3);EXPECT_FALSE(Run(key));
+  config_.set_rekey_correction_level(4);context_.set_is_private_input(true);EXPECT_FALSE(Run(key));context_.Clear();
+  segments_.mutable_conversion_segment(0)->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run(key));segments_.mutable_conversion_segment(0)->mutable_candidate(0)->attributes=0;
+  ASSERT_TRUE(Run(key));
+  for(size_t i=0;i<8;++i)EXPECT_EQ(segments_.conversion_segment(i).candidates_size(),1);
+  const auto& target=segments_.conversion_segment(8);
+  ASSERT_EQ(target.candidates_size(),2);
+  EXPECT_EQ(target.candidate(1).key,"かくにんしてくたさい");
+  EXPECT_EQ(target.candidate(1).value,"確認してください");
+  EXPECT_EQ(target.candidate(1).effective_converted_segment_count(),2);
+  EXPECT_TRUE(target.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(target.candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(target.candidate(1).attributes&converter::Attribute::NO_LEARNING);
+  EXPECT_FALSE(Run(key));
 }
 TEST_F(RekeyCorrectionTest, LongExplicitPersonalRulesKeepIndependentUnitsAndMarks) {
   config_.set_rekey_correction_level(4);

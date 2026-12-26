@@ -5217,9 +5217,9 @@ struct TableQueryOptions {
   bool any_condition=false;  // false: AND; true: OR
 };
 struct TableQueryResult {
-  std::string text,error;
+  std::string text,error,audit;
   size_t rows=0,input_rows=0,cols=0,error_row=0;
-  bool formula_like=false;
+  bool formula_like=false,audit_formula_like=false,audit_limited=false;
   size_t error_condition=0;
 };
 struct ExactDecimalSortKey {
@@ -5255,7 +5255,7 @@ inline int CompareDecimalSortKey(const ExactDecimalSortKey& a,const ExactDecimal
 inline TableQueryResult QueryTable(std::string_view input,const TableQueryOptions& o) {
   TableQueryResult r;
   auto fail=[&](std::string error,size_t row=0){
-    r.text.clear();r.rows=0;r.error=std::move(error);r.error_row=row;return r;
+    r.text.clear();r.audit.clear();r.rows=0;r.error=std::move(error);r.error_row=row;return r;
   };
   auto parsed=ParseTable(input,o.csv?',':'\t');
   if(!parsed.error.empty())return fail(std::move(parsed.error));
@@ -5311,6 +5311,9 @@ inline TableQueryResult QueryTable(std::string_view input,const TableQueryOption
   std::vector<size_t> rows;
   const bool numeric=o.sort==QuerySort::kDecimalAsc||o.sort==QuerySort::kDecimalDesc;
   std::vector<ExactDecimalSortKey> keys(table.size());
+  // Each active criterion is evaluated exactly once, independently of AND/OR.
+  // 0 disabled, 1 matches, 2 does not match, 3 numeric blank.
+  std::vector<std::array<uint8_t,4>> decisions(table.size());
   for(size_t i=first;i<table.size();++i){
     bool keep=!o.any_condition || applicable==0;
     // Validate every active numeric criterion even under OR or after a failed
@@ -5328,6 +5331,7 @@ inline TableQueryResult QueryTable(std::string_view input,const TableQueryOption
         }
       }else match=mode==1?v==c.term:mode==2?v.find(c.term)!=std::string::npos:
           mode==3?v!=c.term:mode==4?v.empty():!v.empty();
+      decisions[i][k]=mode>=6&&v.empty()?3:match?1:2;
       if(o.any_condition)keep=keep||match;else keep=keep&&match;
     }
     if(!keep)continue;
@@ -5347,7 +5351,10 @@ inline TableQueryResult QueryTable(std::string_view input,const TableQueryOption
       const auto& x=table[a][o.sort_col-1];const auto& y=table[b][o.sort_col-1];return desc?x>y:x<y;
     });
   }
-  r.rows=rows.size();if(o.header)rows.insert(rows.begin(),0);
+  r.rows=rows.size();
+  std::vector<size_t> output_record(table.size(),0);
+  for(size_t j=0;j<rows.size();++j)output_record[rows[j]]=j+1+first;
+  if(o.header)rows.insert(rows.begin(),0);
   for(size_t i=0;i<rows.size();++i){
     if(i)r.text+='\n';
     for(size_t j=0;j<columns.size();++j){
@@ -5362,6 +5369,40 @@ inline TableQueryResult QueryTable(std::string_view input,const TableQueryOption
       if(r.text.size()>524288)return fail("limit");
     }
   }
+  // Audit ORIGINAL records in input order. The optional output row is
+  // the exact logical row in the sorted/projection output (with header).
+  // It is never fabricated for an excluded record. A bounded separate
+  // audit cannot invalidate a valid extraction.
+  auto append_audit=[&](const TableRow& row){
+    if(!r.audit.empty())r.audit+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)r.audit+='\t';const auto& field=row[j];
+      const auto pos=field.find_first_not_of(" \t\r\n");
+      r.audit_formula_like|=pos!=field.npos&&std::string_view("=+-@").find(field[pos])!=std::string_view::npos;
+      const bool quoted=field.find_first_of("\t\r\n\"")!=field.npos;
+      if(quoted)r.audit+='\"';
+      for(char c:field){if(c=='\"')r.audit+='\"';r.audit+=c;if(r.audit.size()>1048576)return false;}
+      if(quoted)r.audit+='\"';
+      if(r.audit.size()>1048576)return false;
+    }return true;
+  };
+  TableRow audit_header={"元レコード","判定","出力レコード"};
+  for(size_t k=0;k<conditions.size();++k)
+    if(conditions[k].mode!=QueryConditionMode::kNone)audit_header.push_back("条件"+std::to_string(k+1));
+  if(o.header)audit_header.insert(audit_header.end(),table[0].begin(),table[0].end());
+  else for(size_t j=0;j<width;++j)audit_header.push_back("列"+std::to_string(j+1));
+  bool audit_ok=append_audit(audit_header);
+  for(size_t i=first;audit_ok&&i<table.size();++i){
+    TableRow row={std::to_string(i+1),output_record[i]?"抽出":"対象外",
+      output_record[i]?std::to_string(output_record[i]):""};
+    for(size_t k=0;k<conditions.size();++k){
+      const uint8_t decision=decisions[i][k];
+      if(decision)row.push_back(decision==1?"一致":decision==3?"空欄（数値対象外）":"不一致");
+    }
+    row.insert(row.end(),table[i].begin(),table[i].end());
+    audit_ok=append_audit(row);
+  }
+  if(!audit_ok){r.audit.clear();r.audit_limited=true;r.audit_formula_like=false;}
   return r;
 }
 
@@ -5372,11 +5413,50 @@ struct TableGroupOptions {
   std::string keys="1";  // One-based comma-separated original columns.
   size_t measure_col=0;  // 0 means count only.
 };
+struct TableGroupMember {
+  TableRow key;
+  std::vector<size_t> rows;  // original zero-based records in input order
+};
 struct TableGroupResult {
   std::string text,error;
   size_t input_rows=0,groups=0,error_row=0;
+  bool formula_like=false,header=true;
+  std::vector<TableRow> source_rows;
+  std::vector<TableGroupMember> members;
+};
+struct TableGroupDetail {
+  std::string text,error;
+  size_t rows=0;
   bool formula_like=false;
 };
+inline TableGroupDetail ExtractTableGroup(const TableGroupResult& source,size_t group){
+  TableGroupDetail out;
+  if(!source.error.empty()||group>=source.members.size()||source.source_rows.empty()){
+    out.error="group";return out;
+  }
+  auto append=[&](const TableRow& row){
+    if(!out.text.empty())out.text+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)out.text+='\t';const auto& field=row[j];
+      const auto pos=field.find_first_not_of(" \t\r\n");
+      out.formula_like|=pos!=field.npos&&std::string_view("=+-@").find(field[pos])!=field.npos;
+      // Quote an empty single-cell record so that it remains a record.
+      const bool quoted=field.find_first_of("\t\r\n\"")!=field.npos||(row.size()==1&&field.empty());
+      if(quoted)out.text+='"';
+      for(char c:field){if(c=='"')out.text+='"';out.text+=c;}
+      if(quoted)out.text+='"';
+      if(out.text.size()>524288)return false;
+    }
+    return true;
+  };
+  if(source.header&&!append(source.source_rows.front())){out={};out.error="limit";return out;}
+  const auto& rows=source.members[group].rows;
+  for(size_t i:rows){
+    if(i>=source.source_rows.size()||(source.header&&i==0)||!append(source.source_rows[i])){out={};out.error="limit";return out;}
+    ++out.rows;
+  }
+  return out;
+}
 struct GroupDecimal {
   bool negative=false;
   std::string digits="0";  // Canonical unsigned integer at scale 6.
@@ -5604,7 +5684,7 @@ inline NumericAuditResult AuditNumericDifference(std::string_view input,const Nu
 }
 inline TableGroupResult GroupTable(std::string_view input,const TableGroupOptions& o) {
   TableGroupResult r;
-  auto fail=[&](std::string err,size_t row=0){r.text.clear();r.groups=0;r.error=std::move(err);r.error_row=row;return r;};
+  auto fail=[&](std::string err,size_t row=0){r={};r.error=std::move(err);r.error_row=row;return r;};
   auto p=ParseTable(input,o.csv?',':'\t');if(!p.error.empty())return fail(p.error);
   const auto& rows=p.rows;const size_t width=rows.front().size(),first=o.header?1:0;
   r.input_rows=rows.size()-first;
@@ -5627,7 +5707,11 @@ inline TableGroupResult GroupTable(std::string_view input,const TableGroupOption
   for(size_t i=first;i<rows.size();++i){
     TableRow key;for(size_t c:keys)key.push_back(rows[i][c]);
     auto [it,fresh]=indices.emplace(key,groups.size());
-    if(fresh)groups.push_back(Group{std::move(key),0,0,{},{},{}});
+    if(fresh){
+      r.members.push_back({key,{}});
+      groups.push_back(Group{std::move(key),0,0,{},{},{}});
+    }
+    r.members[it->second].rows.push_back(i);
     auto& g=groups[it->second];++g.count;
     if(o.measure_col==0)continue;
     const auto& v=rows[i][o.measure_col-1];
@@ -5666,6 +5750,7 @@ inline TableGroupResult GroupTable(std::string_view input,const TableGroupOption
       if(r.text.size()>524288)return fail("limit");
     }
   }
+  r.header=o.header;r.source_rows=std::move(p.rows);
   return r;
 }
 
@@ -6407,8 +6492,8 @@ struct KeyedTableOptions {
   std::string numeric_columns_a = {}, numeric_tolerance = "0";
 };
 struct KeyedTableResult {
-  std::array<std::string, 9> outputs;  // Existing seven, numeric rows, numeric summary.
-  std::array<bool,4> summary_limited{};
+  std::array<std::string, 12> outputs;  // Existing eleven plus complete unresolved source rows.
+  std::array<bool,7> summary_limited{};
   std::array<size_t, 5> counts{};
   std::array<size_t, 2> rows{}, blank{}, duplicate_rows{}, usable{};
   std::array<std::string, 2> key_labels;
@@ -6531,7 +6616,7 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   // Own output encoding: quote fields exactly, warn about formula-like values
   // and bound the aggregate output before returning anything for copy.
   size_t total=0;
-  std::array<size_t,4> summary_bytes{};
+  std::array<size_t,7> summary_bytes{};
   auto append_encoded_row=[&](size_t index,const TableRow& row) {
     auto& out=result.outputs[index];
     size_t& used=index<5?total:summary_bytes[index-5];
@@ -6583,6 +6668,18 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   numeric_header.resize(ka.size()+kb.size());
   numeric_header.insert(numeric_header.end(),{"A元行","B元行","列名","A列番号","B列番号","A（基準）","B（比較先）","差（B-A）","絶対差","A状態","B状態","判定"});
   if(!numeric_pairs.empty())summary(7,numeric_header);
+  // Side-by-side copies of complete matched rows, with original key
+  // spellings, source row numbers, and column correspondence. Do not
+  // flatten keys into a string or invent missing/duplicate partners.
+  TableRow paired_header={"A元行","B元行","変更列数","結果"};
+  for(size_t j=0;j<ka.size();++j){
+    paired_header.push_back("A:"+ha[ka[j]]);
+    paired_header.push_back("B:"+hb[kb[j]]);
+  }
+  for(const auto& [x,y]:pairs){
+    paired_header.push_back("A:"+ha[x]);
+    paired_header.push_back("B:"+hb[y]);
+  }
   std::vector<std::array<size_t,3>> by_column(pairs.size());
   auto index=[&](const ParsedTable& t, const std::vector<size_t>& ki, Index& indexes,size_t side) {
     for(size_t row=offset;row<t.rows.size();++row) {
@@ -6600,6 +6697,33 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   };
   if(!index(left,ka,li,0)||!index(right,kb,ri,1))return fail("output_limit");
   auto count=[](const Index& idx,const Key& k){auto it=idx.find(k);return it==idx.end()?size_t{0}:it->second.size();};
+  // A single auditable list of all unresolved original records, not
+  // merely duplicate keys. B columns are mapped only by the existing
+  // verified correspondence; original values and logical row numbers
+  // are retained. Even a unique row opposite duplicates is unresolved.
+  TableRow unresolved_header={"側","元行","判定","A件数","B件数"};
+  std::vector<size_t> aligned_b(wa);
+  for(size_t j=0;j<ka.size();++j)aligned_b[ka[j]]=kb[j];
+  for(const auto& [x,y]:pairs)aligned_b[x]=y;
+  for(size_t x=0;x<wa;++x){
+    const auto& y=hb[aligned_b[x]];
+    unresolved_header.push_back(ha[x]==y?ha[x]:"A:"+ha[x]+" / B:"+y);
+  }
+  bool unresolved_started=false;
+  auto unresolved=[&](const ParsedTable& t,const std::vector<size_t>& ki,bool is_a){
+    for(size_t i=offset;i<t.rows.size();++i){
+      const auto& row=t.rows[i];const auto k=composite(row,ki);
+      const auto na=k.empty()?0:count(li,k),nb=k.empty()?0:count(ri,k);
+      if(!k.empty()&&na==1&&nb==1)continue;
+      const std::string reason=k.empty()?"空白キー":na>1||nb>1?"重複キー":is_a?"Aのみ":"Bのみ";
+      if(!unresolved_started){summary(11,unresolved_header);unresolved_started=true;}
+      TableRow out={is_a?"A":"B",std::to_string(i+1),reason,k.empty()?"":std::to_string(na),k.empty()?"":std::to_string(nb)};
+      for(size_t x=0;x<wa;++x)out.push_back(row[is_a?x:aligned_b[x]]);
+      summary(11,out);
+      if(result.summary_limited[6])break;
+    }
+  };
+  unresolved(left,ka,true);unresolved(right,kb,false);
   std::set<Key> seen;
   // Process keys in A order, then B-only keys in B order.
   auto compare=[&](const ParsedTable& t,const std::vector<size_t>& ki,bool is_a){
@@ -6671,6 +6795,22 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
             std::to_string(row_changes[0]),std::to_string(row_changes[1]),std::to_string(row_changes[2]),
             changed?"変更あり":"変更なし"});
         summary(6,row);
+        TableRow paired={std::to_string(li.at(k).front()+1),
+                         std::to_string(ri.at(k).front()+1),
+                         std::to_string(row_changes[0]+row_changes[1]+row_changes[2]),
+                         changed?"変更あり":"変更なし"};
+        for(size_t j=0;j<ka.size();++j){
+          paired.push_back(l[ka[j]]);paired.push_back(r[kb[j]]);
+        }
+        for(const auto& [x,y]:pairs){
+          paired.push_back(l[x]);paired.push_back(r[y]);
+        }
+        if(changed){
+          if(result.changed_keys==1)summary(9,paired_header);
+          summary(9,paired);
+        }
+        if(result.matched()==1)summary(10,paired_header);
+        summary(10,paired);
       }
     }
     return true;
@@ -7480,12 +7620,22 @@ inline CadenceResult AuditCadence(std::string_view input,const CadenceOptions& o
 
 // Compare only pasted observation times with explicit requested times.
 // A listed record is not evidence of successful backup or recoverability.
+// Source roles are explicit labels, not evidence that the records belong
+// to one another. A repository snapshot clock is not a source-data clock.
+inline constexpr std::array<std::string_view,4> kRecoveryClockRoles={
+  "未分類の記録","バックアップの版","元データのスナップショット","バックアップ保存先のスナップショット"};
+inline std::string RecoveryClockLabel(size_t side,int role){
+  if(side>1||role<0||role>=static_cast<int>(kRecoveryClockRoles.size()))return {};
+  const std::string prefix=side?"B":"A";
+  return role?prefix+"（"+std::string(kRecoveryClockRoles[role])+"）":prefix;
+}
 struct RecoveryPointOptions {
   int zone=1;
   std::array<int,2> max_age_minutes={1440,60};
+  std::array<int,2> clock_roles={0,0};
 };
 struct RecoveryPointResult {
-  std::string text,audit,error;
+  std::string text,audit,error,report;
   std::array<size_t,2> valid{},invalid{},duplicates{},within{},older{},missing{},ties{};
   size_t targets=0,invalid_targets=0,error_row=0;
   bool formula_like=false;
@@ -7495,7 +7645,9 @@ inline RecoveryPointResult CompareRecoveryPoints(std::string_view targets,
   RecoveryPointResult r;
   auto fail=[&](std::string reason,size_t row=0){r={};r.error=std::move(reason);r.error_row=row;return r;};
   if(o.zone<0||o.zone>2||std::any_of(o.max_age_minutes.begin(),o.max_age_minutes.end(),
-     [](int m){return m<0||m>527040;}))return fail("limits");
+     [](int m){return m<0||m>527040;})||std::any_of(o.clock_roles.begin(),o.clock_roles.end(),
+     [](int v){return v<0||v>=static_cast<int>(kRecoveryClockRoles.size());}))return fail("limits");
+  const std::array<std::string,2> label={RecoveryClockLabel(0,o.clock_roles[0]),RecoveryClockLabel(1,o.clock_roles[1])};
   if(targets.empty()||targets.size()>262144||a.size()>262144||b.size()>262144)return fail("size");
   const auto query=ParseTable(targets,'\t');
   if(!query.error.empty()||query.rows.size()>512)return fail("targets");
@@ -7528,12 +7680,17 @@ inline RecoveryPointResult CompareRecoveryPoints(std::string_view targets,
     }return true;
   };
   if(!append(r.text,{"希望元行","希望時刻原文","希望時刻(JST)",
-    "A 判定（記録のみ）","A 時刻(JST)","A 経過時間","A 元行","A 同時刻件数",
-    "B 判定（記録のみ）","B 時刻(JST)","B 経過時間","B 元行","B 同時刻件数"}))return fail("limit");
+    label[0]+" 判定（記録のみ）",label[0]+" 時刻(JST)",label[0]+" 経過時間",label[0]+" 元行",label[0]+" 同時刻件数",
+    label[1]+" 判定（記録のみ）",label[1]+" 時刻(JST)",label[1]+" 経過時間",label[1]+" 元行",label[1]+" 同時刻件数"}))return fail("limit");
+  r.report="復元候補の時刻照合（貼り付けた記録のみ）\n";
+  r.report+="記録時刻は復元の成功・データ内容・現在の保持を保証しません。\n";
+  if(o.clock_roles[0]==3||o.clock_roles[1]==3)
+    r.report+="保存先のスナップショット時刻は保存先の保護時点です。スナップショット内のバックアップ版と、実際に復元できるかは未確認です。\n";
   for(size_t i=0;i<query.rows.size();++i){
     ++r.targets;const auto& raw=query.rows[i][0];const auto at=IntervalEndpoint(raw,o.zone);
     TableRow row={std::to_string(i+1),raw,at?FormatTimestamp(*at).jst:""};
     if(!at)++r.invalid_targets;
+    r.report+="\n希望"+std::to_string(i+1)+"："+(at?FormatTimestamp(*at).jst:"時刻不正")+"\n";
     for(size_t k=0;k<2;++k){
       TableRow found(5);
       if(!at)found[0]="希望時刻不正";
@@ -7558,15 +7715,21 @@ inline RecoveryPointResult CompareRecoveryPoints(std::string_view targets,
           if(r.invalid[k])found[0]+="（不正原行あり）";
         }
       }
+      r.report+=label[k]+"：";
+      if(!found[1].empty())r.report+="候補 "+found[1]+"／差 "+(found[2].empty()?"未算出":found[2])+"／";
+      r.report+=found[0]+"（記録との差の上限 "+std::to_string(o.max_age_minutes[k])+"分）";
+      if(!found[3].empty())r.report+="／元行 "+found[3];
+      if(!found[4].empty()&&found[4]!="1")r.report+="／同時刻 "+found[4]+"件";
+      r.report+="\n";
       row.insert(row.end(),found.begin(),found.end());
     }
-    if(!append(r.text,row))return fail("limit",i+1);
+    if(r.report.size()>1048576||!append(r.text,row))return fail("limit",i+1);
   }
   if(!append(r.audit,{"入力元","元行","時刻原文","時刻(JST)","状態","同時刻件数"}))return fail("limit");
   for(size_t k=0;k<2;++k){
     for(size_t i=0;i<times[k].size();++i){
       const auto at=times[k][i];const size_t count=at?index[k].at(*at).size():0;
-      if(!append(r.audit,{k?"B":"A",std::to_string(i+1),src[k].rows[i][0],
+      if(!append(r.audit,{label[k],std::to_string(i+1),src[k].rows[i][0],
         at?FormatTimestamp(*at).jst:"",!at?"時刻不正":count>1?"同時刻複数":"時刻記録",at?std::to_string(count):""}))return fail("limit",i+1);
     }
   }

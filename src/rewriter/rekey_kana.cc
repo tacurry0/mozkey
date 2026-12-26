@@ -485,6 +485,23 @@ constexpr Pair kLongAuxiliaryEndings[] = {
       {"してもらえるとたすかります", "してもらえると助かります"},
       {"してもらっていいですか", "してもらっていいですか"},
       {"してくださいますようおねがいいたします", "してくださいますようお願いいたします"},
+      // Complete work-plan, permission, necessity and past-state grammar.
+      // The existing one-edit, unchanged first/last-kana and dictionary
+      // witness gates remain mandatory; never infer a changed polarity.
+      {"していました","していました"},{"しておりました","しておりました"},
+      {"しておきます","しておきます"},
+      {"するよていです","する予定です"},
+      {"しようとおもいます","しようと思います"},
+      {"するひつようがあります","する必要があります"},
+      {"するひつようはありません","する必要はありません"},
+      {"することができます","することができます"},
+      {"することができません","することができません"},
+      {"することができました","することができました"},
+      {"することができませんでした","することができませんでした"},
+      {"してもよろしいでしょうか","してもよろしいでしょうか"},
+      {"してもかまいませんか","してもかまいませんか"},
+      {"していただいてもよろしいでしょうか","していただいてもよろしいでしょうか"},
+      {"しなおしてください","し直してください"},
       // Short honorific constructions omit して but require explicit ご.
       {"いただけますか", "いただけますか"},
       {"いただけませんか", "いただけませんか"},
@@ -3563,6 +3580,26 @@ std::optional<Suggestion> Suggest(const Input& input,
   }
   if (key.size() < 4 * kKana) return std::nullopt;
   if (aggressive) {
+    // A valid, fully typed complete grammatical ending is not a typo.
+    // Protect it before unrelated shorter-ending or whole-token matching.
+    const auto complete_long=[&](View action){
+      for(const auto& ending:kLongAuxiliaryEndings){
+        if(!action.ends_with(ending.key)||action.size()<ending.key.size()+3*kKana)continue;
+        const auto head=SplitEndingHead(action.substr(0,action.size()-ending.key.size()));
+        if((ending.key.starts_with("いただ")||ending.key.starts_with("くださ"))&&head.action.prefix!="ご")continue;
+        const auto* stem=lookup.Get(head.action.key);
+        if(stem&&stem->known)return true;
+      }
+      return false;
+    };
+    if(complete_long(key))return std::nullopt;
+    if(!input.after_object_top.empty()){
+      const size_t marker=key.find("を");
+      if(marker!=View::npos&&marker>=2*kKana&&key.find("を",marker+kKana)==View::npos&&complete_long(key.substr(marker+kKana)))
+        return std::nullopt;
+    }
+  }
+  if (aggressive) {
     // These requests do not have a verbal-noun head. Qualify only the
     // missing dakuten in their complete conventional reading, not くたさい
     // as an arbitrary suffix, and never change a prediction.
@@ -3788,6 +3825,178 @@ std::optional<Suggestion> Suggest(const Input& input,
     }
   }
   return std::nullopt;
+}
+
+std::optional<PersonalSuffixMatch> RepairNativeCaseAction(
+    std::span<const NativeParticleUnit> units, CorrectionPolicy policy,
+    uint32_t app_style, const StemDictionary& dictionary) {
+  if(!policy.aggressive_candidates()||app_style>=4||
+     units.size()<2||units.size()>kShortClauseUnits)return std::nullopt;
+  size_t total=0,surface_bytes=0,offset=0;
+  std::optional<size_t> start;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||u.surface.empty()||!IsKana(u.reading)||
+       u.reading.size()>kShortClauseReadingBytes-total||
+       u.surface.size()>kShortClauseSurfaceBytes-surface_bytes)return std::nullopt;
+    total+=u.reading.size();surface_bytes+=u.surface.size();
+    if(i+1==units.size())continue;
+    for(View marker:{"に","へ","で","と"}){
+      if(!u.reading.ends_with(marker)||!u.surface.ends_with(marker))continue;
+      // A merged particle must be exactly the extra suffix after the
+      // native noun content. A split particle must follow a complete
+      // verified noun. Neither verb te/de nor a word merely ending in に
+      // qualifies. Do not use an earlier particle if a later one fails.
+      if(!u.particle_right)continue;
+      start.reset();
+      const bool merged=u.noun_left&&!u.predicate_left&&
+        u.content_key.size()>=2*kKana&&!u.content_value.empty()&&
+        u.reading.size()==u.content_key.size()+marker.size()&&
+        u.surface.size()==u.content_value.size()+marker.size()&&
+        u.reading.starts_with(u.content_key)&&u.surface.starts_with(u.content_value);
+      bool split=false;
+      if(i>0&&u.reading==marker&&u.surface==marker&&u.particle_left){
+        const auto& noun=units[i-1];
+        split=noun.noun_left&&noun.noun_right&&!noun.predicate_left&&
+          !noun.predicate_right&&noun.reading.size()>=2*kKana&&
+          noun.reading==noun.content_key&&noun.surface==noun.content_value;
+      }
+      if(merged||split){start=i+1;offset=total;}
+    }
+  }
+  if(!start)return std::nullopt;
+  std::string action,native;
+  for(size_t i=*start;i<units.size();++i){action+=units[i].reading;native+=units[i].surface;}
+  // This route extends only vetted reading grammar, not lexical changes or
+  // style alternatives. The unchanged prefix required by the existing
+  // live-correction gates must independently appear in the native action.
+  auto r=Suggest({action,policy,false,app_style,false,{}},dictionary);
+  if(!r||r->kind!=Kind::kReading||r->after_object||
+     !r->reversible_live_preview||r->live_preview_required_prefix.empty()||
+     !native.starts_with(r->live_preview_required_prefix)||r->value==native)return std::nullopt;
+  return PersonalSuffixMatch{offset,std::move(*r)};
+}
+
+std::optional<NativeClauseRepair> RepairLongNativeCaseAction(
+    std::span<const NativeParticleUnit> units, CorrectionPolicy policy,
+    uint32_t app_style, const StemDictionary& dictionary) {
+  if(!policy.aggressive_candidates()||app_style>=4||units.size()<3||
+     units.size()>kLongClauseUnits)return std::nullopt;
+  size_t reading_bytes=0,surface_bytes=0;
+  std::optional<size_t> boundary;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||u.surface.empty()||!IsKana(u.reading)||
+       u.reading.size()>kLongClauseReadingBytes-reading_bytes||
+       u.surface.size()>kLongClauseSurfaceBytes-surface_bytes)return std::nullopt;
+    reading_bytes+=u.reading.size();surface_bytes+=u.surface.size();
+    // Do not jump over a later object or actual native case marker.
+    if(u.reading.find("を")!=View::npos)boundary.reset();
+    for(View marker:{"に","へ","で","と"}){
+      if(u.particle_right&&u.reading.ends_with(marker)){
+        boundary.reset();
+        if(u.surface.ends_with(marker))boundary=i;
+      }
+    }
+  }
+  if(units.size()<=kShortClauseUnits&&reading_bytes<=kShortClauseReadingBytes)
+    return std::nullopt;
+  if(!boundary||*boundary+1>=units.size())return std::nullopt;
+  const auto& particle=units[*boundary];
+  const bool split=particle.reading==particle.surface&&
+    (particle.reading=="に"||particle.reading=="へ"||particle.reading=="で"||particle.reading=="と");
+  if(split&&*boundary==0)return std::nullopt;
+  const size_t begin=*boundary-(split?1:0);
+  if(units.size()-begin>kShortClauseUnits)return std::nullopt;
+  const auto scoped=units.subspan(begin);
+  auto match=RepairNativeCaseAction(scoped,policy,app_style,dictionary);
+  if(!match)return std::nullopt;
+  size_t witness_offset=0;
+  for(size_t i=begin;i<=*boundary;++i)witness_offset+=units[i].reading.size();
+  if(match->offset!=witness_offset)return std::nullopt;
+  // Unlike a short scoped repair, a long composition is never eligible
+  // for preedit preview; return only the candidate value and exact span.
+  return NativeClauseRepair{*boundary+1,std::move(match->suggestion.value)};
+}
+
+std::optional<Suggestion> SuggestAfterMultipleObjects(
+    const Input& input, size_t native_action_offset,
+    const StemDictionary& dictionary) {
+  // A raw substring or earlier object must not establish a native boundary.
+  // Reuse the existing single-object grammar and dictionary gates without
+  // interpreting or converting any earlier part of the composition.
+  const View reading = input.reading;
+  if (input.prediction || !input.policy.aggressive_candidates() ||
+      input.app_style >= 4 || input.after_object_top.empty() ||
+      reading.size() > kShortClauseReadingBytes || !IsKana(reading) ||
+      native_action_offset < 3*kKana || native_action_offset >= reading.size() ||
+      native_action_offset % kKana != 0 ||
+      reading.substr(native_action_offset-kKana,kKana) != "を" ||
+      reading.find("を",native_action_offset) != View::npos) {
+    return std::nullopt;
+  }
+  const size_t marker = native_action_offset-kKana;
+  const size_t previous = reading.rfind("を",marker-1);
+  if (previous == View::npos || previous+kKana+2*kKana > marker) {
+    return std::nullopt;
+  }
+  Input scoped = input;
+  scoped.reading = reading.substr(previous+kKana);
+  auto result = Suggest(scoped,dictionary);
+  // Only the existing scoped reading-repair path can be reused. In
+  // particular, never consume a style suggestion or a whole-reading repair.
+  if (!result || result->kind != Kind::kReading || !result->after_object)
+    return std::nullopt;
+  return result;
+}
+
+std::optional<NativeClauseRepair> RepairLongNativeObjectTail(
+    std::span<const NativeReadingSegment> units, CorrectionPolicy policy,
+    uint32_t app_style, const StemDictionary& dictionary) {
+  if (!policy.aggressive_candidates() || app_style>=4 || units.size()<3 ||
+      units.size()>kLongClauseUnits) return std::nullopt;
+  size_t reading_bytes=0,surface_bytes=0;
+  std::optional<size_t> marker;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||u.surface.empty()||!IsKana(u.reading)||
+       u.reading.size()>kLongClauseReadingBytes-reading_bytes||
+       u.surface.size()>kLongClauseSurfaceBytes-surface_bytes)return std::nullopt;
+    reading_bytes+=u.reading.size();surface_bytes+=u.surface.size();
+    if(u.reading.find("を")!=View::npos){
+      // Only an actual native terminal particle is a boundary. If a
+      // later raw occurrence is not corroborated, the earlier one cannot
+      // be substituted for the last native object.
+      marker.reset();
+      if(u.reading.ends_with("を")&&u.surface.ends_with("を"))marker=i;
+    }
+  }
+  if(units.size()<=kShortClauseUnits&&reading_bytes<=kShortClauseReadingBytes)
+    return std::nullopt;
+  if(!marker||*marker==0||*marker+1>=units.size())return std::nullopt;
+  const size_t target=*marker+1;
+  size_t scope_start=*marker;
+  if(units[scope_start].reading=="を")--scope_start;
+  if(units.size()-scope_start>kShortClauseUnits)return std::nullopt;
+  std::string scoped,native_action;
+  for(size_t i=scope_start;i<units.size();++i){
+    scoped+=units[i].reading;
+    if(i>=target)native_action+=units[i].surface;
+  }
+  if(scoped.size()>kShortClauseReadingBytes||
+     native_action.size()>kShortClauseSurfaceBytes)return std::nullopt;
+  const size_t action_offset=scoped.size()-[&]{
+    size_t n=0;for(size_t i=target;i<units.size();++i)n+=units[i].reading.size();
+    return n;
+  }();
+  // This short slice must contain exactly the one final verified particle.
+  const size_t one=scoped.find("を");
+  if(one==View::npos||one<2*kKana||one+kKana!=action_offset||
+     scoped.find("を",action_offset)!=View::npos)return std::nullopt;
+  const auto result=Suggest({scoped,policy,false,app_style,false,units[target].surface},dictionary);
+  if(!result||result->kind!=Kind::kReading||!result->after_object||
+     result->value==native_action||result->value.empty())return std::nullopt;
+  return NativeClauseRepair{target,result->value};
 }
 
 std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
