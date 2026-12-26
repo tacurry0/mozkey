@@ -3,7 +3,7 @@ name: Rekey Windows x64 draft (VM only)
 # Development-only build. No official release, signing or publishing.
 on:
   push:
-    branches: [dev/rekey-phase1]
+    branches: [dev/rekey-phase1, codex/rekey-v1]
   workflow_dispatch:
 
 permissions:
@@ -15,9 +15,14 @@ concurrency:
 
 jobs:
   baseline:
-    if: github.repository == 'tacurry0/mozkey' && github.ref == 'refs/heads/dev/rekey-phase1'
+    if: >-
+      github.repository == 'tacurry0/mozkey' &&
+      (github.ref == 'refs/heads/dev/rekey-phase1' ||
+       github.ref == 'refs/heads/codex/rekey-v1')
     runs-on: windows-2025
     timeout-minutes: 240
+    outputs:
+      candidate_sha256: ${{ steps.stage.outputs.sha256 }}
     env:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: 'utf-8'
@@ -32,8 +37,12 @@ jobs:
       - name: Source contract regression tests
         run: python -B -m unittest discover -s tools/release/tests -v
 
-      - name: Rekey source identity tests
-        run: python -B -m unittest discover -s tools/rekey -p test_identity.py -v
+      - name: Rekey source identity and installer policy tests
+        run: python -B -m unittest discover -s tools/rekey -p "test_*.py" -v
+
+      - name: Check lifecycle safeguards without changing the runner
+        shell: pwsh
+        run: ./tools/rekey/Test-InstallerPolicy.ps1
 
       - name: Windows package and file version regression tests
         working-directory: src
@@ -42,9 +51,15 @@ jobs:
       - name: Verify pinned Zenz runtime
         run: python tools/zenz_runtime/runtime_lock.py check
 
+      - name: Check dictionary mirror integrity
+        run: python -B tools/dictionary/tests/test_pin_dictionary_inputs.py
+
       - name: Prepare daily dictionary
         shell: pwsh
         run: ./tools/dictionary/prepare_daily_dictionary.ps1
+
+      - name: Punctuation gate source validation
+        run: python -B tools/rekey/test_punctuation_matrix.py
 
       - name: Download verified dependencies
         working-directory: src
@@ -69,7 +84,10 @@ jobs:
         working-directory: src
         env:
           ANDROID_NDK_HOME: ''
-        run: bazelisk build --config oss_windows --config release_build package --verbose_failures
+        run: >-
+          bazelisk build --config oss_windows --config release_build
+          package //gui/config_dialog:config_dialog_main
+          //session:rekey_session_probe //data_manager/oss:mozc.data --verbose_failures
 
       - name: Verify offline source and compiled binaries
         shell: pwsh
@@ -83,7 +101,78 @@ jobs:
 
       - name: Run focused regression tests
         working-directory: src
-        run: bazelisk test --config oss_windows --config release_build --test_output=errors //config:stats_config_util_test //config:config_handler_test //converter:key_corrector_test //request:conversion_request_test //session:zenz_adoption_policy_test //session:zenz_live_corrector_test //rewriter:rekey_template_rewriter_test
+        run: bazelisk test --config oss_windows --config release_build --test_output=errors //config:stats_config_util_test //config:config_handler_test //converter:key_corrector_test //engine:rekey_mixed_romaji_test //request:conversion_request_test //session:zenz_adoption_policy_test //session:zenz_live_corrector_test //rewriter:rekey_template_rewriter_test //rewriter:rekey_lexicon_rewriter_test //rewriter:rekey_correction_rewriter_test //renderer/win32:rekey_candidate_label_test
+
+      - name: Preserve Kana and explicit English spelling (Windows component tests)
+        working-directory: src
+        run: >-
+          bazelisk test --config oss_windows --config release_build
+          --cache_test_results=no --test_output=errors
+          //composer:composer_test //rewriter:english_variants_rewriter_test
+
+      - name: Run Windows native InputScope regression (not desktop TSF)
+        working-directory: src
+        run: >-
+          bazelisk test --config oss_windows --config release_build
+          --cache_test_results=no --test_output=errors
+          --test_filter=TipSurroundingTextUtilTest.RekeyPreviewNeedsExplicitOrdinaryScope
+          //win32/tip:tip_surrounding_text_test
+
+      - name: Replay synthetic keys with the exact Windows build dictionary
+        run: >-
+          python -B tools/rekey/check_windows_typing_preview.py
+          --probe src/bazel-bin/session/rekey_session_probe.exe
+          --dataset src/bazel-bin/data_manager/oss/mozc.data
+          --scope-xml src/bazel-testlogs/win32/tip/tip_surrounding_text_test/test.xml
+
+      - name: Verify punctuation SEND_KEY modes (Windows component, not desktop TSF)
+        run: >-
+          python -B tools/rekey/check_punctuation_matrix.py
+          --probe src/bazel-bin/session/rekey_session_probe.exe
+          --dataset src/bazel-bin/data_manager/oss/mozc.data
+
+      - name: Verify native terminal punctuation preview
+        working-directory: src
+        run: >-
+          bazelisk test --config oss_windows --config release_build
+          --cache_test_results=no --test_output=errors
+          --test_filter=EngineConverterTest.RekeyGrammarLivePreviewPreservesExactTerminalMark
+          //engine:engine_converter_test
+
+      - name: Run Rekey feature and privacy tests
+        working-directory: src
+        run: >-
+          bazelisk test --config oss_windows --config release_build --test_output=errors
+          //rewriter:version_rewriter_test //rewriter:rekey_correction_rewriter_test
+          //session:zenz_context_request_test
+          //rewriter:rekey_lexicon_rewriter_test //renderer/win32:rekey_candidate_label_test
+
+      - name: Verify explicit selection of a reading-repair span
+        working-directory: src
+        run: >-
+          bazelisk test --config oss_windows --config release_build --test_output=errors
+          --test_filter=ConverterTest.RekeyReadingRepairRequiresExplicitSelection
+          //converter:converter_test
+
+      - name: Run Qt assistant regression tests with the built Qt runtime
+        working-directory: src
+        shell: pwsh
+        run: |
+          # @qt_win links import libraries. The matching DLLs are in the
+          # build prefix, not on the hosted test runner's default PATH.
+          $qtBin = (Resolve-Path -LiteralPath 'third_party/qt/bin' -ErrorAction Stop).Path
+          if (!(Test-Path -LiteralPath (Join-Path $qtBin 'Qt6Core.dll') -PathType Leaf)) {
+            throw 'Built Qt6Core.dll missing'
+          }
+          $env:PATH = $qtBin + [IO.Path]::PathSeparator + $env:PATH
+          bazelisk test --config oss_windows --config release_build --test_env=PATH --test_output=errors //gui/rekey_assist:draft_test //gui/config_dialog:rekey_typo_backup_test //gui/config_dialog:rekey_network_match_test
+
+      - name: Verify session and client privacy boundaries
+        working-directory: src
+        run: >-
+          bazelisk test --config oss_windows --config release_build --test_output=errors
+          "--test_filter=SessionPlaybackTest.RekeyGuardsCrashPlayback:SessionHandlerTest.RekeyProfilesStayLocalToMatchingSessions"
+          //client:client_test //session:session_handler_test
 
       - name: Verify built Rekey MSI identity and upgrade ordering
         shell: pwsh
@@ -93,12 +182,13 @@ jobs:
         shell: pwsh
         run: |
           $msi = (Resolve-Path 'src/bazel-bin/win32/installer/Mozc64.msi').Path
+          . ./tools/rekey/InstallerChecks.ps1
+          Assert-DisposableDraftHost
           function Invoke-Installer([string]$operation) {
             $log = Join-Path $env:RUNNER_TEMP "rekey-$operation.log"
             $argsLine = "/$operation `"$msi`" /qn /norestart /L*v `"$log`""
             $process = Start-Process msiexec.exe -ArgumentList $argsLine -Wait -PassThru
             if ($process.ExitCode -notin @(0, 3010)) {
-              Get-Content -LiteralPath $log -Tail 60
               throw "msiexec /$operation returned $($process.ExitCode)"
             }
           }
@@ -116,6 +206,7 @@ jobs:
           }
 
       - name: Stage development MSI and checksum
+        id: stage
         shell: pwsh
         run: |
           $source = 'src/bazel-bin/win32/installer/Mozc64.msi'
@@ -126,7 +217,10 @@ jobs:
           Copy-Item -LiteralPath $source -Destination (Join-Path $out $name)
           $hash = (Get-FileHash -LiteralPath (Join-Path $out $name) -Algorithm SHA256).Hash
           "$hash *$name" | Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
-          "Unsigned Rekey development draft. Coexistence, install, upgrade and uninstall have NOT been verified. Disposable VM only; not a v0.1 release." | Set-Content (Join-Path $out 'NOTICE.txt')
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          "Unsigned Rekey development draft, NOT a release. Disposable VM only. Check the separate lifecycle jobs. Windows 11 app support, coexistence, upgrade and rollback are not certified." | Set-Content (Join-Path $out 'NOTICE.txt')
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, docs/rekey-windows-preview.ja.md, src/zenz_runtime/llama_runtime.lock.json -Destination $out
+          "commit=$env:GITHUB_SHA`nsha256=$hash`nbytes=$((Get-Item $source).Length)" | Set-Content (Join-Path $out 'BUILD.txt')
 
       - name: Upload development artifact (not a release)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -136,3 +230,173 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+  lifecycle:
+    needs: baseline
+    # No PR / untrusted refs. Isolated Windows Server runners, never a user's PC.
+    if: >-
+      github.repository == 'tacurry0/mozkey' &&
+      (github.ref == 'refs/heads/dev/rekey-phase1' ||
+       github.ref == 'refs/heads/codex/rekey-v1')
+    permissions:
+      contents: read
+      actions: read
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Personal trial: verify clean install and upgrade from the two latest optional trials and last delivered 0.5.15.
+        # The historical scenarios remain available in Test-RekeyLifecycle.ps1.
+        include:
+          - scenario: Clean
+          - scenario: UpgradeFrom0515
+            run: '51349195792'
+            artifact: '17678022451'
+          - scenario: UpgradeFrom0712
+            run: '51942497370'
+            artifact: '17913759014'
+          - scenario: UpgradeFrom0723
+            run: '51967653621'
+            artifact: '17922605976'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Download the draft from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rekey-draft-vm-only-x64-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - name: Fetch exact historical fixture (failure or expiration blocks this check)
+        if: matrix.scenario != 'Clean'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          repository: tacurry0/mozkey
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.run }}
+          artifact-ids: ${{ matrix.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/history
+      - name: Test MSI ownership, profile retention and removal
+        shell: pwsh
+        env:
+          REKEY_CASE: ${{ matrix.scenario }}
+          REKEY_HISTORY_RUN: ${{ matrix.run }}
+          REKEY_HISTORY_ARTIFACT: ${{ matrix.artifact }}
+          REKEY_DIGEST: ${{ needs.baseline.outputs.candidate_sha256 }}
+          PYTHONUTF8: '1'
+        run: |
+          $candidate = Join-Path $env:RUNNER_TEMP "candidate/Rekey-DRAFT-VM-only-x64-$($env:GITHUB_SHA.Substring(0,12)).msi"
+          $history = if ($env:REKEY_CASE -ceq 'UpgradeFrom051') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-27c191fce845.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom052') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-315deb93acca.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom053') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e734fef1e500.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom054') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e05ee5af6d79.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom055') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-0c1d3739f158.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom057') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-1aa6f455d2f8.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom058') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-bde6b2c517e1.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom059') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-9f33b23dda6a.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0510') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-6e0d09458830.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0511') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-139d5d4a8c28.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0512') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-f0101f131c8d.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0513') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-54029cb2d41d.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0514') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-a98e48bcfb0a.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0515') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-782584c435a9.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0516') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-7b5857ebf661.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0517') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e195f9c70e37.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0518') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-61beda0e77f1.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0519') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-f2ca4597b555.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0520') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e35e44042682.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0521') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-6b4b9ab4e7ed.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0522') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e9773fa051dc.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0523') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-1e22dabf3ad1.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0524') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-5f74b7d021fd.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0525') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e8b1f2b977be.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0526') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-27e69c9e7df0.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0531') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-396c41e232a5.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0539') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-c8943e5491d3.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0544') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-fbec533b3fa1.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0550') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-0b7f2de5e704.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0556') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-9445502a1e59.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0560') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-9d3d02c6690e.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0565') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e24f91007c40.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0569') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-8995d590bdd5.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0583') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-6e7be9a56107.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0591') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-0d77a0ca7a99.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0601') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-1566157f8dec.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0608') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-cce6c52df888.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0612') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-696049079f96.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0619') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-8badedd3c633.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0627') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-a19248b39816.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0640') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-42c03a6bd4d3.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0650') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-4c547ededd26.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0660') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-8bf9ec8e9450.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0678') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-3657b9e9d434.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0683') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-7370a1347be3.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0687') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-a2445baa8299.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0691') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-982cabc15d8c.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0696') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-9bea5e423077.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0702') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-d4a025d577f9.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0706') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-b87aa240b3c8.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0712') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-7a1332066108.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0723') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-cd12b718654a.msi'
+          } else {
+            Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
+          }
+          ./tools/rekey/Test-RekeyLifecycle.ps1 -Scenario $env:REKEY_CASE -CandidateMsi $candidate -CandidateSha256 $env:REKEY_DIGEST -HistoricalMsi $history

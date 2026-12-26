@@ -8,7 +8,7 @@ Core names assigned for the Rekey draft:
 | TSF text service CLSID | A7B6E142-5F83-4A9D-B721-0F8E4C6D239A |
 | TSF Japanese profile GUID | DA4C7E19-8B25-4F63-A9D0-5E217BC846F2 |
 | Install directory | Program Files (x86)/Rekey |
-| User profile directory | LocalAppData/Rekey |
+| User profile directory | FOLDERID_LocalAppDataLow/Rekey (normally %USERPROFILE%/AppData/LocalLow/Rekey; not %LOCALAPPDATA%/Rekey) |
 | Cache service | RekeyCacheService |
 | IPC prefix | rekey. |
 

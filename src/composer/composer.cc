@@ -1247,6 +1247,17 @@ void Composer::AutoSwitchMode() {
               Util::GetScriptType(preceding) != Util::KATAKANA) {
             continue;
           }
+          // A custom suffix whose entire display is kana can simply be
+          // Japanese (e.g. まで or して). Require visible Latin evidence
+          // for automatic custom suffixes. Keep exact whole-token entries
+          // and untouched bundled mixed-text rules compatible.
+          if (entry.system_preset_id() != entry.input() &&
+              (Util::CharsLen(before) != original_length ||
+               !Util::ContainsScriptType(Util::Utf8SubString(before, start),
+                                         Util::ALPHABET))) {
+            continue;
+          }
+
           // GetChunkAt(start) can resolve to the *previous* Japanese chunk.
           composition_.SetTransliterator(
               start + 1, original_length,

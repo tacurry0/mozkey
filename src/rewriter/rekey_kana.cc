@@ -1,0 +1,4058 @@
+// Licensed under the same terms as Mozc.
+#include "rewriter/rekey_kana.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <utility>
+#include <vector>
+
+namespace mozc::rekey {
+namespace {
+
+using View = std::string_view;
+constexpr size_t kKana = 3;  // UTF-8, U+3041..U+3096 only.
+constexpr size_t kMaxKana = 48;
+constexpr int kNoMatch = 1000;
+constexpr int kLowConfidence = 5500;
+
+bool IsKana(View key) {
+  if (key.empty() || key.size() % kKana != 0 ||
+      key.size() > kMaxKana * kKana) {
+    return false;
+  }
+  for (size_t i = 0; i < key.size(); i += kKana) {
+    const auto a = static_cast<unsigned char>(key[i]);
+    const auto b = static_cast<unsigned char>(key[i + 1]);
+    const auto c = static_cast<unsigned char>(key[i + 2]);
+    if (a != 0xe3 || !((b == 0x81 && c >= 0x81 && c <= 0xbf) ||
+                       (b == 0x82 && c >= 0x80 && c <= 0x96))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Limit dynamic expansions to short common kanji words. Never propose an
+// imported Latin spelling, number, control, URL, or unvalidated script mix.
+bool IsActionSurface(View value) {
+  if (value.size() < 2 * kKana || value.size() > 6 * kKana ||
+      value.size() % kKana != 0) {
+    return false;
+  }
+  for (size_t i = 0; i < value.size(); i += kKana) {
+    const auto a = static_cast<unsigned char>(value[i]);
+    const auto b = static_cast<unsigned char>(value[i + 1]);
+    const auto c = static_cast<unsigned char>(value[i + 2]);
+    if (a < 0xe4 || a > 0xe9 || b < (a == 0xe4 ? 0xb8 : 0x80) ||
+        b > 0xbf || c < 0x80 || c > 0xbf) {
+      return false;
+    }
+  }
+  return true;
+}
+
+struct Pair {
+  View key;
+  View surface;
+};
+
+// These are correct morphemes, not a list of typo->fixed sentence pairs.
+// An action ending can be attached to any unambiguous verbal noun returned
+// by the local Mozc dictionary. Never accept an arbitrary unmatched prefix.
+constexpr Pair kEndings[] = {
+    {"ありがとうございます", "ありがとうございます"},
+    {"ありがとうございました", "ありがとうございました"},
+    {"いただきありがとうございます", "いただきありがとうございます"},
+    {"おねがいいたします", "お願いいたします"},
+    {"おねがいします", "お願いします"},
+    {"してください", "してください"},
+    {"いたしました", "いたしました"},
+    {"いたします", "いたします"},
+    {"しております", "しております"},
+    {"できました", "できました"},
+    {"しました", "しました"},
+    {"します", "します"},
+};
+
+constexpr Pair kExpressions[] = {
+    {"おせわになっております", "お世話になっております"},
+    {"おせわになってます", "お世話になってます"},
+    {"おつかれさまです", "お疲れ様です"},
+    {"おつかれさまでした", "お疲れ様でした"},
+    {"おはようございます", "おはようございます"},
+    {"もうしわけございません", "申し訳ございません"},
+    {"よろしくおねがいします", "よろしくお願いします"},
+    {"よろしくおねがいいたします", "よろしくお願いいたします"},
+    {"かしこまりました", "かしこまりました"},
+    {"おまたせしました", "お待たせしました"},
+    {"ありがとうございます", "ありがとうございます"},
+    {"ありがとうございました", "ありがとうございました"},
+    {"おやすみなさい", "おやすみなさい"},
+    {"いってきます", "行ってきます"},
+    {"またあした", "また明日"},
+    {"きをつけてください", "気をつけてください"},
+};
+
+// Typed and target are already known to be hiragana. A single local edit is
+// admissible (strong may also reorder three adjacent kana). No recursion,
+// edit-distance matrix, regex or inference on the
+// input thread. A partial word is a possible completion, NOT a misspelling.
+int EditCost(View typed, View target, bool strong) {
+  if (typed == target) return 0;
+  if (typed.size() < 3 * kKana || target.starts_with(typed) ||
+      typed.size() + kKana < target.size() ||
+      target.size() + kKana < typed.size()) {
+    return kNoMatch;
+  }
+  size_t n = 0;
+  while (n < std::min(typed.size(), target.size()) &&
+         typed.substr(n, kKana) == target.substr(n, kKana)) {
+    n += kKana;
+  }
+  if (typed.size() < target.size()) {
+    if (n == 0 || typed.substr(n) != target.substr(n + kKana)) return kNoMatch;
+    // Avoid treating a different valid inflection as a missing word.
+    return target.size() >= 5 * kKana ? 2 : kNoMatch;
+  }
+  if (typed.size() > target.size()) {
+    if (typed.substr(n + kKana) != target.substr(n)) return kNoMatch;
+    if (n >= kKana && typed.substr(n - kKana, kKana) == typed.substr(n, kKana)) {
+      return 1;
+    }
+    // Strong only: a stray non-repeated kana inside an otherwise complete
+    // ending. Keep its start and final two kana intact (e.g. tense/negation).
+    if (strong && target.size() >= 4 * kKana && n >= 2 * kKana &&
+        n + 2 * kKana <= target.size()) {
+      return 4;
+    }
+    return kNoMatch;
+  }
+  if (n + 2 * kKana <= target.size() &&
+      typed.substr(n + 2 * kKana) == target.substr(n + 2 * kKana) &&
+      typed.substr(n, kKana) == target.substr(n + kKana, kKana) &&
+      typed.substr(n + kKana, kKana) == target.substr(n, kKana)) {
+    return 2;
+  }
+  if (strong && n >= 2 * kKana && n + 3 * kKana <= target.size() &&
+      typed.substr(n + 3 * kKana) == target.substr(n + 3 * kKana)) {
+    const View a = typed.substr(n, 3 * kKana);
+    const View b = target.substr(n, 3 * kKana);
+    if ((a.substr(0, kKana) == b.substr(2 * kKana) &&
+         a.substr(kKana) == b.substr(0, 2 * kKana)) ||
+        (a.substr(0, 2 * kKana) == b.substr(kKana) &&
+         a.substr(2 * kKana) == b.substr(0, kKana)) ||
+        (a.substr(0, kKana) == b.substr(2 * kKana) &&
+         a.substr(kKana, kKana) == b.substr(kKana, kKana) &&
+         a.substr(2 * kKana) == b.substr(0, kKana))) {
+      return 4;
+    }
+  }
+  if (typed.substr(n + kKana) != target.substr(n + kKana)) return kNoMatch;
+  const View a = typed.substr(n, kKana);
+  const View b = target.substr(n, kKana);
+  // Japanese modifier slips and the kana left by a dropped consonant.
+  constexpr View groups[] = {
+      "かが", "きぎ", "くぐ", "けげ", "こご", "さざ", "しじ", "すず", "せぜ",
+      "そぞ", "ただ", "ちぢ", "つづ", "てで", "とど", "はばぱ", "ひびぴ",
+      "ふぶぷ", "へべぺ", "ほぼぽ", "やゃ", "ゆゅ", "よょ", "つっ",
+      "あぁ", "いぃ", "うぅ", "えぇ", "おぉ"};
+  for (View group : groups) {
+    if (group.find(a) != View::npos && group.find(b) != View::npos) return 2;
+  }
+  constexpr View vowels[] = {"あかさたなはまやらわがざだばぱ",
+                             "いきしちにひみりぎじぢびぴ",
+                             "うくすつぬふむゆるぐずづぶぷ",
+                             "えけせてねへめれげぜでべぺ",
+                             "おこそとのほもよろをごぞどぼぽ"};
+  for (View group : vowels) {
+    if (a == group.substr(0, kKana) && group.find(b) != View::npos) {
+      return target.size() >= 4 * kKana ? 3 : kNoMatch;
+    }
+  }
+  // An adjacent wrong vowel in a long ending is lower-confidence. Don't
+  // touch a final kana: that can instead encode tense, negation or intent.
+  constexpr View rows[] = {"かきくけこ", "さしすせそ", "たちつてと",
+                           "なにぬねの", "はひふへほ", "まみむめも",
+                           "らりるれろ", "がぎぐげご", "ざじずぜぞ"};
+  if (strong && n != 0 && n + kKana < typed.size() &&
+      typed.size() >= 6 * kKana) {
+    for (View group : rows) {
+      if (group.find(a) != View::npos && group.find(b) != View::npos) return 4;
+    }
+  }
+  return kNoMatch;
+}
+
+// Opt-in wider search, only after an explicit conversion request. Keep two
+// start kana and the final kana intact, reject simple completions, and compare
+// only the small differing interior. The fixed arrays bound CPU and memory.
+int AggressiveEditCost(View typed, View target) {
+  constexpr size_t kMaxInterior = 12;
+  constexpr int kMaxEdits = 2;
+  if (target.size() < 4 * kKana || typed.size() < 4 * kKana ||
+      typed.size() + 2 * kKana < target.size() ||
+      target.size() + 2 * kKana < typed.size() || target.starts_with(typed) ||
+      !typed.starts_with(target.substr(0, 2 * kKana)) ||
+      !typed.ends_with(target.substr(target.size() - kKana))) {
+    return kNoMatch;
+  }
+  // Trim only mandatory anchors. The remaining context must still allow an
+  // adjacent transposition touching an otherwise matching interior kana.
+  typed.remove_prefix(2 * kKana);
+  target.remove_prefix(2 * kKana);
+  typed.remove_suffix(kKana);
+  target.remove_suffix(kKana);
+  const size_t a = typed.size() / kKana;
+  const size_t b = target.size() / kKana;
+  if (a > kMaxInterior || b > kMaxInterior) return kNoMatch;
+  std::array<std::array<int, kMaxInterior + 1>, 3> rows{};
+  for (size_t j = 0; j <= b; ++j) rows[0][j] = static_cast<int>(j);
+  for (size_t i = 1; i <= a; ++i) {
+    auto& row = rows[i % 3];
+    const auto& prev = rows[(i - 1) % 3];
+    row[0] = static_cast<int>(i);
+    const View x = typed.substr((i - 1) * kKana, kKana);
+    for (size_t j = 1; j <= b; ++j) {
+      const View y = target.substr((j - 1) * kKana, kKana);
+      row[j] = std::min({prev[j] + 1, row[j - 1] + 1,
+                         prev[j - 1] + (x == y ? 0 : 2)});
+      if (i > 1 && j > 1 && x == target.substr((j - 2) * kKana, kKana) &&
+          y == typed.substr((i - 2) * kKana, kKana)) {
+        row[j] = std::min(row[j], rows[(i - 2) % 3][j - 2] + 1);
+      }
+    }
+  }
+  const int edits = rows[a % 3][b];
+  return edits > 0 && edits <= kMaxEdits ? 6 + edits : kNoMatch;
+}
+
+struct Choice {
+  int cost = kNoMatch;
+  int alternative_cost = kNoMatch;
+  std::string surface;
+  bool ambiguous = false;
+  bool preview = false;
+  bool preview_scope_conflict = false;
+  std::string preview_prefix;
+
+  void Offer(int score, std::string candidate, bool eligible = false,
+             std::string prefix = {}) {
+    if (candidate == surface) {
+      if (score == cost && eligible && !preview_scope_conflict) {
+        if (preview && preview_prefix != prefix) {
+          preview = false;  // Two equal origins disagree about scope.
+          preview_scope_conflict = true;
+        } else {
+          preview = true;
+          preview_prefix = std::move(prefix);
+        }
+      }
+      if (score > cost) return;
+    } else if (score >= cost) {
+      alternative_cost = std::min(alternative_cost, score);
+      ambiguous |= score == cost;
+      return;
+    } else {
+      alternative_cost = std::min(alternative_cost, cost);
+    }
+    if (score < cost) {
+      cost = score;
+      surface = std::move(candidate);
+      ambiguous = false;
+      preview = eligible;
+      preview_scope_conflict = false;
+      preview_prefix = std::move(prefix);
+    }
+  }
+
+  bool ConfidentPreview() const {
+    return preview && alternative_cost - cost >= 2;
+  }
+};
+
+// A request-local cache only. Configuration, dictionaries and learned state
+// can change between keystrokes; no key or value lives across requests.
+class LookupBudget {
+ public:
+  explicit LookupBudget(const StemDictionary& dictionary)
+      : dictionary_(dictionary) {}
+
+  const Stem* Get(View key) {
+    if (key.size() < 3 * kKana || key.size() > 9 * kKana) return nullptr;
+    for (size_t i = 0; i < used_; ++i) {
+      if (cache_[i].first == key) return &cache_[i].second;
+    }
+    if (used_ == cache_.size()) return nullptr;
+    auto& entry = cache_[used_++];
+    entry.first = key;
+    entry.second = dictionary_.Lookup(key);
+    return &entry.second;
+  }
+
+ private:
+  const StemDictionary& dictionary_;
+  std::array<std::pair<std::string, Stem>, 16> cache_;
+  size_t used_ = 0;
+};
+
+struct Action {
+  View key;
+  View prefix;
+};
+
+Action SplitPrefix(View key) {
+  if (key.starts_with("ご") && key.size() >= 4 * kKana) {
+    return {key.substr(kKana), "ご"};
+  }
+  return {key, ""};
+}
+
+struct ActionHead {
+  Action action;
+  View particle;
+};
+
+ActionHead SplitEndingHead(View head) {
+  View particle;
+  // Preserve an explicit object marker, and never invent or replace one.
+  if (head.ends_with("を")) {
+    head.remove_suffix(kKana);
+    particle = "を";
+  }
+  return {SplitPrefix(head), particle};
+}
+
+// For a complete, well-formed inflection, we can separately test mistakes
+// *in* the action noun. Never edit a recognized reading (even an ambiguous
+// or protected one). Require a clear cost gap over other spellings.
+std::string RepairStem(View key, bool strong, LookupBudget& lookup) {
+  if (key.size() < 4 * kKana || key.size() > 8 * kKana) return {};
+  const Stem* original = lookup.Get(key);
+  if (original == nullptr || original->known) return {};
+  int best = 100000;
+  int second = 100000;
+  std::string value;
+  auto probe = [&](std::string trial) {
+    const auto* stem = lookup.Get(trial);
+    if (stem == nullptr || stem->surface.empty() || stem->cost > 4200 ||
+        stem->surface == value) {
+      return;
+    }
+    if (stem->cost < best) {
+      second = best;
+      best = stem->cost;
+      value = stem->surface;
+    } else {
+      second = std::min(second, stem->cost);
+    }
+  };
+  for (size_t i = kKana; i < key.size(); i += kKana) {
+    const View a = key.substr(i - kKana, kKana);
+    const View b = key.substr(i, kKana);
+    std::string trial(key);
+    if (a == b) {
+      trial.erase(i, kKana);
+      probe(std::move(trial));
+    } else {
+      trial.replace(i, kKana, a);
+      trial.replace(i - kKana, kKana, b);
+      probe(std::move(trial));
+    }
+  }
+  if (strong) {
+    constexpr View full = "やゆよつかきくけこさしすせそたちてとはひふへほ";
+    constexpr View alt  = "ゃゅょっがぎぐげござじずぜぞだぢでどばびぶべぼ";
+    for (size_t i = 0; i < key.size(); i += kKana) {
+      const auto c = key.substr(i, kKana);
+      const auto j = full.find(c);
+      const auto k = alt.find(c);
+      if (j != View::npos || k != View::npos) {
+        std::string trial(key);
+        trial.replace(i, kKana, j != View::npos ? alt.substr(j, kKana)
+                                                : full.substr(k, kKana));
+        probe(std::move(trial));
+      }
+    }
+  }
+  return second - best >= 700 ? value : std::string();
+}
+
+// Missing interior kana or one dropped Roman consonant (bare vowel) in
+// common business action nouns, with exact complete polite endings only. Never repair a known/protected spelling and never
+// offer an automatic preview. The dictionary supplies the actual surface,
+// with its normal verbal-noun/name/cost protections. A single reading is
+// required before consulting it, rather than choosing an arbitrary high
+// frequency word among multiple plausible deletions.
+struct MissingWorkStem { bool plausible=false; std::string surface; };
+MissingWorkStem RepairMissingWorkStem(View key, LookupBudget& lookup) {
+  if (key.size() < 3 * kKana || key.size() > 7 * kKana) return {};
+  constexpr View readings[] = {
+    "かくにん","けんとう","かいとう","へんしん","れんらく","ほうこく",
+    "たいおう","しゅうせい","へんこう","せってい","こうしん","ほぞん",
+    "きょうゆう","はいしん","そうふ","ていしゅつ","ちょうせい","かくてい",
+    "しょうにん","とうろく","さいきどう","せつぞく","せつだん","せっち",
+    "ひょうじ","どうさ","けんしょう","ちょうさ","かいせき","しゅうけい",
+    "しゅうしゅう","かんり","かんし","かんせい","せいり","とうごう",
+    "こうせい","へんしゅう","しゅつりょく","にゅうりょく","しゅとく",
+    "しんせい","しょうかい","しょうごう","かんさ",
+    "てきよう","かいじょ","ふくげん","ふっきゅう","しょうきょ",
+    "いこう","こうちく","せつめい","きょうりょく","しょうだく",
+    "じっし","じっこう","じゅんび","かいし","しゅうりょう","えんちょう",
+    "ついか","さくじょ","へんかん","じゅうふく","てんそう","うけつけ",
+    "しょり","はいふ","こうかい","せっけい","ていせい",
+    "しょうりゃく","しんこう","じゅうでん","てんけん","ちゅうし",
+  };
+  const auto* original = lookup.Get(key);
+  if (!original || original->known) return {};
+  View match;
+  // Only single consonant+vowel table readings (ka -> a, ki -> i,
+  // etc.). These are the actual ordinary Roman entries, not a generic
+  // kana substitution or keyboard-neighbor guess. Leave the first/last
+  // kana, negation, object and complete inflection untouched.
+  constexpr View vowel_groups[] = {
+      "あかさたなはまやらわがざだばぱ",
+      "いきしちにひみりぎじぢびぴ",
+      "うくすつぬふむゆるぐずづぶぷ",
+      "えけせてねへめれげぜでべぺ",
+      "おこそとのほもよろごぞどぼぽ"};
+  for (View target : readings) {
+    if ((target.size()!=key.size()+kKana && target.size()!=key.size()) ||
+        target.substr(0,kKana)!=key.substr(0,kKana) ||
+        target.substr(target.size()-kKana)!=key.substr(key.size()-kKana))
+      continue;
+    bool matched=false;
+    for (size_t i=kKana; i+kKana<target.size(); i+=kKana) {
+      if (target.substr(0,i)!=key.substr(0,i))continue;
+      if (target.size()==key.size()+kKana) {
+        if (target.substr(i+kKana)==key.substr(i))matched=true;
+      } else if (target.substr(i+kKana)==key.substr(i+kKana)) {
+        const View bare=key.substr(i,kKana),full=target.substr(i,kKana);
+        if(bare!=full) {
+          for(View group:vowel_groups)
+            if(bare==group.substr(0,kKana) && group.find(full)!=View::npos)
+              matched=true;
+        }
+      }
+      if(matched)break;
+    }
+    if (!matched) continue;
+    if (!match.empty() && match!=target) return {true,{}};
+    match=target;
+  }
+  if (match.empty())return {};
+  const auto* stem=lookup.Get(match);
+  return {true,stem && !stem->surface.empty() && stem->cost<=4200
+             ? stem->surface : std::string()};
+}
+
+// A longer sentence can end in a normal object followed by an action whose
+// inflection was mistyped. Never guess how to translate the object, change
+// the action noun, or try general two-edit matching on arbitrary suffixes.
+// The caller has already verified a native segment boundary at the particle.
+// Additional polite auxiliaries for explicit strongest-mode correction.
+// One internal missing/repeated/adjacent swapped kana only; preserve the
+// first and last two kana. Keep negation/tense and the native lexical stem.
+// This is a family of grammatical endings, not word-specific replacements.
+constexpr Pair kLongAuxiliaryEndings[] = {
+      {"していただけますか", "していただけますか"},
+      {"していただけませんか", "していただけませんか"},
+      {"していただきました", "していただきました"},
+      {"してもらえますか", "してもらえますか"},
+      {"してもらえませんか", "してもらえませんか"},
+      {"しておいてください", "しておいてください"},
+      {"しておきました", "しておきました"},
+      {"していませんでした", "していませんでした"},
+      {"していません", "していません"},
+      {"しませんでした", "しませんでした"},
+      {"できませんでした", "できませんでした"},
+      // Productive request grammar: the verbal noun is still proved by the
+      // system dictionary. These are not hard-coded complete sentences.
+      {"していただけますでしょうか", "していただけますでしょうか"},
+      {"していただけないでしょうか", "していただけないでしょうか"},
+      {"していただければさいわいです", "していただければ幸いです"},
+      {"していただけるとたすかります", "していただけると助かります"},
+      {"していただきありがとうございます", "していただきありがとうございます"},
+      {"してくださりありがとうございます", "してくださりありがとうございます"},
+      {"しておいていただけますか", "しておいていただけますか"},
+      {"しておいていただけますでしょうか", "しておいていただけますでしょうか"},
+      {"しておいていただけないでしょうか", "しておいていただけないでしょうか"},
+      {"してもらえるとたすかります", "してもらえると助かります"},
+      {"してもらっていいですか", "してもらっていいですか"},
+      {"してくださいますようおねがいいたします", "してくださいますようお願いいたします"},
+      // Complete work-plan, permission, necessity and past-state grammar.
+      // The existing one-edit, unchanged first/last-kana and dictionary
+      // witness gates remain mandatory; never infer a changed polarity.
+      {"していました","していました"},{"しておりました","しておりました"},
+      {"しておきます","しておきます"},
+      {"するよていです","する予定です"},
+      {"しようとおもいます","しようと思います"},
+      {"するひつようがあります","する必要があります"},
+      {"するひつようはありません","する必要はありません"},
+      {"することができます","することができます"},
+      {"することができません","することができません"},
+      {"することができました","することができました"},
+      {"することができませんでした","することができませんでした"},
+      {"してもよろしいでしょうか","してもよろしいでしょうか"},
+      {"してもかまいませんか","してもかまいませんか"},
+      {"していただいてもよろしいでしょうか","していただいてもよろしいでしょうか"},
+      {"しなおしてください","し直してください"},
+      // Short honorific constructions omit して but require explicit ご.
+      {"いただけますか", "いただけますか"},
+      {"いただけませんか", "いただけませんか"},
+      {"いただけますでしょうか", "いただけますでしょうか"},
+      {"いただけないでしょうか", "いただけないでしょうか"},
+      {"いただければさいわいです", "いただければ幸いです"},
+      {"いただけるとたすかります", "いただけると助かります"},
+      {"いただきありがとうございます", "いただきありがとうございます"},
+      {"くださりありがとうございます", "くださりありがとうございます"},
+      {"くださいますようおねがいいたします", "くださいますようお願いいたします"},
+};
+
+// In an otherwise exact, complete grammatical ending, tolerate only these
+// established malformed closing phrases. The caller must prove the unchanged
+// lexical head and keep negation/question/tense exactly. Never fix arbitrary
+// homophones, arbitrary terminal substitutions or incomplete prefixes.
+int FormalClosingEdit(View typed, View target) {
+  constexpr Pair closing[] = {
+    {"でしょか", "でしょうか"},
+    {"くたさい", "ください"},
+    {"くだささい", "ください"},
+    {"くだい", "ください"},
+    {"ありがとうござます", "ありがとうございます"},
+    {"ありがとございます", "ありがとうございます"},
+  };
+  for (const auto& [bad, good] : closing) {
+    if (!typed.ends_with(bad) || !target.ends_with(good)) continue;
+    const auto prefix = target.substr(0,target.size()-good.size());
+    if (prefix.size() < 2*kKana ||
+        typed.substr(0,typed.size()-bad.size()) != prefix) continue;
+    return 2;
+  }
+  return kNoMatch;
+}
+
+// Native Japanese honorific verbs use お + an exact inflected stem, rather
+// than ご + a Sino-Japanese verbal noun. Keep the stem untouched. This
+// independent grammatical family covers complete requests only, not a
+// general lexical rewrite or a prediction. A live overlay additionally
+// requires the actual native head and opening tail kana as its witness.
+std::optional<Suggestion> RepairNativeHonorific(View key, View native_top) {
+  constexpr Pair heads[] = {
+      {"おしらせ","お知らせ"},{"おまち","お待ち"},
+      {"おおくり","お送り"},{"おうけとり","お受け取り"},
+      {"おもち","お持ち"},{"おわたし","お渡し"},
+      {"おもうしこみ","お申し込み"},{"おしはらい","お支払い"},
+      {"おつかい","お使い"},{"おためし","お試し"},
+      {"おえらび","お選び"},{"おしらべ","お調べ"},
+      {"おこし","お越し"},{"おもどり","お戻り"},
+      {"おたずね","お尋ね"},{"おつたえ","お伝え"},
+      {"おかえし","お返し"},{"おあずけ","お預け"},
+      {"および","お呼び"},{"おたちより","お立ち寄り"},
+      {"おとりかえ","お取り替え"},{"おひきとり","お引き取り"},
+      {"おはらいこみ","お払い込み"},{"おとどけ","お届け"},
+  };
+  constexpr Pair endings[] = {
+      {"ください","ください"},{"くださいませ","くださいませ"},
+      {"いただけますか","いただけますか"},
+      {"いただけませんか","いただけませんか"},
+      {"いただけますでしょうか","いただけますでしょうか"},
+      {"いただけないでしょうか","いただけないでしょうか"},
+      {"いただければさいわいです","いただければ幸いです"},
+      {"いただけるとたすかります","いただけると助かります"},
+      {"いただきありがとうございます","いただきありがとうございます"},
+      {"くださりありがとうございます","くださりありがとうございます"},
+      {"くださいますようおねがいいたします","くださいますようお願いいたします"},
+  };
+  const bool after_object=!native_top.empty();
+  View action=key;
+  if(after_object) {
+    const size_t marker=key.find("を");
+    if(marker==View::npos||marker<2*kKana||
+       key.find("を",marker+kKana)!=View::npos)return std::nullopt;
+    action=key.substr(marker+kKana);
+  } else if(key.find("を")!=View::npos)return std::nullopt;
+  const Pair* head=nullptr;
+  for(const auto& entry:heads)
+    if(action.starts_with(entry.key)&&(!head||entry.key.size()>head->key.size()))head=&entry;
+  if(!head)return std::nullopt;
+  const View typed=action.substr(head->key.size());
+  if(typed.size()<3*kKana)return std::nullopt;
+  for(const auto& ending:endings)
+    if(typed==ending.key||ending.key.starts_with(typed))return std::nullopt;
+  if(after_object&&(!native_top.starts_with(head->surface)||
+        !typed.starts_with(native_top.substr(head->surface.size()))))return std::nullopt;
+  Choice repair;
+  for(const auto& [tail,surface]:endings) {
+    int cost=kNoMatch;
+    if(tail=="ください"||tail=="くださいませ") {
+      const View extra=tail.substr(View("ください").size());
+      for(View bad:{"くたさい","くだい","くさだい","くだささい","くください","くだださい"}) {
+        if(typed==std::string(bad).append(extra))cost=2;
+      }
+    }
+    if(typed.starts_with(tail.substr(0,2*kKana))) {
+      const int closing=FormalClosingEdit(typed,tail);
+      if(closing<cost)cost=closing;
+      const int one=EditCost(typed,tail,false);
+      if(one<=2&&typed.ends_with(tail.substr(tail.size()-2*kKana))&&
+          IsReversibleLiveReadingEdit(typed,tail))cost=std::min(cost,one);
+    }
+    if(cost>=kNoMatch)continue;
+    const auto value=std::string(head->surface).append(surface);
+    // Do not accept a different lexical segmentation or kanji compound.
+    // If even the first tail kana did not survive normal native conversion,
+    // offer the explicit candidate but never auto-preview it.
+    const auto witness=std::string(head->surface).append(typed.substr(0,kKana));
+    repair.Offer(cost,value,true,witness);
+  }
+  if(repair.ambiguous||repair.surface.empty())return std::nullopt;
+  return Suggestion{Kind::kReading,std::move(repair.surface),after_object,
+                    repair.ConfidentPreview(),std::move(repair.preview_prefix)};
+}
+
+std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
+                                               LookupBudget& lookup) {
+  // Never rewrite already-complete legitimate endings, even if another
+  // grammar family is one edit away.
+  for (const auto& e : kLongAuxiliaryEndings)
+    if (key.ends_with(e.key)) return std::nullopt;
+
+  auto try_action = [&](View action, bool after_object) -> std::optional<Suggestion> {
+    Choice repair;
+    for (const auto& [tail, surface] : kLongAuxiliaryEndings) {
+      for (int delta : {-1, 0, 1}) {
+        const size_t size = (tail.size()/kKana + delta)*kKana;
+        if (action.size() < size + 3*kKana) continue;
+        const auto typed = action.substr(action.size()-size);
+        if (!typed.starts_with(tail.substr(0,2*kKana))) continue;
+        const int closing_cost = FormalClosingEdit(typed,tail);
+        const int ordinary_cost = EditCost(typed,tail,false);
+        const bool ordinary = typed.ends_with(tail.substr(tail.size()-2*kKana)) &&
+                              ordinary_cost <= 2 &&
+                              IsReversibleLiveReadingEdit(typed,tail);
+        if (!ordinary && closing_cost == kNoMatch) continue;
+        const int cost = ordinary ? ordinary_cost : closing_cost;
+        const auto head = SplitEndingHead(action.substr(0,action.size()-size));
+        const bool honorific = tail.starts_with("いただ") || tail.starts_with("くださ");
+        if (honorific && (head.action.prefix != "ご" ||
+                         !head.particle.empty())) continue;
+        if (after_object && (!head.particle.empty() ||
+                             (!head.action.prefix.empty() && !honorific))) continue;
+        const auto* stem = lookup.Get(head.action.key);
+        if (!stem || stem->surface.empty() || stem->cost>4200) continue;
+        std::string prefix = std::string(head.action.prefix)
+                                 .append(stem->surface).append(head.particle);
+        if (after_object) {
+          if (!native_top.starts_with(prefix)) continue;
+          const auto inflection = native_top.substr(prefix.size());
+          if (!inflection.empty() && !IsKana(inflection)) continue;
+          if (honorific && !typed.starts_with(inflection)) continue;
+        }
+        // Potential でき… stays explicit-only: it can be a valid locative.
+        const bool preview = !tail.starts_with("でき");
+        // Require the native spelling to contain the lexical head AND two
+        // unchanged opening kana of the actual ending. A longer compound
+        // such as 確認書 must never qualify simply because it starts 確認.
+        std::string witness = preview ? std::string(prefix).append(tail.substr(0,2*kKana))
+                                      : std::string();
+        repair.Offer(cost,std::string(prefix).append(surface),
+                     preview, std::move(witness));
+      }
+    }
+    if (repair.ambiguous || repair.surface.empty()) return std::nullopt;
+    return Suggestion{Kind::kReading,std::move(repair.surface),after_object,
+                      repair.ConfidentPreview(),std::move(repair.preview_prefix)};
+  };
+  if (auto direct = try_action(key,false)) return direct;
+  if (!native_top.empty()) {
+    const size_t marker = key.find("を");
+    if (marker != View::npos && marker >= 2*kKana &&
+        key.find("を",marker+kKana) == View::npos)
+      return try_action(key.substr(marker+kKana),true);
+  }
+  return std::nullopt;
+}
+
+std::optional<Suggestion> RepairObjectTail(View key, View native_top,
+                                           LookupBudget& lookup) {
+  const size_t marker = key.find("を");
+  if (marker == View::npos || marker < 2 * kKana ||
+      key.find("を", marker + kKana) != View::npos) {
+    return std::nullopt;
+  }
+  const View action = key.substr(marker + kKana);
+  std::string result;
+  bool preview = false;
+  for (const auto& [tail, surface] : kEndings) {
+    if (!(tail.starts_with("して") || tail.starts_with("いたし") ||
+          tail.starts_with("しま") || tail.starts_with("でき"))) {
+      continue;
+    }
+    if (action.ends_with(tail)) return std::nullopt;
+    if (tail.size() < 4 * kKana) continue;
+    for (int delta : {0, -1, 1}) {
+      const size_t bytes = static_cast<size_t>(
+          static_cast<int>(tail.size() / kKana) + delta) * kKana;
+      if (action.size() < bytes + 3 * kKana) continue;
+      const View typed = action.substr(action.size() - bytes);
+      if (!typed.starts_with(tail.substr(0, 2 * kKana)) ||
+          !typed.ends_with(tail.substr(tail.size() - kKana)) ||
+          EditCost(typed, tail, /*strong=*/false) > 2) {
+        continue;
+      }
+      const auto* stem = lookup.Get(action.substr(0, action.size() - bytes));
+      if (!stem || stem->surface.empty() || stem->cost > 4200 ||
+          !native_top.starts_with(stem->surface)) {
+        continue;
+      }
+      // A longer native kanji compound merely starting with this noun is
+      // not evidence that Mozc recognized the same action.
+      const View inflection = native_top.substr(stem->surface.size());
+      if (!inflection.empty() && !IsKana(inflection)) continue;
+      std::string candidate(stem->surface);
+      candidate.append(surface);
+      if (!result.empty() && candidate != result) return std::nullopt;
+      // A locative で+聞きました is real Japanese (including after を).
+      // It can sound like a duplicated auxiliary, so keep this branch's
+      // でき… repairs selectable but never automatically overlaid.
+      preview |= !tail.starts_with("でき") &&
+                 IsReversibleLiveReadingEdit(typed, tail);
+      result = std::move(candidate);
+    }
+  }
+  if (result.empty()) return std::nullopt;
+  return Suggestion{Kind::kReading, std::move(result),
+                    /*after_object=*/true, preview};
+}
+
+// Lexical repair after an object is explicit-only and only when the actual
+// first native unit still spells the mistaken stem in kana. The user chooses
+// the candidate; the object and all preceding native units stay unchanged.
+// Refuse a meaningful native kanji candidate, partial stem, second を,
+// incomplete ending or conflicting deletion/ordinary correction.
+std::optional<Suggestion> RepairObjectLexical(View key, View native_top,
+                                              LookupBudget& lookup) {
+  const size_t marker=key.find("を");
+  if (marker==View::npos || marker<2*kKana ||
+      key.find("を",marker+kKana)!=View::npos || native_top.empty() ||
+      !IsKana(native_top))return std::nullopt;
+  const View action=key.substr(marker+kKana);
+  std::optional<Pair> exact;
+  auto consider=[&](const Pair& ending) {
+    if (!(ending.key.starts_with("して") || ending.key.starts_with("いたし") ||
+          ending.key.starts_with("しま") || ending.key.starts_with("しませ") ||
+          ending.key.starts_with("でき")))return;
+    if (!action.ends_with(ending.key) ||
+        action.size()<ending.key.size()+3*kKana)return;
+    if (!exact || ending.key.size()>exact->key.size())exact=ending;
+  };
+  for(const auto& ending:kEndings)consider(ending);
+  for(const auto& ending:kLongAuxiliaryEndings)consider(ending);
+  if(!exact)return std::nullopt;
+  const View typed=action.substr(0,action.size()-exact->key.size());
+  if(!native_top.starts_with(typed) ||
+     !exact->key.starts_with(native_top.substr(typed.size())))
+    return std::nullopt;
+  const auto missing=RepairMissingWorkStem(typed,lookup);
+  auto ordinary=RepairStem(typed,true,lookup);
+  if (missing.plausible && !ordinary.empty() && ordinary!=missing.surface)
+    return std::nullopt;
+  if(ordinary.empty())ordinary=missing.surface;
+  if(ordinary.empty())return std::nullopt;
+  return Suggestion{Kind::kReading,std::move(ordinary)+std::string(exact->surface),
+                    /*after_object=*/true,/*reversible_live_preview=*/false};
+}
+
+std::optional<Suggestion> Complete(View key, bool polite, bool chat,
+                                   LookupBudget& lookup) {
+  const auto offer = [](View value) {
+    return Suggestion{Kind::kCompletion, std::string(value)};
+  };
+  if (key.size() >= 4 * kKana) {
+    for (auto [reading, value] : kExpressions) {
+      if (reading.size() > key.size() && reading.starts_with(key)) {
+        if (polite && View("よろしくおねがいいたします").starts_with(key)) {
+          return offer("よろしくお願いいたします");
+        }
+        return offer(value);
+      }
+    }
+  }
+  if (key == "しょ" && polite) return offer("承知いたしました。");
+  if (key == "また" && chat) return offer("またあとで！");
+  // An incomplete request ending cannot be used for automatic conversion.
+  for (View start : {"おね", "おねが", "おねがい", "おねがいし", "おねがいしま",
+                     "いた", "いたし", "いたしま", "ありが", "ありがとう"}) {
+    if (!key.ends_with(start)) continue;
+    const auto action = SplitPrefix(key.substr(0, key.size() - start.size()));
+    const auto* stem = lookup.Get(action.key);
+    if (!stem || stem->surface.empty()) continue;
+    std::string value(action.prefix);
+    value += stem->surface;
+    if (start.starts_with("あり")) {
+      value += "ありがとうございます";
+    } else if (start.starts_with("いた")) {
+      value += "いたします";
+    } else {
+      value += polite && !start.starts_with("おねがいし")
+                   ? "お願いいたします"
+                   : "お願いします";
+    }
+    return offer(value);
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+bool StemRanker::Consider(View value, int cost, bool verbal_noun,
+                          bool user_entry, bool proper_noun) {
+  if (++seen_ > 48 || user_entry) {
+    blocked_ = true;
+    return false;
+  }
+  if (proper_noun) name_ = std::min(name_, cost);
+  if (!verbal_noun || proper_noun || cost > kLowConfidence ||
+      !IsActionSurface(value) || value == value_) {
+    return true;
+  }
+  if (cost < best_) {
+    second_ = best_;
+    best_ = cost;
+    value_ = value;
+  } else {
+    second_ = std::min(second_, cost);
+  }
+  return true;
+}
+
+Stem StemRanker::Finish() const {
+  if (blocked_ || value_.empty() || second_ - best_ < 350 ||
+      name_ - best_ < 700) {
+    return {seen_ != 0, {}, 0};
+  }
+  return {true, value_, best_};
+}
+
+namespace {
+bool ValidPersonalSurface(View value) {
+  if (value.empty()) return true;
+  if (value.size() % kKana || value.size() > 48 * kKana) return false;
+  for (size_t i = 0; i < value.size(); i += kKana) {
+    const auto a = static_cast<unsigned char>(value[i]);
+    const auto b = static_cast<unsigned char>(value[i + 1]);
+    const auto c = static_cast<unsigned char>(value[i + 2]);
+    if (a < 0xe0 || a > 0xef || (b & 0xc0) != 0x80 || (c & 0xc0) != 0x80)
+      return false;
+    const uint32_t cp = ((a & 15) << 12) | ((b & 63) << 6) | (c & 63);
+    if (!((cp >= 0x3041 && cp <= 0x3096) ||
+          (cp >= 0x30a1 && cp <= 0x30fa) ||
+          (cp >= 0x3400 && cp <= 0x4dbf) ||
+          (cp >= 0x4e00 && cp <= 0x9fff))) return false;
+  }
+  return true;
+}
+}  // namespace
+
+bool ValidPersonalReadingRule(PersonalReadingRule rule) {
+  return IsKana(rule.typed) && IsKana(rule.corrected) &&
+         rule.typed.size() >= 3 * kKana &&
+         rule.corrected.size() >= 3 * kKana &&
+         rule.typed != rule.corrected &&
+         !rule.corrected.starts_with(rule.typed) &&
+         !(rule.allow_suffix && rule.allow_segments) &&
+         ValidPersonalSurface(rule.surface);
+}
+
+std::optional<Suggestion> PersonalReading(
+    std::string_view typed, std::span<const PersonalReadingRule> rules) {
+  if (rules.empty() || rules.size() > 300 || !IsKana(typed)) {
+    return std::nullopt;
+  }
+  const PersonalReadingRule* match = nullptr;
+  for (const auto& rule : rules) {
+    if (rule.typed != typed) continue;
+    if (match || !ValidPersonalReadingRule(rule)) return std::nullopt;
+    match = &rule;
+  }
+  if (!match) return std::nullopt;
+  const auto target = match->corrected;
+  // The user explicitly chose this exact correction; strong live preview is
+  // limited to a single substitution, insertion, deletion or adjacent swap.
+  size_t at = 0;
+  while (at < std::min(typed.size(), target.size()) &&
+         typed.substr(at, kKana) == target.substr(at, kKana)) at += kKana;
+  bool one_edit = false;
+  if (typed.size() == target.size()) {
+    one_edit = typed.substr(at + kKana) == target.substr(at + kKana);
+    if (!one_edit && at + 2 * kKana <= typed.size()) {
+      one_edit = typed.substr(at, kKana) == target.substr(at + kKana, kKana) &&
+                 typed.substr(at + kKana, kKana) == target.substr(at, kKana) &&
+                 typed.substr(at + 2 * kKana) == target.substr(at + 2 * kKana);
+    }
+  } else if (typed.size() + kKana == target.size()) {
+    one_edit = typed.substr(at) == target.substr(at + kKana);
+  } else if (typed.size() == target.size() + kKana) {
+    one_edit = typed.substr(at + kKana) == target.substr(at);
+  }
+  const auto surface = match->surface.empty() ? target : match->surface;
+  return Suggestion{Kind::kReading, std::string(surface), false,
+                    one_edit && target.size() >= 4 * kKana};
+}
+
+std::optional<PersonalSuffixMatch> PersonalReadingSuffix(
+    View reading, std::span<const size_t> offsets,
+    std::span<const PersonalReadingRule> rules) {
+  if (!IsKana(reading) || offsets.size() < 2 || offsets.size() > 8 ||
+      offsets.front() != 0 || rules.empty() || rules.size() > 300) {
+    return std::nullopt;
+  }
+  size_t previous = 0;
+  for (size_t offset : offsets.subspan(1)) {
+    if (offset <= previous || offset >= reading.size() || offset % kKana) {
+      return std::nullopt;
+    }
+    previous = offset;
+  }
+  for (size_t offset : offsets.subspan(1)) {
+    const View suffix = reading.substr(offset);
+    const auto match = std::find_if(rules.begin(), rules.end(),
+        [&](const PersonalReadingRule& r) {
+          return r.allow_suffix && r.typed == suffix;
+        });
+    if (match == rules.end()) continue;
+    auto suggestion = PersonalReading(suffix, rules);
+    if (!suggestion) return std::nullopt;
+    return PersonalSuffixMatch{offset, std::move(*suggestion)};
+  }
+  return std::nullopt;
+}
+
+std::optional<PersonalSuffixMatch> PersonalReadingSegments(
+    View reading, std::span<const NativeReadingSegment> segments,
+    std::span<const PersonalReadingRule> rules) {
+  if (!IsKana(reading) || segments.empty() || segments.size()>8 ||
+      rules.empty() || rules.size()>300) return std::nullopt;
+  // Avoid scanning ordinary typing where no explicit segment-scope rule
+  // exists. Preserve original native values, not reconstructed readings.
+  if (std::none_of(rules.begin(),rules.end(),
+                   [](const auto& r){return r.allow_segments;})) {
+    return std::nullopt;
+  }
+  std::array<size_t,9> offsets{};
+  for (size_t i=0;i<segments.size();++i) {
+    const auto& unit=segments[i];
+    if (!IsKana(unit.reading) || unit.surface.empty() ||
+        !ValidPersonalSurface(unit.surface) ||
+        offsets[i]+unit.reading.size()>reading.size() ||
+        reading.substr(offsets[i],unit.reading.size())!=unit.reading) {
+      return std::nullopt;
+    }
+    offsets[i+1]=offsets[i]+unit.reading.size();
+  }
+  if (offsets[segments.size()]!=reading.size())return std::nullopt;
+
+  size_t first=segments.size();
+  bool safe_preview=true;
+  bool segment_seen=false;
+  std::string output;
+  for(size_t i=0;i<segments.size();) {
+    bool found=false;
+    for(size_t end=segments.size();end>i;--end) {
+      const View key=reading.substr(offsets[i],offsets[end]-offsets[i]);
+      // One longest complete native unit span; no raw-document matching.
+      const auto selected=std::find_if(rules.begin(),rules.end(),
+          [&](const PersonalReadingRule& r){
+            return r.typed==key &&
+                   (r.allow_segments||(r.allow_suffix&&end==segments.size()));
+          });
+      if(selected==rules.end())continue;
+      auto repaired=PersonalReading(key,rules);
+      if(!repaired)return std::nullopt;
+      if(first==segments.size())first=i;
+      segment_seen=segment_seen||selected->allow_segments;
+      safe_preview=safe_preview&&repaired->reversible_live_preview;
+      output.append(repaired->value);
+      i=end;found=true;break;
+    }
+    if(!found) {
+      if(first!=segments.size())output.append(segments[i].surface);
+      ++i;
+    }
+    // Same preview/candidate surface budget as the native path. An explicit
+    // rule list cannot cause an unbounded multi-unit candidate.
+    if(output.size()>192)return std::nullopt;
+  }
+  // No matching opt-in native-unit rule: leave all existing suffix-only
+  // behavior to PersonalReadingSuffix; never change ordinary predictions.
+  if(!segment_seen || first==segments.size())return std::nullopt;
+  std::string original;
+  for(size_t i=first;i<segments.size();++i)original.append(segments[i].surface);
+  if(output==original)return std::nullopt;
+  return PersonalSuffixMatch{offsets[first],Suggestion{Kind::kReading,
+      std::move(output),false,safe_preview}};
+}
+
+bool IsReversibleLiveReadingEdit(View typed, View target,
+                                 bool known_expression) {
+  if (!IsKana(typed) || !IsKana(target) || target.size() < 4 * kKana ||
+      typed == target || target.starts_with(typed)) {
+    return false;
+  }
+  // These are exact misspellings of fixed, complete forms. The explicit
+  // candidate already exists; this only qualifies its reversible preview.
+  // Unlike generic edits, these may affect the penultimate kana, so do not
+  // generalize to other endings or to shortened prefixes such as してくださ.
+  if (target == "してください" &&
+      (typed == "してくたさい" || typed == "してくだい" ||
+       typed == "してくさだい")) {
+    return true;
+  }
+  if (known_expression && target == "おせわになっております" &&
+      typed == "おせわになっておりす") {
+    return true;
+  }
+  size_t at = 0;
+  while (at < std::min(typed.size(), target.size()) &&
+         typed.substr(at, kKana) == target.substr(at, kKana)) {
+    at += kKana;
+  }
+  // A repeated し in a complete polite ending can leave only the final
+  // す unchanged. Accept just that duplication for preview, not arbitrary
+  // penultimate edits, and require the caller's vetted dictionary stem.
+  if (!known_expression && target.ends_with("します") &&
+      typed.ends_with("しましす") &&
+      typed.size() == target.size() + kKana &&
+      at == target.size() - kKana &&
+      typed.substr(at + kKana) == target.substr(at)) {
+    return true;
+  }
+  // Preserve at least two unchanged final kana. The independent dictionary
+  // proof for a dynamic ending must also keep its first two kana unchanged.
+  if (at < (known_expression ? 1 : 2) * kKana) return false;
+  if (typed.size() + kKana == target.size()) {
+    return target.size() >= at + 3 * kKana &&
+           typed.substr(at) == target.substr(at + kKana);
+  }
+  if (typed.size() == target.size() + kKana) {
+    // The preserved copy at at-kKana can count as an unchanged kana
+    // before the last one. Appended repetition (changing the final kana
+    // or marking a partial composition) still does not qualify.
+    return target.size() >= at + kKana &&
+           typed.substr(at, kKana) == typed.substr(at - kKana, kKana) &&
+           typed.substr(at + kKana) == target.substr(at);
+  }
+  if (typed.size() != target.size()) return false;
+  if (target.size() >= at + 4 * kKana &&
+      typed.substr(at, kKana) == target.substr(at + kKana, kKana) &&
+      typed.substr(at + kKana, kKana) == target.substr(at, kKana) &&
+      typed.substr(at + 2 * kKana) == target.substr(at + 2 * kKana)) {
+    return true;
+  }
+  // Only a known full conventional expression may treat a bare vowel as a
+  // dropped consonant. An arbitrary substitution or voiced variant is not
+  // enough to silently change a lexical choice in a document.
+  return known_expression && target.size() >= at + 4 * kKana &&
+         EditCost(typed, target, /*strong=*/false) == 3;
+}
+
+bool PoliteContext(View previous) {
+  if (previous.size() > 128) return false;
+  if (previous.ends_with("。")) previous.remove_suffix(kKana);
+  return previous.ends_with("ます") || previous.ends_with("です") ||
+         previous.ends_with("ました") || previous.ends_with("ください");
+}
+
+std::optional<std::string_view> RepairRepeatedPotentialAuxiliary(View typed) {
+  constexpr View endings[] = {"できます", "できました", "できません",
+                              "できませんでした"};
+  for (const View ending : endings) {
+    if (typed.size() != ending.size() + kKana ||
+        !typed.starts_with(ending.substr(0, kKana)) ||
+        !typed.ends_with(ending.substr(ending.size() - kKana))) {
+      continue;
+    }
+    // Only a repetition, never an arbitrary deletion/transposition, and do
+    // not change the final kana (which can encode tense or negation).
+    for (size_t i = kKana; i < ending.size(); i += kKana) {
+      if (typed.substr(i - kKana, kKana) == typed.substr(i, kKana) &&
+          typed.substr(0, i) == ending.substr(0, i) &&
+          typed.substr(i + kKana) == ending.substr(i)) {
+        return ending;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> PreserveNativeGrammarSurfaces(
+    View typed,View proposed,std::span<const NativeReadingSegment> segments) {
+  if(!IsKana(typed)||segments.empty()||segments.size()>8||proposed.empty()||
+      proposed.size()>192)return std::nullopt;
+  struct Kept {size_t start;View key,surface;};
+  std::vector<Kept> kept;
+  size_t offset=0;
+  for(const auto& unit:segments){
+    if(!IsKana(unit.reading)||unit.surface.empty()||
+       typed.substr(offset,unit.reading.size())!=unit.reading)return std::nullopt;
+    if(unit.surface!=unit.reading){
+      // A native hiragana surface differing from its reading is not an
+      // unchanged lexical witness; it might be an intentional conversion.
+      if(IsKana(unit.surface))return std::nullopt;
+      kept.push_back({offset,unit.reading,unit.surface});
+    }
+    offset+=unit.reading.size();
+  }
+  if(offset!=typed.size()||kept.empty())return std::nullopt;
+  // Existing te-form rules sometimes return a conventional mixed surface.
+  // Recover its reading only from exact, unique native surface witnesses.
+  // Never guess a reading for a kanji that was not present in native text.
+  std::string corrected(proposed);
+  if(!IsKana(corrected)){
+    for(const auto& unit:kept){
+      const size_t at=corrected.find(unit.surface);
+      if(at==std::string::npos)continue;
+      if(corrected.find(unit.surface,at+unit.surface.size())!=std::string::npos)
+        return std::nullopt;
+      corrected.replace(at,unit.surface.size(),unit.key);
+    }
+    if(!IsKana(corrected))return std::nullopt;
+  }
+  if(corrected==typed)return std::nullopt;
+  size_t prefix=0,suffix=0;
+  while(prefix<std::min(typed.size(),corrected.size())&&
+        typed.substr(prefix,kKana)==View(corrected).substr(prefix,kKana))prefix+=kKana;
+  while(suffix+kKana<=typed.size()-prefix&&suffix+kKana<=corrected.size()-prefix&&
+        typed.substr(typed.size()-suffix-kKana,kKana)==
+            View(corrected).substr(corrected.size()-suffix-kKana,kKana))suffix+=kKana;
+  const size_t old_end=typed.size()-suffix;
+  struct Replacement {size_t start;View key,surface;};
+  std::vector<Replacement> replacements;
+  for(const auto& unit:kept){
+    const size_t end=unit.start+unit.key.size();
+    size_t new_at=unit.start;
+    if(end<=prefix){
+      // Entire unit precedes the real edit.
+    }else if(unit.start>=old_end){
+      new_at=corrected.size()-(typed.size()-unit.start);
+    }else return std::nullopt;
+    if(View(corrected).substr(new_at,unit.key.size())!=unit.key)return std::nullopt;
+    replacements.push_back({new_at,unit.key,unit.surface});
+  }
+  // Reverse order keeps previously verified offsets stable.
+  for(auto it=replacements.rbegin();it!=replacements.rend();++it)
+    corrected.replace(it->start,it->key.size(),it->surface);
+  if(corrected.size()>192)return std::nullopt;
+  return corrected;
+}
+
+bool NativeTeFormBoundary(const NativeTeUnit& current,
+                          const NativeTeUnit* before) {
+  constexpr View te="て", de="で";
+  if (!IsKana(current.key) || current.value.empty())return false;
+  if (current.key==te||current.key==de) {
+    if (!before || current.value!=current.key ||
+        !IsKana(before->key) || before->value.empty() ||
+        !before->verb_right) return false;
+    return current.key==te ?
+        current.te_left&&current.te_right :
+        current.connective_left&&current.connective_right;
+  }
+  if(current.key.size()<=te.size()||!current.verb_left)return false;
+  if(current.key.ends_with(te)&&current.value.ends_with(te)&&current.te_right)
+    return true;
+  return current.key.ends_with(de)&&current.value.ends_with(de)&&
+      current.connective_right&&!current.content_key.empty()&&
+      !current.content_value.empty()&&
+      current.key==std::string(current.content_key).append(de)&&
+      current.value==std::string(current.content_value).append(de);
+}
+
+namespace {
+// The actual native grammatical witness is checked by each caller. Only a
+// single *missing* dakuten inside a known auxiliary fragment, with unchanged
+// first and final two kana, can qualify. A bare lexical substitution or a
+// different voiced ending (tense, negation, intent) is never inferred.
+bool FixedAuxiliaryDakutenEdit(View typed,View target) {
+  if(!IsKana(typed)||!IsKana(target)||typed.size()!=target.size()||
+     target.size()<5*kKana||typed==target||
+     !typed.starts_with(target.substr(0,2*kKana))||
+     !typed.ends_with(target.substr(target.size()-2*kKana)))return false;
+  size_t at=0;
+  while(at<target.size()&&typed.substr(at,kKana)==target.substr(at,kKana))at+=kKana;
+  if(at<2*kKana||at+3*kKana>target.size()||typed.substr(at+kKana)!=target.substr(at+kKana))return false;
+  const View from=typed.substr(at,kKana),to=target.substr(at,kKana);
+  constexpr std::pair<View,View> missing[]={{"か","が"},{"き","ぎ"},{"く","ぐ"},{"け","げ"},{"こ","ご"},
+    {"さ","ざ"},{"し","じ"},{"す","ず"},{"せ","ぜ"},{"そ","ぞ"},
+    {"た","だ"},{"ち","ぢ"},{"つ","づ"},{"て","で"},{"と","ど"},
+    {"は","ば"},{"ひ","び"},{"ふ","ぶ"},{"へ","べ"},{"ほ","ぼ"}};
+  if(std::find(std::begin(missing),std::end(missing),std::pair{from,to})==std::end(missing))return false;
+  // Only the voiced kana at a fixed offset of each grammatical expression.
+  // E.g. いただけますか, くたさい in a longer request, ますてしょうか.
+  constexpr std::pair<View,size_t> fragments[]={
+    {"いただ",2},{"くださ",1},{"ござい",0},{"ござい",1},
+    {"でしょう",0},{"のでは",1},{"のです",1},
+    {"ですが",0},{"ですが",2},{"ですけれど",0},{"ですけれど",4},
+    {"ですから",0},{"ですので",0},{"ですので",3},
+    {"のですが",1},{"のですが",3},{"ばかり",0},{"ばかりなのですが",0},
+  };
+  for(const auto& [fragment,idx]:fragments){
+    if(at<idx*kKana)continue;
+    const size_t start=at-idx*kKana;
+    if(target.substr(start,fragment.size())==fragment)return true;
+  }
+  return false;
+}
+// A physical adjacent swap near the start of a long, fixed grammatical
+// clause used to miss the ordinary two-kana start anchor. Admit only
+// explicitly vetted grammatical openings with an otherwise identical tail
+// of at least seven kana, never arbitrary lexical edits or final tense edits.
+// The caller has already proved the independent native predicate and
+// exact current grammar witness; ambiguity and complete prefixes still win.
+bool FixedAuxiliaryEarlySwap(View typed,View target) {
+  if(!IsKana(typed)||!IsKana(target)||typed.size()!=target.size()||
+     target.size()<9*kKana||typed==target)return false;
+  constexpr View openings[]={"かどうかを","ことを","ことが","ことに",
+    "わけでは","とはかぎり","とはいいきれ","とはいえ",
+    "とだんてい","とはんだん","とすいそく","とかんがえ",
+    "いただけ","いただき","くださいますよう","ようにして"};
+  bool licensed=false;
+  for(View opening:openings)if(target.starts_with(opening)){licensed=true;break;}
+  if(!licensed)return false;
+  for(size_t at:{size_t{0},kKana}){
+    if(target.size()<at+9*kKana||target.substr(at,kKana)==target.substr(at+kKana,kKana))continue;
+    if(typed.substr(0,at)==target.substr(0,at)&&
+       typed.substr(at,kKana)==target.substr(at+kKana,kKana)&&
+       typed.substr(at+kKana,kKana)==target.substr(at,kKana)&&
+       typed.substr(at+2*kKana)==target.substr(at+2*kKana))return true;
+  }
+  return false;
+}
+
+// An IME/input retry can duplicate an entire particle phrase, not only
+// an adjacent kana. Correct one exact repeated fixed grammar opening (optionally
+// after an unchanged negative marker) only when the rest is a long, identical
+// complete ending. Never drop arbitrary repeated words or infer polarity.
+bool FixedAuxiliaryRepeatedOpening(View typed,View target) {
+  if(!IsKana(typed)||!IsKana(target)||typed.size()<=target.size()||
+     typed.size()-target.size()<2*kKana||typed.size()-target.size()>8*kKana)
+    return false;
+  constexpr View fragments[]={"かどうかを","ことを","ことが","ことに",
+    "ように","わけでは","とは","とだんてい",
+    "いただけ","いただき","くださいますよう","ことは"};
+  for(View prefix:{View(""),View("ない"),View("なかった")}){
+    if(!target.starts_with(prefix)||!typed.starts_with(prefix))continue;
+    const size_t at=prefix.size();
+    for(View fragment:fragments){
+      if(typed.size()-target.size()!=fragment.size()||
+         target.size()<at+fragment.size()+5*kKana||
+         !target.substr(at).starts_with(fragment))continue;
+      // Prefix, two identical copies and every other kana must match.
+      if(typed.substr(at,fragment.size())==fragment&&
+         typed.substr(at+fragment.size())==target.substr(at))return true;
+    }
+  }
+  return false;
+}
+
+// A missing doubled consonant can remove a small っ, or leave a full
+// つ. Only a vetted fixed grammatical fragment with unchanged initial
+// two kana and final one qualifies. Preserve tense/negative suffix;
+// incomplete prefixes and alternate native kanji are rejected by callers.
+// Short forms are explicit-choice only, never a live rewrite.
+bool FixedAuxiliarySokuonEdit(View typed,View target) {
+  if(!IsKana(typed)||!IsKana(target)||target.size()<4*kKana||
+      (typed.size()!=target.size()&&typed.size()+kKana!=target.size())||
+      typed==target||!typed.starts_with(target.substr(0,2*kKana))||
+      !typed.ends_with(target.substr(target.size()-kKana)))return false;
+  constexpr std::pair<View,size_t> parts[]={
+    {"なかった",2},{"たかった",2},{"よかった",2},{"かったら",1},
+    {"かったです",1},{"おもって",2},{"おもった",2},{"なって",1},{"なった",1},
+    {"しまって",2},{"しまった",2},{"あった",1},{"いった",1},
+    {"おっしゃ",1},{"いらっしゃ",2},{"まって",1},{"まった",1},
+  };
+  for(const auto& [part,index]:parts){
+    size_t search=0;
+    while(true){
+      const size_t found=target.find(part,search);
+      if(found==View::npos)break;
+      const size_t pos=found+index*kKana;
+      search=found+kKana;
+      if(pos<2*kKana||pos+kKana>=target.size()||target.substr(pos,kKana)!="っ")continue;
+      if(typed.size()+kKana==target.size()&&typed.substr(0,pos)==target.substr(0,pos)&&
+         typed.substr(pos)==target.substr(pos+kKana))return true;
+      if(typed.size()==target.size()&&typed.substr(pos,kKana)=="つ"&&
+         typed.substr(0,pos)==target.substr(0,pos)&&typed.substr(pos+kKana)==target.substr(pos+kKana))return true;
+    }
+  }
+  return false;
+}
+
+// A second, independently repeated internal kana may coexist with a
+// missing dakuten in the same proven grammatical tail. Not general edit
+// distance: both original end anchors, one exact repeated kana, and a single
+// fixed-fragment missing dakuten must be witnessed. Never qualify live
+// preview solely from two edits; the user must choose the alternative.
+bool FixedAuxiliaryCompoundEdit(View typed, View target) {
+  if(!IsKana(typed)||!IsKana(target)||target.size()<7*kKana||
+      typed.size()!=target.size()+kKana||
+      !typed.starts_with(target.substr(0,2*kKana))||
+      !typed.ends_with(target.substr(target.size()-2*kKana)))return false;
+  for(size_t at=2*kKana;at+4*kKana<=typed.size();at+=kKana){
+    if(typed.substr(at,kKana)!=typed.substr(at+kKana,kKana))continue;
+    const std::string collapsed=std::string(typed.substr(0,at+kKana)).append(
+        typed.substr(at+2*kKana));
+    if(!FixedAuxiliaryDakutenEdit(collapsed,target))continue;
+    size_t missing=0;
+    while(missing<target.size()&&View(collapsed).substr(missing,kKana)==target.substr(missing,kKana))
+      missing+=kKana;
+    // Do not infer two independent errors from the same or adjacent kana.
+    if(missing+kKana<at||at+kKana<missing)return true;
+  }
+  return false;
+}
+}  // namespace
+
+std::optional<std::string> RepairTeFormAuxiliary(
+    View typed, View native_tail, bool* reversible_preview) {
+  if (reversible_preview) *reversible_preview=false;
+  if (!IsKana(typed) || typed != native_tail || typed.size() < 3*kKana)
+    return std::nullopt;
+  constexpr Pair endings[] = {
+      {"ください","ください"},{"くださいませ","くださいませ"},
+      {"いただけますか","いただけますか"},
+      {"いただけませんか","いただけませんか"},
+      {"いただけますでしょうか","いただけますでしょうか"},
+      {"いただけないでしょうか","いただけないでしょうか"},
+      {"いただければさいわいです","いただければ幸いです"},
+      {"いただけるとたすかります","いただけると助かります"},
+      {"いただきました","いただきました"},
+      {"いただきありがとうございます","いただきありがとうございます"},
+      {"くださりありがとうございます","くださりありがとうございます"},
+      {"くださいますようおねがいいたします","くださいますようお願いいたします"},
+      {"もらえますか","もらえますか"},
+      {"もらえませんか","もらえませんか"},
+      {"もらえるとたすかります","もらえると助かります"},
+      {"もらっていいですか","もらっていいですか"},
+      {"おいてください","おいてください"},
+      {"おいていただけますか","おいていただけますか"},
+      {"おいていただけませんか","おいていただけませんか"},
+      {"おきました","おきました"},
+      {"いませんでした","いませんでした"},
+      {"いました","いました"},
+      {"います","います"},{"いません","いません"},
+      {"おります","おります"},{"おりません","おりません"},
+      {"おりました","おりました"},{"おりませんでした","おりませんでした"},
+      {"まいります","まいります"},{"まいりました","まいりました"},
+      {"しまいました","しまいました"},{"しまいます","しまいます"},
+      {"みてください","みてください"},
+      {"みていただけますか","みていただけますか"},
+      {"みていただけませんか","みていただけませんか"},
+      {"おいていただけますでしょうか","おいていただけますでしょうか"},
+      {"おいていただけないでしょうか","おいていただけないでしょうか"},
+    // Complete witnessed aspect/report and temporal fragments only.
+      {"いるばあい","いるばあい"},
+      {"いるばあいは","いるばあいは"},
+      {"いるばあいには","いるばあいには"},
+      {"いるかのうせいがあります","いるかのうせいがあります"},
+      {"いるかのうせいがありますか","いるかのうせいがありますか"},
+      {"いるかのうせいがありません","いるかのうせいがありません"},
+      {"いるおそれがあります","いるおそれがあります"},
+      {"いるおそれがありますか","いるおそれがありますか"},
+      {"いるさいに","いるさいに"},
+      {"いるさいには","いるさいには"},
+      {"いるじてんで","いるじてんで"},
+      {"いることをかくにんします","いることをかくにんします"},
+      {"いることをかくにんしました","いることをかくにんしました"},
+      {"いることをかくにんしてください","いることをかくにんしてください"},
+      {"いることをほうこくします","いることをほうこくします"},
+      {"いることをほうこくしました","いることをほうこくしました"},
+      {"いることをきょうゆうします","いることをきょうゆうします"},
+      {"いることをきょうゆうしました","いることをきょうゆうしました"},
+      {"いることをせつめいします","いることをせつめいします"},
+      {"いることをせつめいしました","いることをせつめいしました"},
+      {"いたばあい","いたばあい"},
+      {"いたばあいは","いたばあいは"},
+      {"いたばあいには","いたばあいには"},
+      {"いたかのうせいがあります","いたかのうせいがあります"},
+      {"いたかのうせいがありますか","いたかのうせいがありますか"},
+      {"いたかのうせいがありません","いたかのうせいがありません"},
+      {"いたおそれがあります","いたおそれがあります"},
+      {"いたおそれがありますか","いたおそれがありますか"},
+      {"いたさいに","いたさいに"},
+      {"いたさいには","いたさいには"},
+      {"いたじてんで","いたじてんで"},
+      {"いたことをかくにんします","いたことをかくにんします"},
+      {"いたことをかくにんしました","いたことをかくにんしました"},
+      {"いたことをかくにんしてください","いたことをかくにんしてください"},
+      {"いたことをほうこくします","いたことをほうこくします"},
+      {"いたことをほうこくしました","いたことをほうこくしました"},
+      {"いたことをきょうゆうします","いたことをきょうゆうします"},
+      {"いたことをきょうゆうしました","いたことをきょうゆうしました"},
+      {"いたことをせつめいします","いたことをせつめいします"},
+      {"いたことをせつめいしました","いたことをせつめいしました"},
+      {"いないばあい","いないばあい"},
+      {"いないばあいは","いないばあいは"},
+      {"いないばあいには","いないばあいには"},
+      {"いないかのうせいがあります","いないかのうせいがあります"},
+      {"いないかのうせいがありますか","いないかのうせいがありますか"},
+      {"いないかのうせいがありません","いないかのうせいがありません"},
+      {"いないおそれがあります","いないおそれがあります"},
+      {"いないおそれがありますか","いないおそれがありますか"},
+      {"いないさいに","いないさいに"},
+      {"いないさいには","いないさいには"},
+      {"いないじてんで","いないじてんで"},
+      {"いないことをかくにんします","いないことをかくにんします"},
+      {"いないことをかくにんしました","いないことをかくにんしました"},
+      {"いないことをかくにんしてください","いないことをかくにんしてください"},
+      {"いないことをほうこくします","いないことをほうこくします"},
+      {"いないことをほうこくしました","いないことをほうこくしました"},
+      {"いないことをきょうゆうします","いないことをきょうゆうします"},
+      {"いないことをきょうゆうしました","いないことをきょうゆうしました"},
+      {"いないことをせつめいします","いないことをせつめいします"},
+      {"いないことをせつめいしました","いないことをせつめいしました"},
+      {"いなかったばあい","いなかったばあい"},
+      {"いなかったばあいは","いなかったばあいは"},
+      {"いなかったばあいには","いなかったばあいには"},
+      {"いなかったかのうせいがあります","いなかったかのうせいがあります"},
+      {"いなかったかのうせいがありますか","いなかったかのうせいがありますか"},
+      {"いなかったかのうせいがありません","いなかったかのうせいがありません"},
+      {"いなかったおそれがあります","いなかったおそれがあります"},
+      {"いなかったおそれがありますか","いなかったおそれがありますか"},
+      {"いなかったさいに","いなかったさいに"},
+      {"いなかったさいには","いなかったさいには"},
+      {"いなかったじてんで","いなかったじてんで"},
+      {"いなかったことをかくにんします","いなかったことをかくにんします"},
+      {"いなかったことをかくにんしました","いなかったことをかくにんしました"},
+      {"いなかったことをかくにんしてください","いなかったことをかくにんしてください"},
+      {"いなかったことをほうこくします","いなかったことをほうこくします"},
+      {"いなかったことをほうこくしました","いなかったことをほうこくしました"},
+      {"いなかったことをきょうゆうします","いなかったことをきょうゆうします"},
+      {"いなかったことをきょうゆうしました","いなかったことをきょうゆうしました"},
+      {"いなかったことをせつめいします","いなかったことをせつめいします"},
+      {"いなかったことをせつめいしました","いなかったことをせつめいしました"},
+      {"あるばあい","あるばあい"},
+      {"あるばあいは","あるばあいは"},
+      {"あるばあいには","あるばあいには"},
+      {"あるかのうせいがあります","あるかのうせいがあります"},
+      {"あるかのうせいがありますか","あるかのうせいがありますか"},
+      {"あるかのうせいがありません","あるかのうせいがありません"},
+      {"あるおそれがあります","あるおそれがあります"},
+      {"あるおそれがありますか","あるおそれがありますか"},
+      {"あるさいに","あるさいに"},
+      {"あるさいには","あるさいには"},
+      {"あるじてんで","あるじてんで"},
+      {"あることをかくにんします","あることをかくにんします"},
+      {"あることをかくにんしました","あることをかくにんしました"},
+      {"あることをかくにんしてください","あることをかくにんしてください"},
+      {"あることをほうこくします","あることをほうこくします"},
+      {"あることをほうこくしました","あることをほうこくしました"},
+      {"あることをきょうゆうします","あることをきょうゆうします"},
+      {"あることをきょうゆうしました","あることをきょうゆうしました"},
+      {"あることをせつめいします","あることをせつめいします"},
+      {"あることをせつめいしました","あることをせつめいしました"},
+      {"あったばあい","あったばあい"},
+      {"あったばあいは","あったばあいは"},
+      {"あったばあいには","あったばあいには"},
+      {"あったかのうせいがあります","あったかのうせいがあります"},
+      {"あったかのうせいがありますか","あったかのうせいがありますか"},
+      {"あったかのうせいがありません","あったかのうせいがありません"},
+      {"あったおそれがあります","あったおそれがあります"},
+      {"あったおそれがありますか","あったおそれがありますか"},
+      {"あったさいに","あったさいに"},
+      {"あったさいには","あったさいには"},
+      {"あったじてんで","あったじてんで"},
+      {"あったことをかくにんします","あったことをかくにんします"},
+      {"あったことをかくにんしました","あったことをかくにんしました"},
+      {"あったことをかくにんしてください","あったことをかくにんしてください"},
+      {"あったことをほうこくします","あったことをほうこくします"},
+      {"あったことをほうこくしました","あったことをほうこくしました"},
+      {"あったことをきょうゆうします","あったことをきょうゆうします"},
+      {"あったことをきょうゆうしました","あったことをきょうゆうしました"},
+      {"あったことをせつめいします","あったことをせつめいします"},
+      {"あったことをせつめいしました","あったことをせつめいしました"},
+      {"いるかどうかをかくにんします","いるかどうかをかくにんします"},
+      {"いるかどうかをかくにんしました","いるかどうかをかくにんしました"},
+      {"いるかどうかをかくにんしてください","いるかどうかをかくにんしてください"},
+      {"いるかどうかをかくにんしません","いるかどうかをかくにんしません"},
+      {"いるかどうかをかくにんしませんでした","いるかどうかをかくにんしませんでした"},
+      {"いるかどうかをかくにんしないでください","いるかどうかをかくにんしないでください"},
+      {"いるかどうかをかくにんしたいです","いるかどうかをかくにんしたいです"},
+      {"いるかどうかをかくにんしますか","いるかどうかをかくにんしますか"},
+      {"いるかどうかをかくにんしましたか","いるかどうかをかくにんしましたか"},
+      {"いるかどうかをちょうさします","いるかどうかをちょうさします"},
+      {"いるかどうかをちょうさしました","いるかどうかをちょうさしました"},
+      {"いるかどうかをちょうさしてください","いるかどうかをちょうさしてください"},
+      {"いるかどうかをちょうさしません","いるかどうかをちょうさしません"},
+      {"いるかどうかをちょうさしませんでした","いるかどうかをちょうさしませんでした"},
+      {"いるかどうかをちょうさしないでください","いるかどうかをちょうさしないでください"},
+      {"いるかどうかをちょうさしたいです","いるかどうかをちょうさしたいです"},
+      {"いるかどうかをちょうさしますか","いるかどうかをちょうさしますか"},
+      {"いるかどうかをちょうさしましたか","いるかどうかをちょうさしましたか"},
+      {"いるかどうかをはんだんします","いるかどうかをはんだんします"},
+      {"いるかどうかをはんだんしました","いるかどうかをはんだんしました"},
+      {"いるかどうかをはんだんしてください","いるかどうかをはんだんしてください"},
+      {"いるかどうかをはんだんしません","いるかどうかをはんだんしません"},
+      {"いるかどうかをはんだんしませんでした","いるかどうかをはんだんしませんでした"},
+      {"いるかどうかをはんだんしないでください","いるかどうかをはんだんしないでください"},
+      {"いるかどうかをはんだんしたいです","いるかどうかをはんだんしたいです"},
+      {"いるかどうかをはんだんしますか","いるかどうかをはんだんしますか"},
+      {"いるかどうかをはんだんしましたか","いるかどうかをはんだんしましたか"},
+      {"いるかどうかをけんしょうします","いるかどうかをけんしょうします"},
+      {"いるかどうかをけんしょうしました","いるかどうかをけんしょうしました"},
+      {"いるかどうかをけんしょうしてください","いるかどうかをけんしょうしてください"},
+      {"いるかどうかをけんしょうしません","いるかどうかをけんしょうしません"},
+      {"いるかどうかをけんしょうしませんでした","いるかどうかをけんしょうしませんでした"},
+      {"いるかどうかをけんしょうしないでください","いるかどうかをけんしょうしないでください"},
+      {"いるかどうかをけんしょうしたいです","いるかどうかをけんしょうしたいです"},
+      {"いるかどうかをけんしょうしますか","いるかどうかをけんしょうしますか"},
+      {"いるかどうかをけんしょうしましたか","いるかどうかをけんしょうしましたか"},
+      {"いたかどうかをかくにんします","いたかどうかをかくにんします"},
+      {"いたかどうかをかくにんしました","いたかどうかをかくにんしました"},
+      {"いたかどうかをかくにんしてください","いたかどうかをかくにんしてください"},
+      {"いたかどうかをかくにんしません","いたかどうかをかくにんしません"},
+      {"いたかどうかをかくにんしませんでした","いたかどうかをかくにんしませんでした"},
+      {"いたかどうかをかくにんしないでください","いたかどうかをかくにんしないでください"},
+      {"いたかどうかをかくにんしたいです","いたかどうかをかくにんしたいです"},
+      {"いたかどうかをかくにんしますか","いたかどうかをかくにんしますか"},
+      {"いたかどうかをかくにんしましたか","いたかどうかをかくにんしましたか"},
+      {"いたかどうかをちょうさします","いたかどうかをちょうさします"},
+      {"いたかどうかをちょうさしました","いたかどうかをちょうさしました"},
+      {"いたかどうかをちょうさしてください","いたかどうかをちょうさしてください"},
+      {"いたかどうかをちょうさしません","いたかどうかをちょうさしません"},
+      {"いたかどうかをちょうさしませんでした","いたかどうかをちょうさしませんでした"},
+      {"いたかどうかをちょうさしないでください","いたかどうかをちょうさしないでください"},
+      {"いたかどうかをちょうさしたいです","いたかどうかをちょうさしたいです"},
+      {"いたかどうかをちょうさしますか","いたかどうかをちょうさしますか"},
+      {"いたかどうかをちょうさしましたか","いたかどうかをちょうさしましたか"},
+      {"いたかどうかをはんだんします","いたかどうかをはんだんします"},
+      {"いたかどうかをはんだんしました","いたかどうかをはんだんしました"},
+      {"いたかどうかをはんだんしてください","いたかどうかをはんだんしてください"},
+      {"いたかどうかをはんだんしません","いたかどうかをはんだんしません"},
+      {"いたかどうかをはんだんしませんでした","いたかどうかをはんだんしませんでした"},
+      {"いたかどうかをはんだんしないでください","いたかどうかをはんだんしないでください"},
+      {"いたかどうかをはんだんしたいです","いたかどうかをはんだんしたいです"},
+      {"いたかどうかをはんだんしますか","いたかどうかをはんだんしますか"},
+      {"いたかどうかをはんだんしましたか","いたかどうかをはんだんしましたか"},
+      {"いたかどうかをけんしょうします","いたかどうかをけんしょうします"},
+      {"いたかどうかをけんしょうしました","いたかどうかをけんしょうしました"},
+      {"いたかどうかをけんしょうしてください","いたかどうかをけんしょうしてください"},
+      {"いたかどうかをけんしょうしません","いたかどうかをけんしょうしません"},
+      {"いたかどうかをけんしょうしませんでした","いたかどうかをけんしょうしませんでした"},
+      {"いたかどうかをけんしょうしないでください","いたかどうかをけんしょうしないでください"},
+      {"いたかどうかをけんしょうしたいです","いたかどうかをけんしょうしたいです"},
+      {"いたかどうかをけんしょうしますか","いたかどうかをけんしょうしますか"},
+      {"いたかどうかをけんしょうしましたか","いたかどうかをけんしょうしましたか"},
+      {"いないかどうかをかくにんします","いないかどうかをかくにんします"},
+      {"いないかどうかをかくにんしました","いないかどうかをかくにんしました"},
+      {"いないかどうかをかくにんしてください","いないかどうかをかくにんしてください"},
+      {"いないかどうかをかくにんしません","いないかどうかをかくにんしません"},
+      {"いないかどうかをかくにんしませんでした","いないかどうかをかくにんしませんでした"},
+      {"いないかどうかをかくにんしないでください","いないかどうかをかくにんしないでください"},
+      {"いないかどうかをかくにんしたいです","いないかどうかをかくにんしたいです"},
+      {"いないかどうかをかくにんしますか","いないかどうかをかくにんしますか"},
+      {"いないかどうかをかくにんしましたか","いないかどうかをかくにんしましたか"},
+      {"いないかどうかをちょうさします","いないかどうかをちょうさします"},
+      {"いないかどうかをちょうさしました","いないかどうかをちょうさしました"},
+      {"いないかどうかをちょうさしてください","いないかどうかをちょうさしてください"},
+      {"いないかどうかをちょうさしません","いないかどうかをちょうさしません"},
+      {"いないかどうかをちょうさしませんでした","いないかどうかをちょうさしませんでした"},
+      {"いないかどうかをちょうさしないでください","いないかどうかをちょうさしないでください"},
+      {"いないかどうかをちょうさしたいです","いないかどうかをちょうさしたいです"},
+      {"いないかどうかをちょうさしますか","いないかどうかをちょうさしますか"},
+      {"いないかどうかをちょうさしましたか","いないかどうかをちょうさしましたか"},
+      {"いないかどうかをはんだんします","いないかどうかをはんだんします"},
+      {"いないかどうかをはんだんしました","いないかどうかをはんだんしました"},
+      {"いないかどうかをはんだんしてください","いないかどうかをはんだんしてください"},
+      {"いないかどうかをはんだんしません","いないかどうかをはんだんしません"},
+      {"いないかどうかをはんだんしませんでした","いないかどうかをはんだんしませんでした"},
+      {"いないかどうかをはんだんしないでください","いないかどうかをはんだんしないでください"},
+      {"いないかどうかをはんだんしたいです","いないかどうかをはんだんしたいです"},
+      {"いないかどうかをはんだんしますか","いないかどうかをはんだんしますか"},
+      {"いないかどうかをはんだんしましたか","いないかどうかをはんだんしましたか"},
+      {"いないかどうかをけんしょうします","いないかどうかをけんしょうします"},
+      {"いないかどうかをけんしょうしました","いないかどうかをけんしょうしました"},
+      {"いないかどうかをけんしょうしてください","いないかどうかをけんしょうしてください"},
+      {"いないかどうかをけんしょうしません","いないかどうかをけんしょうしません"},
+      {"いないかどうかをけんしょうしませんでした","いないかどうかをけんしょうしませんでした"},
+      {"いないかどうかをけんしょうしないでください","いないかどうかをけんしょうしないでください"},
+      {"いないかどうかをけんしょうしたいです","いないかどうかをけんしょうしたいです"},
+      {"いないかどうかをけんしょうしますか","いないかどうかをけんしょうしますか"},
+      {"いないかどうかをけんしょうしましたか","いないかどうかをけんしょうしましたか"},
+      {"いなかったかどうかをかくにんします","いなかったかどうかをかくにんします"},
+      {"いなかったかどうかをかくにんしました","いなかったかどうかをかくにんしました"},
+      {"いなかったかどうかをかくにんしてください","いなかったかどうかをかくにんしてください"},
+      {"いなかったかどうかをかくにんしません","いなかったかどうかをかくにんしません"},
+      {"いなかったかどうかをかくにんしませんでした","いなかったかどうかをかくにんしませんでした"},
+      {"いなかったかどうかをかくにんしないでください","いなかったかどうかをかくにんしないでください"},
+      {"いなかったかどうかをかくにんしたいです","いなかったかどうかをかくにんしたいです"},
+      {"いなかったかどうかをかくにんしますか","いなかったかどうかをかくにんしますか"},
+      {"いなかったかどうかをかくにんしましたか","いなかったかどうかをかくにんしましたか"},
+      {"いなかったかどうかをちょうさします","いなかったかどうかをちょうさします"},
+      {"いなかったかどうかをちょうさしました","いなかったかどうかをちょうさしました"},
+      {"いなかったかどうかをちょうさしてください","いなかったかどうかをちょうさしてください"},
+      {"いなかったかどうかをちょうさしません","いなかったかどうかをちょうさしません"},
+      {"いなかったかどうかをちょうさしませんでした","いなかったかどうかをちょうさしませんでした"},
+      {"いなかったかどうかをちょうさしないでください","いなかったかどうかをちょうさしないでください"},
+      {"いなかったかどうかをちょうさしたいです","いなかったかどうかをちょうさしたいです"},
+      {"いなかったかどうかをちょうさしますか","いなかったかどうかをちょうさしますか"},
+      {"いなかったかどうかをちょうさしましたか","いなかったかどうかをちょうさしましたか"},
+      {"いなかったかどうかをはんだんします","いなかったかどうかをはんだんします"},
+      {"いなかったかどうかをはんだんしました","いなかったかどうかをはんだんしました"},
+      {"いなかったかどうかをはんだんしてください","いなかったかどうかをはんだんしてください"},
+      {"いなかったかどうかをはんだんしません","いなかったかどうかをはんだんしません"},
+      {"いなかったかどうかをはんだんしませんでした","いなかったかどうかをはんだんしませんでした"},
+      {"いなかったかどうかをはんだんしないでください","いなかったかどうかをはんだんしないでください"},
+      {"いなかったかどうかをはんだんしたいです","いなかったかどうかをはんだんしたいです"},
+      {"いなかったかどうかをはんだんしますか","いなかったかどうかをはんだんしますか"},
+      {"いなかったかどうかをはんだんしましたか","いなかったかどうかをはんだんしましたか"},
+      {"いなかったかどうかをけんしょうします","いなかったかどうかをけんしょうします"},
+      {"いなかったかどうかをけんしょうしました","いなかったかどうかをけんしょうしました"},
+      {"いなかったかどうかをけんしょうしてください","いなかったかどうかをけんしょうしてください"},
+      {"いなかったかどうかをけんしょうしません","いなかったかどうかをけんしょうしません"},
+      {"いなかったかどうかをけんしょうしませんでした","いなかったかどうかをけんしょうしませんでした"},
+      {"いなかったかどうかをけんしょうしないでください","いなかったかどうかをけんしょうしないでください"},
+      {"いなかったかどうかをけんしょうしたいです","いなかったかどうかをけんしょうしたいです"},
+      {"いなかったかどうかをけんしょうしますか","いなかったかどうかをけんしょうしますか"},
+      {"いなかったかどうかをけんしょうしましたか","いなかったかどうかをけんしょうしましたか"},
+      {"あるかどうかをかくにんします","あるかどうかをかくにんします"},
+      {"あるかどうかをかくにんしました","あるかどうかをかくにんしました"},
+      {"あるかどうかをかくにんしてください","あるかどうかをかくにんしてください"},
+      {"あるかどうかをかくにんしません","あるかどうかをかくにんしません"},
+      {"あるかどうかをかくにんしませんでした","あるかどうかをかくにんしませんでした"},
+      {"あるかどうかをかくにんしないでください","あるかどうかをかくにんしないでください"},
+      {"あるかどうかをかくにんしたいです","あるかどうかをかくにんしたいです"},
+      {"あるかどうかをかくにんしますか","あるかどうかをかくにんしますか"},
+      {"あるかどうかをかくにんしましたか","あるかどうかをかくにんしましたか"},
+      {"あるかどうかをちょうさします","あるかどうかをちょうさします"},
+      {"あるかどうかをちょうさしました","あるかどうかをちょうさしました"},
+      {"あるかどうかをちょうさしてください","あるかどうかをちょうさしてください"},
+      {"あるかどうかをちょうさしません","あるかどうかをちょうさしません"},
+      {"あるかどうかをちょうさしませんでした","あるかどうかをちょうさしませんでした"},
+      {"あるかどうかをちょうさしないでください","あるかどうかをちょうさしないでください"},
+      {"あるかどうかをちょうさしたいです","あるかどうかをちょうさしたいです"},
+      {"あるかどうかをちょうさしますか","あるかどうかをちょうさしますか"},
+      {"あるかどうかをちょうさしましたか","あるかどうかをちょうさしましたか"},
+      {"あるかどうかをはんだんします","あるかどうかをはんだんします"},
+      {"あるかどうかをはんだんしました","あるかどうかをはんだんしました"},
+      {"あるかどうかをはんだんしてください","あるかどうかをはんだんしてください"},
+      {"あるかどうかをはんだんしません","あるかどうかをはんだんしません"},
+      {"あるかどうかをはんだんしませんでした","あるかどうかをはんだんしませんでした"},
+      {"あるかどうかをはんだんしないでください","あるかどうかをはんだんしないでください"},
+      {"あるかどうかをはんだんしたいです","あるかどうかをはんだんしたいです"},
+      {"あるかどうかをはんだんしますか","あるかどうかをはんだんしますか"},
+      {"あるかどうかをはんだんしましたか","あるかどうかをはんだんしましたか"},
+      {"あるかどうかをけんしょうします","あるかどうかをけんしょうします"},
+      {"あるかどうかをけんしょうしました","あるかどうかをけんしょうしました"},
+      {"あるかどうかをけんしょうしてください","あるかどうかをけんしょうしてください"},
+      {"あるかどうかをけんしょうしません","あるかどうかをけんしょうしません"},
+      {"あるかどうかをけんしょうしませんでした","あるかどうかをけんしょうしませんでした"},
+      {"あるかどうかをけんしょうしないでください","あるかどうかをけんしょうしないでください"},
+      {"あるかどうかをけんしょうしたいです","あるかどうかをけんしょうしたいです"},
+      {"あるかどうかをけんしょうしますか","あるかどうかをけんしょうしますか"},
+      {"あるかどうかをけんしょうしましたか","あるかどうかをけんしょうしましたか"},
+      {"あったかどうかをかくにんします","あったかどうかをかくにんします"},
+      {"あったかどうかをかくにんしました","あったかどうかをかくにんしました"},
+      {"あったかどうかをかくにんしてください","あったかどうかをかくにんしてください"},
+      {"あったかどうかをかくにんしません","あったかどうかをかくにんしません"},
+      {"あったかどうかをかくにんしませんでした","あったかどうかをかくにんしませんでした"},
+      {"あったかどうかをかくにんしないでください","あったかどうかをかくにんしないでください"},
+      {"あったかどうかをかくにんしたいです","あったかどうかをかくにんしたいです"},
+      {"あったかどうかをかくにんしますか","あったかどうかをかくにんしますか"},
+      {"あったかどうかをかくにんしましたか","あったかどうかをかくにんしましたか"},
+      {"あったかどうかをちょうさします","あったかどうかをちょうさします"},
+      {"あったかどうかをちょうさしました","あったかどうかをちょうさしました"},
+      {"あったかどうかをちょうさしてください","あったかどうかをちょうさしてください"},
+      {"あったかどうかをちょうさしません","あったかどうかをちょうさしません"},
+      {"あったかどうかをちょうさしませんでした","あったかどうかをちょうさしませんでした"},
+      {"あったかどうかをちょうさしないでください","あったかどうかをちょうさしないでください"},
+      {"あったかどうかをちょうさしたいです","あったかどうかをちょうさしたいです"},
+      {"あったかどうかをちょうさしますか","あったかどうかをちょうさしますか"},
+      {"あったかどうかをちょうさしましたか","あったかどうかをちょうさしましたか"},
+      {"あったかどうかをはんだんします","あったかどうかをはんだんします"},
+      {"あったかどうかをはんだんしました","あったかどうかをはんだんしました"},
+      {"あったかどうかをはんだんしてください","あったかどうかをはんだんしてください"},
+      {"あったかどうかをはんだんしません","あったかどうかをはんだんしません"},
+      {"あったかどうかをはんだんしませんでした","あったかどうかをはんだんしませんでした"},
+      {"あったかどうかをはんだんしないでください","あったかどうかをはんだんしないでください"},
+      {"あったかどうかをはんだんしたいです","あったかどうかをはんだんしたいです"},
+      {"あったかどうかをはんだんしますか","あったかどうかをはんだんしますか"},
+      {"あったかどうかをはんだんしましたか","あったかどうかをはんだんしましたか"},
+      {"あったかどうかをけんしょうします","あったかどうかをけんしょうします"},
+      {"あったかどうかをけんしょうしました","あったかどうかをけんしょうしました"},
+      {"あったかどうかをけんしょうしてください","あったかどうかをけんしょうしてください"},
+      {"あったかどうかをけんしょうしません","あったかどうかをけんしょうしません"},
+      {"あったかどうかをけんしょうしませんでした","あったかどうかをけんしょうしませんでした"},
+      {"あったかどうかをけんしょうしないでください","あったかどうかをけんしょうしないでください"},
+      {"あったかどうかをけんしょうしたいです","あったかどうかをけんしょうしたいです"},
+      {"あったかどうかをけんしょうしますか","あったかどうかをけんしょうしますか"},
+      {"あったかどうかをけんしょうしましたか","あったかどうかをけんしょうしましたか"},
+      {"いたじょうたいがつづいていました","いたじょうたいがつづいていました"},
+      {"いたじょうたいがつづいています","いたじょうたいがつづいています"},
+      {"いたままのじょうたい","いたままのじょうたい"},
+      {"いたままのじょうたいで","いたままのじょうたいで"},
+      {"いないじょうたいがつづいていました","いないじょうたいがつづいていました"},
+      {"いないじょうたいがつづいています","いないじょうたいがつづいています"},
+      {"いないままのじょうたい","いないままのじょうたい"},
+      {"いないままのじょうたいで","いないままのじょうたいで"},
+      {"いなかったじょうたいがつづいていました","いなかったじょうたいがつづいていました"},
+      {"いなかったじょうたいがつづいています","いなかったじょうたいがつづいています"},
+      {"いなかったままのじょうたい","いなかったままのじょうたい"},
+      {"いなかったままのじょうたいで","いなかったままのじょうたいで"},
+      {"あったじょうたいがつづいていました","あったじょうたいがつづいていました"},
+      {"あったじょうたいがつづいています","あったじょうたいがつづいています"},
+      {"あったままのじょうたい","あったままのじょうたい"},
+      {"あったままのじょうたいで","あったままのじょうたいで"},
+      {"いるとかんがえられました","いるとかんがえられました"},
+      {"いるとかんがえられます","いるとかんがえられます"},
+      {"いるとすいそくされました","いるとすいそくされました"},
+      {"いるとすいそくされます","いるとすいそくされます"},
+      {"いるとだんていすることはできません","いるとだんていすることはできません"},
+      {"いるとだんていできません","いるとだんていできません"},
+      {"いるとはいいきれません","いるとはいいきれません"},
+      {"いるとはいえません","いるとはいえません"},
+      {"いるばあいにかぎり","いるばあいにかぎり"},
+      {"いるばあいにのみ","いるばあいにのみ"},
+      {"いるばあいをのぞき","いるばあいをのぞき"},
+      {"いるばあいをのぞいて","いるばあいをのぞいて"},
+      {"いることをぜんていとして","いることをぜんていとして"},
+      {"いることをじょうけんとして","いることをじょうけんとして"},
+      {"いたばあいにかぎり","いたばあいにかぎり"},
+      {"いたばあいにのみ","いたばあいにのみ"},
+      {"いたばあいをのぞき","いたばあいをのぞき"},
+      {"いたばあいをのぞいて","いたばあいをのぞいて"},
+      {"いたことをぜんていとして","いたことをぜんていとして"},
+      {"いたことをじょうけんとして","いたことをじょうけんとして"},
+      {"いないばあいにかぎり","いないばあいにかぎり"},
+      {"いないばあいにのみ","いないばあいにのみ"},
+      {"いないばあいをのぞき","いないばあいをのぞき"},
+      {"いないばあいをのぞいて","いないばあいをのぞいて"},
+      {"いないことをぜんていとして","いないことをぜんていとして"},
+      {"いないことをじょうけんとして","いないことをじょうけんとして"},
+      {"いなかったばあいにかぎり","いなかったばあいにかぎり"},
+      {"いなかったばあいにのみ","いなかったばあいにのみ"},
+      {"いなかったばあいをのぞき","いなかったばあいをのぞき"},
+      {"いなかったばあいをのぞいて","いなかったばあいをのぞいて"},
+      {"いなかったことをぜんていとして","いなかったことをぜんていとして"},
+      {"いなかったことをじょうけんとして","いなかったことをじょうけんとして"},
+      {"あるばあいにかぎり","あるばあいにかぎり"},
+      {"あるばあいにのみ","あるばあいにのみ"},
+      {"あるばあいをのぞき","あるばあいをのぞき"},
+      {"あるばあいをのぞいて","あるばあいをのぞいて"},
+      {"あることをぜんていとして","あることをぜんていとして"},
+      {"あることをじょうけんとして","あることをじょうけんとして"},
+      {"あったばあいにかぎり","あったばあいにかぎり"},
+      {"あったばあいにのみ","あったばあいにのみ"},
+      {"あったばあいをのぞき","あったばあいをのぞき"},
+      {"あったばあいをのぞいて","あったばあいをのぞいて"},
+      {"あったことをぜんていとして","あったことをぜんていとして"},
+      {"あったことをじょうけんとして","あったことをじょうけんとして"},
+      {"いるとはかぎりません","いるとはかぎりません"},
+      {"いるとはんだんすることはできません","いるとはんだんすることはできません"},
+      {"いるとみられました","いるとみられました"},
+      {"いるとみられます","いるとみられます"},
+      {"いるわけではありません","いるわけではありません"},
+      {"いたとかんがえられました","いたとかんがえられました"},
+      {"いたとかんがえられます","いたとかんがえられます"},
+      {"いたとすいそくされました","いたとすいそくされました"},
+      {"いたとすいそくされます","いたとすいそくされます"},
+      {"いたとだんていすることはできません","いたとだんていすることはできません"},
+      {"いたとだんていできません","いたとだんていできません"},
+      {"いたとはいいきれません","いたとはいいきれません"},
+      {"いたとはいえません","いたとはいえません"},
+      {"いたとはかぎりません","いたとはかぎりません"},
+      {"いたとはんだんすることはできません","いたとはんだんすることはできません"},
+      {"いたとみられました","いたとみられました"},
+      {"いたとみられます","いたとみられます"},
+      {"いたわけではありません","いたわけではありません"},
+      {"いないとかんがえられました","いないとかんがえられました"},
+      {"いないとかんがえられます","いないとかんがえられます"},
+      {"いないとすいそくされました","いないとすいそくされました"},
+      {"いないとすいそくされます","いないとすいそくされます"},
+      {"いないとだんていすることはできません","いないとだんていすることはできません"},
+      {"いないとだんていできません","いないとだんていできません"},
+      {"いないとはいいきれません","いないとはいいきれません"},
+      {"いないとはいえません","いないとはいえません"},
+      {"いないとはかぎりません","いないとはかぎりません"},
+      {"いないとはんだんすることはできません","いないとはんだんすることはできません"},
+      {"いないとみられました","いないとみられました"},
+      {"いないとみられます","いないとみられます"},
+      {"いないわけではありません","いないわけではありません"},
+      {"いなかったとかんがえられました","いなかったとかんがえられました"},
+      {"いなかったとかんがえられます","いなかったとかんがえられます"},
+      {"いなかったとすいそくされました","いなかったとすいそくされました"},
+      {"いなかったとすいそくされます","いなかったとすいそくされます"},
+      {"いなかったとだんていすることはできません","いなかったとだんていすることはできません"},
+      {"いなかったとだんていできません","いなかったとだんていできません"},
+      {"いなかったとはいいきれません","いなかったとはいいきれません"},
+      {"いなかったとはいえません","いなかったとはいえません"},
+      {"いなかったとはかぎりません","いなかったとはかぎりません"},
+      {"いなかったとはんだんすることはできません","いなかったとはんだんすることはできません"},
+      {"いなかったとみられました","いなかったとみられました"},
+      {"いなかったとみられます","いなかったとみられます"},
+      {"いなかったわけではありません","いなかったわけではありません"},
+      {"あるとかんがえられました","あるとかんがえられました"},
+      {"あるとかんがえられます","あるとかんがえられます"},
+      {"あるとすいそくされました","あるとすいそくされました"},
+      {"あるとすいそくされます","あるとすいそくされます"},
+      {"あるとだんていすることはできません","あるとだんていすることはできません"},
+      {"あるとだんていできません","あるとだんていできません"},
+      {"あるとはいいきれません","あるとはいいきれません"},
+      {"あるとはいえません","あるとはいえません"},
+      {"あるとはかぎりません","あるとはかぎりません"},
+      {"あるとはんだんすることはできません","あるとはんだんすることはできません"},
+      {"あるとみられました","あるとみられました"},
+      {"あるとみられます","あるとみられます"},
+      {"あるわけではありません","あるわけではありません"},
+      {"あったとかんがえられました","あったとかんがえられました"},
+      {"あったとかんがえられます","あったとかんがえられます"},
+      {"あったとすいそくされました","あったとすいそくされました"},
+      {"あったとすいそくされます","あったとすいそくされます"},
+      {"あったとだんていすることはできません","あったとだんていすることはできません"},
+      {"あったとだんていできません","あったとだんていできません"},
+      {"あったとはいいきれません","あったとはいいきれません"},
+      {"あったとはいえません","あったとはいえません"},
+      {"あったとはかぎりません","あったとはかぎりません"},
+      {"あったとはんだんすることはできません","あったとはんだんすることはできません"},
+      {"あったとみられました","あったとみられました"},
+      {"あったとみられます","あったとみられます"},
+      {"あったわけではありません","あったわけではありません"},
+      {"いるあいだ","いるあいだ"},
+      {"いるあいだに","いるあいだに"},
+      {"いたあいだ","いたあいだ"},
+      {"いたあいだに","いたあいだに"},
+      {"いないあいだ","いないあいだ"},
+      {"いないあいだに","いないあいだに"},
+      {"いるとちゅうで","いるとちゅうで"},
+      {"いたとちゅうで","いたとちゅうで"},
+      {"いるうちに","いるうちに"},
+      {"いないうちに","いないうちに"},
+      {"いるかどうか","いるかどうか"},
+      {"いないかどうか","いないかどうか"},
+      {"からしばらく","からしばらく"},
+      {"からもういちど","からもういちど"},
+      {"はじめて","はじめて"},
+  };
+  for (const auto& ending : endings)
+    if (typed==ending.key||ending.key.starts_with(typed))return std::nullopt;
+  Choice repair;
+  for (const auto& [tail,surface] : endings) {
+    int cost=kNoMatch;
+    bool known_request_preview=false;
+    if (tail=="ください" || tail=="くださいませ" ||
+        tail=="おいてください" || tail=="みてください" ||
+        tail=="くださいますようおねがいいたします") {
+      const auto at=tail.find("ください");
+      const View before=tail.substr(0,at);
+      const View after=tail.substr(at+View("ください").size());
+      for (View bad : {"くたさい","くだい","くさだい","くだささい",
+                       "くください","くだださい"}) {
+        if (typed==std::string(before).append(bad).append(after)) {
+          cost=2;
+          known_request_preview=bad=="くたさい"||bad=="くだい"||bad=="くさだい";
+        }
+      }
+    }
+    if (tail=="います"||tail=="おります"||tail=="いました"||
+        tail=="おりました"||tail=="いません"||tail=="おりません") {
+      for (size_t at=kKana;at+kKana<tail.size();at+=kKana) {
+        if (typed==std::string(tail.substr(0,at+kKana)).append(
+                tail.substr(at,kKana)).append(tail.substr(at+kKana)))cost=2;
+      }
+    }
+    if (typed.starts_with(tail.substr(0,2*kKana))) {
+      cost=std::min(cost,FormalClosingEdit(typed,tail));
+      const int one=EditCost(typed,tail,false);
+      if (one<=2 && typed.ends_with(tail.substr(tail.size()-2*kKana)) &&
+          IsReversibleLiveReadingEdit(typed,tail)) cost=std::min(cost,one);
+    }
+    const bool dakuten=FixedAuxiliaryDakutenEdit(typed,tail);
+    const bool early_swap=FixedAuxiliaryEarlySwap(typed,tail);
+    const bool repeated_opening=FixedAuxiliaryRepeatedOpening(typed,tail);
+    if(dakuten||early_swap||repeated_opening)cost=std::min(cost,2);
+    const bool compound=cost>2&&(FixedAuxiliaryCompoundEdit(typed,tail)||FixedAuxiliarySokuonEdit(typed,tail));
+    if(compound)cost=std::min(cost,4);
+    if (cost<kNoMatch) {
+      const bool eligible=surface==tail&&
+          (known_request_preview||dakuten||early_swap||repeated_opening||(cost<=2&&IsReversibleLiveReadingEdit(typed,tail)));
+      repair.Offer(cost,std::string(surface),eligible);
+    }
+  }
+  if (repair.ambiguous||repair.surface.empty())return std::nullopt;
+  if (reversible_preview)*reversible_preview=repair.ConfidentPreview();
+  return std::move(repair.surface);
+}
+
+// A complete native independent-verb stem, not a noun or a connective.
+// The kana ending must be compatible with the renyo form. The existing
+// native POS and unchanged content witness remain mandatory.
+bool NativePoliteVerbBoundary(const NativeTeUnit& unit) {
+  if(!IsKana(unit.key)||unit.value.empty()||!unit.verb_left||
+     !unit.verb_right||unit.te_right||unit.connective_right||
+     unit.key!=unit.content_key||unit.value!=unit.content_value)return false;
+  const View last=unit.key.substr(unit.key.size()-kKana);
+  constexpr View stems[]={"い","き","ぎ","し","じ","ち","に","ひ","び","ぴ","み","り",
+                           "え","け","げ","せ","ぜ","て","で","ね","へ","べ","ぺ","め","れ"};
+  return std::find(std::begin(stems),std::end(stems),last)!=std::end(stems);
+}
+
+namespace {
+// Productive dependent clauses after a fully typed polite inflection.
+// Do not change the verb/copy head, negation, tense or modality. Only the
+// connective itself is eligible; complete and unfinished valid endings
+// remain protected. The caller has already witnessed the native lexical POS.
+constexpr View kPoliteConnectorHeads[]={"ます","ました","ません","ませんでした"};
+constexpr View kNominalConnectorHeads[]={"です","でした","でございます",
+    "でございました","ではありません","ではありませんでした",
+    "じゃありません","じゃありませんでした","ではないです",
+    "ではなかったです","じゃないです","じゃなかったです",
+    "である","であった","ではない","ではなかった","でない","でなかった"};
+constexpr View kAdjectiveConnectorHeads[]={"です"};
+constexpr View kNegativeConnectorHeads[]={"ない","なかった"};
+constexpr View kDesireConnectorHeads[]={"たい","たかった","たくない","たくなかった"};
+constexpr View kDependentConnectors[]={"ので","から","けれど","けれども","けど","けども","が","し"};
+constexpr View kProtectedPoliteTails[]={"か","ね","よ","よね","でしょう","でしょうか","でしょうね"};
+struct DependentRepair {
+  bool protected_tail=false;
+  std::optional<std::string> value;
+  bool preview=false;
+};
+DependentRepair RepairPoliteConnector(View typed,View native_tail,
+                                  std::span<const View> heads,
+                                  bool plain=false) {
+  DependentRepair result;
+  if(!IsKana(typed)||typed!=native_tail)return result;
+  View head;
+  for(View candidate:heads)
+    if(typed.starts_with(candidate)&&candidate.size()>head.size())head=candidate;
+  if(head.empty()&&!plain)return result;
+  const View tail=typed.substr(head.size());
+  if(tail.empty()){result.protected_tail=true;return result;}
+  for(const auto list:{std::span<const View>(kDependentConnectors),
+                      std::span<const View>(kProtectedPoliteTails)})
+    for(View suffix:list)
+      if(tail==suffix||suffix.starts_with(tail)){
+        result.protected_tail=true;return result;
+      }
+  Choice choice;
+  for(View suffix:kDependentConnectors){
+    if(suffix.size()<2*kKana)continue;
+    bool repeated=false,swap=false,missing=false,dakuten=false;
+    // Never remove a trailing repeated marker. Leave the original final
+    // connector spelling intact for a physical repeat or internal omission.
+    if(tail.size()==suffix.size()+kKana)
+      for(size_t i=0;i+kKana<suffix.size();i+=kKana)
+        repeated|=tail==std::string(suffix.substr(0,i+kKana))+
+            std::string(suffix.substr(i,kKana))+std::string(suffix.substr(i+kKana));
+    if(tail.size()+kKana==suffix.size())
+      for(size_t i=kKana;i+kKana<suffix.size();i+=kKana)
+        missing|=tail==std::string(suffix.substr(0,i))+std::string(suffix.substr(i+kKana));
+    if(tail.size()==suffix.size())
+      for(size_t i=0;i+kKana<suffix.size();i+=kKana){
+        if(suffix.substr(i,kKana)==suffix.substr(i+kKana,kKana))continue;
+        swap|=tail==std::string(suffix.substr(0,i))+std::string(suffix.substr(i+kKana,kKana))+
+            std::string(suffix.substr(i,kKana))+std::string(suffix.substr(i+2*kKana));
+      }
+    // The independently witnessed connective is one of these exact
+    // grammatical dakuten errors (not arbitrary voicing or substitution).
+    dakuten=(suffix=="ので"&&tail=="のて")||
+            (suffix=="けれど"&&tail=="けれと")||
+            (suffix=="けれども"&&tail=="けれとも")||
+            (suffix=="けど"&&tail=="けと")||
+            (suffix=="けども"&&tail=="けとも");
+    if(repeated||swap||missing||dakuten)
+      choice.Offer(2,std::string(head)+std::string(suffix),true);
+  }
+  if(choice.ambiguous){result.protected_tail=true;return result;}
+  if(!choice.surface.empty()){result.value=std::move(choice.surface);result.preview=!plain&&choice.ConfidentPreview();}
+  return result;
+}
+}  // namespace
+
+std::optional<std::string> RepairNativePoliteAuxiliary(
+    View typed, View native_tail, bool* reversible_preview) {
+  const auto dependent=RepairPoliteConnector(typed,native_tail,kPoliteConnectorHeads);
+  if(dependent.protected_tail||dependent.value){
+    if(reversible_preview)*reversible_preview=dependent.preview;
+    return dependent.value;
+  }
+  if(reversible_preview)*reversible_preview=false;
+  if(!IsKana(typed)||typed!=native_tail||typed.size()<3*kKana)return std::nullopt;
+  constexpr View endings[]={"ます","ました","ません","ませんでした","ましょう",
+                           "ましょうか","ますか","ましたか","ませんか",
+                           "ますでしょうか","ませんでしょうか"};
+  for(View ending:endings)
+    if(typed==ending||ending.starts_with(typed))return std::nullopt;
+  Choice repair;
+  for(View ending:endings) {
+    // Single physical repetition of an existing kana, never append a
+    // different ending, drop negation, or remove a final repeated marker.
+    bool repeated=false;
+    if(typed.size()==ending.size()+kKana) {
+      for(size_t i=0;i+kKana<ending.size();i+=kKana) {
+        if(typed==std::string(ending.substr(0,i+kKana)).append(
+            ending.substr(i,kKana)).append(ending.substr(i+kKana)))repeated=true;
+      }
+    }
+    const bool inside=typed.starts_with(ending.substr(0,2*kKana))&&
+        typed.ends_with(ending.substr(ending.size()-2*kKana))&&
+        EditCost(typed,ending,false)<=2&&IsReversibleLiveReadingEdit(typed,ending);
+    if(repeated||inside||FixedAuxiliaryDakutenEdit(typed,ending))repair.Offer(2,std::string(ending),true);
+    else if(FixedAuxiliaryCompoundEdit(typed,ending)||FixedAuxiliarySokuonEdit(typed,ending))repair.Offer(4,std::string(ending),false);
+  }
+  if(repair.ambiguous||repair.surface.empty())return std::nullopt;
+  if(reversible_preview)*reversible_preview=repair.ConfidentPreview();
+  return std::move(repair.surface);
+}
+
+// Native independent verb in a potential negative stem (mizenkei or
+// ichidan stem). Require the actual unchanged native verb/content witness;
+// spelling alone is not a grammatical boundary.
+bool NativeNegativeVerbBoundary(const NativeTeUnit& unit) {
+  if(!IsKana(unit.key)||unit.value.empty()||!unit.verb_left||
+     !unit.verb_right||unit.te_right||unit.connective_right||
+     unit.key!=unit.content_key||unit.value!=unit.content_value)return false;
+  const View last=unit.key.substr(unit.key.size()-kKana);
+  constexpr View endings[]={
+    "か","が","さ","ざ","た","だ","な","は","ば","ま","ら","わ","こ",
+    "い","き","ぎ","し","じ","ち","に","ひ","び","ぴ","み","り",
+    "え","け","げ","せ","ぜ","て","で","ね","へ","べ","ぺ","め","れ"
+  };
+  return std::find(std::begin(endings),std::end(endings),last)!=std::end(endings);
+}
+
+namespace {
+// Complete formal report constructions. Reuse the established anchored
+// kana-only repair policy and the caller's actual independent lexical POS;
+// exact/partial endings stay protected, ambiguous edits are rejected, and
+// preview remains reversible and opt-in. Never infer a factual outcome.
+template <size_t... N>
+constexpr auto JoinFormalEndings(const View (&...sets)[N]){
+  std::array<View,(N+...)> joined{};
+  size_t at=0;
+  auto add=[&](const auto& items){for(View value:items)joined[at++]=value;};
+  (add(sets),...);
+  return joined;
+}
+constexpr View kFormalCommon[]={
+    "ばあいにかぎり",
+    "ばあいにのみ",
+    "ばあいをのぞき",
+    "ばあいをのぞいて",
+    "ことをぜんていとして",
+    "ことをじょうけんとして",
+    "とかんがえられました",
+    "とかんがえられます",
+    "とすいそくされました",
+    "とすいそくされます",
+    "とだんていすることはできません",
+    "とだんていできません",
+    "とはいいきれません",
+    "とはいえません",
+    "とはかぎりません",
+    "とはんだんすることはできません",
+    "とみられました",
+    "とみられます",
+    "わけではありません",
+
+    "ばあい","ばあいは","ばあいには",
+    "ばあいも","かのうせいがあります","かのうせいがありません",
+    "かのうせいがありますか","かのうせいがあるでしょうか","おそれがあります",
+    "おそれがありません","おそれがありますか","おそれがあるでしょうか",
+    // Exact completed report/action or observed timing; preserve modality.
+    "さいに",
+    "さいは",
+    "さいには",
+    "じてんで",
+    "じてんでは",
+    "ことをかくにんします",
+    "ことをかくにんしました",
+    "ことをかくにんしてください",
+    "ことをかくにんしないでください",
+    "ことをかくにんしません",
+    "ことをかくにんしませんでした",
+    "ことをかくにんしたいです",
+    "ことをかくにんしますか",
+    "ことをかくにんしましたか",
+    "ことをほうこくします",
+    "ことをほうこくしました",
+    "ことをほうこくしてください",
+    "ことをほうこくしないでください",
+    "ことをほうこくしません",
+    "ことをほうこくしませんでした",
+    "ことをほうこくしたいです",
+    "ことをほうこくしますか",
+    "ことをほうこくしましたか",
+    "ことをきょうゆうします",
+    "ことをきょうゆうしました",
+    "ことをきょうゆうしてください",
+    "ことをきょうゆうしないでください",
+    "ことをきょうゆうしません",
+    "ことをきょうゆうしませんでした",
+    "ことをきょうゆうしたいです",
+    "ことをきょうゆうしますか",
+    "ことをきょうゆうしましたか",
+    "ことをせつめいします",
+    "ことをせつめいしました",
+    "ことをせつめいしてください",
+    "ことをせつめいしないでください",
+    "ことをせつめいしません",
+    "ことをせつめいしませんでした",
+    "ことをせつめいしたいです",
+    "ことをせつめいしますか",
+    "ことをせつめいしましたか",
+    "かどうかをかくにんします",
+    "かどうかをかくにんしました",
+    "かどうかをかくにんしてください",
+    "かどうかをかくにんしません",
+    "かどうかをかくにんしませんでした",
+    "かどうかをかくにんしないでください",
+    "かどうかをかくにんしたいです",
+    "かどうかをかくにんしますか",
+    "かどうかをかくにんしましたか",
+    "かどうかをちょうさします",
+    "かどうかをちょうさしました",
+    "かどうかをちょうさしてください",
+    "かどうかをちょうさしません",
+    "かどうかをちょうさしませんでした",
+    "かどうかをちょうさしないでください",
+    "かどうかをちょうさしたいです",
+    "かどうかをちょうさしますか",
+    "かどうかをちょうさしましたか",
+    "かどうかをはんだんします",
+    "かどうかをはんだんしました",
+    "かどうかをはんだんしてください",
+    "かどうかをはんだんしません",
+    "かどうかをはんだんしませんでした",
+    "かどうかをはんだんしないでください",
+    "かどうかをはんだんしたいです",
+    "かどうかをはんだんしますか",
+    "かどうかをはんだんしましたか",
+    "かどうかをけんしょうします",
+    "かどうかをけんしょうしました",
+    "かどうかをけんしょうしてください",
+    "かどうかをけんしょうしません",
+    "かどうかをけんしょうしませんでした",
+    "かどうかをけんしょうしないでください",
+    "かどうかをけんしょうしたいです",
+    "かどうかをけんしょうしますか",
+    "かどうかをけんしょうしましたか",
+};
+constexpr View kFormalPlanning[]={
+    "よていです","よていでした","よていはありません",
+    "みこみです","みこみでした","みこみはありません",
+};
+constexpr View kFormalVerbOnly[]={
+    "ひつようがあります","ひつようがありません","ひつようがありますか",
+    "ひつようがあるでしょうか","ことがひつようです","ことがひつようでした",
+    "まえに","まえには",
+    "ぜんえいぎょうび",
+    "たびに",
+    "ちょくぜん",
+    "ちょくぜんに",
+    "ちょくぜんまで",
+    "とどうじに",
+    "までのあいだ",
+    "までのあいだに",
+};
+constexpr View kFormalPastOnly[]={
+    "けっか","けっかをふまえ","けっかをふまえて",
+    "けっかとして",
+    "うえで","うえでは",
+    "ちょくごから",
+    "ちょくごに",
+    "とどうじに",
+    "よくえいぎょうび",
+    "じょうたいがつづいていました",
+    "じょうたいがつづいています",
+    "ままのじょうたい",
+    "ままのじょうたいで",
+};
+constexpr View kFormalState[]={
+    "じょうたいがつづいていました",
+    "じょうたいがつづいています",
+    "ままのじょうたい",
+    "ままのじょうたいで",
+};
+constexpr View kFormalNegative[]={
+    "ないばあいにかぎり",
+    "ないばあいにのみ",
+    "ないばあいをのぞき",
+    "ないばあいをのぞいて",
+    "ないことをぜんていとして",
+    "ないことをじょうけんとして",
+    "なかったばあいにかぎり",
+    "なかったばあいにのみ",
+    "なかったばあいをのぞき",
+    "なかったばあいをのぞいて",
+    "なかったことをぜんていとして",
+    "なかったことをじょうけんとして",
+    "ないとかんがえられました",
+    "ないとかんがえられます",
+    "ないとすいそくされました",
+    "ないとすいそくされます",
+    "ないとだんていすることはできません",
+    "ないとだんていできません",
+    "ないとはいいきれません",
+    "ないとはいえません",
+    "ないとはかぎりません",
+    "ないとはんだんすることはできません",
+    "ないとみられました",
+    "ないとみられます",
+    "ないわけではありません",
+    "なかったとかんがえられました",
+    "なかったとかんがえられます",
+    "なかったとすいそくされました",
+    "なかったとすいそくされます",
+    "なかったとだんていすることはできません",
+    "なかったとだんていできません",
+    "なかったとはいいきれません",
+    "なかったとはいえません",
+    "なかったとはかぎりません",
+    "なかったとはんだんすることはできません",
+    "なかったとみられました",
+    "なかったとみられます",
+    "なかったわけではありません",
+
+    "ないじょうたいがつづいていました", "なかったじょうたいがつづいていました",
+    "ないじょうたいがつづいています", "なかったじょうたいがつづいています",
+    "ないままのじょうたい", "なかったままのじょうたい",
+    "ないままのじょうたいで", "なかったままのじょうたいで",
+
+    "ないばあい","ないばあいは","ないばあいには",
+    "ないばあいも","ないかのうせいがあります","ないかのうせいがありません",
+    "ないかのうせいがありますか","ないかのうせいがあるでしょうか","ないおそれがあります",
+    "ないおそれがありません","ないおそれがありますか","ないおそれがあるでしょうか",
+    "なかったばあい","なかったばあいは","なかったばあいには",
+    "なかったばあいも","なかったかのうせいがあります","なかったかのうせいがありません",
+    "なかったかのうせいがありますか","なかったかのうせいがあるでしょうか","なかったおそれがあります",
+    "なかったおそれがありません","なかったおそれがありますか","なかったおそれがあるでしょうか",
+    "ないよていです","ないよていでした","ないよていはありません",
+    "ないみこみです","ないみこみでした","ないみこみはありません",
+    "ないさいに", "なかったさいに",
+    "ないさいは", "なかったさいは",
+    "ないさいには", "なかったさいには",
+    "ないじてんで", "なかったじてんで",
+    "ないじてんでは", "なかったじてんでは",
+    "ないことをかくにんします", "なかったことをかくにんします",
+    "ないことをかくにんしました", "なかったことをかくにんしました",
+    "ないことをかくにんしてください", "なかったことをかくにんしてください",
+    "ないことをかくにんしないでください", "なかったことをかくにんしないでください",
+    "ないことをかくにんしません", "なかったことをかくにんしません",
+    "ないことをかくにんしませんでした", "なかったことをかくにんしませんでした",
+    "ないことをかくにんしたいです", "なかったことをかくにんしたいです",
+    "ないことをかくにんしますか", "なかったことをかくにんしますか",
+    "ないことをかくにんしましたか", "なかったことをかくにんしましたか",
+    "ないことをほうこくします", "なかったことをほうこくします",
+    "ないことをほうこくしました", "なかったことをほうこくしました",
+    "ないことをほうこくしてください", "なかったことをほうこくしてください",
+    "ないことをほうこくしないでください", "なかったことをほうこくしないでください",
+    "ないことをほうこくしません", "なかったことをほうこくしません",
+    "ないことをほうこくしませんでした", "なかったことをほうこくしませんでした",
+    "ないことをほうこくしたいです", "なかったことをほうこくしたいです",
+    "ないことをほうこくしますか", "なかったことをほうこくしますか",
+    "ないことをほうこくしましたか", "なかったことをほうこくしましたか",
+    "ないことをきょうゆうします", "なかったことをきょうゆうします",
+    "ないことをきょうゆうしました", "なかったことをきょうゆうしました",
+    "ないことをきょうゆうしてください", "なかったことをきょうゆうしてください",
+    "ないことをきょうゆうしないでください", "なかったことをきょうゆうしないでください",
+    "ないことをきょうゆうしません", "なかったことをきょうゆうしません",
+    "ないことをきょうゆうしませんでした", "なかったことをきょうゆうしませんでした",
+    "ないことをきょうゆうしたいです", "なかったことをきょうゆうしたいです",
+    "ないことをきょうゆうしますか", "なかったことをきょうゆうしますか",
+    "ないことをきょうゆうしましたか", "なかったことをきょうゆうしましたか",
+    "ないことをせつめいします", "なかったことをせつめいします",
+    "ないことをせつめいしました", "なかったことをせつめいしました",
+    "ないことをせつめいしてください", "なかったことをせつめいしてください",
+    "ないことをせつめいしないでください", "なかったことをせつめいしないでください",
+    "ないことをせつめいしません", "なかったことをせつめいしません",
+    "ないことをせつめいしませんでした", "なかったことをせつめいしませんでした",
+    "ないことをせつめいしたいです", "なかったことをせつめいしたいです",
+    "ないことをせつめいしますか", "なかったことをせつめいしますか",
+    "ないことをせつめいしましたか", "なかったことをせつめいしましたか",
+    "ないかどうかをかくにんします", "なかったかどうかをかくにんします",
+    "ないかどうかをかくにんしました", "なかったかどうかをかくにんしました",
+    "ないかどうかをかくにんしてください", "なかったかどうかをかくにんしてください",
+    "ないかどうかをかくにんしません", "なかったかどうかをかくにんしません",
+    "ないかどうかをかくにんしませんでした", "なかったかどうかをかくにんしませんでした",
+    "ないかどうかをかくにんしないでください", "なかったかどうかをかくにんしないでください",
+    "ないかどうかをかくにんしたいです", "なかったかどうかをかくにんしたいです",
+    "ないかどうかをかくにんしますか", "なかったかどうかをかくにんしますか",
+    "ないかどうかをかくにんしましたか", "なかったかどうかをかくにんしましたか",
+    "ないかどうかをちょうさします", "なかったかどうかをちょうさします",
+    "ないかどうかをちょうさしました", "なかったかどうかをちょうさしました",
+    "ないかどうかをちょうさしてください", "なかったかどうかをちょうさしてください",
+    "ないかどうかをちょうさしません", "なかったかどうかをちょうさしません",
+    "ないかどうかをちょうさしませんでした", "なかったかどうかをちょうさしませんでした",
+    "ないかどうかをちょうさしないでください", "なかったかどうかをちょうさしないでください",
+    "ないかどうかをちょうさしたいです", "なかったかどうかをちょうさしたいです",
+    "ないかどうかをちょうさしますか", "なかったかどうかをちょうさしますか",
+    "ないかどうかをちょうさしましたか", "なかったかどうかをちょうさしましたか",
+    "ないかどうかをはんだんします", "なかったかどうかをはんだんします",
+    "ないかどうかをはんだんしました", "なかったかどうかをはんだんしました",
+    "ないかどうかをはんだんしてください", "なかったかどうかをはんだんしてください",
+    "ないかどうかをはんだんしません", "なかったかどうかをはんだんしません",
+    "ないかどうかをはんだんしませんでした", "なかったかどうかをはんだんしませんでした",
+    "ないかどうかをはんだんしないでください", "なかったかどうかをはんだんしないでください",
+    "ないかどうかをはんだんしたいです", "なかったかどうかをはんだんしたいです",
+    "ないかどうかをはんだんしますか", "なかったかどうかをはんだんしますか",
+    "ないかどうかをはんだんしましたか", "なかったかどうかをはんだんしましたか",
+    "ないかどうかをけんしょうします", "なかったかどうかをけんしょうします",
+    "ないかどうかをけんしょうしました", "なかったかどうかをけんしょうしました",
+    "ないかどうかをけんしょうしてください", "なかったかどうかをけんしょうしてください",
+    "ないかどうかをけんしょうしません", "なかったかどうかをけんしょうしません",
+    "ないかどうかをけんしょうしませんでした", "なかったかどうかをけんしょうしませんでした",
+    "ないかどうかをけんしょうしないでください", "なかったかどうかをけんしょうしないでください",
+    "ないかどうかをけんしょうしたいです", "なかったかどうかをけんしょうしたいです",
+    "ないかどうかをけんしょうしますか", "なかったかどうかをけんしょうしますか",
+    "ないかどうかをけんしょうしましたか", "なかったかどうかをけんしょうしましたか",
+};
+
+std::optional<std::string> RepairNativeAnchoredAuxiliary(
+    View typed, View native_tail, std::span<const View> endings,
+    bool* reversible_preview) {
+  if(reversible_preview)*reversible_preview=false;
+  if(!IsKana(typed)||typed!=native_tail||typed.size()<3*kKana)return std::nullopt;
+  for(View ending:endings)
+    if(typed==ending||ending.starts_with(typed))return std::nullopt;
+  Choice repair;
+  for(View ending:endings){
+    bool repeat=false,internal=false;
+    if(typed.size()==ending.size()+kKana){
+      for(size_t i=0;i+kKana<ending.size();i+=kKana){
+        if(typed==std::string(ending.substr(0,i+kKana)).append(
+            ending.substr(i,kKana)).append(ending.substr(i+kKana))){
+          repeat=true;
+          internal|=i>0;
+        }
+      }
+    }
+    const bool inside=ending.size()>=5*kKana&&
+      typed.starts_with(ending.substr(0,2*kKana))&&
+      typed.ends_with(ending.substr(ending.size()-2*kKana))&&
+      EditCost(typed,ending,false)<=2&&IsReversibleLiveReadingEdit(typed,ending);
+    const bool dakuten=FixedAuxiliaryDakutenEdit(typed,ending);
+    const bool early_swap=FixedAuxiliaryEarlySwap(typed,ending);
+    const bool repeated_opening=FixedAuxiliaryRepeatedOpening(typed,ending);
+    if(repeat||inside||dakuten||early_swap||repeated_opening){
+      // Short or first-kana repetitions are explicit-only. Do not silently
+      // rewrite a minimal or incomplete ending during live input.
+      const bool preview=(internal&&ending.size()>=4*kKana)||inside||dakuten||early_swap||repeated_opening;
+      repair.Offer(2,std::string(ending),preview);
+    }else if(FixedAuxiliaryCompoundEdit(typed,ending)||FixedAuxiliarySokuonEdit(typed,ending)){
+      repair.Offer(4,std::string(ending),false);
+    }
+  }
+  if(repair.ambiguous||repair.surface.empty())return std::nullopt;
+  if(reversible_preview)*reversible_preview=repair.ConfidentPreview();
+  return std::move(repair.surface);
+}
+}  // namespace
+
+std::optional<std::string> RepairNativeNegativeAuxiliary(
+    View typed, View native_tail, bool* reversible_preview) {
+  const auto dependent=RepairPoliteConnector(typed,native_tail,kNegativeConnectorHeads);
+  if(dependent.protected_tail||dependent.value){
+    if(reversible_preview)*reversible_preview=dependent.preview;
+    return dependent.value;
+  }
+  constexpr View endings[]={
+    "ない","ないで","なくて","なくても","なかった","なかったら",
+    "なければ","ないと","ないように","ないでください","ないでくださいませ",
+    "ないです","なかったです","ないでしょうか","なかったでしょうか",
+    "なければなりません","なくてはいけません","なくてもいいです",
+  };
+  const auto combined=JoinFormalEndings(endings,kFormalNegative);
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,combined,reversible_preview);
+}
+
+std::optional<std::string> RepairNativeDesireAuxiliary(
+    View typed, View native_tail, bool* reversible_preview) {
+  const auto dependent=RepairPoliteConnector(typed,native_tail,kDesireConnectorHeads);
+  if(dependent.protected_tail||dependent.value){
+    if(reversible_preview)*reversible_preview=dependent.preview;
+    return dependent.value;
+  }
+  constexpr View endings[]={
+    "たい","たかった","たくない","たくなかった","たくて","たければ",
+    "たいです","たかったです","たくないです","たくなかったです",
+    "たくありません","たくありませんでした","たいのですが",
+    "たいとおもいます","たいとおもっています","たいとおもっております",
+    "たくないとおもいます","たかったとおもいます","たくても",
+    "たいですか","たかったですか","たくないですか",
+  };
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+// Unlike general lexical correction, this requires a witnessed native
+// content noun and a completed connective. A repeated internal kana or
+// one specifically vetted missing dakuten/sokuon spelling can be repaired.
+// Correct/unfinished alternates stay protected; never infer a lexical head.
+std::optional<std::string> RepairNativeNounReportConnector(
+    View typed,View native_tail,bool* reversible_preview){
+  if(reversible_preview)*reversible_preview=false;
+  if(typed!=native_tail||!IsKana(typed)||typed.size()<3*kKana||typed.size()>144)return std::nullopt;
+  constexpr View forms[]={
+    "により","によって","によりまして","において","における","について","につきまして",
+    "につきましては","にかんして","にかんする","にたいして","にたいする",
+    "にともない","にともなって","にもとづき","にもとづいて","にしたがい","にしたがって",
+    "におうじて","にあわせて","のため","のために","のとおり",
+    "をふまえ","をふまえて","をつうじて","をふくめ","をふくめて","をのぞき","をのぞいて",
+    "をたいしょうとして","のいっかんとして","のかんてんから","のはんいないで",
+    "のじょうきょうにおうじて","にさきだち","にくわえて","とくらべて","とのひかく",
+    "にむけて",
+    "にきいんして",
+    "にきいんする",
+    "をりゆうとして",
+    "をもとにして",
+    "のゆうむにかかわらず",
+    "にかかわらず",
+    "にかぎって",
+    "にかぎらず",
+    "だけではなく",
+    "をちゅうしんとして",
+    "をこうりょして",
+    "とへいこうして",
+    "のけっかをうけて",
+    "にあたって",
+    "にさいして",
+    "をきてんとして",
+    "をぜんていとして",
+    "をじょうけんとして",
+  };
+  // Neighboring forms protect exact/unfinished readings but are not
+  // themselves added as repair targets.
+  constexpr View protected_neighbors[]={
+    "にむけ","にむけた","にきいんした","にかかわる","にかかわり","にかかわらない",
+    "にかぎり","にかぎる","にかぎらない","だけではない","をこうりょする",
+    "とへいこうする","にあたり","にあたる","にさいする","をぜんていとする","をじょうけんとする",
+  };
+  for(View form:protected_neighbors)if(typed==form||form.starts_with(typed))return std::nullopt;
+  for(View form:forms)if(typed==form||form.starts_with(typed))return std::nullopt;
+  std::optional<std::string> answer;
+  bool preview=false;
+  auto offer=[&](View form,bool safe){
+    if(answer&&*answer!=form)return false;
+    if(answer)preview=preview&&safe;
+    else{answer=std::string(form);preview=safe;}
+    return true;
+  };
+  // Fixed readings only; no fuzzy dictionary edit or lexical substitution.
+  // In particular, do not turn ordinary 「にしたかい」 into に従い or
+  // 「のいかんとして」 into 一環として; both can have another reading.
+  struct Fixed {View typed,target;bool safe;};
+  constexpr Fixed fixed[]={
+    {"によて","によって",false},{"によつて","によって",false},
+    {"にともなて","にともなって",false},{"にともなつて","にともなって",false},
+    {"にしたがて","にしたがって",false},{"にしたがつて","にしたがって",false},
+    {"のいつかんとして","のいっかんとして",false},
+    {"にもとつき","にもとづき",false},{"にもとついて","にもとづいて",true},
+    {"にしたかって","にしたがって",true},
+    {"におうして","におうじて",false},{"をつうして","をつうじて",false},
+    {"をのそき","をのぞき",false},{"をのそいて","をのぞいて",true},
+    {"にさきたち","にさきだち",false},{"とくらへて","とくらべて",false},
+    {"のじょうきょうにおうして","のじょうきょうにおうじて",false},
+  };
+  for(const auto& item:fixed)if(typed==item.typed&&!offer(item.target,item.safe))return std::nullopt;
+  for(View form:forms){
+    if(typed.size()!=form.size()+kKana)continue;
+    for(size_t at=kKana;at+kKana<form.size();at+=kKana){
+      if(typed!=std::string(form.substr(0,at+kKana)).append(form.substr(at,kKana)).append(form.substr(at+kKana)))continue;
+      if(!offer(form,form.size()>=4*kKana&&IsReversibleLiveReadingEdit(typed,form)))return std::nullopt;
+    }
+  }
+  if(answer&&reversible_preview)*reversible_preview=preview;
+  return answer;
+}
+
+// Only unchanged native lexical noun/adjectival units are eligible; a
+// nominal POS witness is required on both ends. Do not consume particles.
+bool NativeCopulaBoundary(const NativeTeUnit& unit, bool nominal_left,
+                         bool nominal_right) {
+  return nominal_left && nominal_right && IsKana(unit.key) &&
+      !unit.value.empty() && unit.key==unit.content_key &&
+      unit.value==unit.content_value;
+}
+
+std::optional<std::string> RepairNativeCopulaAuxiliary(
+    View typed, View native_tail, bool* reversible_preview) {
+  const auto dependent=RepairPoliteConnector(typed,native_tail,kNominalConnectorHeads);
+  if(dependent.protected_tail||dependent.value){
+    if(reversible_preview)*reversible_preview=dependent.preview;
+    return dependent.value;
+  }
+  constexpr View endings[]={
+    "です","でした","ですか","でしたか","ですね","ですよね",
+    "でしょう","でしょうか","でしょうね","でございます",
+    "でございました","でございますか","ではありません",
+    "ではありませんでした","ではありませんか","ではないです",
+    "ではなかったです","ではないでしょうか","ではなかったでしょうか",
+    "じゃありません","じゃありませんでした","じゃないです",
+    "じゃなかったです","じゃないでしょうか","じゃなかったでしょうか",
+    // Plain/formal nominal clauses: do not convert tense, negation,
+    // speculation or a valid partial. A complete lexical POS boundary is
+    // independently checked by the native caller.
+    "である","であり","であった","であって","であっても","であれば","であれ",
+    "であろう","であろうか","でありながら","でありました","であります",
+    "であるため","であったため","であることから","であったことから",
+    "であること","であったこと","であることを","であったことを",
+    "であることが","であったことが","であると","であったと",
+    "であるという","であったという","であるということ","であったということ",
+    "であるか","であるかどうか","であるとは","であるなら","であるならば",
+    "であったか","であったかどうか","であったなら","であったならば",
+    "であるとおもいます","であるとかんがえます",
+    "ではない","ではなかった","ではなく","ではなくて","ではなくても",
+    "ではなければ","ではないか","ではなかったか","ではないため","ではなかったため",
+    "ではないこと","ではないことから","ではなかったことから",
+    "ではないと","ではなかったと","ではないという","ではないかどうか",
+    "でない","でなかった","でなく","でなくて","でなくても","でなければ",
+    "でないため","でなかったため","でないこと","でないことから","でないか",
+    "じゃない","じゃなかった","じゃなく","じゃなくて","じゃなくても",
+  };
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+// The caller verifies both native POS ends are independent dictionary-form
+// verbs. The lexical head must be complete and unchanged in the native top.
+bool NativeTerminalVerbBoundary(const NativeTeUnit& unit) {
+  if(!IsKana(unit.key)||unit.value.empty()||!unit.verb_left||
+     !unit.verb_right||unit.te_right||unit.connective_right||
+     unit.key!=unit.content_key||unit.value!=unit.content_value)return false;
+  const View suffix=unit.key.substr(unit.key.size()-kKana);
+  constexpr View terminal[]={"う","く","ぐ","す","つ","ぬ","ぶ","む","る"};
+  return std::find(std::begin(terminal),std::end(terminal),suffix)!=std::end(terminal);
+}
+
+std::optional<std::string> RepairNativeTerminalClause(
+    View typed,View native_tail,bool* reversible_preview) {
+  constexpr View endings[]={
+    "ようにします","ようにしました","ようにしてください",
+    "ようにしていただけますか","ようにしていただけませんか",
+    "ようにしています","ようにしていました","ようにしております",
+    "ようにしておきます","ようにしておいてください",
+    "ことにします","ことにしました","ことになります","ことになりました",
+    "ことができます","ことができました","ことができません",
+    "ことができませんでした","ことができるでしょうか","ことはできますか",
+    "ことはありません","ことはありませんでした","ことがあります",
+    "ことがありました","こともあります","こともありません",
+    "までおまちください","までおまちいただけますか",
+  };
+  const auto combined=JoinFormalEndings(endings,kFormalCommon,kFormalPlanning,kFormalVerbOnly);
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,combined,reversible_preview);
+}
+
+// No adjective inference from spelling alone. The whole native lexical
+// candidate must be unchanged and both endpoints must prove the dictionary form.
+// -ku is a distinct native adjective inflection. Spelling alone cannot
+// distinguish the continuative of a verb or the end of a noun.
+bool NativeAdjectiveKuBoundary(const NativeTeUnit& unit,bool adjective_left,bool adjective_right){
+  return adjective_left&&adjective_right&&IsKana(unit.key)&&unit.key.size()>=2*kKana&&
+      unit.key.ends_with("く")&&unit.value.size()>kKana&&unit.value.ends_with("く")&&
+      unit.key==unit.content_key&&unit.value==unit.content_value;
+}
+
+std::optional<std::string> RepairNativeAdjectiveKu(View typed,View native_tail,bool* reversible_preview){
+  if(reversible_preview)*reversible_preview=false;
+  if(typed!=native_tail||!IsKana(typed))return std::nullopt;
+  constexpr View heads[]={"ない","なかった","ありません","ありませんでした",
+    "なります","なりました","なりません","なりませんでした"};
+  const auto dependent=RepairPoliteConnector(typed,native_tail,heads);
+  if(dependent.protected_tail||dependent.value){
+    if(reversible_preview)*reversible_preview=dependent.preview;return dependent.value;
+  }
+  // Include complete valid neighboring forms to protect questions,
+  // negation, conjunction and partial compositions from forced repairs.
+  constexpr View endings[]={
+    "ない","ないです","ないですか","ないでしょうか","ないですね","ないか","ないよ",
+    "ないので","ないのですが","ないけれど","ないから","ないため","ないばあい",
+    "なかった","なかったです","なかったですか","なかったでしょうか","なかったので",
+    "なかったのですが","なかったため","なかったばあい","なかったら","なかったか",
+    "なくて","なくても","なくない","なくなかった","なくなって","なくなりました",
+    "なくなります","なければ","ならない","ならなかった","ならないです",
+    "ありません","ありませんか","ありませんでした","ありませんでしたか",
+    "ありませんでしょうか","ありませんので","ありませんでしたので",
+    "なる","なれば","なりそう","なりそうです","なります","なりました",
+    "なりません","なりませんでした","なりますか","なりましたか","なりませんか",
+    "なりますので","なりましたので","なりませんので","なって","なっています",
+    "なっていました","なっていません","なっていませんでした","なってしまいました",
+    "なるでしょうか","なっているでしょうか","なっていないでしょうか",
+    "て","ても","ては","てよい","ていい","てよかった","てよかったです",
+    "てこまります","てこまりました","てこまっています","てすみません",
+    "てもうしわけありません","てもうしわけありませんでした",
+    // Completed formal continuations of the observed adjective head.
+    "ないばあい",
+    "ないばあいは",
+    "ないばあいには",
+    "ないとかんがえられました",
+    "ないとかんがえられます",
+    "ないとすいそくされました",
+    "ないとすいそくされます",
+    "ないとだんていすることはできません",
+    "ないとだんていできません",
+    "ないとはいいきれません",
+    "ないとはいえません",
+    "ないとはかぎりません",
+    "ないとはんだんすることはできません",
+    "ないとみられました",
+    "ないとみられます",
+    "ないわけではありません",
+    "なかったとかんがえられました",
+    "なかったとかんがえられます",
+    "なかったとすいそくされました",
+    "なかったとすいそくされます",
+    "なかったとだんていすることはできません",
+    "なかったとだんていできません",
+    "なかったとはいいきれません",
+    "なかったとはいえません",
+    "なかったとはかぎりません",
+    "なかったとはんだんすることはできません",
+    "なかったとみられました",
+    "なかったとみられます",
+    "なかったわけではありません",
+    "なるとかんがえられました",
+    "なるとかんがえられます",
+    "なるとすいそくされました",
+    "なるとすいそくされます",
+    "なるとだんていすることはできません",
+    "なるとだんていできません",
+    "なるとはいいきれません",
+    "なるとはいえません",
+    "なるとはかぎりません",
+    "なるとはんだんすることはできません",
+    "なるとみられました",
+    "なるとみられます",
+    "なるわけではありません",
+    "なったとかんがえられました",
+    "なったとかんがえられます",
+    "なったとすいそくされました",
+    "なったとすいそくされます",
+    "なったとだんていすることはできません",
+    "なったとだんていできません",
+    "なったとはいいきれません",
+    "なったとはいえません",
+    "なったとはかぎりません",
+    "なったとはんだんすることはできません",
+    "なったとみられました",
+    "なったとみられます",
+    "なったわけではありません",
+    "ないかのうせいがあります",
+    "ないかのうせいがありますか",
+    "ないかのうせいがありません",
+    "ないおそれがあります",
+    "ないおそれがありますか",
+    "ないさいに",
+    "ないさいには",
+    "ないじてんで",
+    "ないことをかくにんします",
+    "ないことをかくにんしました",
+    "ないことをかくにんしてください",
+    "ないことをほうこくします",
+    "ないことをほうこくしました",
+    "ないことをきょうゆうします",
+    "ないことをきょうゆうしました",
+    "ないことをせつめいします",
+    "ないことをせつめいしました",
+    "なかったばあい",
+    "なかったばあいは",
+    "なかったばあいには",
+    "なかったかのうせいがあります",
+    "なかったかのうせいがありますか",
+    "なかったかのうせいがありません",
+    "なかったおそれがあります",
+    "なかったおそれがありますか",
+    "なかったさいに",
+    "なかったさいには",
+    "なかったじてんで",
+    "なかったことをかくにんします",
+    "なかったことをかくにんしました",
+    "なかったことをかくにんしてください",
+    "なかったことをほうこくします",
+    "なかったことをほうこくしました",
+    "なかったことをきょうゆうします",
+    "なかったことをきょうゆうしました",
+    "なかったことをせつめいします",
+    "なかったことをせつめいしました",
+    "なるばあい",
+    "なるばあいは",
+    "なるばあいには",
+    "なるかのうせいがあります",
+    "なるかのうせいがありますか",
+    "なるかのうせいがありません",
+    "なるおそれがあります",
+    "なるおそれがありますか",
+    "なるさいに",
+    "なるさいには",
+    "なるじてんで",
+    "なることをかくにんします",
+    "なることをかくにんしました",
+    "なることをかくにんしてください",
+    "なることをほうこくします",
+    "なることをほうこくしました",
+    "なることをきょうゆうします",
+    "なることをきょうゆうしました",
+    "なることをせつめいします",
+    "なることをせつめいしました",
+    "なったばあい",
+    "なったばあいは",
+    "なったばあいには",
+    "なったかのうせいがあります",
+    "なったかのうせいがありますか",
+    "なったかのうせいがありません",
+    "なったおそれがあります",
+    "なったおそれがありますか",
+    "なったさいに",
+    "なったさいには",
+    "なったじてんで",
+    "なったことをかくにんします",
+    "なったことをかくにんしました",
+    "なったことをかくにんしてください",
+    "なったことをほうこくします",
+    "なったことをほうこくしました",
+    "なったことをきょうゆうします",
+    "なったことをきょうゆうしました",
+    "なったことをせつめいします",
+    "なったことをせつめいしました",
+    "ないかどうかをかくにんします",
+    "ないかどうかをかくにんしました",
+    "ないかどうかをかくにんしてください",
+    "ないかどうかをかくにんしません",
+    "ないかどうかをかくにんしませんでした",
+    "ないかどうかをかくにんしないでください",
+    "ないかどうかをかくにんしたいです",
+    "ないかどうかをかくにんしますか",
+    "ないかどうかをかくにんしましたか",
+    "ないかどうかをちょうさします",
+    "ないかどうかをちょうさしました",
+    "ないかどうかをちょうさしてください",
+    "ないかどうかをちょうさしません",
+    "ないかどうかをちょうさしませんでした",
+    "ないかどうかをちょうさしないでください",
+    "ないかどうかをちょうさしたいです",
+    "ないかどうかをちょうさしますか",
+    "ないかどうかをちょうさしましたか",
+    "ないかどうかをはんだんします",
+    "ないかどうかをはんだんしました",
+    "ないかどうかをはんだんしてください",
+    "ないかどうかをはんだんしません",
+    "ないかどうかをはんだんしませんでした",
+    "ないかどうかをはんだんしないでください",
+    "ないかどうかをはんだんしたいです",
+    "ないかどうかをはんだんしますか",
+    "ないかどうかをはんだんしましたか",
+    "ないかどうかをけんしょうします",
+    "ないかどうかをけんしょうしました",
+    "ないかどうかをけんしょうしてください",
+    "ないかどうかをけんしょうしません",
+    "ないかどうかをけんしょうしませんでした",
+    "ないかどうかをけんしょうしないでください",
+    "ないかどうかをけんしょうしたいです",
+    "ないかどうかをけんしょうしますか",
+    "ないかどうかをけんしょうしましたか",
+    "なかったかどうかをかくにんします",
+    "なかったかどうかをかくにんしました",
+    "なかったかどうかをかくにんしてください",
+    "なかったかどうかをかくにんしません",
+    "なかったかどうかをかくにんしませんでした",
+    "なかったかどうかをかくにんしないでください",
+    "なかったかどうかをかくにんしたいです",
+    "なかったかどうかをかくにんしますか",
+    "なかったかどうかをかくにんしましたか",
+    "なかったかどうかをちょうさします",
+    "なかったかどうかをちょうさしました",
+    "なかったかどうかをちょうさしてください",
+    "なかったかどうかをちょうさしません",
+    "なかったかどうかをちょうさしませんでした",
+    "なかったかどうかをちょうさしないでください",
+    "なかったかどうかをちょうさしたいです",
+    "なかったかどうかをちょうさしますか",
+    "なかったかどうかをちょうさしましたか",
+    "なかったかどうかをはんだんします",
+    "なかったかどうかをはんだんしました",
+    "なかったかどうかをはんだんしてください",
+    "なかったかどうかをはんだんしません",
+    "なかったかどうかをはんだんしませんでした",
+    "なかったかどうかをはんだんしないでください",
+    "なかったかどうかをはんだんしたいです",
+    "なかったかどうかをはんだんしますか",
+    "なかったかどうかをはんだんしましたか",
+    "なかったかどうかをけんしょうします",
+    "なかったかどうかをけんしょうしました",
+    "なかったかどうかをけんしょうしてください",
+    "なかったかどうかをけんしょうしません",
+    "なかったかどうかをけんしょうしませんでした",
+    "なかったかどうかをけんしょうしないでください",
+    "なかったかどうかをけんしょうしたいです",
+    "なかったかどうかをけんしょうしますか",
+    "なかったかどうかをけんしょうしましたか",
+    "なるかどうかをかくにんします",
+    "なるかどうかをかくにんしました",
+    "なるかどうかをかくにんしてください",
+    "なるかどうかをかくにんしません",
+    "なるかどうかをかくにんしませんでした",
+    "なるかどうかをかくにんしないでください",
+    "なるかどうかをかくにんしたいです",
+    "なるかどうかをかくにんしますか",
+    "なるかどうかをかくにんしましたか",
+    "なるかどうかをちょうさします",
+    "なるかどうかをちょうさしました",
+    "なるかどうかをちょうさしてください",
+    "なるかどうかをちょうさしません",
+    "なるかどうかをちょうさしませんでした",
+    "なるかどうかをちょうさしないでください",
+    "なるかどうかをちょうさしたいです",
+    "なるかどうかをちょうさしますか",
+    "なるかどうかをちょうさしましたか",
+    "なるかどうかをはんだんします",
+    "なるかどうかをはんだんしました",
+    "なるかどうかをはんだんしてください",
+    "なるかどうかをはんだんしません",
+    "なるかどうかをはんだんしませんでした",
+    "なるかどうかをはんだんしないでください",
+    "なるかどうかをはんだんしたいです",
+    "なるかどうかをはんだんしますか",
+    "なるかどうかをはんだんしましたか",
+    "なるかどうかをけんしょうします",
+    "なるかどうかをけんしょうしました",
+    "なるかどうかをけんしょうしてください",
+    "なるかどうかをけんしょうしません",
+    "なるかどうかをけんしょうしませんでした",
+    "なるかどうかをけんしょうしないでください",
+    "なるかどうかをけんしょうしたいです",
+    "なるかどうかをけんしょうしますか",
+    "なるかどうかをけんしょうしましたか",
+    "なったかどうかをかくにんします",
+    "なったかどうかをかくにんしました",
+    "なったかどうかをかくにんしてください",
+    "なったかどうかをかくにんしません",
+    "なったかどうかをかくにんしませんでした",
+    "なったかどうかをかくにんしないでください",
+    "なったかどうかをかくにんしたいです",
+    "なったかどうかをかくにんしますか",
+    "なったかどうかをかくにんしましたか",
+    "なったかどうかをちょうさします",
+    "なったかどうかをちょうさしました",
+    "なったかどうかをちょうさしてください",
+    "なったかどうかをちょうさしません",
+    "なったかどうかをちょうさしませんでした",
+    "なったかどうかをちょうさしないでください",
+    "なったかどうかをちょうさしたいです",
+    "なったかどうかをちょうさしますか",
+    "なったかどうかをちょうさしましたか",
+    "なったかどうかをはんだんします",
+    "なったかどうかをはんだんしました",
+    "なったかどうかをはんだんしてください",
+    "なったかどうかをはんだんしません",
+    "なったかどうかをはんだんしませんでした",
+    "なったかどうかをはんだんしないでください",
+    "なったかどうかをはんだんしたいです",
+    "なったかどうかをはんだんしますか",
+    "なったかどうかをはんだんしましたか",
+    "なったかどうかをけんしょうします",
+    "なったかどうかをけんしょうしました",
+    "なったかどうかをけんしょうしてください",
+    "なったかどうかをけんしょうしません",
+    "なったかどうかをけんしょうしませんでした",
+    "なったかどうかをけんしょうしないでください",
+    "なったかどうかをけんしょうしたいです",
+    "なったかどうかをけんしょうしますか",
+    "なったかどうかをけんしょうしましたか",
+    "ないばあいにかぎり",
+    "ないばあいにのみ",
+    "ないばあいをのぞき",
+    "ないばあいをのぞいて",
+    "ないことをぜんていとして",
+    "ないことをじょうけんとして",
+    "なかったばあいにかぎり",
+    "なかったばあいにのみ",
+    "なかったばあいをのぞき",
+    "なかったばあいをのぞいて",
+    "なかったことをぜんていとして",
+    "なかったことをじょうけんとして",
+    "なるばあいにかぎり",
+    "なるばあいにのみ",
+    "なるばあいをのぞき",
+    "なるばあいをのぞいて",
+    "なることをぜんていとして",
+    "なることをじょうけんとして",
+    "なったばあいにかぎり",
+    "なったばあいにのみ",
+    "なったばあいをのぞき",
+    "なったばあいをのぞいて",
+    "なったことをぜんていとして",
+    "なったことをじょうけんとして",
+    "ないじょうたいがつづいていました",
+    "ないじょうたいがつづいています",
+    "ないままのじょうたい",
+    "ないままのじょうたいで",
+    "なかったじょうたいがつづいていました",
+    "なかったじょうたいがつづいています",
+    "なかったままのじょうたい",
+    "なかったままのじょうたいで",
+    "なったじょうたいがつづいていました",
+    "なったじょうたいがつづいています",
+    "なったままのじょうたい",
+    "なったままのじょうたいで",
+    "なるため",
+    "なったため",
+    "なくてもよいです",
+    "なくてもよいでしょうか",
+    "なくてもかまいません",
+    "なくなったので",
+    "なくなったのですが",
+    "ならないほうがよいです",
+    "ならないほうがよいでしょうか",
+  };
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+bool NativeTerminalAdjectiveBoundary(const NativeTeUnit& unit,
+                                     bool adjective_left, bool adjective_right) {
+  return adjective_left && adjective_right && IsKana(unit.key) &&
+      !unit.value.empty() && unit.key.ends_with("い") &&
+      unit.key==unit.content_key && unit.value==unit.content_value &&
+      !unit.te_right && !unit.connective_right;
+}
+
+namespace {
+constexpr View kJudgementEndings[]={
+    "とおもいます","とおもいました","とおもっています","とおもっていました",
+    "とおもっております","とおもわれます","とおもわれました",
+    "とはおもいません","とはおもいませんでした","とおもいませんか",
+    "かもしれません","かもしれませんでした","かもしれないです",
+    "かもしれないでしょうか",
+    "のではないでしょうか","のではなかったでしょうか","のではありませんか",
+    "のではないかとおもいます","のではないかとおもいました",
+    "のでしょうか","のですか","のですけれど","のですが",
+    "のなら","のであれば","のならば",
+    "ときいています","ときいていました","ときいております",
+    "といわれています","といわれていました","といわれております",
+  };
+}  // namespace
+
+std::optional<std::string> RepairNativeJudgementClause(
+    View typed, View native_tail, bool adjective, bool* reversible_preview) {
+  if(adjective){
+    const auto dependent=RepairPoliteConnector(typed,native_tail,kAdjectiveConnectorHeads);
+    if(dependent.protected_tail||dependent.value){
+      if(reversible_preview)*reversible_preview=dependent.preview;
+      return dependent.value;
+    }
+  }
+  // A dictionary-form verb/adjective can take the bare connector.
+  // This branch has no independently typed inflection, so all repairs
+  // remain explicit candidates (never a live automatic overlay).
+  const auto plain=RepairPoliteConnector(typed,native_tail,{},true);
+  if(plain.protected_tail||plain.value){
+    if(reversible_preview)*reversible_preview=false;
+    return plain.value;
+  }
+  constexpr View adjective_endings[]={
+    "です","ですか","ですね","ですよね","でしょう","でしょうか",
+    "でしょうね","ですので","ですけれど","ですが","ですから",
+    "のです","のですね","のでしょう","のだとおもいます",
+  };
+  if (!adjective) {
+    const auto combined=JoinFormalEndings(kJudgementEndings,kFormalCommon);
+    return RepairNativeAnchoredAuxiliary(typed,native_tail,combined,reversible_preview);
+  }
+  // A single combined offer set: complete/partial exact endings protect the
+  // typed text and multiple possible meanings cause no automatic repair.
+  const auto endings=JoinFormalEndings(kJudgementEndings,adjective_endings,kFormalCommon,kFormalState);
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+bool NativePastBoundary(const NativeTeUnit& current,const NativeTeUnit* before,
+                        bool left_stem,bool left_marker,bool right_marker,
+                        bool before_stem) {
+  if(!right_marker||!IsKana(current.key)||current.value.empty())return false;
+  const View suffix=current.key.substr(current.key.size()-kKana);
+  if((suffix!="た"&&suffix!="だ")||!current.value.ends_with(suffix))return false;
+  if(current.key==suffix){
+    return left_marker&&before_stem&&before&&current.value==suffix&&
+      IsKana(before->key)&&!before->value.empty()&&
+      before->key==before->content_key&&before->value==before->content_value;
+  }
+  if(!left_stem||current.value.size()<=kKana)return false;
+  // Either the native content includes the whole predicate or the unchanged
+  // lexical portion is exactly followed by the witnessed past suffix.
+  return (current.content_key==current.key&&current.content_value==current.value)||
+      (!current.content_key.empty()&&!current.content_value.empty()&&
+       current.key==std::string(current.content_key).append(suffix)&&
+       current.value==std::string(current.content_value).append(suffix));
+}
+
+std::optional<std::string> RepairNativePastClause(
+    View typed,View native_tail,bool* reversible_preview) {
+  // The complete native past/aspect expression is already witnessed.
+  // Only an exact malformed connector can be offered, explicitly.
+  const auto plain=RepairPoliteConnector(typed,native_tail,{},true);
+  if(plain.protected_tail||plain.value){
+    if(reversible_preview)*reversible_preview=false;
+    return plain.value;
+  }
+  constexpr View past_endings[]={
+    "ことがあります","ことがありました","ことはありません",
+    "ことはありませんでした","こともあります","こともありました",
+    "ことがあるでしょうか","ことがありますか","ことはありますか",
+    "ばかりです","ばかりなのですが","ばかりでした","ばかりでしょうか",
+    "ほうがいいです","ほうがよいです","ほうがいいでしょうか",
+    "ほうがよいでしょうか","ほうがよかったです","ほうがいいとおもいます",
+    "あとで","あとに","あとなら","あとでも","うえで",
+    "ときに","ときは","ときには","ときも",
+  };
+  const auto endings=JoinFormalEndings(kJudgementEndings,past_endings,kFormalCommon,kFormalPastOnly);
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+bool NativeAspectBoundary(const NativeTeUnit& current,bool left_aux,bool right_aux,
+                          bool left_stem,bool previous_te,bool previous_stem) {
+  if(!right_aux||!IsKana(current.key)||current.value.empty())return false;
+  constexpr std::pair<View,View> suffixes[]={
+    {"いる","いる"},{"おる","おる"},{"ある","ある"},{"おく","おく"},
+    {"しまう","しまう"},{"みる","みる"},{"くる","くる"},{"くる","来る"},
+    {"いく","いく"},{"いく","行く"},{"いただく","いただく"},{"いただく","頂く"},
+    {"もらう","もらう"},{"くれる","くれる"},{"あげる","あげる"},{"てる","てる"},
+  };
+  for(const auto& [reading,surface]:suffixes){
+    if(!current.key.ends_with(reading)||!current.value.ends_with(surface))continue;
+    if(current.key==reading){
+      if(left_aux&&(previous_te||(reading=="てる"&&previous_stem))&&
+         current.value==surface&&current.key==current.content_key&&
+         current.value==current.content_value)return true;
+      continue;
+    }
+    if(!left_stem)continue;
+    const View k=current.key.substr(0,current.key.size()-reading.size());
+    const View v=current.value.substr(0,current.value.size()-surface.size());
+    if(k.empty()||v.empty())continue;
+    if(reading!="てる"&&
+       !((k.ends_with("て")&&v.ends_with("て"))||(k.ends_with("で")&&v.ends_with("で"))))continue;
+    const bool full=current.content_key==current.key&&current.content_value==current.value;
+    const bool partial=current.content_key==k&&current.content_value==v;
+    const bool stem=reading!="てる"&&k.size()>kKana&&v.size()>kKana&&
+        current.content_key==k.substr(0,k.size()-kKana)&&
+        current.content_value==v.substr(0,v.size()-kKana);
+    if(full||partial||stem)return true;
+  }
+  return false;
+}
+
+std::optional<std::string> RepairNativeAspectClause(
+    View typed,View native_tail,bool* reversible_preview) {
+  // The complete native past/aspect expression is already witnessed.
+  // Only an exact malformed connector can be offered, explicitly.
+  const auto plain=RepairPoliteConnector(typed,native_tail,{},true);
+  if(plain.protected_tail||plain.value){
+    if(reversible_preview)*reversible_preview=false;
+    return plain.value;
+  }
+  constexpr View aspect_endings[]={
+    "ことがあります","ことがありました","ことはありません",
+    "ことはありませんでした","こともあります","こともありました",
+    "ことがありますか","ことはありますか",
+    "ようです","ようですが","ようでした","ようにみえます",
+    "ようにみえました","ようにおもいます","ようにおもわれます","ようなきがします",
+    "さいちゅうです","ところです","ところなのですが","とちゅうです",
+    "からです","ためです","ためでしょうか",
+  };
+  const auto endings=JoinFormalEndings(kJudgementEndings,aspect_endings,kFormalCommon);
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+// Both native endpoints and unchanged conjugated lexical content witness
+// the conditional. Merely spelling "ば" cannot qualify a noun or a particle.
+bool NativeConditionalBoundary(const NativeTeUnit& current,const NativeTeUnit* before,
+    bool left_stem,bool left_marker,bool right_marker,bool before_stem) {
+  if(!right_marker||!IsKana(current.key)||!current.key.ends_with("ば")||
+     !current.value.ends_with("ば"))return false;
+  auto valid_stem=[](View reading,View surface){
+    if(!IsKana(reading)||surface.empty())return false;
+    const View last=reading.substr(reading.size()-kKana);
+    constexpr View endings[]={"え","け","げ","せ","ぜ","て","で","ね","へ","べ","ぺ","め","れ"};
+    return surface.ends_with(last)&&std::find(std::begin(endings),std::end(endings),last)!=std::end(endings);
+  };
+  if(current.key=="ば"){
+    return current.value=="ば"&&left_marker&&before_stem&&before&&
+      before->key==before->content_key&&before->value==before->content_value&&
+      valid_stem(before->key,before->value);
+  }
+  if(!left_stem)return false;
+  const View k=current.key.substr(0,current.key.size()-kKana);
+  const View v=current.value.substr(0,current.value.size()-kKana);
+  if(!valid_stem(k,v))return false;
+  return (current.key==current.content_key&&current.value==current.content_value)||
+         (k==current.content_key&&v==current.content_value);
+}
+
+std::optional<std::string> RepairNativeConditionalClause(
+    View typed,View native_tail,bool* reversible_preview) {
+  constexpr View endings[]={
+    "いいです","いいでしょうか","いいですか","いいのですが","いいとおもいます",
+    "いいかもしれません","よいです","よいでしょうか","よいですか","よいのですが",
+    "よいとおもいます","よいかもしれません","よろしいですか",
+    "よろしいでしょうか","よろしいのですが","よろしいかとおもいます",
+    "もんだいありません","もんだいないです","もんだいないでしょうか",
+    "だいじょうぶです","だいじょうぶでしょうか","だいじょうぶですか",
+    "おしえてください","おしえていただけますか","おしえていただけませんか",
+    "おしえていただけるとたすかります","ごれんらくください",
+    "ごれんらくいただけますか","ごれんらくいただけるとたすかります",
+    "ごきょうゆうください","ごきょうゆういただけますか",
+    "ごかくにんください","ごかくにんいただけますか",
+    "ごかくにんいただけるとたすかります",
+    "どのようになりますか","どうなりますか","どうなるのでしょうか",
+    "どうしたらいいでしょうか","どうすればいいでしょうか",
+    "うれしいです","たすかります","たすかるのですが",
+    "ありがたいです","さいわいです","ありがたくおもいます",
+    "よかったのですが","よかったかもしれません",
+  };
+  return RepairNativeAnchoredAuxiliary(typed,native_tail,endings,reversible_preview);
+}
+
+// An honorific opening must be witnessed by the native prefix POS and
+// independent verb stem, not by the spelling お alone. For split units the
+// caller also checks that the earlier native unit is exactly お.
+bool NativeHonorificVerbBoundary(const NativeTeUnit& current,
+                                 bool merged_prefix, bool split_prefix) {
+  if (merged_prefix) {
+    constexpr View pref="お";
+    if (!current.key.starts_with(pref)||!current.value.starts_with(pref)||
+        current.key.size()<=pref.size()||current.value.size()<=pref.size())return false;
+    NativeTeUnit stem=current;
+    stem.key.remove_prefix(pref.size());stem.value.remove_prefix(pref.size());
+    if(stem.content_key==current.key&&stem.content_value==current.value) {
+      stem.content_key=stem.key;stem.content_value=stem.value;
+    }
+    stem.verb_left=true;  // actual verified native prefix left POS.
+    return NativePoliteVerbBoundary(stem);
+  }
+  return split_prefix&&NativePoliteVerbBoundary(current);
+}
+
+std::optional<std::string> RepairNativeHonorificAuxiliary(
+    View typed, View native_tail, bool* reversible_preview) {
+  if(reversible_preview)*reversible_preview=false;
+  bool preview=false;
+  auto repair=RepairTeFormAuxiliary(typed,native_tail,&preview);
+  if(!repair)return std::nullopt;
+  // A respectful request/receipt after お+renyo is a different grammar
+  // from an arbitrary verb's te/de auxiliary; reject unrelated aspects.
+  constexpr View allowed[]={
+    "ください","くださいませ","いただけますか","いただけませんか",
+    "いただけますでしょうか","いただけないでしょうか",
+    "いただければ幸いです","いただけると助かります",
+    "いただきました","いただきありがとうございます",
+    "くださりありがとうございます","くださいますようお願いいたします",
+  };
+  if(std::find(std::begin(allowed),std::end(allowed),*repair)==std::end(allowed))
+    return std::nullopt;
+  if(reversible_preview)*reversible_preview=preview;
+  return repair;
+}
+
+// Only repair a finished internal clause; never treat a trailing comma
+// as proof that an unfinished request should be completed.
+// Native duplicate case particles are not arbitrary repeated kana. Require
+// exact surfaces/content and both POS-confirmed boundaries, with a noun to
+// the left and a native verbal predicate to the right. Never infer particles
+// from punctuation, names, numbers, or the spelling of an unknown token.
+std::optional<PersonalSuffixMatch> RepairNativeDuplicateParticle(
+    std::span<const NativeParticleUnit> units) {
+  if(units.size()<2||units.size()>8)return std::nullopt;
+  std::array<size_t,8> offsets{};size_t chars=0;
+  for(size_t i=0;i<units.size();++i){
+    const auto& unit=units[i];offsets[i]=chars;
+    if(!IsKana(unit.reading)||unit.surface.empty())return std::nullopt;
+    chars+=unit.reading.size();if(chars>144)return std::nullopt;
+  }
+  auto standalone=[](const NativeParticleUnit& u,View particle){
+    return u.particle_left&&u.particle_right&&u.reading==particle&&u.surface==particle;
+  };
+  auto lexical=[](const NativeParticleUnit& u){
+    return u.content_key==u.reading&&u.content_value==u.surface;
+  };
+  std::optional<PersonalSuffixMatch> answer;
+  constexpr View particles[]={"を","に","が","で","へ"};
+  for(size_t i=1;i<units.size();++i){
+    const auto& right=units[i];const auto& left=units[i-1];
+    for(View particle:particles){
+      size_t noun=i-1;
+      if(standalone(left,particle)){
+        if(i<2)continue;
+        noun=i-2;const auto& n=units[noun];
+        if(!n.noun_left||!n.noun_right||!lexical(n))continue;
+      }else{
+        if(!left.noun_left||!left.particle_right||
+           left.content_key.empty()||left.content_value.empty()||
+           left.reading!=std::string(left.content_key).append(particle)||
+           left.surface!=std::string(left.content_value).append(particle))continue;
+      }
+      bool detached=false;
+      if(standalone(right,particle)){
+        if(i+1>=units.size())continue;
+        const auto& next=units[i+1];
+        if(!next.predicate_left||!next.predicate_right||!lexical(next))continue;
+        detached=true;
+      }else{
+        if(!right.particle_left||!right.predicate_right||
+           right.content_key.empty()||right.content_value.empty()||
+           right.reading!=std::string(particle).append(right.content_key)||
+           right.surface!=std::string(particle).append(right.content_value))continue;
+      }
+      if(answer)return std::nullopt;  // two independent possible edits
+      std::string typed,corrected,output;
+      for(size_t j=noun;j<units.size();++j){
+        typed+=units[j].reading;
+        if(j==i){
+          if(!detached){corrected+=right.content_key;output+=right.content_value;}
+        }else{corrected+=units[j].reading;output+=units[j].surface;}
+      }
+      if(output.empty()||output.size()>192)return std::nullopt;
+      answer=PersonalSuffixMatch{offsets[noun],Suggestion{Kind::kReading,
+        std::move(output),false,IsReversibleLiveReadingEdit(typed,corrected)}};
+    }
+  }
+  return answer;
+}
+
+
+// A full repeated noun+case particle is unambiguously an extra copy only
+// under exact native boundaries, the same kanji noun and a finished
+// witnessed predicate. Keep it as an explicit, non-learning alternative.
+std::optional<PersonalSuffixMatch> RepairNativeRepeatedCasePhrase(
+    std::span<const NativeParticleUnit> units) {
+  if(units.size()<3||units.size()>8)return std::nullopt;
+  std::array<size_t,8> offsets{};size_t bytes=0;
+  for(size_t i=0;i<units.size();++i){
+    offsets[i]=bytes;
+    if(!IsKana(units[i].reading)||units[i].surface.empty())return std::nullopt;
+    bytes+=units[i].reading.size();if(bytes>144)return std::nullopt;
+  }
+  struct Phrase {View key,value,particle;size_t start,end;};
+  auto phrase=[&](size_t i)->std::optional<Phrase>{
+    if(i>=units.size())return {};
+    const auto& n=units[i];
+    if(!n.noun_left)return {};
+    constexpr View particles[]={"を","に","で","へ","が"};
+    for(View p:particles){
+      if(n.particle_right&&n.content_key.size()>=6&&n.content_key.size()<=27&&
+          IsActionSurface(n.content_value)&&
+          n.reading==std::string(n.content_key).append(p)&&
+          n.surface==std::string(n.content_value).append(p))
+        return Phrase{n.content_key,n.content_value,p,i,i+1};
+      if(i+1>=units.size()||!n.noun_right||n.reading!=n.content_key||
+         n.surface!=n.content_value||n.reading.size()<6||n.reading.size()>27||
+         !IsActionSurface(n.surface))continue;
+      const auto& a=units[i+1];
+      if(a.particle_left&&a.particle_right&&a.reading==p&&a.surface==p)
+        return Phrase{n.reading,n.surface,p,i,i+2};
+    }
+    return {};
+  };
+  auto identical=[](const Phrase& a,const Phrase& b){
+    return a.key==b.key&&a.value==b.value&&a.particle==b.particle;
+  };
+  std::optional<PersonalSuffixMatch> answer;
+  size_t duplicates=0;
+  for(size_t i=0;i<units.size();++i){
+    const auto a=phrase(i);if(!a)continue;
+    const auto b=phrase(a->end);if(!b||!identical(*a,*b))continue;
+    if(++duplicates>1)return std::nullopt;
+    // Do not fold a third copy or a second independent repetition.
+    if(const auto c=phrase(b->end);c&&identical(*a,*c))return std::nullopt;
+    if(b->end>=units.size())continue;
+    const auto& head=units[b->end];
+    if(!head.predicate_left||head.reading==head.surface||
+       head.content_key.empty()||head.content_value.empty()||
+       !head.reading.starts_with(head.content_key)||
+       !head.surface.starts_with(head.content_value)||
+       head.content_key==head.content_value)continue;
+    // Require a finite polite/request ending already present. No conversion
+    // to another modality or addition of an ending the user did not type.
+    constexpr View endings[]={"ます","ました","ません","ませんでした","ましょう",
+      "ますか","ましたか","ませんか","ませんでしたか","ください",
+      "いただけますか","いただけませんか","いただけましたか","いただけませんでした"};
+    std::string tail_key,tail_value;
+    for(size_t j=b->end;j<units.size();++j){tail_key+=units[j].reading;tail_value+=units[j].surface;}
+    bool complete=false;
+    for(View ending:endings)
+      if(tail_key.size()>ending.size()&&tail_key.ends_with(ending)&&tail_value.ends_with(ending))
+        complete=true;
+    if(!complete)continue;
+    std::string out;
+    for(size_t j=i;j<units.size();++j)
+      if(j<a->end||j>=b->end)out+=units[j].surface;
+    if(out.empty()||out.size()>192)return std::nullopt;
+    answer=PersonalSuffixMatch{offsets[i],Suggestion{Kind::kReading,std::move(out),false,false}};
+  }
+  return answer;
+}
+
+// A duplicated complete lexical action, not duplicated kana inside a noun.
+// Only offer an explicit candidate when both native surfaces and the
+// original dictionary's unique system verbal noun are confirmed, with a
+// complete suru-family grammatical ending. Never create a live rewrite.
+std::optional<PersonalSuffixMatch> RepairNativeRepeatedAction(
+    std::span<const NativeParticleUnit> units) {
+  if (units.size() < 2 || units.size() > 8) return std::nullopt;
+  std::array<size_t,8> offsets{};
+  size_t bytes=0;
+  for (size_t i=0;i<units.size();++i) {
+    offsets[i]=bytes;
+    if (!IsKana(units[i].reading)||units[i].surface.empty()) return std::nullopt;
+    bytes+=units[i].reading.size();
+    if (bytes>144) return std::nullopt;
+  }
+  auto lexical=[](const NativeParticleUnit& u) {
+    return u.reading==u.content_key&&u.surface==u.content_value;
+  };
+  auto ending=[](View v) {
+    constexpr View allowed[]={
+        "する","した","しない","しなかった","している","していた",
+        "します","しました","しません","しませんでした",
+        "してください","していただけますか","していただけませんか",
+        "をする","をした","をしない","をします","をしました","をしません",
+        "をしませんでした","をしてください"};
+    return std::find(std::begin(allowed),std::end(allowed),v)!=std::end(allowed);
+  };
+  std::optional<PersonalSuffixMatch> answer;
+  for (size_t i=0;i+1<units.size();++i) {
+    const auto& a=units[i];const auto& b=units[i+1];
+    if (!a.confirmed_action||!a.noun_left||!a.noun_right||!lexical(a)||
+        a.reading.size()<6||a.reading.size()>27||!IsActionSurface(a.surface)) continue;
+    if(i>0&&units[i-1].reading==a.reading&&units[i-1].surface==a.surface)continue;
+    std::string tail_key,tail_value;
+    if (b.noun_left&&b.noun_right&&lexical(b)&&b.reading==a.reading&&b.surface==a.surface) {
+      for(size_t j=i+2;j<units.size();++j) {
+        tail_key+=units[j].reading;tail_value+=units[j].surface;
+      }
+    } else if (b.noun_left&&b.content_key==a.reading&&
+               b.content_value==a.surface&&b.reading.starts_with(a.reading)&&
+               b.surface.starts_with(a.surface)) {
+      tail_key=std::string(b.reading.substr(a.reading.size()));
+      tail_value=std::string(b.surface.substr(a.surface.size()));
+      for(size_t j=i+2;j<units.size();++j) {
+        tail_key+=units[j].reading;tail_value+=units[j].surface;
+      }
+    } else continue;
+    // Full finite ending, still in kana. No partial prefix, inferred
+    // meaning, or removal of any unrelated following clause.
+    if(tail_key!=tail_value||!ending(tail_key))continue;
+    if(answer)return std::nullopt;
+    std::string output(a.surface);output+=tail_value;
+    if(output.size()>192)return std::nullopt;
+    answer=PersonalSuffixMatch{offsets[i],Suggestion{
+        Kind::kReading,std::move(output),false,false}};
+  }
+  return answer;
+}
+
+std::optional<std::string> RepairRepeatedCompletedAuxiliary(
+    std::string_view typed,std::string_view native_tail,uint32_t flags) {
+  if(typed!=native_tail||!IsKana(typed)||typed.size()>144)return std::nullopt;
+  // The last two grammatical forms must be byte-identical. This is a
+  // deletion of one full copy, not a conversion of one ending into another.
+  constexpr View polite[]={"ました","ません","ませんでした","ましょう",
+    "ますか","ましたか","ませんか","ませんでしたか"};
+  constexpr View te[]={"ください","いただきました","いただけますか",
+    "いただけませんか","いただけませんでした","いただいております",
+    "いただいておりました","おります","おりました","おりません",
+    "おりませんでした","います","いました","いません","いませんでした",
+    "おきました","おきます","しまいました","しまいます"};
+  constexpr View copula[]={"です","でした","ですか","でしたか",
+    "でございます","でございました","ではありません",
+    "ではありませんでした","じゃありません","じゃありませんでした"};
+  auto exact_double=[&](View form){
+    return typed.size()==2*form.size()&&typed.starts_with(form)&&typed.ends_with(form);
+  };
+  if(flags&kClauseTe)
+    for(View form:te)if(exact_double(form))return std::string(form);
+  if(flags&kClausePolite)
+    for(View form:polite)if(exact_double(form))return std::string(form);
+  if(flags&kClauseCopula)
+    for(View form:copula)if(exact_double(form))return std::string(form);
+  // Honorific お+verb requires the existing explicit native prefix witness,
+  // and only the complete polite request ください is eligible here.
+  if((flags&kClauseHonorific)&&exact_double("ください"))return "ください";
+  return std::nullopt;
+}
+
+namespace {
+struct ClauseBatchBounds {
+  bool internal_mark=false,has_mark=false,extended=false;
+  size_t output_limit=kShortClauseSurfaceBytes;
+};
+std::optional<ClauseBatchBounds> ValidateClauseBatch(
+    std::span<const NativeClauseUnit> units) {
+  if(units.size()>kLongClauseUnits)return std::nullopt;
+  ClauseBatchBounds result;
+  size_t reading=0,surface=0;
+  bool lexical_before=false,mark_after_lexical=false;
+  for(const auto& unit:units){
+    if(unit.reading.empty()||unit.surface.empty()||
+       unit.reading.size()>kShortClauseReadingBytes)return std::nullopt;
+    reading+=unit.reading.size();
+    if(reading>kLongClauseReadingBytes)return std::nullopt;
+    // The native caller already checks each converted lexical surface.
+    // Keep this additional budget local to the extended composition only.
+    if(unit.surface.size()>kLongClauseSurfaceBytes||
+       surface>kLongClauseSurfaceBytes-unit.surface.size())
+      surface=kLongClauseSurfaceBytes+1;
+    else surface+=unit.surface.size();
+    if(unit.mark){
+      if(unit.reading!=unit.surface||
+         (unit.reading!="、"&&unit.reading!="。"&&unit.reading!="！"&&unit.reading!="？"))
+        return std::nullopt;
+      result.has_mark=true;
+      mark_after_lexical|=lexical_before;
+    }else{
+      if(!IsKana(unit.reading))return std::nullopt;
+      result.internal_mark|=mark_after_lexical;
+      lexical_before=true;
+    }
+  }
+  result.extended=units.size()>kShortClauseUnits||reading>kShortClauseReadingBytes;
+  if(result.extended){
+    if(!result.internal_mark||surface>kLongClauseSurfaceBytes)return std::nullopt;
+    result.output_limit=kLongClauseSurfaceBytes;
+  }
+  return result;
+}
+}  // namespace
+
+std::optional<NativeClauseRepair> RepairPersonalNativeClauses(
+    std::span<const NativeClauseUnit> units,
+    std::span<const PersonalReadingRule> rules,bool* blocked) {
+  if(blocked)*blocked=false;
+  if(units.size()<2||rules.empty()||rules.size()>300||
+     std::none_of(rules.begin(),rules.end(),[](const auto& r){return r.allow_segments;}))return std::nullopt;
+  auto reject=[&]()->std::optional<NativeClauseRepair>{if(blocked)*blocked=true;return std::nullopt;};
+  const auto bounds=ValidateClauseBatch(units);
+  if(!bounds||!bounds->has_mark)return std::nullopt;
+  size_t first=units.size();
+  std::string output;
+  for(size_t i=0;i<units.size();){
+    // Marks are barriers, not characters to strip. After the first repair,
+    // every untouched lexical surface and punctuation mark is copied exactly.
+    size_t clause_end=i;
+    while(clause_end<units.size()&&!units[clause_end].mark)++clause_end;
+    bool found=false;
+    // Preserve the original rule width even if a whole sentence is longer.
+    for(size_t end=std::min(clause_end,i+kShortClauseUnits);end>i;--end){
+      std::string key;
+      for(size_t j=i;j<end;++j)key.append(units[j].reading);
+      if(key.size()>kShortClauseReadingBytes)continue;
+      const auto candidate=std::find_if(rules.begin(),rules.end(),[&](const auto& rule){
+        return rule.allow_segments&&rule.typed==key;
+      });
+      if(candidate==rules.end())continue;
+      // Check the full rule list, not a filtered one: a conflicting exact
+      // key (even one with a different scope) must not silently win.
+      const auto repaired=PersonalReading(key,rules);
+      if(!repaired)return reject();
+      std::string old;
+      for(size_t j=i;j<end;++j)old.append(units[j].surface);
+      if(repaired->value==old){
+        if(first!=units.size())output.append(old);
+        i=end;found=true;break;
+      }
+      if(first==units.size())first=i;
+      output.append(repaired->value);
+      i=end;found=true;break;
+    }
+    if(!found){if(first!=units.size())output.append(units[i].surface);++i;}
+    if(output.size()>bounds->output_limit)return reject();
+  }
+  if(first==units.size())return std::nullopt;
+  return NativeClauseRepair{first,std::move(output)};
+}
+
+std::optional<NativeClauseRepair> RepairInternalNativeClause(
+    std::span<const NativeClauseUnit> units) {
+  if(units.size()<4)return std::nullopt;
+  const auto bounds=ValidateClauseBatch(units);
+  if(!bounds||!bounds->internal_mark)return std::nullopt;
+  // Independent fixes may be combined across verified punctuation only.
+  // Within one clause there must still be exactly one unambiguous scope.
+  struct ClauseEdit {size_t start,end;std::string value;};
+  std::vector<ClauseEdit> edits;
+  size_t clause_start=0;
+  // Include the final complete clause, not just clauses before a marker.
+  // A terminal comma is not a completed sentence: leave it untouched.
+  for(size_t end=0;end<=units.size();++end){
+    if(end<units.size()&&!units[end].mark)continue;
+    bool following=false;
+    for(size_t j=end+1;j<units.size();++j)following|=!units[j].mark;
+    if(end<units.size()&&!following&&units[end].reading=="、")break;
+    std::optional<ClauseEdit> edit;
+    // Only suffixes of the original bounded repair size are eligible. A
+    // long clause may have an untouched lexical prefix; never guess there.
+    const size_t first=std::max(clause_start+1,
+        end>kShortClauseUnits?end-kShortClauseUnits:0);
+    for(size_t start=first;start<end;++start){
+      const uint32_t flags=units[start-1].boundary_after;
+      if(!flags)continue;
+      std::string typed,native;
+      std::array<NativeReadingSegment,kShortClauseUnits> parts{};
+      for(size_t j=start;j<end;++j){
+        typed+=units[j].reading;native+=units[j].surface;
+        parts[j-start]={units[j].reading,units[j].surface};
+      }
+      if(typed.size()>kShortClauseReadingBytes||
+         (bounds->extended&&native.size()>kShortClauseSurfaceBytes))continue;
+      const bool mixed=native!=typed;
+      const View witness=mixed?View(typed):View(native);
+      std::optional<std::string> fix;bool ambiguous=false;
+      auto offer=[&](std::optional<std::string> value){
+        if(!value)return;
+        if(fix&&*fix!=*value)ambiguous=true;
+        else fix=std::move(value);
+      };
+      if(flags&kClauseTe)offer(RepairTeFormAuxiliary(typed,witness));
+      else if(flags&kClauseHonorific)offer(RepairNativeHonorificAuxiliary(typed,witness));
+      else{
+        if(flags&kClausePolite)offer(RepairNativePoliteAuxiliary(typed,witness));
+        if(flags&kClauseNegative)offer(RepairNativeNegativeAuxiliary(typed,witness));
+        if(flags&kClauseDesire)offer(RepairNativeDesireAuxiliary(typed,witness));
+        if(flags&kClauseCopula)offer(RepairNativeCopulaAuxiliary(typed,witness));
+        if(flags&kClauseNounReport)offer(RepairNativeNounReportConnector(typed,witness));
+        if(flags&kClauseAdjectiveKu)offer(RepairNativeAdjectiveKu(typed,witness));
+        if(flags&kClauseTerminal)offer(RepairNativeTerminalClause(typed,witness));
+        if(flags&(kClauseTerminal|kClauseAdjective))
+          offer(RepairNativeJudgementClause(typed,witness,flags&kClauseAdjective));
+        if(flags&kClausePast)offer(RepairNativePastClause(typed,witness));
+        if(flags&kClauseAspect)offer(RepairNativeAspectClause(typed,witness));
+        if(flags&kClauseConditional)offer(RepairNativeConditionalClause(typed,witness));
+      }
+      if(!mixed)offer(RepairRepeatedCompletedAuxiliary(typed,native,flags));
+      if(ambiguous)return std::nullopt;
+      if(!fix)continue;
+      if(mixed)fix=PreserveNativeGrammarSurfaces(typed,*fix,
+          std::span<const NativeReadingSegment>(parts.data(),end-start));
+      if(!fix||*fix==native)continue;
+      if(edit)return std::nullopt;  // multiple scopes within this clause
+      edit=ClauseEdit{start,end,std::move(*fix)};
+    }
+    if(edit)edits.push_back(std::move(*edit));
+    clause_start=end+1;
+  }
+  if(edits.empty())return std::nullopt;
+  // Preserve all original punctuation and every untouched converted surface.
+  // The existing rewriter publishes this bounded span as one explicit-only
+  // NO_TOP candidate, never an automatic rewrite or live preview.
+  std::string output;
+  size_t cursor=edits.front().start;
+  for(const auto& edit:edits){
+    for(;cursor<edit.start;++cursor)output.append(units[cursor].surface);
+    output.append(edit.value);cursor=edit.end;
+    if(output.size()>bounds->output_limit)return std::nullopt;
+  }
+  for(;cursor<units.size();++cursor)output.append(units[cursor].surface);
+  if(output.size()>bounds->output_limit)return std::nullopt;
+  return NativeClauseRepair{edits.front().start,std::move(output)};
+}
+
+std::optional<Suggestion> Suggest(const Input& input,
+                                  const StemDictionary& dictionary) {
+  const View key = input.reading;
+  if (!input.policy.contextual_candidates() || input.app_style >= 4 ||
+      !IsKana(key) || key.size() < 2 * kKana) {
+    return std::nullopt;
+  }
+  const bool strong = input.policy.strong_candidates();
+  const bool aggressive = !input.prediction &&
+                          input.policy.aggressive_candidates();
+  const auto edit_cost = [&](View typed, View target) {
+    const int cost = EditCost(typed, target, strong);
+    return cost == kNoMatch && aggressive ? AggressiveEditCost(typed, target)
+                                         : cost;
+  };
+  const bool chat = input.app_style == 2;
+  const bool polite = input.app_style == 1 || (!chat && input.polite_context);
+  LookupBudget lookup(dictionary);
+  if (input.prediction) {
+    if (auto result = Complete(key, polite, chat, lookup)) return result;
+  }
+  if (key.size() < 4 * kKana) return std::nullopt;
+  if (aggressive) {
+    // A valid, fully typed complete grammatical ending is not a typo.
+    // Protect it before unrelated shorter-ending or whole-token matching.
+    const auto complete_long=[&](View action){
+      for(const auto& ending:kLongAuxiliaryEndings){
+        if(!action.ends_with(ending.key)||action.size()<ending.key.size()+3*kKana)continue;
+        const auto head=SplitEndingHead(action.substr(0,action.size()-ending.key.size()));
+        if((ending.key.starts_with("いただ")||ending.key.starts_with("くださ"))&&head.action.prefix!="ご")continue;
+        const auto* stem=lookup.Get(head.action.key);
+        if(stem&&stem->known)return true;
+      }
+      return false;
+    };
+    if(complete_long(key))return std::nullopt;
+    if(!input.after_object_top.empty()){
+      const size_t marker=key.find("を");
+      if(marker!=View::npos&&marker>=2*kKana&&key.find("を",marker+kKana)==View::npos&&complete_long(key.substr(marker+kKana)))
+        return std::nullopt;
+    }
+  }
+  if (aggressive) {
+    // These requests do not have a verbal-noun head. Qualify only the
+    // missing dakuten in their complete conventional reading, not くたさい
+    // as an arbitrary suffix, and never change a prediction.
+    constexpr Pair requests[] = {
+        {"おまちくたさい", "お待ちください"},
+        {"しょうしょうおまちくたさい", "少々お待ちください"},
+        {"しばらくおまちくたさい", "しばらくお待ちください"},
+    };
+    for (const auto& [reading, surface] : requests) {
+      if (key == reading) {
+        return Suggestion{Kind::kReading, std::string(surface),
+                          /*after_object=*/false,
+                          /*reversible_live_preview=*/true};
+      }
+    }
+  }
+  Choice repair;
+  if (aggressive) {
+    // Explicit honorific requests without して. Preserve the complete
+    // dictionary-proven lexical head, and accept only a closed set of
+    // single internal deletion, repetition, transposition or dakuten slips.
+    // For a preceding object, the first native action candidate must also
+    // corroborate the exact head and any part of the mistyped ending.
+    constexpr std::pair<View,int> request_typos[] = {
+        {"くたさい", 3}, {"くだい", 2}, {"くさだい", 2},
+        {"くだささい", 1}, {"くください", 1}, {"くだださい", 1},
+    };
+    auto honorific_request = [&](View action, bool after_object) {
+      if (!action.starts_with("ご")) return;
+      for (const auto& [typo,cost] : request_typos) {
+        if (!action.ends_with(typo) ||
+            action.size() < typo.size() + 4*kKana) continue;
+        const View reading = action.substr(kKana, action.size()-kKana-typo.size());
+        const auto* stem = lookup.Get(reading);
+        if (!stem || stem->surface.empty() || stem->cost>4200) continue;
+        std::string prefix = std::string("ご").append(stem->surface);
+        if (after_object) {
+          if (!input.after_object_top.starts_with(prefix) ||
+              !typo.starts_with(input.after_object_top.substr(prefix.size())))
+            continue;
+        }
+        std::string value = std::string(prefix).append("ください");
+        repair.Offer(cost,std::move(value),true,std::move(prefix));
+      }
+    };
+    if (input.after_object_top.empty()) {
+      honorific_request(key,false);
+    } else {
+      const size_t marker = key.find("を");
+      if (marker!=View::npos && marker>=2*kKana &&
+          key.find("を",marker+kKana)==View::npos) {
+        honorific_request(key.substr(marker+kKana),true);
+        if (!repair.surface.empty() && !repair.ambiguous) {
+          return Suggestion{Kind::kReading,std::move(repair.surface),true,
+                            repair.ConfidentPreview(),std::move(repair.preview_prefix)};
+        }
+      }
+    }
+  }
+  const auto consider_expression = [&](View target, View surface) {
+    const View prefix = key.starts_with("いつも") ? "いつも" : "";
+    const View typed = key.substr(prefix.size());
+    const int cost = edit_cost(typed, target);
+    if (cost == 0) return true;
+    if (cost < kNoMatch) {
+      repair.Offer(cost, std::string(prefix).append(surface),
+                   aggressive &&
+                       IsReversibleLiveReadingEdit(
+                           typed, target, /*known_expression=*/true));
+    }
+    return false;
+  };
+  for (const auto& [target, surface] : kExpressions) {
+    if (consider_expression(target, surface)) return std::nullopt;
+  }
+  // These are conventional whole readings for the new maximum-mode repair,
+  // not predictions and not a reason to change weaker-mode candidates.
+  if (aggressive &&
+      (consider_expression("こんにちは", "こんにちは") ||
+       consider_expression("こんばんは", "こんばんは"))) {
+    return std::nullopt;
+  }
+  if (!repair.surface.empty() && !repair.ambiguous) {
+    return Suggestion{Kind::kReading, std::move(repair.surface),
+                      /*after_object=*/false, repair.ConfidentPreview(),
+                      std::move(repair.preview_prefix)};
+  }
+
+  if (aggressive) {
+    if (auto native = RepairNativeHonorific(key, input.after_object_top)) return native;
+    if (auto aux = RepairLongAuxiliary(key, input.after_object_top, lookup)) return aux;
+  }
+
+  // A style alternative is not a claim that a well-formed request is wrong.
+  // Keep intentional chat expressions, and never insert a particle after ご.
+  if (strong && !chat) {
+    constexpr Pair forms[] = {
+        {"をおねがいします", "をお願いいたします"},
+        {"おねがいします", "をお願いいたします"},
+        {"をおねがいいたします", "をお願いいたします"},
+        {"におねがいします", "をお願いします"},
+        {"をしましたです", "をしました"},
+        {"しましたです", "しました"},
+        {"させていただきます", "いたします"},
+    };
+    for (auto [tail, replacement] : forms) {
+      if (!key.ends_with(tail)) continue;
+      const auto action = SplitPrefix(key.substr(0, key.size() - tail.size()));
+      const auto* stem = lookup.Get(action.key);
+      if (!stem || stem->surface.empty()) continue;
+      if (!action.prefix.empty() && replacement.starts_with("を")) {
+        if (tail.starts_with("に")) continue;
+        replacement.remove_prefix(kKana);
+      }
+      if (tail == "をおねがいいたします") return std::nullopt;
+      std::string value(action.prefix);
+      value.append(stem->surface).append(replacement);
+      return Suggestion{Kind::kStyle, std::move(value)};
+    }
+  }
+
+  // Reject valid endings on a recognized action before attempting an edit.
+  // A shorter suffix such as します can itself be part of おねが[い]します:
+  // do not test the stem for misspellings until after longer tails.
+  std::optional<Pair> exact;
+  for (const auto& ending : kEndings) {
+    if (!key.ends_with(ending.key)) continue;
+    const View head = key.substr(0, key.size() - ending.key.size());
+    if (head.empty()) return std::nullopt;
+    const auto* stem = lookup.Get(SplitEndingHead(head).action.key);
+    if (stem && stem->known) return std::nullopt;
+    exact = ending;
+    break;
+  }
+  for (auto [tail, surface] : kEndings) {
+    // The short します ending otherwise does not admit general edits.
+    // At strongest, allow only the same complete duplicated し as in
+    // いたしましす, and use the usual stem and ambiguity checks below.
+    const bool short_polite = aggressive && tail == "します";
+    if (tail.size() < 4 * kKana && !short_polite) continue;
+    for (int delta : {0, -1, 1, -2, 2}) {
+      if (short_polite && delta != 1) continue;
+      if (!aggressive && (delta < -1 || delta > 1)) continue;
+      const size_t bytes = static_cast<size_t>(
+          static_cast<int>(tail.size() / kKana) + delta) * kKana;
+      if (key.size() < bytes + 3 * kKana) continue;
+      const auto [action, particle] = SplitEndingHead(
+          key.substr(0, key.size() - bytes));
+      const auto typed = key.substr(key.size() - bytes);
+      if (short_polite && typed != "しましす") continue;
+      const int cost = short_polite ? 2 : edit_cost(typed, tail);
+      if (cost == 0 || cost >= kNoMatch) continue;
+      if (!particle.empty() && !tail.starts_with("おねがい") &&
+          !tail.starts_with("して") && !tail.starts_with("しま") &&
+          !tail.starts_with("いたし")) {
+        continue;
+      }
+      const auto* stem = lookup.Get(action.key);
+      if (!stem || stem->surface.empty()) continue;
+      const bool eligible = aggressive && stem->cost <= 4200 &&
+                            !tail.starts_with("でき") &&
+                            (short_polite ||
+                             IsReversibleLiveReadingEdit(typed, tail));
+      std::string prefix =
+          std::string(action.prefix).append(stem->surface).append(particle);
+      std::string value = std::string(prefix).append(surface);
+      repair.Offer(cost, std::move(value), eligible,
+                   eligible ? std::move(prefix) : std::string());
+    }
+  }
+  if (repair.ambiguous) return std::nullopt;
+  if (!repair.surface.empty()) {
+    return Suggestion{Kind::kReading, std::move(repair.surface),
+                      /*after_object=*/false, repair.ConfidentPreview(),
+                      std::move(repair.preview_prefix)};
+  }
+  if (exact) {
+    const auto [action, particle] = SplitEndingHead(
+        key.substr(0, key.size() - exact->key.size()));
+    if (!particle.empty()) return std::nullopt;
+    const auto missing = aggressive ? RepairMissingWorkStem(action.key,lookup) : MissingWorkStem{};
+    auto repaired = RepairStem(action.key, strong, lookup);
+    if (missing.plausible && !repaired.empty() && repaired!=missing.surface) return std::nullopt;
+    if (repaired.empty()) repaired=missing.surface;
+    if (!repaired.empty()) {
+      return Suggestion{Kind::kReading,
+                        std::string(action.prefix).append(repaired).append(
+                            exact->surface)};
+    }
+  }
+  if (aggressive && !input.after_object_top.empty()) {
+    if (auto result = RepairObjectTail(key, input.after_object_top, lookup)) {
+      return result;
+    }
+    if (auto result=RepairObjectLexical(key,input.after_object_top,lookup))
+      return result;
+    // Do not infer corrections across an object boundary.
+    return std::nullopt;
+  }
+  // A whole-token typo in a common verbal noun can precede any complete
+  // long auxiliary, or be converted on its own. This is an explicit
+  // selectable candidate only: a dictionary match does not prove the
+  // user's intended lexical choice for a reversible live overlay.
+  if (aggressive) {
+    for (const auto& ending : kLongAuxiliaryEndings) {
+      if (!key.ends_with(ending.key)) continue;
+      const auto [action, particle] =
+          SplitEndingHead(key.substr(0, key.size() - ending.key.size()));
+      const auto missing=RepairMissingWorkStem(action.key,lookup);
+      auto corrected = RepairStem(action.key, strong, lookup);
+      if (missing.plausible && !corrected.empty() && corrected!=missing.surface) return std::nullopt;
+      if (corrected.empty()) corrected=missing.surface;
+      if (corrected.empty()) return std::nullopt;
+      return Suggestion{Kind::kReading,
+                        std::string(action.prefix).append(corrected)
+                            .append(particle).append(ending.surface)};
+    }
+    if (!exact) {
+      const auto corrected = RepairStem(key, strong, lookup);
+      if (!corrected.empty()) {
+        return Suggestion{Kind::kReading, corrected};
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<PersonalSuffixMatch> RepairNativeCaseAction(
+    std::span<const NativeParticleUnit> units, CorrectionPolicy policy,
+    uint32_t app_style, const StemDictionary& dictionary) {
+  if(!policy.aggressive_candidates()||app_style>=4||
+     units.size()<2||units.size()>kShortClauseUnits)return std::nullopt;
+  size_t total=0,surface_bytes=0,offset=0;
+  std::optional<size_t> start;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||u.surface.empty()||!IsKana(u.reading)||
+       u.reading.size()>kShortClauseReadingBytes-total||
+       u.surface.size()>kShortClauseSurfaceBytes-surface_bytes)return std::nullopt;
+    total+=u.reading.size();surface_bytes+=u.surface.size();
+    if(i+1==units.size())continue;
+    for(View marker:{"に","へ","で","と"}){
+      if(!u.reading.ends_with(marker)||!u.surface.ends_with(marker))continue;
+      // A merged particle must be exactly the extra suffix after the
+      // native noun content. A split particle must follow a complete
+      // verified noun. Neither verb te/de nor a word merely ending in に
+      // qualifies. Do not use an earlier particle if a later one fails.
+      if(!u.particle_right)continue;
+      start.reset();
+      const bool merged=u.noun_left&&!u.predicate_left&&
+        u.content_key.size()>=2*kKana&&!u.content_value.empty()&&
+        u.reading.size()==u.content_key.size()+marker.size()&&
+        u.surface.size()==u.content_value.size()+marker.size()&&
+        u.reading.starts_with(u.content_key)&&u.surface.starts_with(u.content_value);
+      bool split=false;
+      if(i>0&&u.reading==marker&&u.surface==marker&&u.particle_left){
+        const auto& noun=units[i-1];
+        split=noun.noun_left&&noun.noun_right&&!noun.predicate_left&&
+          !noun.predicate_right&&noun.reading.size()>=2*kKana&&
+          noun.reading==noun.content_key&&noun.surface==noun.content_value;
+      }
+      if(merged||split){start=i+1;offset=total;}
+    }
+  }
+  if(!start)return std::nullopt;
+  std::string action,native;
+  for(size_t i=*start;i<units.size();++i){action+=units[i].reading;native+=units[i].surface;}
+  // This route extends only vetted reading grammar, not lexical changes or
+  // style alternatives. The unchanged prefix required by the existing
+  // live-correction gates must independently appear in the native action.
+  auto r=Suggest({action,policy,false,app_style,false,{}},dictionary);
+  if(!r||r->kind!=Kind::kReading||r->after_object||
+     !r->reversible_live_preview||r->live_preview_required_prefix.empty()||
+     !native.starts_with(r->live_preview_required_prefix)||r->value==native)return std::nullopt;
+  return PersonalSuffixMatch{offset,std::move(*r)};
+}
+
+std::optional<NativeClauseRepair> RepairLongNativeCaseAction(
+    std::span<const NativeParticleUnit> units, CorrectionPolicy policy,
+    uint32_t app_style, const StemDictionary& dictionary) {
+  if(!policy.aggressive_candidates()||app_style>=4||units.size()<3||
+     units.size()>kLongClauseUnits)return std::nullopt;
+  size_t reading_bytes=0,surface_bytes=0;
+  std::optional<size_t> boundary;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||u.surface.empty()||!IsKana(u.reading)||
+       u.reading.size()>kLongClauseReadingBytes-reading_bytes||
+       u.surface.size()>kLongClauseSurfaceBytes-surface_bytes)return std::nullopt;
+    reading_bytes+=u.reading.size();surface_bytes+=u.surface.size();
+    // Do not jump over a later object or actual native case marker.
+    if(u.reading.find("を")!=View::npos)boundary.reset();
+    for(View marker:{"に","へ","で","と"}){
+      if(u.particle_right&&u.reading.ends_with(marker)){
+        boundary.reset();
+        if(u.surface.ends_with(marker))boundary=i;
+      }
+    }
+  }
+  if(units.size()<=kShortClauseUnits&&reading_bytes<=kShortClauseReadingBytes)
+    return std::nullopt;
+  if(!boundary||*boundary+1>=units.size())return std::nullopt;
+  const auto& particle=units[*boundary];
+  const bool split=particle.reading==particle.surface&&
+    (particle.reading=="に"||particle.reading=="へ"||particle.reading=="で"||particle.reading=="と");
+  if(split&&*boundary==0)return std::nullopt;
+  const size_t begin=*boundary-(split?1:0);
+  if(units.size()-begin>kShortClauseUnits)return std::nullopt;
+  const auto scoped=units.subspan(begin);
+  auto match=RepairNativeCaseAction(scoped,policy,app_style,dictionary);
+  if(!match)return std::nullopt;
+  size_t witness_offset=0;
+  for(size_t i=begin;i<=*boundary;++i)witness_offset+=units[i].reading.size();
+  if(match->offset!=witness_offset)return std::nullopt;
+  // Unlike a short scoped repair, a long composition is never eligible
+  // for preedit preview; return only the candidate value and exact span.
+  return NativeClauseRepair{*boundary+1,std::move(match->suggestion.value)};
+}
+
+std::optional<Suggestion> SuggestAfterMultipleObjects(
+    const Input& input, size_t native_action_offset,
+    const StemDictionary& dictionary) {
+  // A raw substring or earlier object must not establish a native boundary.
+  // Reuse the existing single-object grammar and dictionary gates without
+  // interpreting or converting any earlier part of the composition.
+  const View reading = input.reading;
+  if (input.prediction || !input.policy.aggressive_candidates() ||
+      input.app_style >= 4 || input.after_object_top.empty() ||
+      reading.size() > kShortClauseReadingBytes || !IsKana(reading) ||
+      native_action_offset < 3*kKana || native_action_offset >= reading.size() ||
+      native_action_offset % kKana != 0 ||
+      reading.substr(native_action_offset-kKana,kKana) != "を" ||
+      reading.find("を",native_action_offset) != View::npos) {
+    return std::nullopt;
+  }
+  const size_t marker = native_action_offset-kKana;
+  const size_t previous = reading.rfind("を",marker-1);
+  if (previous == View::npos || previous+kKana+2*kKana > marker) {
+    return std::nullopt;
+  }
+  Input scoped = input;
+  scoped.reading = reading.substr(previous+kKana);
+  auto result = Suggest(scoped,dictionary);
+  // Only the existing scoped reading-repair path can be reused. In
+  // particular, never consume a style suggestion or a whole-reading repair.
+  if (!result || result->kind != Kind::kReading || !result->after_object)
+    return std::nullopt;
+  return result;
+}
+
+std::optional<NativeClauseRepair> RepairLongNativeObjectTail(
+    std::span<const NativeReadingSegment> units, CorrectionPolicy policy,
+    uint32_t app_style, const StemDictionary& dictionary) {
+  if (!policy.aggressive_candidates() || app_style>=4 || units.size()<3 ||
+      units.size()>kLongClauseUnits) return std::nullopt;
+  size_t reading_bytes=0,surface_bytes=0;
+  std::optional<size_t> marker;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||u.surface.empty()||!IsKana(u.reading)||
+       u.reading.size()>kLongClauseReadingBytes-reading_bytes||
+       u.surface.size()>kLongClauseSurfaceBytes-surface_bytes)return std::nullopt;
+    reading_bytes+=u.reading.size();surface_bytes+=u.surface.size();
+    if(u.reading.find("を")!=View::npos){
+      // Only an actual native terminal particle is a boundary. If a
+      // later raw occurrence is not corroborated, the earlier one cannot
+      // be substituted for the last native object.
+      marker.reset();
+      if(u.reading.ends_with("を")&&u.surface.ends_with("を"))marker=i;
+    }
+  }
+  if(units.size()<=kShortClauseUnits&&reading_bytes<=kShortClauseReadingBytes)
+    return std::nullopt;
+  if(!marker||*marker==0||*marker+1>=units.size())return std::nullopt;
+  const size_t target=*marker+1;
+  size_t scope_start=*marker;
+  if(units[scope_start].reading=="を")--scope_start;
+  if(units.size()-scope_start>kShortClauseUnits)return std::nullopt;
+  std::string scoped,native_action;
+  for(size_t i=scope_start;i<units.size();++i){
+    scoped+=units[i].reading;
+    if(i>=target)native_action+=units[i].surface;
+  }
+  if(scoped.size()>kShortClauseReadingBytes||
+     native_action.size()>kShortClauseSurfaceBytes)return std::nullopt;
+  const size_t action_offset=scoped.size()-[&]{
+    size_t n=0;for(size_t i=target;i<units.size();++i)n+=units[i].reading.size();
+    return n;
+  }();
+  // This short slice must contain exactly the one final verified particle.
+  const size_t one=scoped.find("を");
+  if(one==View::npos||one<2*kKana||one+kKana!=action_offset||
+     scoped.find("を",action_offset)!=View::npos)return std::nullopt;
+  const auto result=Suggest({scoped,policy,false,app_style,false,units[target].surface},dictionary);
+  if(!result||result->kind!=Kind::kReading||!result->after_object||
+     result->value==native_action||result->value.empty())return std::nullopt;
+  return NativeClauseRepair{target,result->value};
+}
+
+std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
+    std::span<const CollapsedGrammarUnit> units){
+  if(units.size()<2||units.size()>kShortClauseUnits||typed.size()>kShortClauseReadingBytes||
+     native.empty()||native.size()>kShortClauseSurfaceBytes||!IsKana(typed))return std::nullopt;
+  size_t ka=0,va=0;
+  std::vector<std::pair<size_t,size_t>> offsets;
+  for(const auto& u:units){
+    if(u.reading.empty()||u.surface.empty()||u.reading.size()>typed.size()-ka||
+       u.surface.size()>native.size()-va||typed.substr(ka,u.reading.size())!=u.reading||
+       native.substr(va,u.surface.size())!=u.surface||
+       !u.reading.starts_with(u.content_reading)||!u.surface.starts_with(u.content_surface)||
+       u.content_reading.empty()!=u.content_surface.empty()||
+       (u.content_reading.empty()&&u.reading!=u.surface))return std::nullopt;
+    offsets.emplace_back(ka,va);ka+=u.reading.size();va+=u.surface.size();
+  }
+  if(ka!=typed.size()||va!=native.size())return std::nullopt;
+  // All separate following units must be entirely raw kana. Never skip a
+  // converted later unit or reinterpret an already converted grammatical word.
+  size_t end=units.size();
+  while(end>0){
+    const auto& u=units[end-1];if(u.reading!=u.surface||!IsKana(u.reading))break;
+    --end;
+  }
+  if(end==0||end==units.size())return std::nullopt;
+  const auto& u=units[end-1];const auto [head_key,head_value]=offsets[end-1];
+  constexpr uint32_t allowed=kClausePolite|kClauseNegative|kClauseDesire|
+      kClauseTerminal|kClauseAdjective|kClauseAdjectiveKu;
+  const uint32_t flags=u.flags&allowed;
+  if(!flags||u.content_reading.size()<2*kKana||u.content_surface.empty()||
+     u.content_reading==u.content_surface||!IsKana(u.content_reading))return std::nullopt;
+  const size_t key_end=head_key+u.content_reading.size();
+  const size_t value_end=head_value+u.content_surface.size();
+  const auto tail=typed.substr(key_end);
+  if(tail.empty()||native.substr(value_end)!=tail||!IsKana(tail))return std::nullopt;
+  std::optional<std::string> chosen;bool preview=true,ambiguous=false;
+  auto offer=[&](auto repair){
+    bool reversible=false;auto candidate=repair(&reversible);
+    if(!candidate||*candidate==tail)return;
+    if(chosen&&*chosen!=*candidate){ambiguous=true;return;}
+    if(!chosen)chosen=std::move(candidate);
+    // The original raw-tail grammar helpers already prove their reversible
+    // subset, including the witnessed fixed connective dakuten correction.
+    preview&=reversible;
+  };
+  if(flags&kClausePolite)offer([&](bool* p){return RepairNativePoliteAuxiliary(tail,tail,p);});
+  if(flags&kClauseNegative)offer([&](bool* p){return RepairNativeNegativeAuxiliary(tail,tail,p);});
+  if(flags&kClauseDesire)offer([&](bool* p){return RepairNativeDesireAuxiliary(tail,tail,p);});
+  if(flags&kClauseTerminal)offer([&](bool* p){return RepairNativeTerminalClause(tail,tail,p);});
+  if(flags&(kClauseTerminal|kClauseAdjective))offer([&](bool* p){return RepairNativeJudgementClause(tail,tail,(flags&kClauseAdjective)!=0,p);});
+  if(flags&kClauseAdjectiveKu)offer([&](bool* p){return RepairNativeAdjectiveKu(tail,tail,p);});
+  if(ambiguous||!chosen||chosen->empty())return std::nullopt;
+  std::string output(native.substr(0,value_end));output+=*chosen;
+  if(output.size()>kShortClauseSurfaceBytes||output==native)return std::nullopt;
+  return Suggestion{Kind::kReading,std::move(output),false,preview};
+}
+
+}  // namespace mozc::rekey

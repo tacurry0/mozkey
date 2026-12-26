@@ -1,0 +1,503 @@
+// Copyright 2026. SPDX-License-Identifier: BSD-3-Clause
+#include "gui/rekey_assist/draft.h"
+#include "gui/rekey_assist/draft_diff.h"
+
+#include "gtest/gtest.h"
+
+namespace mozc::gui::assist {
+namespace {
+TEST(DraftTest, ExplicitRequestVariants) {
+  const auto options = Suggestions("request", "確認お願いします。");
+  ASSERT_EQ(options.size(), 3);
+  EXPECT_EQ(options.at(0), QStringLiteral("ご確認をお願いいたします。"));
+  EXPECT_EQ(options.at(1),
+            QStringLiteral("お手数ですが、ご確認いただけますと幸いです。"));
+  EXPECT_EQ(options.at(2),
+            QStringLiteral("ご確認のほど、よろしくお願いいたします。"));
+  EXPECT_TRUE(Suggestions("request", "確認お願いします。追記あり").isEmpty());
+  EXPECT_TRUE(Suggestions("request", "山田確認お願いします。").isEmpty());
+}
+
+TEST(DraftTest, ContextualRequestKeepsProseAndTechnicalValues) {
+  const QString draft=QStringLiteral(
+      "お疲れ様です。\n\nFW 7.6.9の確認をお願いします。\n"
+      "2026/12/23までに結果を共有してください。\nよろしくお願いします。");
+  EXPECT_FALSE(SafeRuleSelection("proof",draft));
+  EXPECT_TRUE(SafeRuleSelection("request",draft));
+  const auto alternatives=Suggestions("request",draft);
+  ASSERT_EQ(alternatives.size(),3);
+  EXPECT_EQ(alternatives[0],QStringLiteral("お疲れ様です。\n\nFW 7.6.9のご確認をお願いいたします。\n2026/12/23までに結果を共有してください。\nよろしくお願いいたします。"));
+  EXPECT_EQ(alternatives[1],QStringLiteral("お疲れ様です。\n\nFW 7.6.9のご確認をお願いできれば幸いです。\n2026/12/23までに結果を共有していただけますと幸いです。\nどうぞよろしくお願いいたします。"));
+  EXPECT_EQ(alternatives[2],QStringLiteral("お疲れ様です。\n\nFW 7.6.9のご確認のほど、よろしくお願いいたします。\n2026/12/23までに結果を共有してくださいますようお願いいたします。\n何卒よろしくお願い申し上げます。"));
+  EXPECT_TRUE(Suggestions("request",QStringLiteral("パスワード 1234を確認してください。")).isEmpty());
+  EXPECT_TRUE(Suggestions("request",QStringLiteral("https://example.invalidを確認してください。")).isEmpty());
+  EXPECT_TRUE(Suggestions("request",QStringLiteral("「資料の確認をお願いします。」")).isEmpty());
+  EXPECT_TRUE(Suggestions("request",QStringLiteral("確認しないでください。")).isEmpty());
+  const auto neg=Suggestions("request",QStringLiteral("再起動しないでください。\n設定を更新してください。"));
+  ASSERT_FALSE(neg.isEmpty());
+  for(const auto& result:neg) EXPECT_TRUE(result.startsWith(QStringLiteral("再起動しないでください。\n")));
+  const auto object=Suggestions("request",QStringLiteral("FW 7.6.9を再起動してください。"));
+  ASSERT_EQ(object.size(),2);  // unchanged standard variant is not duplicated
+  EXPECT_EQ(object[0],QStringLiteral("FW 7.6.9を再起動していただけますと幸いです。"));
+  EXPECT_EQ(object[1],QStringLiteral("FW 7.6.9を再起動してくださいますようお願いいたします。"));
+}
+
+TEST(DraftTest, ConservativeRefusal) {
+  for (auto text :
+       {"", "  ", "電話１２３", "abc123", "192.0.2.1",
+        "https://example.invalid", "a@example.invalid", "C:\\Users", "$env",
+        "powershell dir", "secret", "パスワード", "ＡＰＩキー", "<|im_start|>",
+        "abcdefghijklmnoq", "ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰ", "end\x07"}) {
+    EXPECT_FALSE(SafeSelection(text));
+  }
+  EXPECT_FALSE(SafeSelection(QString(1400, QChar(0x3042))));
+  EXPECT_TRUE(SafeSelection(QStringLiteral("The meeting is tomorrow.")));
+  EXPECT_TRUE(SafeSelection(QStringLiteral("明日、よろしくお願いします。")));
+}
+
+TEST(DraftTest, LocalNoChangeAndNoFabricatedModelTasks) {
+  EXPECT_TRUE(Suggestions("fix", "ありがとうございます。").isEmpty());
+  EXPECT_TRUE(Suggestions("ko", "ありがとうございます。").isEmpty());
+  EXPECT_TRUE(Suggestions("continue", "ご相談があります。").isEmpty());
+  EXPECT_TRUE(Suggestions("fix", "秘密鍵です。ありがとうござます").isEmpty());
+  EXPECT_EQ(Suggestions("fix", "いつもありがとうござます。"),
+            QStringList{QStringLiteral("いつもありがとうございます。")});
+  EXPECT_EQ(Suggestions("compact", "まず最初に確認します。"),
+            QStringList{QStringLiteral("最初に確認します。")});
+}
+
+TEST(DraftTest, MultilineExtractAndList) {
+  const QString data =
+      "会議があります。\n会場が変更になりました。確認をお願いします。";
+  EXPECT_EQ(Suggestions("extract", data),
+            QStringList{QStringLiteral(
+                "会場が変更になりました。\n確認をお願いします。")});
+  EXPECT_EQ(Suggestions("list", data),
+            QStringList{QStringLiteral("・会議があります。\n・会場が変更になり"
+                                       "ました。\n・確認をお願いします。")});
+  EXPECT_TRUE(Suggestions("extract", "休みです。明日も休みです。").isEmpty());
+}
+
+TEST(DraftTest, ExplicitLineFormattingPreservesTechnicalValues) {
+  const QString draft = QStringLiteral("FW 7.6.9\n192.0.2.1:443\nFW 7.6.9");
+  EXPECT_FALSE(SafeSelection(draft));
+  EXPECT_FALSE(SafeRuleSelection("proof", draft));
+  EXPECT_TRUE(SafeRuleSelection("numbered", draft));
+  EXPECT_TRUE(IsLocalRule("checklist"));
+  EXPECT_FALSE(IsLocalRule("proof"));
+  EXPECT_EQ(Suggestions("numbered", draft),
+            QStringList{QStringLiteral("1. FW 7.6.9\n2. 192.0.2.1:443\n3. FW 7.6.9")});
+  EXPECT_EQ(Suggestions("checklist", draft),
+            QStringList{QStringLiteral("□ FW 7.6.9\n□ 192.0.2.1:443\n□ FW 7.6.9")});
+  EXPECT_EQ(Suggestions("unique-lines", draft),
+            QStringList{QStringLiteral("FW 7.6.9\n192.0.2.1:443")});
+  EXPECT_EQ(Suggestions("tidy-lines", QStringLiteral("\n  接続確認  \n\n\nSW01\tGi1/0/1　\n")),
+            QStringList{QStringLiteral("  接続確認\n\nSW01\tGi1/0/1")});
+  EXPECT_TRUE(Suggestions("unique-lines", "FW 7.6.9\nFW 7.6.8").isEmpty());
+  EXPECT_FALSE(SafeRuleSelection("tidy-lines", "パスワード：1234"));
+  EXPECT_FALSE(SafeRuleSelection("numbered", QString(12001, QChar('a'))));
+  EXPECT_FALSE(SafeRuleSelection("numbered", QStringLiteral("a\u202eb")));
+}
+
+TEST(DraftTest, LocalBusinessProseKeepsExactIdentifiersAndNumbers) {
+  const auto input=QStringLiteral("FW 7.6.9 の確認をまず最初に行います。\n2026/12/23、30TBを確認しました。");
+  EXPECT_FALSE(SafeRuleSelection("proof",input));
+  EXPECT_TRUE(SafeRuleSelection("compact",input));
+  EXPECT_EQ(Suggestions("compact",input),QStringList{QStringLiteral("FW 7.6.9 の確認を最初に行います。\n2026/12/23、30TBを確認しました。")});
+  EXPECT_EQ(Suggestions("list",input),QStringList{QStringLiteral("・FW 7.6.9 の確認をまず最初に行います。\n・2026/12/23、30TBを確認しました。")});
+  EXPECT_EQ(Suggestions("fix",QStringLiteral("192.0.2.1/24 を確認しました。ありがとうござます。")),
+    QStringList{QStringLiteral("192.0.2.1/24 を確認しました。ありがとうございます。")});
+  EXPECT_TRUE(Suggestions("compact",QStringLiteral("パスワード 1234 をまず最初に確認します。")).isEmpty());
+  EXPECT_TRUE(Suggestions("fix",QStringLiteral("https://example.invalid を確認しました。ありがとうござます。")).isEmpty());
+  EXPECT_TRUE(Suggestions("fix",QStringLiteral("C:\\test を確認しました。ありがとうござます。")).isEmpty());
+}
+
+TEST(DraftTest, StructuredBusinessNotesKeepOriginalContent) {
+  const QString lines=QStringLiteral("結果：30TBを確認\n対象: FW 7.6.9\n作業内容：設定確認\n・192.0.2.1:443\n次回対応：12/29に再確認\n結果：差分なし");
+  EXPECT_TRUE(IsLocalRule("work-report"));
+  EXPECT_TRUE(SafeRuleSelection("work-report",lines));
+  EXPECT_EQ(Suggestions("work-report",lines),QStringList{QStringLiteral("■ 対象\nFW 7.6.9\n\n■ 実施内容\n設定確認\n・192.0.2.1:443\n\n■ 結果\n30TBを確認\n差分なし\n\n■ 次の対応\n12/29に再確認")});
+  const QString minutes=QStringLiteral("【決定事項】A案で進める\n出席者: 山田\n議題：検証\nTODO：12/29に再確認");
+  EXPECT_EQ(Suggestions("meeting-notes",minutes),QStringList{QStringLiteral("■ 参加者\n山田\n\n■ 議題\n検証\n\n■ 決定事項\nA案で進める\n\n■ 対応事項\n12/29に再確認")});
+  EXPECT_TRUE(Suggestions("work-report",QStringLiteral("作業内容：確認\n未分類の内容")).isEmpty());
+  EXPECT_TRUE(Suggestions("work-report",QStringLiteral("作業内容：確認\n結果：パスワード 1234")).isEmpty());
+  EXPECT_TRUE(Suggestions("meeting-notes",QStringLiteral("確認しました。決定しました。")).isEmpty());
+}
+
+TEST(DraftTest, ReadOnlyAuditReportsPositionsWithoutChangingInput) {
+  const QString source=QStringLiteral("（設定を確認。\n作業済みです。\n作業済みです。\nＰC001を確認。。");
+  ASSERT_TRUE(IsLocalRule("draft-audit"));
+  ASSERT_TRUE(SafeRuleSelection("draft-audit",source));
+  const auto reports=Suggestions("draft-audit",source);
+  ASSERT_EQ(reports.size(),1);
+  EXPECT_TRUE(reports.front().contains(QStringLiteral("4件")));
+  EXPECT_TRUE(reports.front().contains(QStringLiteral("1行 1文字目：閉じ括弧")));
+  EXPECT_TRUE(reports.front().contains(QStringLiteral("3行 1文字目：連続する同一行")));
+  EXPECT_TRUE(reports.front().contains(QStringLiteral("4行 1文字目：英数字の全角・半角混在")));
+  EXPECT_TRUE(reports.front().contains(QStringLiteral("4行 10文字目：句読点の重複")));
+  EXPECT_FALSE(reports.front().contains(QStringLiteral("ＰC001")));
+  EXPECT_TRUE(Suggestions("draft-audit",QStringLiteral("FW 7.6.9（確認済み）")).front().contains(QStringLiteral("0件")));
+  EXPECT_TRUE(Suggestions("draft-audit",QStringLiteral("認証コード：1234")).isEmpty());
+}
+
+TEST(DraftTest, CompareDraftsIsExactAndBounded) {
+  const auto diff=CompareDrafts("確認してくたさい。","確認してください。");
+  ASSERT_TRUE(diff);
+  EXPECT_EQ(diff->removed,1);
+  EXPECT_EQ(diff->inserted,1);
+  std::string old_text,new_text;
+  for(const auto& c:diff->chunks){
+    if(c.change!=DraftChange::kInserted)old_text+=c.text;
+    if(c.change!=DraftChange::kRemoved)new_text+=c.text;
+  }
+  EXPECT_EQ(old_text,"確認してくたさい。");
+  EXPECT_EQ(new_text,"確認してください。");
+  const auto wide=CompareDrafts(std::string(1500,'a'),std::string(1500,'b'));
+  ASSERT_TRUE(wide);
+  EXPECT_TRUE(wide->coarse);
+  EXPECT_FALSE(CompareDrafts("\xff","valid"));
+}
+
+TEST(DraftTest, SelectiveReviewPreservesUnselectedTextExactly) {
+  const std::string source="FW 7.6.9を確認してくたさい。\n192.0.2.1を確認しました。\nありがとうござます。";
+  const std::string revised="FW 7.6.9を確認してください。\n192.0.2.1を確認しました。\nありがとうございます。";
+  const auto plan=SelectableDraftChanges(source,revised);
+  ASSERT_TRUE(plan);
+  ASSERT_EQ(plan->edits.size(),2);
+  EXPECT_EQ(plan->edits[0].original_line,1);
+  EXPECT_EQ(plan->edits[1].original_line,3);
+  EXPECT_EQ(ComposeSelectedDraft(*plan,source,revised,{true,false}),
+      "FW 7.6.9を確認してください。\n192.0.2.1を確認しました。\nありがとうござます。");
+  EXPECT_EQ(ComposeSelectedDraft(*plan,source,revised,{false,true}),
+      "FW 7.6.9を確認してくたさい。\n192.0.2.1を確認しました。\nありがとうございます。");
+  EXPECT_EQ(ComposeSelectedDraft(*plan,source,revised,{true,true}),revised);
+  EXPECT_EQ(ComposeSelectedDraft(*plan,source,revised,{false,false}),source);
+  EXPECT_FALSE(ComposeSelectedDraft(*plan,source+"追記",revised,{true,true}));
+  EXPECT_FALSE(ComposeSelectedDraft(*plan,source,revised+"追記",{true,true}));
+  EXPECT_FALSE(ComposeSelectedDraft(*plan,source,revised,{true}));
+  auto damaged=*plan;
+  damaged.edits.front().offset=source.size()+1;
+  EXPECT_FALSE(ComposeSelectedDraft(damaged,source,revised,{true,true}));
+  EXPECT_FALSE(SelectableDraftChanges(std::string(1500,'a'),std::string(1500,'b')));
+  EXPECT_FALSE(SelectableDraftChanges("\xff","a"));
+}
+
+TEST(DraftTest, SelectiveReviewGroupsSpellingAndExplicitLineChanges) {
+  auto plan=SelectableDraftChanges("aXあYb\n間の行\n消す\n末尾",
+                                   "aMあNb\n間の行\n末尾");
+  ASSERT_TRUE(plan);
+  ASSERT_EQ(plan->edits.size(),2);
+  EXPECT_EQ(ComposeSelectedDraft(*plan,plan->original,plan->revised,{true,false}),
+            "aMあNb\n間の行\n消す\n末尾");
+  EXPECT_EQ(ComposeSelectedDraft(*plan,plan->original,plan->revised,{false,true}),
+            "aXあYb\n間の行\n末尾");
+  std::string source,revised;
+  for(int i=0;i<129;++i){source+="x12345";revised+="y12345";}
+  EXPECT_FALSE(SelectableDraftChanges(source,revised));
+}
+
+TEST(DraftTest, SelectiveReviewWarnsAboutBundledValueChanges) {
+  const auto plan=SelectableDraftChanges("対象は12台にで確定します","対象は34台で確定します");
+  ASSERT_TRUE(plan);
+  ASSERT_EQ(plan->edits.size(),1);
+  EXPECT_TRUE(DraftReviewValueChanged(plan->edits.front()));
+  EXPECT_FALSE(DraftReviewValueChanged(DraftEditGroup{0,1,1,"確認してくたさい","確認してください"}));
+  EXPECT_TRUE(DraftReviewValueChanged(DraftEditGroup{0,1,1,"FW 7.6.9","FW 7.6.8"}));
+}
+TEST(DraftTest, ExplicitGlossaryReplacementDoesNotCascadeOrTouchIdentifiers) {
+  ASSERT_TRUE(IsLocalRule("glossary"));
+  EXPECT_TRUE(SafeRuleSelection("glossary",QStringLiteral("NAS\tNetwork Storage\nFW\tFirewall")));
+  EXPECT_TRUE(SafeRuleSelection("glossary",QStringLiteral("FW 7.6.9を確認しました。NASの状態。")));
+  EXPECT_FALSE(SafeRuleSelection("glossary",QStringLiteral("パスワード：1234")));
+  EXPECT_FALSE(SafeRuleSelection("glossary",QStringLiteral("https://example.invalidを確認")));
+  const auto rules=ParseDraftGlossary("ファイルサーバー\tファイルサーバ\r\nNAS\tNetwork Storage\nNAS製品\tNAS\nNetwork Storage\tNS");
+  ASSERT_TRUE(rules);
+  const auto result=ReplaceDraftGlossary("ファイルサーバーとNAS製品、NAS。NAS-01、myNAS、NAS_2、ＮＡＳ、Network Storage",*rules);
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->text,"ファイルサーバとNAS、Network Storage。NAS-01、myNAS、NAS_2、ＮＡＳ、NS");
+  EXPECT_EQ(result->counts,(std::vector<size_t>{1,1,1,1}));
+  EXPECT_EQ(result->total,4);
+  EXPECT_FALSE(ParseDraftGlossary("A\tB\nA\tC"));
+  EXPECT_FALSE(ParseDraftGlossary("A\t"));
+  EXPECT_FALSE(ParseDraftGlossary("　\tB"));
+  EXPECT_FALSE(ParseDraftGlossary("A\tB\tC"));
+  EXPECT_FALSE(ParseDraftGlossary("A\tA"));
+  EXPECT_FALSE(ParseDraftGlossary("A\t\xff"));
+  EXPECT_FALSE(ReplaceDraftGlossary(std::string(32769,'a'),*rules));
+}
+
+TEST(DraftTest, ExplicitGlossaryCanHoldOverlapsInSelectedDraft) {
+  const auto rules=ParseDraftGlossary("NAS\tNetwork Storage\nNAS製品\tNAS\nバックアップ\tBackup");
+  ASSERT_TRUE(rules);
+  const auto source="NAS製品とNAS、NAS-01、バックアップ";
+  const auto ordinary=ReplaceDraftGlossary(source,*rules);
+  ASSERT_TRUE(ordinary);
+  EXPECT_EQ(ordinary->text,"NASとNetwork Storage、NAS-01、Backup");
+  const auto strict=ReplaceDraftGlossary(source,*rules,true);
+  ASSERT_TRUE(strict);
+  EXPECT_EQ(strict->text,"NAS製品とNetwork Storage、NAS-01、Backup");
+  EXPECT_EQ(strict->total,2);
+  EXPECT_EQ(strict->held,2);
+  EXPECT_EQ(strict->conflict_groups,1);
+  EXPECT_EQ(strict->held_counts,(std::vector<size_t>{1,1,0}));
+  const auto literal=ParseDraftGlossary("AA\tB");
+  ASSERT_TRUE(literal);
+  const auto hold=ReplaceDraftGlossary("AAA",*literal,true);
+  ASSERT_TRUE(hold);EXPECT_EQ(hold->text,"AAA");  // identifier boundary means no matches
+}
+
+TEST(DraftTest, OllamaLocalOnlyGateRejectsCloudRemoteAndMalformedModels) {
+  const std::string digest(64,'a');
+  auto allow=[&](bool local,std::string_view name,std::string_view model,
+                 std::string_view remote="",std::string_view host="",std::string_view format="gguf",
+                 double size=1048576,std::string_view hash=""){
+    return ValidLocalModelRecord(local,name,model,remote,host,format,hash.empty()?digest:hash,size);
+  };
+  EXPECT_TRUE(allow(true,"qwen3.5:0.8b","qwen3.5:0.8b"));
+  EXPECT_TRUE(allow(true,"library/llm:Q4_K_M","library/llm:Q4_K_M"));
+  EXPECT_FALSE(allow(false,"qwen3:1b","qwen3:1b"));
+  EXPECT_FALSE(allow(true,"qwen3:cloud","qwen3:cloud"));
+  EXPECT_FALSE(allow(true,"qwen3:1b","qwen3:1b","remote"));
+  EXPECT_FALSE(allow(true,"qwen3:1b","qwen3:1b","","remote"));
+  EXPECT_FALSE(allow(true,"qwen3:1b","qwen3:latest"));
+  EXPECT_FALSE(allow(true,"qwen3:1b","qwen3:1b","","","safetensors"));
+  EXPECT_FALSE(allow(true,"qwen3:1b","qwen3:1b","","","gguf",1));
+  EXPECT_FALSE(allow(true,"qwen3:1b","qwen3:1b","","","gguf",1048576,"wrong"));
+  EXPECT_TRUE(SafeRuleSelection("ollama-proof",QStringLiteral("確認してくたさい。")));
+  EXPECT_FALSE(SafeRuleSelection("ollama-proof",QStringLiteral("認証コードは１２３４です。")));
+  EXPECT_FALSE(SafePreview("ollama-proof","English output"));
+  EXPECT_TRUE(SafePreview("ollama-proof",QStringLiteral("確認してください。")));
+}
+TEST(DraftTest, OllamaRuntimePresetsAndMeasuredSpeed) {
+  const auto* standard=FindOllamaRuntimePreset("standard");
+  const auto* light=FindOllamaRuntimePreset("light");
+  const auto* longer=FindOllamaRuntimePreset("long");
+  ASSERT_TRUE(standard&&light&&longer);
+  EXPECT_EQ(standard->context,4096); EXPECT_EQ(standard->predict,512);
+  EXPECT_EQ(standard->timeout_ms,90000);
+  EXPECT_EQ(light->context,2048); EXPECT_EQ(light->predict,256);
+  EXPECT_EQ(light->timeout_ms,180000);
+  EXPECT_EQ(longer->context,8192); EXPECT_EQ(longer->predict,1024);
+  EXPECT_FALSE(FindOllamaRuntimePreset("arbitrary"));
+  for(const auto& preset:kOllamaRuntimePresets){
+    EXPECT_FALSE(ValidOllamaInputSize(preset,0));
+    EXPECT_TRUE(ValidOllamaInputSize(preset,preset.input_bytes));
+    EXPECT_FALSE(ValidOllamaInputSize(preset,preset.input_bytes+1));
+    EXPECT_EQ(OllamaMeasuredTokensPerSecond(preset,120,30000000000.0),4.0);
+    EXPECT_FALSE(OllamaMeasuredTokensPerSecond(preset,preset.predict+1,1e9));
+    EXPECT_FALSE(OllamaMeasuredTokensPerSecond(preset,1.5,1e9));
+    EXPECT_FALSE(OllamaMeasuredTokensPerSecond(preset,10,0));
+    EXPECT_FALSE(OllamaMeasuredTokensPerSecond(preset,10,1e15));
+  }
+}
+TEST(DraftTest, OllamaExplicitCatalogTranslationAndBusinessModes) {
+  EXPECT_EQ(kOllamaTasks.size(),21);
+  for(const auto& task:kOllamaTasks){
+    EXPECT_EQ(FindOllamaTask(task.id),&task);
+    EXPECT_TRUE(OllamaInstruction(task.id).starts_with(task.instruction));
+    const auto id=QString::fromUtf8(task.id.data());
+    const auto japanese=QStringLiteral("明日の会議について。");
+    if(OllamaTaskEnglishSource(task.id)){
+      EXPECT_FALSE(SafeRuleSelection(id,japanese));
+      EXPECT_TRUE(SafeRuleSelection(id,"Please review NAS-01 at 08:15."));
+      EXPECT_FALSE(SafeRuleSelection(id,"Please review the report."));
+      EXPECT_FALSE(SafeRuleSelection(id,"Please review the password for NAS-01."));
+      EXPECT_FALSE(SafeRuleSelection(id,"Please review NAS-01. 明日の会議。"));
+    }else{
+      EXPECT_TRUE(SafeRuleSelection(id,japanese));
+    }
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(task.id.data()),QStringLiteral("認証コードは１２３４です。")));
+  }
+  EXPECT_FALSE(FindOllamaTask("ollama-custom"));
+  EXPECT_FALSE(SafeRuleSelection("ollama-custom","plain"));
+  EXPECT_FALSE(SafePreview("ollama-custom",QStringLiteral("明日です。")));
+  EXPECT_TRUE(SafePreview("ollama-en","Please confirm tomorrow."));
+  EXPECT_TRUE(SafePreview("ollama-tw",QStringLiteral("請確認明天的會議。")));
+  EXPECT_TRUE(SafePreview("ollama-ko",QStringLiteral("내일 회의를 확인해 주세요.")));
+  EXPECT_TRUE(SafePreview("ollama-ja",QStringLiteral("明日の会議をご確認ください。")));
+  EXPECT_FALSE(SafePreview("ollama-en",QStringLiteral("明日の会議をご確認ください。")));
+  EXPECT_FALSE(SafePreview("ollama-tw",QStringLiteral("明日の会議をご確認ください。")));
+  EXPECT_FALSE(SafePreview("ollama-ko","Please confirm tomorrow."));
+  for(auto id:{"ollama-mail","ollama-summary","ollama-bullets","ollama-ja","ollama-en","ollama-tw","ollama-ko"}){
+    ASSERT_TRUE(FindOllamaTask(id));EXPECT_FALSE(FindOllamaTask(id)->reviewable);
+  }
+  EXPECT_TRUE(FindOllamaTask("ollama-proof")->reviewable);
+}
+TEST(DraftTest, ProtectedOllamaBusinessTextPreservesOrderedValues) {
+  const auto plan=MaskOllamaValues("FW 7.6.9、2026/12/25にNAS-01を確認してくたさい。１２台、30TB、192.0.2.1。");
+  ASSERT_TRUE(plan);
+  EXPECT_EQ(plan->values,(std::vector<std::string>{"FW","7.6.9","2026/12/25","NAS-01","１２","30TB","192.0.2.1"}));
+  EXPECT_EQ(plan->masked,"【REKEYAA】 【REKEYAB】、【REKEYAC】に【REKEYAD】を確認してくたさい。【REKEYAE】台、【REKEYAF】、【REKEYAG】。");
+  auto corrected=plan->masked;
+  corrected.replace(corrected.find("くたさい"),std::string("くたさい").size(),"ください");
+  EXPECT_EQ(RestoreOllamaValues(*plan,corrected),"FW 7.6.9、2026/12/25にNAS-01を確認してください。１２台、30TB、192.0.2.1。");
+  EXPECT_FALSE(RestoreOllamaValues(*plan,corrected+"99"));
+  EXPECT_FALSE(RestoreOllamaValues(*plan,corrected+"【REKEYAA】"));
+  EXPECT_FALSE(RestoreOllamaValues(*plan,"確認してください。"));
+  EXPECT_FALSE(SafeRuleSelection("ollama-proof",QStringLiteral("FW 7.6.9を確認してください。")));
+  EXPECT_TRUE(SafeRuleSelection("ollama-protected",QStringLiteral("FW 7.6.9を確認してください。")));
+  EXPECT_FALSE(SafeRuleSelection("ollama-protected",QStringLiteral("パスワードは1234です。")));
+  EXPECT_FALSE(SafeRuleSelection("ollama-protected",QStringLiteral("netshで確認します。")));
+  EXPECT_FALSE(SafeRuleSelection("ollama-protected",QStringLiteral("https://example.invalidを確認します。")));
+  EXPECT_FALSE(SafeRuleSelection("ollama-protected",QStringLiteral("管理番号【REKEYAA】を確認します。")));
+}
+TEST(DraftTest, ProtectedBusinessSummaryMailAndBullets) {
+  const QString source=QStringLiteral("検証環境のバックアップは08:15に完了。対象は120件。うち2件は権限確認が必要。結果は担当者が確認後に共有予定。");
+  const auto bytes=source.toUtf8();
+  const auto plan=MaskOllamaValues(std::string_view(bytes.constData(),bytes.size()));
+  ASSERT_TRUE(plan);
+  EXPECT_EQ(plan->values,(std::vector<std::string>{"08:15","120","2"}));
+  for(auto id:{"ollama-protected","ollama-protected-summary","ollama-protected-mail","ollama-protected-bullets"}){
+    ASSERT_TRUE(OllamaTaskProtectsValues(id));
+    EXPECT_FALSE(FindOllamaTask(id)->reviewable);
+    EXPECT_TRUE(OllamaInstruction(id).find("Copy every marker verbatim")!=std::string::npos);
+    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(id),source));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("パスワードは1234です。")));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("netshで確認します。")));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("https://example.invalidを確認します。")));
+    EXPECT_FALSE(RestoreOllamaValues(*plan,"完了しました。"));
+    EXPECT_FALSE(RestoreOllamaValues(*plan,"【REKEYAB】と【REKEYAA】、【REKEYAC】。"));
+    EXPECT_FALSE(RestoreOllamaValues(*plan,plan->masked+"【REKEYAA】"));
+    EXPECT_FALSE(RestoreOllamaValues(*plan,plan->masked+"99"));
+  }
+  EXPECT_EQ(RestoreOllamaValues(*plan,"バックアップは【REKEYAA】に完了、【REKEYAB】件中【REKEYAC】件は権限確認が必要です。担当者の確認後に共有予定です。"),
+      "バックアップは08:15に完了、120件中2件は権限確認が必要です。担当者の確認後に共有予定です。");
+  for(auto id:{"ollama-summary","ollama-mail","ollama-bullets","ollama-protected-custom"}){
+    EXPECT_FALSE(OllamaTaskProtectsValues(id));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),source));
+  }
+}
+TEST(DraftTest, ProtectedCjkTranslationsRestoreOrderedTerms) {
+  const auto source=QStringLiteral("NAS-01は08:15に完了しました。120件中2件は未確認です。");
+  const auto bytes=source.toUtf8();
+  const auto plan=MaskOllamaValues(std::string_view(bytes.constData(),bytes.size()));
+  ASSERT_TRUE(plan);
+  EXPECT_EQ(plan->values,(std::vector<std::string>{"NAS-01","08:15","120","2"}));
+  for (auto id:{"ollama-protected-translate-ja","ollama-protected-translate-en",
+               "ollama-protected-translate-tw","ollama-protected-translate-ko"}) {
+    ASSERT_TRUE(OllamaTaskIsProtectedTranslation(id));EXPECT_TRUE(OllamaTaskProtectsValues(id));
+    EXPECT_FALSE(FindOllamaTask(id)->reviewable);
+    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(id),source));
+    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("備份已於08:15完成。")));
+    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("백업은 08:15에 완료되었습니다.")));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),"Backup completed at 08:15."));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("パスワードは1234です。")));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("https://example.invalidを確認した。")));
+  }
+  const std::string en="For 【REKEYAA】, the backup completed at 【REKEYAB】, and of 【REKEYAC】 items, 【REKEYAD】 remain unverified.";
+  EXPECT_TRUE(SafeSelection(QString::fromStdString(en)));
+  const auto en_ok=RestoreOllamaEnglishValues(*plan,en);
+  ASSERT_TRUE(en_ok);
+  EXPECT_EQ(*en_ok,"For NAS-01, the backup completed at 08:15, and of 120 items, 2 remain unverified.");
+  EXPECT_TRUE(SafePreview("ollama-protected-translate-en",QString::fromStdString(*en_ok)));
+  EXPECT_TRUE(OllamaProtectedAllowsEnglish("ollama-protected-translate-en"));
+  EXPECT_FALSE(OllamaProtectedAllowsEnglish("ollama-protected-translate-tw"));
+  EXPECT_FALSE(RestoreOllamaValues(*plan,en));
+  EXPECT_FALSE(RestoreOllamaEnglishValues(*plan,en+" 99"));
+  EXPECT_FALSE(RestoreOllamaEnglishValues(*plan,en+" １２"));
+  EXPECT_FALSE(RestoreOllamaEnglishValues(*plan,en+" 【REKEYAA】"));
+  EXPECT_FALSE(RestoreOllamaEnglishValues(*plan,"For 【REKEYAB】 and 【REKEYAA】, 【REKEYAC】 items, 【REKEYAD】 unverified."));
+  EXPECT_FALSE(RestoreOllamaEnglishValues(*plan,"For 【REKEYAA】suffix, at 【REKEYAB】, 【REKEYAC】 items, 【REKEYAD】 unverified."));
+  EXPECT_FALSE(RestoreOllamaEnglishValues(*plan,"For 【REKEYAA】【REKEYAB】, 【REKEYAC】 items, 【REKEYAD】 unverified."));
+  EXPECT_EQ(RestoreOllamaValues(*plan,"【REKEYAA】於【REKEYAB】完成，總計【REKEYAC】件，其中【REKEYAD】件尚未確認。"),
+      "NAS-01於08:15完成，總計120件，其中2件尚未確認。");
+  EXPECT_EQ(RestoreOllamaValues(*plan,"【REKEYAA】은 【REKEYAB】에 완료했습니다. 【REKEYAC】건 중 【REKEYAD】건은 미확인입니다."),
+      "NAS-01은 08:15에 완료했습니다. 120건 중 2건은 미확인입니다.");
+}
+
+TEST(DraftTest, ProtectedEnglishSourceTranslationMasksIdentifiers) {
+  const std::string source="Please review NAS-01 at 08:15. There are 120 items.";
+  for(auto id:{"ollama-protected-from-en-ja","ollama-protected-from-en-tw","ollama-protected-from-en-ko"}){
+    EXPECT_TRUE(OllamaTaskEnglishSource(id));
+    EXPECT_TRUE(OllamaTaskProtectsValues(id));
+    EXPECT_FALSE(FindOllamaTask(id)->reviewable);
+    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(id),QString::fromStdString(source)));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),"Please review the password for NAS-01."));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),"Please check https://example.invalid and NAS-01."));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),"Please review the report."));
+    auto plan=MaskOllamaTaskValues(id,source);ASSERT_TRUE(plan);
+    EXPECT_EQ(plan->values,(std::vector<std::string>{"NAS-01","08:15","120"}));
+    EXPECT_EQ(plan->masked,"Please review 【REKEYAA】 at 【REKEYAB】. There are 【REKEYAC】 items.");
+    EXPECT_EQ(RestoreOllamaValues(*plan,"【REKEYAA】を【REKEYAB】に確認してください。全【REKEYAC】件です。"),
+      "NAS-01を08:15に確認してください。全120件です。");
+    EXPECT_FALSE(RestoreOllamaValues(*plan,"【REKEYAA】を【REKEYAB】に確認してください。全【REKEYAC】件です。99"));
+    EXPECT_FALSE(RestoreOllamaValues(*plan,"【REKEYAB】と【REKEYAA】、【REKEYAC】件。"));
+  }
+}
+TEST(DraftTest, ProtectedEnglishSourceExplicitNames) {
+  const std::string source="Please send the report to Acme Corp and Alice at 08:15. Contact Acme Corp.";
+  const auto plan=MaskOllamaEnglishSource(source,"Acme Corp\nAlice");
+  ASSERT_TRUE(plan);EXPECT_EQ(plan->values,(std::vector<std::string>{"Acme Corp","Alice","08:15","Acme Corp"}));
+  EXPECT_EQ(plan->masked,"Please send the report to 【REKEYAA】 and 【REKEYAB】 at 【REKEYAC】. Contact 【REKEYAD】.");
+  EXPECT_EQ(RestoreOllamaValues(*plan,"【REKEYAA】と【REKEYAB】に【REKEYAC】に送ってください。【REKEYAD】に連絡します。"),
+    "Acme CorpとAliceに08:15に送ってください。Acme Corpに連絡します。");
+  EXPECT_FALSE(MaskOllamaEnglishSource(source,"Acme\nAcme Corp"));
+  EXPECT_FALSE(MaskOllamaEnglishSource(source,"acme Corp"));
+  EXPECT_FALSE(MaskOllamaEnglishSource(source,"Acme Corp\nAcme Corp"));
+  EXPECT_FALSE(RestoreOllamaValues(*plan,"【REKEYAA】【REKEYAB】に【REKEYAC】に送ってください。【REKEYAD】に連絡します。"));
+  EXPECT_TRUE(SafeRuleSelection("ollama-protected-from-en-ja",QString::fromStdString(source),"Acme Corp\nAlice"));
+  EXPECT_FALSE(SafeRuleSelection("ollama-protected-from-en-ja","Please review the password for Acme Corp.","Acme Corp"));
+}
+TEST(DraftTest, StructuredQuickReplyPreservesExplicitScheduleAndValues) {
+  const auto r=Suggestions("quick-reply",QStringLiteral("種類：日程\n第一希望：7日\n調整可能：8日\n同席：田中さん"));
+  ASSERT_EQ(r.size(),3);
+  EXPECT_EQ(r.first(),QStringLiteral("ご連絡ありがとうございます。\n第一希望は7日です。\n8日でも調整可能です。\n田中さんも同席させていただけますでしょうか。\nよろしくお願いいたします。"));
+  for(const auto& item:r){EXPECT_EQ(item.count(QStringLiteral("7日")),1);EXPECT_EQ(item.count(QStringLiteral("8日")),1);EXPECT_EQ(item.count(QStringLiteral("田中さん")),1);}
+  EXPECT_FALSE(Suggestions("quick-reply",QStringLiteral("種類：受領\n受領物：資料")).isEmpty());
+  EXPECT_FALSE(Suggestions("quick-reply",QStringLiteral("種類：確認\n確認対象：SW-01\n確認結果：異常なし")).isEmpty());
+  EXPECT_FALSE(Suggestions("quick-reply",QStringLiteral("種類：依頼\n依頼事項：資料をご確認ください。\n期限：12/28")).isEmpty());
+  EXPECT_TRUE(Suggestions("quick-reply",QStringLiteral("種類：日程\n第一希望：7日\n第一希望：8日")).isEmpty());
+  EXPECT_TRUE(Suggestions("quick-reply",QStringLiteral("種類：日程\n第一希望：7日\n期限：8日")).isEmpty());
+  EXPECT_TRUE(Suggestions("quick-reply",QStringLiteral("種類：受領\n受領物：パスワード")).isEmpty());
+}
+TEST(DraftTest, TaskRegisterProducesTwoReadOnlyExportFormats) {
+  const auto source=QStringLiteral("課題：FW-01設定確認\n期限：2026/12/29\n担当：田中\n状態：未着手\n課題：NAS-002\n対応：設定の確認");
+  const auto r=Suggestions("task-register",source);
+  ASSERT_EQ(r.size(),2);
+  EXPECT_EQ(r.at(0),QStringLiteral("課題\t担当\t期限\t状態\t対応\t補足\nFW-01設定確認\t田中\t2026/12/29\t未着手\t\t\nNAS-002\t\t\t\t設定の確認\t"));
+  EXPECT_EQ(r.at(1),QStringLiteral("■ FW-01設定確認\n担当：田中\n期限：2026/12/29\n状態：未着手\n\n■ NAS-002\n対応：設定の確認"));
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：設定\n担当：田中\n担当：佐藤")).isEmpty());
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("担当：田中\n課題：確認")).isEmpty());
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：確認\n期限：＝1＋2")).isEmpty());
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：確認\n補足：\u00a0=1+2")).isEmpty());
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：確認\n補足：左\u2028右")).isEmpty());
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：確認\n状態：")).isEmpty());
+  EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：パスワード")).isEmpty());
+}
+TEST(DraftTest, VerificationRegisterDoesNotInferVerdictsOrOverwriteSource) {
+  const auto source=QStringLiteral("検証項目：VPN接続\n対象：PC-001\n検証条件：社内\n期待結果：接続可能\n実際の結果：接続できた\n判定：OK\n根拠：記録0001\n検証項目：VPN接続\n対象：PC-002\n判定：NG\n検証項目：復元\n判定：未実施\n検証項目：別環境\n判定：要確認\n検証項目：保留案件\n判定：保留\n検証項目：追加項目\n実際の結果：動作した");
+  const auto r=Suggestions("verification-register",source);
+  ASSERT_EQ(r.size(),2);
+  EXPECT_TRUE(r[0].startsWith(QStringLiteral("No.\t検証項目\t対象\t検証条件\t期待結果\t実際の結果\t判定\t根拠\t次の対応\t備考")));
+  EXPECT_TRUE(r[0].contains(QStringLiteral("1\tVPN接続\tPC-001\t社内\t接続可能\t接続できた\tOK\t記録0001\t\t")));
+  EXPECT_TRUE(r[0].contains(QStringLiteral("2\tVPN接続\tPC-002\t\t\t\tNG\t\t\t")));
+  EXPECT_TRUE(r[1].contains(QStringLiteral("対象：6件 / 合格・OK 1件 / 不合格・NG 1件 / 未実施 1件 / 要確認 1件 / 保留 1件 / 判定未記入 1件")));
+  EXPECT_TRUE(r[1].contains(QStringLiteral("実際の結果未記入 1件")));
+  EXPECT_TRUE(r[1].contains(QStringLiteral("根拠未記入 1件")));
+  EXPECT_TRUE(r[1].contains(QStringLiteral("実際の結果：動作した\n判定：未記入")));
+  for(const auto& bad:{
+      QStringLiteral("対象：PC-001\n検証項目：VPN"),
+      QStringLiteral("検証項目：確認\n判定：成功だと思う"),
+      QStringLiteral("検証項目：確認\n判定：合格\n判定：NG"),
+      QStringLiteral("検証項目：確認\n期待結果："),
+      QStringLiteral("検証項目：確認\n補足：未知"),
+      QStringLiteral("検証項目：確認\n根拠：＝1＋2"),
+      QStringLiteral("検証項目：確認\n根拠：\u00a0=1+2"),
+      QStringLiteral("検証項目：確認\n根拠：改行\u2028危険"),
+      QStringLiteral("検証項目：パスワード")
+    })EXPECT_TRUE(Suggestions("verification-register",bad).isEmpty());
+}
+TEST(DraftTest, RejectMalformedAndWrongScripts) {
+  EXPECT_FALSE(SafePreview("ja", "Not Japanese."));
+  EXPECT_FALSE(SafePreview("en", "会議 is tomorrow."));
+  EXPECT_FALSE(SafePreview("ko", "明日の회의は午後三時からです。"));
+  EXPECT_FALSE(SafePreview("tw", "日本語です。"));
+  EXPECT_TRUE(SafePreview("ja", "明日です。"));
+  EXPECT_TRUE(SafePreview("ko", "안녕하세요."));
+  EXPECT_TRUE(SafePreview("tw", "臺灣華語"));
+  EXPECT_FALSE(SafePreview("proof", "<think>private"));
+  EXPECT_FALSE(SafePreview("proof", QStringLiteral("foo\u202ebar")));
+  EXPECT_FALSE(SafePreview("proof", QStringLiteral("a\0b")));
+}
+}  // namespace
+}  // namespace mozc::gui::assist

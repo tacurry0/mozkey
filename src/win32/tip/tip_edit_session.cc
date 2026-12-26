@@ -29,12 +29,14 @@
 
 #include "win32/tip/tip_edit_session.h"
 
+#include <inputscope.h>
 #include <msctf.h>
 #include <wil/com.h>
 #include <windows.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -300,9 +302,37 @@ class AsyncSessionCommandEditSessionImpl final
     if (private_context == nullptr) {
       return E_FAIL;
     }
-    if (!private_context->GetClient()->SendCommand(session_command_, &output)) {
-      return E_FAIL;
+    client::ClientInterface* client = private_context->GetClient();
+    const TipThreadContext* thread = text_service_->GetThreadContext();
+    commands::Context focus_context;
+    if (thread != nullptr &&
+        session_command_.type() == SessionCommand::APPLY_LIVE_CONVERSION) {
+      const auto generation = thread->GetRekeyLiveTextOwnerGeneration(
+          text_service_->GetThreadManager(), context_.get());
+      if (generation) {
+        // Check *only* InputScope metadata with the current edit cookie.
+        // No new edit session, selected text or surrounding text retrieval.
+        wil::com_ptr_nothrow<ITfRange> selected_range;
+        std::vector<InputScope> input_scopes;
+        if (SUCCEEDED(TipRangeUtil::GetDefaultSelection(
+                context_.get(), write_cookie, &selected_range, nullptr)) &&
+            selected_range &&
+            SUCCEEDED(TipRangeUtil::GetInputScopes(
+                selected_range.get(), write_cookie, &input_scopes)) &&
+            TipSurroundingTextUtil::IsRekeyExplicitOrdinaryScope(input_scopes) &&
+            thread->GetRekeyLiveTextOwnerGeneration(
+                text_service_->GetThreadManager(), context_.get()) ==
+                generation) {
+          focus_context.set_revision(thread->GetFocusRevision());
+          focus_context.set_rekey_live_native_focus_generation(*generation);
+        }
+      }
     }
+    const bool sent = focus_context.has_rekey_live_native_focus_generation()
+                          ? client->SendCommandWithContext(
+                                session_command_, focus_context, &output)
+                          : client->SendCommand(session_command_, &output);
+    if (!sent) return E_FAIL;
 
     // A delayed session command may produce another delayed callback.
     // Example:
@@ -378,10 +408,110 @@ bool TurnOnImeForReconversionFallback(TipTextService* text_service,
                                               std::move(output));
 }
 
+class RecentCommitReconversionEditSession final
+    : public TipComImplements<ITfEditSession> {
+ public:
+  RecentCommitReconversionEditSession(
+      wil::com_ptr_nothrow<TipTextService> service,
+      wil::com_ptr_nothrow<ITfContext> context,
+      std::optional<size_t> choice = std::nullopt)
+      : service_(std::move(service)), context_(std::move(context)),
+        choice_(choice) {}
+  TipThreadContext::RecentCorrectionProposal proposal;
+ private:
+  STDMETHODIMP DoEditSession(TfEditCookie cookie) override {
+    if (choice_) {
+      return TipEditSessionImpl::ApplyRecentCorrection(
+          service_.get(), context_.get(), cookie, proposal, *choice_);
+    }
+    return TipEditSessionImpl::PrepareRecentCorrection(
+        service_.get(), context_.get(), cookie, &proposal);
+  }
+  wil::com_ptr_nothrow<TipTextService> service_;
+  wil::com_ptr_nothrow<ITfContext> context_;
+  std::optional<size_t> choice_;
+};
+
+std::wstring MenuText(std::wstring_view text) {
+  // Ampersands in real input must not become keyboard accelerators.
+  std::wstring escaped;
+  for (wchar_t c : text) {
+    if (c == L'&') escaped += L'&';
+    escaped += c;
+  }
+  return escaped;
+}
+
+bool ShowRecentCorrectionMenu(const TipThreadContext::RecentCorrectionProposal& proposal,
+                              UINT* selected) {
+  *selected = 0;
+  if (!proposal.owner || !::IsWindow(proposal.owner)) return false;
+  const HWND root = ::GetAncestor(proposal.owner, GA_ROOT);
+  if (!root || root != ::GetForegroundWindow()) return false;
+  HMENU menu = ::CreatePopupMenu();
+  if (!menu) return false;
+  const std::wstring original = L"元の文： " + MenuText(proposal.recent.original);
+  BOOL ok = ::AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, original.c_str());
+  ok = ok && ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  for (size_t i = 0; i < proposal.replacements.size() && ok; ++i) {
+    const std::wstring prefix =
+        proposal.recent.undo_value.empty() ? L"変更： " : L"元に戻す： ";
+    const std::wstring label = prefix + MenuText(proposal.replacements[i]);
+    ok = ::AppendMenuW(menu, MF_STRING, static_cast<UINT_PTR>(i + 1),
+                       label.c_str());
+  }
+  if (ok) {
+    *selected = ::TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY |
+        TPM_LEFTALIGN | TPM_TOPALIGN, proposal.menu_position.x,
+        proposal.menu_position.y, root, nullptr);
+  }
+  ::DestroyMenu(menu);
+  return !!ok;
+}
+
 bool TurnOnImeAndTryToReconvertFromIme(TipTextService* text_service,
                                        ITfContext* context) {
   if (context == nullptr) {
     return false;
+  }
+
+  // An explicitly invoked Reconvert (Henkan) may reopen our own recent
+  // commit. Do not alter the existing selection-driven path, or make
+  // asynchronous/stale document edits on behalf of this new feature.
+  auto* thread = text_service->GetThreadContext();
+  if (thread && thread->recent_commit() &&
+      !thread->use_async_lock_in_key_handler() &&
+      TipStatus::IsOpen(text_service->GetThreadManager())) {
+    auto session = MakeComPtr<RecentCommitReconversionEditSession>(
+        text_service, context);
+    HRESULT result = S_FALSE;
+    const HRESULT requested = context->RequestEditSession(
+        text_service->GetClientID(), session.get(), TF_ES_SYNC | TF_ES_READ, &result);
+    if (SUCCEEDED(requested) && result == S_OK) {
+      // Menu outside all edit locks. A click merely requests a new guarded
+      // write lock; focus/document/range must still match then.
+      const auto close_proposal = [&] {
+        if (auto* current = text_service->GetThreadContext()) {
+          current->SetRecentProposalOpen(false);
+        }
+      };
+      UINT selected = 0;
+      if (!ShowRecentCorrectionMenu(session->proposal, &selected) || selected == 0) {
+        close_proposal();
+        return true;
+      }
+      auto apply = MakeComPtr<RecentCommitReconversionEditSession>(
+          text_service, context, std::optional<size_t>(selected - 1));
+      apply->proposal = std::move(session->proposal);
+      HRESULT apply_result = S_FALSE;
+      context->RequestEditSession(text_service->GetClientID(), apply.get(),
+                                 TF_ES_SYNC | TF_ES_READWRITE, &apply_result);
+      close_proposal();
+      // Explicitly consumed even if stale; no legacy operation after menu.
+      return true;
+    }
+    if (SUCCEEDED(requested) && FAILED(result)) return true;
+    // Existing explicit-selection behavior remains available on no-op.
   }
 
   TipSurroundingTextInfo info;

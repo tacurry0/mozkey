@@ -149,12 +149,28 @@ mozc_cc_library(
 )
 
 mozc_cc_library(
+    name = "rekey_candidate_label",
+    hdrs = ["rekey_candidate_label.h"],
+)
+
+mozc_cc_test(
+    name = "rekey_candidate_label_test",
+    size = "small",
+    srcs = ["rekey_candidate_label_test.cc"],
+    deps = [
+        ":rekey_candidate_label",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_library(
     name = "candidate_window",
     srcs = ["candidate_window.cc"],
     hdrs = ["candidate_window.h"],
     tags = MOZC_TAGS.WIN_ONLY,
     target_compatible_with = ["@platforms//os:windows"],
     deps = [
+        ":rekey_candidate_label",
         ":resource_h",
         ":text_renderer",
         ":vertical_candidate_layout",

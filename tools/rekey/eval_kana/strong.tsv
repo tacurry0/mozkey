@@ -1,0 +1,25 @@
+# Group | kana | exact expected surface (or - for abstain) | level | app | prediction | prior
+calendar_typo	またしたあ	また明日	3	2	0	-
+stray_kana	ほうこくしまねした	報告しました	3	0	0	-
+stray_kana	へんしんいたしねました	返信いたしました	3	0	0	-
+stray_kana	たいおうしてくなださい	対応してください	3	0	0	-
+stray_kana	ていしゅつおねがないします	提出お願いします	3	0	0	-
+particle	せっていをかくにんしてくたさい	-	3	0	0	-
+particle	せっていをしてくたさい	設定をしてください	2	0	0	-
+particle	かくにんをおねがします	確認をお願いします	2	0	0	-
+particle	ていしゅつをおねがしましす	-	3	0	0	-
+clean	ほうこくしました	-	3	2	0	-
+clean	へんしんいたしました	-	3	2	0	-
+clean	たいおうしてください	-	3	2	0	-
+clean	かくにんをおねがいします	-	3	2	0	-
+clean	かくにんしません	-	3	2	0	-
+clean	ていしゅつできません	-	3	2	0	-
+clean	かくにんしてくれない	-	3	2	0	-
+clean	せっていをしています	-	3	2	0	-
+level	ほうこくしまねした	-	2	0	0	-
+level	またしたあ	-	2	2	0	-
+level	たいおうしてくなださい	-	1	0	0	-
+level	またしたあ	-	0	2	0	-
+protected	へんしんいたしねました	-	3	4	0	-
+protected	ていしゅつおねがなiします	-	3	0	0	-
+protected	ほうこくしまねした２	-	3	0	0	-

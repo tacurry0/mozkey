@@ -67,6 +67,19 @@ std::wstring ImeUtil::GetInputTip() {
   return StrCatW(L"0411:", clsid, profile_id);
 }
 
+std::wstring ImeUtil::GetTsfProfileSubKey() {
+  wchar_t clsid[64] = {};
+  wchar_t profile_id[64] = {};
+  if (!::StringFromGUID2(TsfProfile::GetTextServiceGuid(), clsid,
+                         std::size(clsid)) ||
+      !::StringFromGUID2(TsfProfile::GetProfileGuid(), profile_id,
+                         std::size(profile_id))) {
+    return {};
+  }
+  return StrCatW(L"SOFTWARE\\Microsoft\\CTF\\TIP\\", clsid,
+                 L"\\LanguageProfile\\0x00000411\\", profile_id);
+}
+
 bool ImeUtil::SetDefault() {
   wchar_t clsid[64] = {};
   if (!::StringFromGUID2(TsfProfile::GetTextServiceGuid(), clsid,

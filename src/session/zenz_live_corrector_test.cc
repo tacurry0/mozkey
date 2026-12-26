@@ -87,6 +87,32 @@ std::optional<ZenzLiveResponse> WaitForResult(ZenzLiveCorrector* corrector,
   return std::nullopt;
 }
 
+class MismatchedClient final : public ZenzClient {
+ public:
+  bool IsAvailable() const override { return true; }
+
+  ZenzLiveResponse Convert(const ZenzLiveRequest& request) override {
+    ZenzLiveResponse response;
+    response.ok = true;
+    response.generation = request.generation == 1 ? 9 : request.generation;
+    response.key = request.generation == 1 ? request.key : "previous";
+    response.value = "wrong-result";
+    return response;
+  }
+};
+
+TEST(ZenzLiveCorrectorTest, RefusesMismatchedGenerationOrReading) {
+  ZenzLiveCorrector corrector(std::make_unique<MismatchedClient>());
+  for (int generation : {1, 2}) {
+    corrector.Submit(SyntheticRequest(generation));
+    auto result = WaitForResult(&corrector, generation);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_FALSE(result->ok);
+    EXPECT_TRUE(result->value.empty());
+    EXPECT_EQ(result->debug, "zenz_response_identity_mismatch");
+  }
+}
+
 TEST(ZenzLiveCorrectorTest, CancelledInFlightResultIsNotRepublished) {
   auto client = std::make_unique<BlockingZenzClient>();
   BlockingZenzClient* fake = client.get();
@@ -236,6 +262,7 @@ class LateRegisterZenzClient final : public ZenzClient {
     }
     ZenzLiveResponse response;
     response.generation = request.generation;
+    response.key = request.key;
     response.ok = !IsStopRequested() && !IsCancelRequested();
     return response;
   }

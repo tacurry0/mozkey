@@ -1,0 +1,393 @@
+// Licensed under the same terms as Mozc.
+#ifndef MOZC_ENGINE_REKEY_MIXED_ROMAJI_H_
+#define MOZC_ENGINE_REKEY_MIXED_ROMAJI_H_
+#include <array>
+#include <cstddef>
+#include <vector>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include "engine/rekey_mixed_romaji_table.h"
+
+namespace mozc::engine::rekey_mixed {
+using View=std::string_view;
+struct Phrase { View reading; View surface; };
+// Correct complete expressions and compositional verbal-noun grammar,
+// never a list of raw typo strings. No changes to arbitrary English or names.
+inline constexpr Phrase kGreetings[]={
+    {"よろしく","よろしく"},{"よろしくおねがいします","よろしくお願いします"},
+    {"よろしくおねがいいたします","よろしくお願いいたします"},
+    {"おつかれさまです","お疲れ様です"},{"おつかれさまでした","お疲れ様でした"},
+    {"おせわになっております","お世話になっております"},
+    {"いつもおせわになっております","いつもお世話になっております"},
+    {"おはようございます","おはようございます"},{"こんにちは","こんにちは"},
+    {"こんばんは","こんばんは"},{"ありがとうございます","ありがとうございます"},
+    {"ありがとうございました","ありがとうございました"},
+    {"もうしわけございません","申し訳ございません"},
+    {"かしこまりました","かしこまりました"},{"しょうちいたしました","承知いたしました"},
+    {"おまたせしました","お待たせしました"},{"おさきにしつれいします","お先に失礼します"},
+    {"ごたいおうありがとうございます","ご対応ありがとうございます"},
+};
+inline constexpr Phrase kActions[]={
+    {"かくにん","確認"},{"ほうこく","報告"},{"れんらく","連絡"},{"たいおう","対応"},
+    {"けんとう","検討"},{"しゅうせい","修正"},{"せってい","設定"},{"こうしん","更新"},
+    {"ほぞん","保存"},{"きょうゆう","共有"},{"そうふ","送付"},{"ていしゅつ","提出"},
+    {"へんしん","返信"},{"かいとう","回答"},{"ちょうせい","調整"},{"かくてい","確定"},
+    {"しょうにん","承認"},{"にゅうりょく","入力"},{"とうろく","登録"},{"ついき","追記"},
+    {"さいきどう","再起動"},{"せつぞく","接続"},{"さいせつぞく","再接続"},
+    {"しゅつりょく","出力"},{"ぶんせき","分析"},
+};
+// Preserve politeness, tense, negation and the unchanged lexical head.
+inline constexpr Phrase kEndings[]={
+    {"してください","してください"},{"しておいてください","しておいてください"},
+    {"していただけますか","していただけますか"},{"していただけますでしょうか","していただけますでしょうか"},
+    {"していただけないでしょうか","していただけないでしょうか"},
+    {"していただければさいわいです","していただければ幸いです"},
+    {"します","します"},{"しました","しました"},{"いたします","いたします"},
+    {"いたしました","いたしました"},{"しています","しています"},{"しておりません","しておりません"},
+    {"しませんでした","しませんでした"},{"しないでください","しないでください"},
+    {"をおねがいします","をお願いします"},{"をおねがいいたします","をお願いいたします"},
+};
+inline std::string Surface(View key) {
+  for(const auto& p:kGreetings) if(p.reading==key)return std::string(p.surface);
+  for(const auto& head:kActions){
+    if(!key.starts_with(head.reading))continue;
+    const auto tail=key.substr(head.reading.size());
+    for(const auto& end:kEndings)
+      if(tail==end.reading)return std::string(head.surface)+std::string(end.surface);
+  }
+  return {};
+}
+// Honorific noun and native verb-stem requests are a separate grammar.
+// Explicitly enumerate the supported stems, as in the established kana
+// repair family. Never insert ご/お or infer an honorific from a bare noun.
+inline constexpr Phrase kHonorificHeads[]={
+    {"ごかくにん","ご確認"},{"ごほうこく","ご報告"},{"ごれんらく","ご連絡"},
+    {"ごたいおう","ご対応"},{"ごけんとう","ご検討"},{"ごしゅうせい","ご修正"},
+    {"ごせってい","ご設定"},{"ごこうしん","ご更新"},{"ごほぞん","ご保存"},
+    {"ごきょうゆう","ご共有"},{"ごそうふ","ご送付"},{"ごていしゅつ","ご提出"},
+    {"ごへんしん","ご返信"},{"ごかいとう","ご回答"},{"ごちょうせい","ご調整"},
+    {"ごしょうにん","ご承認"},{"ごにゅうりょく","ご入力"},{"ごとうろく","ご登録"},
+    {"ごりよう","ご利用"},{"ごさんしょう","ご参照"},
+    {"ごきょうりょく","ご協力"},{"ごせつめい","ご説明"},{"ごあんない","ご案内"},
+    {"おしらせ","お知らせ"},{"おまち","お待ち"},{"おおくり","お送り"},
+    {"おうけとり","お受け取り"},{"おもち","お持ち"},{"おわたし","お渡し"},
+    {"おもうしこみ","お申し込み"},{"おしはらい","お支払い"},
+    {"おつかい","お使い"},{"おためし","お試し"},{"おえらび","お選び"},
+    {"おしらべ","お調べ"},{"おこし","お越し"},{"おもどり","お戻り"},
+    {"おたずね","お尋ね"},{"おつたえ","お伝え"},{"おかえし","お返し"},
+    {"おあずけ","お預け"},{"および","お呼び"},{"おたちより","お立ち寄り"},
+    {"おとりかえ","お取り替え"},{"おひきとり","お引き取り"},
+    {"おはらいこみ","お払い込み"},{"おとどけ","お届け"},
+};
+inline constexpr Phrase kHonorificEndings[]={
+    {"ください","ください"},{"くださいませ","くださいませ"},
+    {"いただけますか","いただけますか"},{"いただけませんか","いただけませんか"},
+    {"いただけますでしょうか","いただけますでしょうか"},
+    {"いただけないでしょうか","いただけないでしょうか"},
+    {"いただければさいわいです","いただければ幸いです"},
+    {"いただけるとたすかります","いただけると助かります"},
+    {"いただきありがとうございます","いただきありがとうございます"},
+    {"くださりありがとうございます","くださりありがとうございます"},
+    {"くださいますようおねがいいたします","くださいますようお願いいたします"},
+};
+struct HonorificMatch {
+  std::string surface;
+  View head;
+};
+inline std::optional<HonorificMatch> HonorificSurface(View corrected,View original) {
+  // The entire stem must be physically settled. Only the grammatical
+  // suffix may contain omitted vowel(s). The engine additionally requires
+  // the same native converted stem rather than guessing a lexical head.
+  for(const auto& head:kHonorificHeads){
+    if(!corrected.starts_with(head.reading)||!original.starts_with(head.reading))continue;
+    const auto tail=corrected.substr(head.reading.size());
+    for(const auto& end:kHonorificEndings)
+      if(tail==end.reading)return HonorificMatch{std::string(head.surface)+std::string(end.surface),head.surface};
+  }
+  return std::nullopt;
+}
+inline bool Hiragana(View s) {
+  if(s.size()%3!=0)return false;
+  for(size_t i=0;i<s.size();i+=3) {
+    const auto a=static_cast<unsigned char>(s[i]),b=static_cast<unsigned char>(s[i+1]),c=static_cast<unsigned char>(s[i+2]);
+    if(a!=0xe3||!((b==0x81&&c>=0x81&&c<=0xbf)||(b==0x82&&c>=0x80&&c<=0x96)))return false;
+  }
+  return true;
+}
+// Verify physical Roman input against the settled composer reading. The
+// remaining literal consumes one or two unchanged adjacent physical keys; table
+// matching is not a replacement composer. Actual settled reading required.
+inline std::array<bool,97> RawEndpoints(View raw,View reading) {
+  if(raw.size()>96||reading.size()>145)return {};
+  std::array<std::array<bool,146>,97> dp{};
+  dp[0][0]=true;
+  for(size_t i=0;i<=raw.size();++i)for(size_t j=0;j<=reading.size();++j){
+    if(!dp[i][j]||i==raw.size()||j==reading.size())continue;
+    const auto r=raw.substr(i),k=reading.substr(j);
+    if(static_cast<unsigned char>(k.front())<128){
+      size_t n=0;while(n<k.size()&&static_cast<unsigned char>(k[n])<128)++n;
+      if(n>2)return {};
+      const auto literal=k.substr(0,n);
+      if(r.starts_with(literal))dp[i+n][j+n]=true;
+      continue;
+    }
+    for(const auto& unit:kRomanUnits)
+      if(r.starts_with(unit.roman)&&k.starts_with(unit.kana))
+        dp[i+unit.roman.size()][j+unit.kana.size()]=true;
+    // Actual Roman table pending geminate transitions: kk -> っ + pending k,
+    // and tch -> っ + pending ch. Keep the next consonant to be consumed.
+    if(k.starts_with("っ")&&r.size()>=2&&
+       ((r[0]==r[1]&&View("qvlxkgszjtdhfbpmyrwc").find(r[0])!=View::npos)||r.starts_with("tch")))
+      dp[i+1][j+3]=true;
+  }
+  std::array<bool,97> endpoints{};
+  for(size_t i=0;i<=raw.size();++i)endpoints[i]=dp[i][reading.size()];
+  return endpoints;
+}
+inline bool RawMatches(View raw,View reading) {
+  return raw.size()<=96&&RawEndpoints(raw,reading)[raw.size()];
+}
+struct Repair {
+  std::string surface;
+  std::string literal;  // First onset; existing single-onset callers unchanged.
+  std::array<std::string,2> onsets{};
+  size_t onset_count=0;
+  std::string preserved_head;  // Nonempty for honorific suffix-only repairs.
+};
+// Per-native-segment proof: no missed onset may migrate to an unrelated
+// converted word. Compare runs without allocating or interpreting kanji.
+inline bool NativeAsciiRunsEqual(View reading,View surface){
+  auto next=[](View& text)->View{
+    size_t begin=0;while(begin<text.size()&&static_cast<unsigned char>(text[begin])>=128)++begin;
+    text.remove_prefix(begin);size_t end=0;
+    while(end<text.size()&&static_cast<unsigned char>(text[end])<128)++end;
+    const auto run=text.substr(0,end);text.remove_prefix(end);return run;
+  };
+  while(true){
+    const auto a=next(reading),b=next(surface);
+    if(a!=b)return false;
+    if(a.empty())return true;
+  }
+}
+// Native conversion must preserve the same complete ASCII runs in the same
+// order, with actual non-ASCII text between. Joining two runs is not proof.
+inline bool NativeOnsetsMatch(View native,const Repair& repair){
+  if(repair.onset_count==0||repair.onset_count>2||
+     (!repair.preserved_head.empty()&&!native.starts_with(repair.preserved_head)))return false;
+  size_t count=0;
+  for(size_t i=0;i<native.size();){
+    if(static_cast<unsigned char>(native[i])>=128){++i;continue;}
+    size_t end=i+1;
+    while(end<native.size()&&static_cast<unsigned char>(native[end])<128)++end;
+    if(count>=repair.onset_count||native.substr(i,end-i)!=repair.onsets[count++])return false;
+    if(repair.onset_count==2&&count==2&&end==native.size())return false;
+    i=end;
+  }
+  return count==repair.onset_count;
+}
+inline bool AllowedOnset(View literal) {
+  if(literal.size()==1)return View("bcdfghjkmprstwyz").find(literal.front())!=View::npos;
+  constexpr View pairs[]={"sh","ch","ts","ky","gy","hy","my","ry","ny","by","py","sy","ty","zy","dy"};
+  for(View p:pairs)if(literal==p)return true;
+  return false;
+}
+// Cheap session-side filter before accessing the composer's exact raw keys.
+// The engine still independently proves each table transition and expression.
+inline bool EligibleRawReadingShape(View reading){
+  if(reading.size()<10||reading.size()>145)return false;
+  size_t previous=0,count=0;
+  for(size_t i=0;i<reading.size();){
+    if(static_cast<unsigned char>(reading[i])>=128){++i;continue;}
+    if(count==2||!Hiragana(reading.substr(previous,i-previous))||
+       (count==1&&i-previous<6))return false;
+    size_t end=i+1;
+    while(end<reading.size()&&static_cast<unsigned char>(reading[end])<128)++end;
+    if(!AllowedOnset(reading.substr(i,end-i)))return false;
+    ++count;previous=end;i=end;
+  }
+  return count>0&&reading.size()-previous>=3&&Hiragana(reading.substr(previous))&&
+      (count==1||reading.size()>=24);
+}
+// Complete productive action endings, independent of any lexical head.
+// The caller must establish a real, dictionary-verified native verbal noun
+// at an actual conversion boundary; this table is never used for free text.
+inline constexpr Phrase kProductiveEndings[]={
+    {"していただけませんか","していただけませんか"},
+    {"していただきました","していただきました"},
+    {"していただけるとたすかります","していただけると助かります"},
+    {"していただきありがとうございます","していただきありがとうございます"},
+    {"してくださりありがとうございます","してくださりありがとうございます"},
+    {"しておいていただけますか","しておいていただけますか"},
+    {"しておいていただけませんか","しておいていただけませんか"},
+    {"しておきました","しておきました"},
+    {"していません","していません"},
+    {"していませんでした","していませんでした"},
+    {"しておりませんでした","しておりませんでした"},
+    {"してもらえますか","してもらえますか"},
+    {"してもらえませんか","してもらえませんか"},
+    {"してもらえるとたすかります","してもらえると助かります"},
+    {"できます","できます"},{"できました","できました"},
+    {"できません","できません"},{"できませんでした","できませんでした"},
+    // Productive complete plans, permission, necessity and past state.
+    // The independently established native verbal noun stays untouched.
+    {"していました","していました"},{"しておりました","しておりました"},
+    {"しておきます","しておきます"},
+    {"するよていです","する予定です"},
+    {"しようとおもいます","しようと思います"},
+    {"するひつようがあります","する必要があります"},
+    {"するひつようはありません","する必要はありません"},
+    {"することができます","することができます"},
+    {"することができません","することができません"},
+    {"することができました","することができました"},
+    {"することができませんでした","することができませんでした"},
+    {"してもよろしいでしょうか","してもよろしいでしょうか"},
+    {"してもかまいませんか","してもかまいませんか"},
+    {"していただいてもよろしいでしょうか","していただいてもよろしいでしょうか"},
+    {"しなおしてください","し直してください"},
+};
+inline std::string ProductiveTail(View key) {
+  for(const auto& e:kEndings)
+    if(e.reading==key)return std::string(e.surface);
+  for(const auto& e:kProductiveEndings)
+    if(e.reading==key)return std::string(e.surface);
+  return {};
+}
+inline std::string HonorificTail(View key) {
+  for(const auto& e:kHonorificEndings)
+    if(e.reading==key)return std::string(e.surface);
+  return {};
+}
+// A physically settled explicit honorific is separate from the dictionary
+// verbal noun. Accept the native spelling (ご/お/御), never invent a prefix.
+inline bool HonorificMarker(View key,View value){
+  return (key=="ご"||key=="お")&&(value==key||value=="御");
+}
+struct ActionStemWitness {View reading,value;bool honorific=false;};
+inline std::optional<ActionStemWitness> ProductiveActionStem(
+    View key,View value,View previous_key={},View previous_value={}){
+  if(!Hiragana(key)||value.empty())return std::nullopt;
+  bool honorific=false;
+  if((key.starts_with("ご")||key.starts_with("お"))&&value.size()>3&&HonorificMarker(key.substr(0,3),value.substr(0,3))){
+    if(!previous_key.empty())return std::nullopt;
+    key.remove_prefix(3);value.remove_prefix(3);honorific=true;
+  }else if(!previous_key.empty()){
+    if(!HonorificMarker(previous_key,previous_value))return std::nullopt;
+    honorific=true;
+  }
+  if(key.size()<9||key.size()>27||value.empty())return std::nullopt;
+  return ActionStemWitness{key,value,honorific};
+}
+inline std::optional<Repair> Find(View reading,View raw,bool grammar_tail=false,bool honorific_tail=false) {
+  if(raw.size()<6||raw.size()>96||reading.size()>145||
+     raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=View::npos)return std::nullopt;
+  struct Run{size_t begin,end;};
+  std::array<Run,2> runs{};
+  size_t count=0,previous=0;
+  for(size_t i=0;i<reading.size();){
+    if(static_cast<unsigned char>(reading[i])>=128){++i;continue;}
+    if(count==runs.size()||!Hiragana(reading.substr(previous,i-previous)))return std::nullopt;
+    size_t end=i+1;
+    while(end<reading.size()&&static_cast<unsigned char>(reading[end])<128)++end;
+    if(end-i>2||!AllowedOnset(reading.substr(i,end-i)))return std::nullopt;
+    runs[count++]={i,end};previous=end;i=end;
+  }
+  if(count==0||reading.size()<10||reading.size()-previous<3||
+     !Hiragana(reading.substr(previous)))return std::nullopt;
+  // Two missed vowels need a substantial complete phrase and separated
+  // settled kana. Short words, adjacent fragments and partial input abstain.
+  if(count==2&&((!grammar_tail&&(reading.size()<24||raw.size()<12))||
+       (grammar_tail&&(reading.size()<15||raw.size()<9))||
+       runs[1].begin-runs[0].end<6))
+    return std::nullopt;
+  std::array<std::vector<View>,2> choices;
+  for(size_t i=0;i<count;++i){
+    const auto literal=reading.substr(runs[i].begin,runs[i].end-runs[i].begin);
+    for(const auto& unit:kRomanUnits){
+      if(unit.roman.size()!=literal.size()+1||!unit.roman.starts_with(literal)||
+         View("aiueo").find(unit.roman.back())==View::npos||
+         (literal.size()==1&&unit.kana.size()!=3)||
+         (literal.size()==2&&unit.kana.size()!=3&&unit.kana.size()!=6))continue;
+      bool seen=false;for(View k:choices[i])seen|=k==unit.kana;
+      if(!seen)choices[i].push_back(unit.kana);
+    }
+    if(choices[i].empty()||choices[i].size()>5)return std::nullopt;
+  }
+  if(count==1)choices[1].push_back({});
+  std::optional<Repair> result;
+  // At most 5x5 candidates; only the already-supported complete expressions
+  // and unique canonical surfaces. Never use a guessed arbitrary dictionary.
+  for(View a:choices[0])for(View b:choices[1]){
+    std::string key(reading.substr(0,runs[0].begin));key+=a;
+    if(count==2){
+      key+=reading.substr(runs[0].end,runs[1].begin-runs[0].end);key+=b;
+      key+=reading.substr(runs[1].end);
+    }else key+=reading.substr(runs[0].end);
+    auto surface=grammar_tail?(honorific_tail?HonorificTail(key):ProductiveTail(key)):Surface(key);
+    std::string preserved_head;
+    if(surface.empty()){
+      if(grammar_tail)continue;
+      auto honorific=HonorificSurface(key,reading);
+      if(!honorific)continue;
+      surface=std::move(honorific->surface);
+      preserved_head=honorific->head;
+    }
+    if(result&&(result->surface!=surface||result->preserved_head!=preserved_head))return std::nullopt;
+    Repair found;found.surface=std::move(surface);found.onset_count=count;
+    found.preserved_head=std::move(preserved_head);
+    for(size_t i=0;i<count;++i)found.onsets[i]=std::string(reading.substr(runs[i].begin,runs[i].end-runs[i].begin));
+    found.literal=found.onsets[0];result=std::move(found);
+  }
+  if(!result||!RawMatches(raw,reading))return std::nullopt;
+  return result;
+}
+
+// Only called at a genuine native conversion-segment boundary. A clean
+// settled Japanese prefix ending in an explicit particle stays verbatim in
+// the native candidate, and the supported complete suffix is repaired alone.
+// A unique exact physical Roman split must reproduce both parts.
+inline std::optional<Repair> FindSuffixAtBoundary(View reading,View raw,size_t prefix_bytes){
+  if(raw.size()<9||raw.size()>96||reading.size()>145||prefix_bytes<6||
+     prefix_bytes>=reading.size()||raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=raw.npos)
+    return std::nullopt;
+  const View prefix=reading.substr(0,prefix_bytes),suffix=reading.substr(prefix_bytes);
+  if(!Hiragana(prefix)||!(prefix.ends_with("を")||prefix.ends_with("に")||
+      prefix.ends_with("で")||prefix.ends_with("へ")))return std::nullopt;
+  bool has_literal=false;for(unsigned char c:suffix)has_literal|=c<128;
+  if(!has_literal)return std::nullopt;
+  const auto ends=RawEndpoints(raw,prefix);
+  std::optional<Repair> result;
+  for(size_t split=1;split+6<=raw.size();++split){
+    if(!ends[split])continue;
+    auto candidate=Find(suffix,raw.substr(split));
+    if(!candidate)continue;
+    // Even an equal surface with a different raw split is ambiguous.
+    if(result)return std::nullopt;
+    result=std::move(candidate);
+  }
+  return result;
+}
+
+// The prefix includes the entire verified native verbal-noun segment.
+// It is retained verbatim. The tail may repair only physical omitted onsets;
+// require the unique split and leave all unproved/partial input untouched.
+inline std::optional<Repair> FindGrammarTailAtBoundary(View reading,View raw,size_t prefix_bytes,bool honorific_tail=false){
+  if(raw.size()<9||raw.size()>96||reading.size()>145||prefix_bytes<9||
+     prefix_bytes>=reading.size()||raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=raw.npos)
+    return std::nullopt;
+  const View prefix=reading.substr(0,prefix_bytes),tail=reading.substr(prefix_bytes);
+  if(!Hiragana(prefix))return std::nullopt;
+  const auto ends=RawEndpoints(raw,prefix);
+  std::optional<Repair> result;
+  for(size_t split=1;split+6<=raw.size();++split){
+    if(!ends[split])continue;
+    auto found=Find(tail,raw.substr(split),true,honorific_tail);
+    if(!found)continue;
+    if(result)return std::nullopt;
+    result=std::move(found);
+  }
+  return result;
+}
+}  // namespace mozc::engine::rekey_mixed
+#endif

@@ -1,0 +1,169 @@
+// Licensed under the same terms as Mozc.
+#include "engine/rekey_mixed_romaji.h"
+#include "gtest/gtest.h"
+namespace mozc::engine::rekey_mixed {
+TEST(RekeyMixedRomajiTest, PhysicalReadingAndGrammar) {
+  for(const auto& [reading,raw,expected]:std::array<std::array<View,3>,5>{{
+    {"yろしく","yroshiku","よろしく"},
+    {"あrがとうございます","argatougozaimasu","ありがとうございます"},
+    {"かくにんしてくdさい","kakuninshitekudsai","確認してください"},
+    {"ほうこkしました","houkoksimasita","報告しました"},
+    {"かくにんしないでくdさい","kakuninshinaidekudsai","確認しないでください"},
+  }}){
+    auto found=Find(reading,raw);
+    ASSERT_TRUE(found);
+    EXPECT_EQ(found->surface,expected);
+  }
+}
+TEST(RekeyMixedRomajiTest, TwoConsonantPhysicalOnsets) {
+  for(const auto& [reading,raw,surface,onset]:std::array<std::array<View,4>,3>{{
+    {"かくにんshてください","kakuninnshtekudasai","確認してください","sh"},
+    {"かくにんshないでください","kakuninnshnaidekudasai","確認しないでください","sh"},
+    {"syつりょくします","sytsuryokushimasu","出力します","sy"},
+  }}) {
+    const auto repair=Find(reading,raw);
+    ASSERT_TRUE(repair);
+    EXPECT_EQ(repair->surface,surface);
+    EXPECT_EQ(repair->literal,onset);
+  }
+  EXPECT_FALSE(Find("かくにんsてkください","kakuninste kkudasai"));
+  EXPECT_FALSE(Find("かくにんshてください","kakuninnshitekudasai"));
+  EXPECT_FALSE(Find("かくにんshて","kakuninnshte"));
+  EXPECT_FALSE(Find("かくにんshてくださいx","kakuninnshtekudasaix"));
+}
+TEST(RekeyMixedRomajiTest, TwoSeparatedOmissionsRequireExactNativeRuns) {
+  const auto r=Find("かくにんshてくdさい","kakuninnshtekudsai");
+  ASSERT_TRUE(r);EXPECT_EQ(r->surface,"確認してください");
+  ASSERT_EQ(r->onset_count,2);
+  EXPECT_EQ(r->onsets[0],"sh");EXPECT_EQ(r->onsets[1],"d");
+  EXPECT_TRUE(NativeOnsetsMatch("確認shてくdさい",*r));
+  EXPECT_FALSE(NativeOnsetsMatch("確認shdてください",*r));
+  EXPECT_FALSE(NativeOnsetsMatch("確認sてhくdさい",*r));
+  EXPECT_FALSE(NativeOnsetsMatch("確認dてくshさい",*r));
+  EXPECT_FALSE(NativeOnsetsMatch("確認shてくdさいx",*r));
+  EXPECT_TRUE(NativeAsciiRunsEqual("かくにんshて","確認shて"));
+  EXPECT_FALSE(NativeAsciiRunsEqual("かくにん","確認sh"));
+  EXPECT_FALSE(NativeAsciiRunsEqual("shて","て"));
+  EXPECT_FALSE(Find("かくにんshてくdさい","kakuninnshitekudsai"));
+  EXPECT_FALSE(Find("かくにんshてくdさい","kakuninnshtekudasai"));
+  EXPECT_FALSE(Find("yろsく","yrosku"));
+}
+
+TEST(RekeyMixedRomajiTest, SessionRawShapeAdmitsSettledDigraphAndTwoOnsets) {
+  EXPECT_TRUE(EligibleRawReadingShape("yろしく"));
+  EXPECT_TRUE(EligibleRawReadingShape("かくにんshてください"));
+  EXPECT_TRUE(EligibleRawReadingShape("かくにんshてくdさい"));
+  EXPECT_TRUE(EligibleRawReadingShape("せっていないようをかくにんshてくdさい"));
+  EXPECT_FALSE(EligibleRawReadingShape("確認shてください"));
+  EXPECT_FALSE(EligibleRawReadingShape("かくにんshてk"));
+  EXPECT_FALSE(EligibleRawReadingShape("かくにんsh0てください"));
+  EXPECT_FALSE(EligibleRawReadingShape("かくにんshてくdさiい"));
+  EXPECT_FALSE(EligibleRawReadingShape("かくにんshdてください"));
+  EXPECT_FALSE(EligibleRawReadingShape("かくにんしてくだい"));
+}
+TEST(RekeyMixedRomajiTest, MixedSuffixRequiresCleanParticleAndExactRawSplit) {
+  const std::string prefix="せっていないようを";
+  const std::string reading=prefix+"かくにんshてくdさい";
+  const std::string raw="setteinaiyouwokakuninnshtekudsai";
+  const auto result=FindSuffixAtBoundary(reading,raw,prefix.size());
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->surface,"確認してください");
+  EXPECT_EQ(result->onset_count,2);
+  EXPECT_FALSE(Find(reading,raw));
+  EXPECT_FALSE(FindSuffixAtBoundary(reading,raw,prefix.size()-3));
+  EXPECT_FALSE(FindSuffixAtBoundary(reading,raw,prefix.size()+1));
+  EXPECT_FALSE(FindSuffixAtBoundary(reading,"setteinaiyougakakuninnshtekudsai",prefix.size()));
+  EXPECT_FALSE(FindSuffixAtBoundary("せっていないようがかくにんshてくdさい","setteinaiyougakakuninnshtekudsai",prefix.size()));
+  EXPECT_FALSE(FindSuffixAtBoundary(reading,raw+"0",prefix.size()));
+}
+TEST(RekeyMixedRomajiTest, HonorificSuffixRequiresUnchangedNativeHead) {
+  for(const auto& [reading,raw,expected,head]:std::array<std::array<View,4>,4>{{
+      {"ごかくにんくdさい","gokakuninnkudsai","ご確認ください","ご確認"},
+      {"ごれんらくいただけまsか","gorenrakuitadakemaska","ご連絡いただけますか","ご連絡"},
+      {"おしらせくdさい","oshirasekudsai","お知らせください","お知らせ"},
+      {"おおくりいただけまsか","ookuriitadakemaska","お送りいただけますか","お送り"},
+  }}){
+    auto got=Find(reading,raw);
+    ASSERT_TRUE(got)<<reading;
+    EXPECT_EQ(got->surface,expected);
+    EXPECT_EQ(got->preserved_head,head);
+    const auto tail=reading.substr(reading.find("くdさい")!=View::npos?
+        reading.find("くdさい"):reading.find("いただけまsか"));
+    EXPECT_TRUE(NativeOnsetsMatch(std::string(head)+std::string(tail),*got));
+    EXPECT_FALSE(NativeOnsetsMatch(std::string("別の語")+std::string(tail),*got));
+    EXPECT_FALSE(Find(reading,std::string(raw)+"0"));
+  }
+  EXPECT_FALSE(Find("ごかkにんください","gokaknin-kudasai"));
+  EXPECT_FALSE(Find("ごかkにんください","gokakninnkudasai"));
+  EXPECT_FALSE(Find("ごかくにんくdさ","gokakuninnkudsa"));
+  EXPECT_FALSE(Find("ごかくにんくdさい","gokakuninnkudasai"));
+  EXPECT_FALSE(Find("ごかくにんくdさい","gokakuninnkudsai0"));
+  const auto suffix=FindSuffixAtBoundary("しりょうをごかくにんくdさい",
+      "shiryouwogokakuninnkudsai",View("しりょうを").size());
+  ASSERT_TRUE(suffix);
+  EXPECT_EQ(suffix->surface,"ご確認ください");
+  EXPECT_EQ(suffix->preserved_head,"ご確認");
+}
+TEST(RekeyMixedRomajiTest, ProductiveTailRequiresCleanSplit) {
+  const View prefix="しりょうをけんさく";
+  const std::string reading=std::string(prefix)+"shてくdさい";
+  const std::string raw="shiryouwokensakushtekudsai";
+  ASSERT_FALSE(Find(reading,raw));
+  auto result=FindGrammarTailAtBoundary(reading,raw,prefix.size());
+  ASSERT_TRUE(result);EXPECT_EQ(result->surface,"してください");
+  EXPECT_EQ(result->onset_count,2);
+  EXPECT_FALSE(FindGrammarTailAtBoundary(reading,raw,prefix.size()-1));
+  EXPECT_FALSE(FindGrammarTailAtBoundary(reading,raw+"0",prefix.size()));
+  EXPECT_FALSE(FindGrammarTailAtBoundary(reading,
+      "shiryouwokensakushitekudasai",prefix.size()));
+  EXPECT_FALSE(FindGrammarTailAtBoundary("しりょうwけんさくshてくdさい",
+      "shiryouwkensakushtekudsai",View("しりょうwけんさく").size()));
+  auto negative=FindGrammarTailAtBoundary("けんさくしていまsんでした",
+      "kensakushiteimasndeshita",View("けんさく").size());
+  ASSERT_TRUE(negative);EXPECT_EQ(negative->surface,"していませんでした");
+}
+
+TEST(RekeyMixedRomajiTest, ProductivePlansAndPermissionPreservePolarity) {
+  const View prefix="しりょうをけんさく";
+  for(const auto& [tail,raw,expected]:std::array<std::array<View,3>,6>{{
+    {"するよていdす","suruyoteidsu","する予定です"},
+    {"するひつようがありmす","suruhitsuyougaarimsu","する必要があります"},
+    {"するひつようはありmせん","suruhitsuyouhaarimsen","する必要はありません"},
+    {"することができまsんでした","surukotogadekimasndeshita","することができませんでした"},
+    {"してもよろしいdしょうか","shitemoyoroshiidshouka","してもよろしいでしょうか"},
+    {"しておりまsた","shiteorimasta","しておりました"}
+  }}){
+    const auto reading=std::string(prefix)+std::string(tail),physical="shiryouwokensaku"+std::string(raw);
+    auto got=FindGrammarTailAtBoundary(reading,physical,prefix.size());
+    ASSERT_TRUE(got)<<tail;EXPECT_EQ(got->surface,expected);
+    EXPECT_FALSE(FindGrammarTailAtBoundary(reading,physical,prefix.size()-1));
+    EXPECT_FALSE(FindGrammarTailAtBoundary(reading,physical+"0",prefix.size()));
+    EXPECT_FALSE(FindGrammarTailAtBoundary(reading,physical,prefix.size(),true));
+  }
+}
+TEST(RekeyMixedRomajiTest, ProductiveHonorificAndObjectRequestTail) {
+  const auto fused=ProductiveActionStem("ごそうだん","ご相談");
+  ASSERT_TRUE(fused);EXPECT_TRUE(fused->honorific);EXPECT_EQ(fused->reading,"そうだん");EXPECT_EQ(fused->value,"相談");
+  const auto split=ProductiveActionStem("そうだん","相談","ご","御");
+  ASSERT_TRUE(split);EXPECT_TRUE(split->honorific);EXPECT_EQ(split->value,"相談");
+  const auto unmarked=ProductiveActionStem("ごそうだん","相談");ASSERT_TRUE(unmarked);EXPECT_FALSE(unmarked->honorific);
+  EXPECT_FALSE(ProductiveActionStem("そうだん","相談","を","を"));
+  const View prefix="しりょうをごそうだん";
+  auto got=FindGrammarTailAtBoundary(std::string(prefix)+"くdさい","shiryouwogosoudannkudsai",prefix.size(),true);
+  ASSERT_TRUE(got);EXPECT_EQ(got->surface,"ください");
+  EXPECT_FALSE(FindGrammarTailAtBoundary(std::string(prefix)+"くdさい","shiryouwogosoudannkudsai",prefix.size()));
+  EXPECT_FALSE(FindGrammarTailAtBoundary(std::string(prefix)+"くdさい","shiryouwogosoudannkudasai",prefix.size(),true));
+  const auto req=FindGrammarTailAtBoundary("けんさくをおねがいしmす","kensakuwoonegaishimsu",View("けんさく").size());
+  ASSERT_TRUE(req);EXPECT_EQ(req->surface,"をお願いします");
+}
+TEST(RekeyMixedRomajiTest, NoGuessOnPartialOrProtectedReading) {
+  EXPECT_FALSE(Find("yろしく","yoroshiku"));
+  EXPECT_FALSE(Find("よろしk","yoroshik"));
+  EXPECT_FALSE(Find("yろしく","yroshiku1"));
+  EXPECT_FALSE(Find("yろしく","yroshikufunction"));
+  EXPECT_FALSE(Find("かくにんしてくdさい","kakuninshitekudasai"));
+  EXPECT_FALSE(Find("yろsく","yrosku"));
+  EXPECT_FALSE(Find("かくにんしてくdさい","kakuninshitekutsai"));
+  EXPECT_FALSE(Find("nろしく","nroshiku"));
+}
+}  // namespace mozc::engine::rekey_mixed

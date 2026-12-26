@@ -1,0 +1,36 @@
+load("//:build_defs.bzl", "mozc_cc_test", "mozc_select")
+load("//bazel:qt.bzl", "mozc_cc_qt_library")
+
+mozc_cc_qt_library(
+    name = "assistant_dialog",
+    srcs = [
+        "assistant_dialog.cc",
+        "local_job.cc",
+        "local_job.h",
+        "microphone.cc",
+        "microphone.h",
+    ],
+    hdrs = ["assistant_dialog.h"],
+    linkopts = mozc_select(windows = [
+        "winmm.lib",
+        "shell32.lib",
+    ]),
+    visibility = ["//gui:__subpackages__"],
+    deps = [":draft"],
+)
+
+mozc_cc_qt_library(
+    name = "draft",
+    srcs = ["draft.cc"],
+    hdrs = ["draft.h", "draft_diff.h", "request_context.h", "structured_notes.h", "draft_audit.h"],
+)
+
+mozc_cc_test(
+    name = "draft_test",
+    size = "small",
+    srcs = ["draft_test.cc"],
+    deps = [
+        ":draft",
+        "//testing:gunit_main",
+    ],
+)

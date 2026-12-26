@@ -179,8 +179,7 @@ bool UserHistoryStorage::Load(user_history_predictor::UserHistory&& proto) {
     // Workaround for b/116826494: Some garbled characters are suggested
     // from user history. This filters such entries.
     if (!Util::IsValidUtf8(entry.value())) {
-      LOG(ERROR) << "Invalid UTF8 found in user history: "
-                 << absl::BytesToHexString(entry.value());
+      LOG(ERROR) << "Invalid UTF-8 in user history";
       continue;
     }
     // conversion_freq is migrated to suggestion_freq.

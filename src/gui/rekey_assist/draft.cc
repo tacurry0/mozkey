@@ -1,0 +1,322 @@
+// Copyright 2026. SPDX-License-Identifier: BSD-3-Clause
+#include "gui/rekey_assist/draft.h"
+#include "gui/rekey_assist/draft_diff.h"
+#include "gui/rekey_assist/request_context.h"
+#include "gui/rekey_assist/structured_notes.h"
+#include "gui/rekey_assist/draft_audit.h"
+
+#include <QRegularExpression>
+#include <QString>
+#include <QStringList>
+#include <QSet>
+
+namespace mozc::gui::assist {
+namespace {
+bool Plain(const QString& text) {
+  static const QRegularExpression invisible(QStringLiteral(
+      R"([\x00-\x08\x0b-\x1f\x7f-\x9f\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2060}-\x{206f}\x{feff}])"));
+  return !text.trimmed().isEmpty() && !text.contains(invisible) &&
+         !text.contains(QStringLiteral("<|")) &&
+         !text.contains(QStringLiteral("<think>")) &&
+         !text.contains(QStringLiteral("</think>")) &&
+         !text.contains(QChar::ReplacementCharacter) &&
+         QString::fromUtf8(text.toUtf8()) == text;
+}
+
+// These deterministic rules can work with ordinary prose containing version
+// numbers, dates and device identifiers. The model path remains under
+// SafeSelection. Refuse secrets, URLs and code/path fragments.
+bool SafeBusinessProse(const QString& text,bool require_kana=true) {
+  static const QRegularExpression kana(QStringLiteral("[ぁ-ゖァ-ヺ]"));
+  static const QRegularExpression blocked(QStringLiteral(
+      R"([@＠\x{005c}<>$\x{0060}{}]|https?://|file:|www\.|(?:^|\s)/[A-Za-z]|\b(?:password|passwd|token|secret|powershell|curl|sudo|cmd|ssh|bash|apikey|bearer)\b|パスワード|暗証番号|認証コード|秘密鍵|合言葉|APIキー|トークン)"),
+      QRegularExpression::CaseInsensitiveOption);
+  return text.size()<=12000 && text.toUtf8().size()<=32768 && Plain(text) &&
+         (!require_kana || text.contains(kana)) &&
+         !text.normalized(QString::NormalizationForm_KC).contains(blocked);
+}
+QStringList ProtectedBusinessTokens(const QString& text) {
+  static const QRegularExpression spans(QStringLiteral(
+      R"([A-Za-zＡ-Ｚａ-ｚ\p{N}][A-Za-zＡ-Ｚａ-ｚ\p{N}./:+_％%\-]*)"));
+  QStringList result;
+  auto it=spans.globalMatch(text);
+  while(it.hasNext())result<<it.next().captured();
+  return result;
+}
+
+QStringList Sentences(const QString& text) {
+  QStringList lines;
+  QString current;
+  for (const auto ch : text) {
+    current += ch;
+    if (QStringLiteral("。！？\n").contains(ch)) {
+      if (!current.trimmed().isEmpty()) lines << current.trimmed();
+      current.clear();
+    }
+  }
+  if (!current.trimmed().isEmpty()) lines << current.trimmed();
+  return lines;
+}
+}  // namespace
+
+bool SafeSelection(const QString& text) {
+  // Conservative refusal for code, identifiers, figures and likely secrets.
+  // Not a classifier for names or a promise to detect every secret.
+  static const QRegularExpression protected_text(
+      QStringLiteral(
+          R"([\p{N}@＠\x{005c}/:=<>$#{}_;|％%~\x{0060}]|[A-Za-z]{16,}|[A-Za-z]+\.[A-Za-z]+|\b(?:password|passwd|token|secret|powershell|curl|sudo|cmd|ssh|bash|apikey|bearer)\b|パスワード|暗証番号|認証コード|秘密鍵|合言葉|APIキー|トークン)"),
+      QRegularExpression::CaseInsensitiveOption);
+  return text.size() <= 4096 && text.toUtf8().size() <= 4096 && Plain(text) &&
+         !text.normalized(QString::NormalizationForm_KC)
+              .contains(protected_text);
+}
+
+bool SafePreview(const QString& task, const QString& result) {
+  if (result.size() > 16384 || !Plain(result)) return false;
+  static const QRegularExpression kana(QStringLiteral("[ぁ-ゖァ-ヺ]"));
+  static const QRegularExpression hangul(QStringLiteral("[가-힣]"));
+  static const QRegularExpression han(QStringLiteral("[一-龯]"));
+  static const QRegularExpression latin(QStringLiteral("[a-zA-Z]"));
+  // A script match is not a translation quality judgment.
+  if(task.startsWith("ollama-")){
+    const auto* spec=FindOllamaTask(task.toStdString());
+    if(!spec)return false;
+    switch(spec->language){
+      case OllamaLanguage::kJapanese:return result.contains(kana);
+      case OllamaLanguage::kEnglish:return result.contains(latin)&&!result.contains(kana)&&!result.contains(han)&&!result.contains(hangul);
+      case OllamaLanguage::kTraditionalChinese:return result.contains(han)&&!result.contains(kana);
+      case OllamaLanguage::kKorean:return result.contains(hangul)&&!result.contains(kana);
+    }
+    return false;
+  }
+  if (task == "ko") return result.contains(hangul) && !result.contains(kana);
+  if (task == "tw") return result.contains(han) && !result.contains(kana);
+  if (task == "ja") return result.contains(kana);
+  if (task == "en")
+    return result.contains(latin) && !result.contains(kana) &&
+           !result.contains(han) && !result.contains(hangul);
+  return true;
+}
+
+bool IsLocalRule(const QString& task) {
+  return task == "fix" || task == "request" || task == "compact" ||
+         task == "list" || task == "extract" || task == "numbered" ||
+         task == "checklist" || task == "unique-lines" || task == "tidy-lines" ||
+         task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "verification-register";
+}
+
+bool SafeRuleSelection(const QString& task, const QString& text, const QString& private_terms) {
+  if(!private_terms.isEmpty()&&!OllamaTaskEnglishSource(task.toStdString()))return false;
+  if(OllamaTaskProtectsValues(task.toStdString())){
+    // Explicit separate opt-in. Source is never passed to the local daemon
+    // in its original form. Refuse secrets, command/code, URLs and paths
+    // before masking, and reapply the original strict gate to the result.
+    const bool english_source=OllamaTaskEnglishSource(task.toStdString());
+    const bool translating=english_source||OllamaTaskIsProtectedTranslation(task.toStdString());
+    if(text.toUtf8().size()>4096||!SafeBusinessProse(text,!translating))return false;
+    // The exact-value mask preserves every source Latin token. English-only
+    // source would hide the complete meaning, so protected translation is
+    // limited to actual CJK prose; ordinary translation remains separate.
+    if(translating){
+      static const QRegularExpression cjk(QStringLiteral("[ぁ-ゖァ-ヺ一-龯가-힣]"));
+      if(english_source){
+        static const QRegularExpression non_english(QStringLiteral(R"([^\x20-\x7e\r\n\tＡ-Ｚａ-ｚ０-９．＿－／：＋％])"));
+        if(text.contains(non_english)||text.contains(cjk))return false;
+      }else if(!text.contains(cjk))return false;
+    }
+    const auto normalized=text.normalized(QString::NormalizationForm_KC);
+    static const QRegularExpression code(QStringLiteral(
+        R"([=;|#~]|(?:^|\s)[A-Za-z]:[/\\]|(?:^|[^A-Za-z])(?:netsh|regedit|diskpart|ipconfig|net\s+use|robocopy|certutil|invoke-webrequest)(?=$|[^A-Za-z])|個人番号|クレジットカード|口座番号|ワンタイムパスワード)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if(normalized.contains(code))return false;
+    const auto bytes=text.toUtf8();
+    const auto terms=private_terms.toUtf8();
+    auto plan=MaskOllamaTaskValues(task.toStdString(),std::string_view(bytes.constData(),bytes.size()),
+                                  std::string_view(terms.constData(),terms.size()));
+    if(!plan)return false;
+    return SafeSelection(QString::fromUtf8(plan->masked.data(),static_cast<qsizetype>(plan->masked.size())));
+  }
+  if(task.startsWith("ollama-"))return FindOllamaTask(task.toStdString())&&SafeSelection(text);
+  // Explicit user-supplied glossary rules also support ASCII-only business
+  // terms. Keep the existing business secret/URL/code refusal.
+  if(task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register")return SafeBusinessProse(text,false);
+  // These four operations only rearrange explicit draft lines in memory.
+  // No model invocation, inference, history or automatic clipboard reading.
+  // Keep the existing stricter selection gate for all other tasks.
+  if (task != "numbered" && task != "checklist" &&
+      task != "unique-lines" && task != "tidy-lines" &&
+      task != "work-report" && task != "meeting-notes" && task != "draft-audit") {
+    if (task=="fix" || task=="compact" || task=="list" || task=="extract" || task=="request")
+      return SafeSelection(text) || SafeBusinessProse(text);
+    return SafeSelection(text);
+  }
+  // The result preview is capped at 16 Ki UTF-16 units. Allow longer
+  // business drafts, including numbers, without changing their characters.
+  static const QRegularExpression secret(
+      QStringLiteral(R"(\b(?:password|passwd|token|secret|apikey|bearer)\b|パスワード|暗証番号|認証コード|秘密鍵|合言葉|APIキー|トークン)"),
+      QRegularExpression::CaseInsensitiveOption);
+  return text.size() <= 12000 && text.toUtf8().size() <= 32768 &&
+         Plain(text) &&
+         !text.normalized(QString::NormalizationForm_KC).contains(secret);
+}
+
+QStringList Suggestions(const QString& task, const QString& source) {
+  if (!SafeRuleSelection(task, source)) return {};
+  QString text = source;
+  if(task=="task-register"||task=="verification-register"){
+    const auto bytes=source.toUtf8();
+    const auto text=std::string_view(bytes.constData(),bytes.size());
+    const auto render=[&](const auto& result)->QStringList {
+    if(!result)return {};
+    // Inspect each NFKC-normalized value without changing the returned bytes.
+    for(const auto& row:result->rows)for(const auto& value:row){
+      if(value.empty())continue;
+      const auto normalized=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size())).normalized(QString::NormalizationForm_KC);
+      if(normalized.contains(QChar(0x2028))||normalized.contains(QChar(0x2029))||normalized.contains(QChar(0x0085)))return {};
+      const auto normalized_bytes=normalized.trimmed().toUtf8();
+      if(!structured_notes::TaskCellSafe(std::string_view(normalized_bytes.constData(),normalized_bytes.size())))return {};
+    }
+    QStringList answers;
+    for(const auto& value:{result->tsv,result->summary}){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
+    return answers;
+    };
+    if(task=="verification-register")return render(structured_notes::BuildVerificationRegister(text));
+    return render(structured_notes::BuildTaskRegister(text));
+  }
+  if(task=="quick-reply"){
+    const auto bytes=source.toUtf8();
+    const auto output=structured_notes::QuickReply(std::string_view(bytes.constData(),bytes.size()));
+    if(!output)return {};
+    QStringList answers;
+    for(const auto& value:*output){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      if(!answers.contains(candidate))answers<<candidate;
+    }
+    return answers;
+  }
+  if(task=="draft-audit"){
+    const auto bytes=source.toUtf8();
+    const auto output=draft_audit::Report(std::string_view(bytes.constData(),bytes.size()));
+    if(!output)return {};
+    const auto report=QString::fromUtf8(output->data(),static_cast<qsizetype>(output->size()));
+    return SafePreview(task,report)?QStringList{report}:QStringList{};
+  }
+  if(task=="work-report"||task=="meeting-notes"){
+    const auto bytes=source.toUtf8();
+    const auto output=structured_notes::Format(
+        std::string_view(bytes.constData(),bytes.size()),task=="meeting-notes");
+    if(!output)return {};
+    text=QString::fromUtf8(output->data(),static_cast<qsizetype>(output->size()));
+    if(text==source||!SafePreview(task,text))return {};
+    return {text};
+  }
+  if (task == "numbered" || task == "checklist" ||
+      task == "unique-lines" || task == "tidy-lines") {
+    const auto lines = source.split('\n');
+    QStringList result;
+    QSet<QString> seen;
+    int number = 0;
+    for (const QString& line : lines) {
+      if (task == "tidy-lines") {
+        // Keep leading spaces and tabs (indentation and table columns).
+        // Remove only trailing ordinary spaces and duplicate blank lines.
+        QString clean = line;
+        while (!clean.isEmpty() &&
+               (clean.back() == QChar(' ') || clean.back() == QChar(0x3000))) {
+          clean.chop(1);
+        }
+        if (clean.trimmed().isEmpty()) {
+          if (!result.isEmpty() && !result.back().isEmpty()) result << QString();
+        } else {
+          result << clean;
+        }
+        continue;
+      }
+      if (task == "unique-lines") {
+        // Exact (not fuzzy) equality avoids merging different host names,
+        // IPs, values, or indentation. Preserve ordering and blank lines.
+        if (line.trimmed().isEmpty()) {
+          result << line;
+        } else if (!seen.contains(line)) {
+          seen.insert(line);
+          result << line;
+        }
+        continue;
+      }
+      if (line.trimmed().isEmpty()) {
+        result << line;
+        continue;
+      }
+      QString prefix = task == "numbered"
+                           ? QString::number(++number) + QStringLiteral(". ")
+                           : QStringLiteral("□ ");
+      result << prefix + line;
+    }
+    if (task == "tidy-lines" && !result.isEmpty() && result.back().isEmpty())
+      result.removeLast();
+    text = result.join('\n');
+    if (!SafePreview(task, text)) return {};
+  } else if (task == "fix") {
+    text.replace("ありがとうござます", "ありがとうございます")
+        .replace("ありがとございます", "ありがとうございます")
+        .replace("お世話になております", "お世話になっております")
+        .replace("おせわになております", "お世話になっております")
+        .replace("おねがします", "お願いします")
+        .replace("いただけますでしょか", "いただけますでしょうか")
+        .replace("よろくお願いします", "よろしくお願いします")
+        .replace("させて頂きます", "させていただきます")
+        .replace("承知致しました", "承知いたしました");
+  } else if (task == "request") {
+    const auto alternatives = request_context::Rewrite(source.toUtf8().toStdString());
+    if (!alternatives) return {};
+    QStringList results;
+    const auto tokens = ProtectedBusinessTokens(source);
+    for (const auto& variant : *alternatives) {
+      const QString value=QString::fromUtf8(variant.data(),static_cast<qsizetype>(variant.size()));
+      if (!SafePreview(task,value) || ProtectedBusinessTokens(value)!=tokens) return {};
+      if (value!=source && !results.contains(value)) results<<value;
+    }
+    return results;
+  } else if (task == "compact") {
+    text.replace("ご確認いただくことは可能でしょうか", "ご確認いただけますか")
+        .replace("していただくことはできますか", "していただけますか")
+        .replace("まず最初に", "最初に")
+        .replace("ということになります", "ということです")
+        .replace("することができます", "できます")
+        .replace("することが可能です", "できます");
+  } else if (task == "list" || task == "extract") {
+    const QStringList sentences = Sentences(source);
+    if (sentences.size() < 2) return {};
+    if (task == "list") {
+      text = QStringLiteral("・") + sentences.join(QStringLiteral("\n・"));
+    } else {
+      // Extract original sentences only, keeping action items and decisions.
+      static const QRegularExpression salient(
+          QStringLiteral("決定|結論|必要|変更|期限|中止|延期|お願いします|"
+                         "ください|完了|重要"));
+      QStringList found;
+      for (const QString& sentence : sentences) {
+        if (sentence.contains(salient) && !found.contains(sentence))
+          found << sentence;
+        if (found.size() >= 3) break;
+      }
+      if (found.isEmpty() || found.size() >= sentences.size()) return {};
+      text = found.join('\n');
+    }
+  } else {
+    return {};
+  }
+  if (source == text || !SafePreview(task,text)) return {};
+  // Extraction intentionally returns a subset of complete original sentences.
+  // All other ordinary prose rules must preserve every numeric/Latin token
+  // exactly, in its original order, even after Japanese replacements.
+  if ((task=="fix" || task=="compact" || task=="list") &&
+      ProtectedBusinessTokens(source)!=ProtectedBusinessTokens(text))return {};
+  return {text};
+}
+}  // namespace mozc::gui::assist

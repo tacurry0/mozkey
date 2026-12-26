@@ -59,6 +59,7 @@
 #include "win32/tip/tip_private_context.h"
 #include "win32/tip/tip_range_util.h"
 #include "win32/tip/tip_status.h"
+#include "win32/tip/tip_surrounding_text.h"
 #include "win32/tip/tip_text_service.h"
 #include "win32/tip/tip_thread_context.h"
 #include "win32/tip/tip_ui_handler.h"
@@ -1097,6 +1098,133 @@ HRESULT DoEditSessionAfterComposition(TipTextService* text_service,
   return UpdatePrivateContext(text_service, context, write_cookie, output);
 }
 
+constexpr size_t kRecentCommitMaxUnits = 256;
+constexpr uint64_t kRecentCommitAgeMs = 30000;
+
+bool RecentCorrectionEnabled() {
+  const auto cfg = config::ConfigHandler::GetSharedConfig();
+  return cfg && !cfg->incognito_mode() && !cfg->presentation_mode() &&
+         cfg->has_rekey_correction_level() &&
+         cfg->rekey_correction_level() >= 2 &&
+         cfg->rekey_correction_level() <= 4;
+}
+
+bool OrdinaryRange(ITfRange* range, TfEditCookie cookie) {
+  std::vector<InputScope> scopes;
+  return range && SUCCEEDED(TipRangeUtil::GetInputScopes(range, cookie, &scopes)) &&
+         TipSurroundingTextUtil::IsRekeyExplicitOrdinaryScope(scopes);
+}
+
+bool RecentCommitMatches(TipTextService* service, ITfContext* context,
+                         TfEditCookie cookie,
+                         const TipThreadContext::RecentCommit& recent,
+                         wil::com_ptr_nothrow<ITfRange>& caret) {
+  auto* thread = service->GetThreadContext();
+  if (!thread || !RecentCorrectionEnabled() || !recent.range ||
+      recent.original.empty() || recent.original.size() > kRecentCommitMaxUnits ||
+      ::GetTickCount64() - recent.committed_at_ms > kRecentCommitAgeMs ||
+      recent.document_revision != thread->recent_document_revision() ||
+      thread->GetRekeyLiveTextOwnerGeneration(service->GetThreadManager(), context)
+          != recent.owner_generation ||
+      TipCompositionUtil::GetComposition(context, cookie)) return false;
+  BOOL empty = FALSE;
+  LONG comparison = 0;
+  if (FAILED(TipRangeUtil::GetDefaultSelection(context, cookie, caret.put(), nullptr)) ||
+      !caret || FAILED(caret->IsEmpty(cookie, &empty)) || !empty ||
+      !OrdinaryRange(caret.get(), cookie) ||
+      FAILED(recent.range->CompareEnd(cookie, caret.get(), TF_ANCHOR_END,
+                                      &comparison)) || comparison != 0 ||
+      !OrdinaryRange(recent.range.get(), cookie)) return false;
+  // Range gravity can change an old anchor's length. Reconstruct a
+  // bounded range from the caret and attest both endpoints before reading.
+  wil::com_ptr_nothrow<ITfRange> bounded;
+  const LONG width = static_cast<LONG>(recent.original.size());
+  LONG shifted = 0;
+  const TF_HALTCOND halt = {nullptr, TF_ANCHOR_START, TF_HF_OBJECT};
+  if (FAILED(caret->Clone(&bounded)) || !bounded ||
+      FAILED(bounded->ShiftStart(cookie, -width, &shifted, &halt)) ||
+      shifted != -width ||
+      FAILED(recent.range->CompareStart(cookie, bounded.get(), TF_ANCHOR_START,
+                                        &comparison)) || comparison != 0) return false;
+  std::wstring current;
+  return SUCCEEDED(TipRangeUtil::GetText(bounded.get(), cookie, &current)) &&
+         current == recent.original;
+}
+
+void RememberRecentResult(TipTextService* service, ITfContext* context,
+                          TfEditCookie cookie, const Output& output) {
+  auto* thread = service->GetThreadContext();
+  if (!thread || !output.has_result() || output.has_preedit() ||
+      output.result().cursor_offset() != 0 || !RecentCorrectionEnabled()) return;
+  const auto owner = thread->GetRekeyLiveTextOwnerGeneration(
+      service->GetThreadManager(), context);
+  if (!owner) return;
+  const auto original = Utf8ToWide(output.result().value());
+  if (original.empty() || original.size() > kRecentCommitMaxUnits ||
+      original.find_first_of(L"\r\n\t") != original.npos ||
+      TipSurroundingTextUtil::ContainsEmbeddedObject(original)) return;
+  wil::com_ptr_nothrow<ITfRange> caret;
+  BOOL empty = FALSE;
+  if (FAILED(TipRangeUtil::GetDefaultSelection(context, cookie, &caret, nullptr)) ||
+      !caret || FAILED(caret->IsEmpty(cookie, &empty)) || !empty ||
+      !OrdinaryRange(caret.get(), cookie)) return;
+  wil::com_ptr_nothrow<ITfRange> range;
+  LONG shifted = 0;
+  const LONG width = static_cast<LONG>(original.size());
+  const TF_HALTCOND halt = {nullptr, TF_ANCHOR_START, TF_HF_OBJECT};
+  if (FAILED(caret->Clone(&range)) || !range ||
+      FAILED(range->ShiftStart(cookie, -width, &shifted, &halt)) ||
+      shifted != -width) return;
+  TipThreadContext::RecentCommit recent{.range = std::move(range),
+      .original = original, .owner_generation = *owner,
+      .committed_at_ms = ::GetTickCount64(),
+      .document_revision = thread->recent_document_revision()};
+  if (RecentCommitMatches(service, context, cookie, recent, caret)) {
+    thread->RememberRecentCommit(std::move(recent));
+  }
+}
+
+void ObserveRecentCommitEdit(TipTextService* service, ITfContext* context,
+                             TfEditCookie cookie, ITfEditRecord* edit_record) {
+  auto* thread = service->GetThreadContext();
+  if (!thread || (!thread->recent_commit() && !thread->recent_proposal_open()))
+    return;
+  BOOL selection_changed = FALSE;
+  wil::com_ptr_nothrow<IEnumTfRanges> changed;
+  wil::com_ptr_nothrow<ITfRange> changed_range;
+  ULONG fetched = 0;
+  const bool uncertain =
+      !edit_record ||
+      FAILED(edit_record->GetSelectionStatus(&selection_changed)) ||
+      FAILED(edit_record->GetTextAndPropertyUpdates(TF_GTP_INCL_TEXT,
+                                                   nullptr, 0, &changed)) ||
+      !changed || FAILED(changed->Next(1, &changed_range, &fetched));
+  const bool document_changed = uncertain || selection_changed || fetched != 0;
+  // A proposal menu may be open while recent_commit() is empty (its anchor
+  // is owned by that menu). Track external edits regardless.
+  if (!thread->recent_commit()) {
+    if (document_changed) thread->BumpRecentDocumentRevision();
+    return;
+  }
+  const auto& recent = *thread->recent_commit();
+  wil::com_ptr_nothrow<ITfRange> caret;
+  if (uncertain || !RecentCommitMatches(service, context, cookie, recent, caret)) {
+    if (document_changed) thread->BumpRecentDocumentRevision();
+    thread->ClearRecentCommit();
+    return;
+  }
+  if (recent.first_end_edit) {
+    // The matching EndEdit for the IME's own commit is expected.
+    if (document_changed) thread->BumpRecentDocumentRevision();
+    thread->MarkRecentCommitEditObserved();
+    return;
+  }
+  if (document_changed) {
+    thread->BumpRecentDocumentRevision();
+    thread->ClearRecentCommit();
+  }
+}
+
 HRESULT OnEndEditImpl(TipTextService* text_service, ITfContext* context,
                       TfEditCookie write_cookie, ITfEditRecord* edit_record,
                       bool* update_ui) {
@@ -1228,6 +1356,7 @@ HRESULT TipEditSessionImpl::OnEndEdit(TipTextService* text_service,
                                       ITfContext* context,
                                       TfEditCookie write_cookie,
                                       ITfEditRecord* edit_record) {
+  ObserveRecentCommitEdit(text_service, context, write_cookie, edit_record);
   bool update_ui = false;
   const HRESULT result = OnEndEditImpl(text_service, context, write_cookie,
                                        edit_record, &update_ui);
@@ -1279,12 +1408,127 @@ HRESULT TipEditSessionImpl::OnCompositionTerminated(
   return result;
 }
 
+HRESULT TipEditSessionImpl::PrepareRecentCorrection(
+    TipTextService* text_service, ITfContext* context, TfEditCookie cookie,
+    TipThreadContext::RecentCorrectionProposal* proposal) {
+  auto* thread = text_service->GetThreadContext();
+  if (!proposal || !thread || !thread->recent_commit()) return S_FALSE;
+  auto recent = thread->TakeRecentCommit();
+  wil::com_ptr_nothrow<ITfRange> caret;
+  if (!recent || !RecentCommitMatches(text_service, context, cookie,
+                                      *recent, caret)) return S_FALSE;
+  auto* private_context = text_service->GetPrivateContext(context);
+  if (!private_context || !TipStatus::IsOpen(text_service->GetThreadManager()))
+    return S_FALSE;
+  wil::com_ptr_nothrow<ITfContextView> view;
+  RECT rect{};
+  bool clipped = false;
+  HWND hwnd = nullptr;
+  if (FAILED(context->GetActiveView(&view)) || !view ||
+      FAILED(view->GetWnd(&hwnd)) || !hwnd ||
+      FAILED(TipRangeUtil::GetTextExt(view.get(), cookie, caret.get(), &rect,
+                                     &clipped)) || clipped) return S_FALSE;
+  std::vector<std::wstring> choices;
+  const auto offer = [&](std::wstring value) {
+    if (choices.size() >= 3 || value.empty() || value.size() > kRecentCommitMaxUnits ||
+        value == recent->original || value.find_first_of(L"\r\n\t") != value.npos ||
+        TipSurroundingTextUtil::ContainsEmbeddedObject(value) ||
+        std::find(choices.begin(), choices.end(), value) != choices.end()) return;
+    choices.push_back(std::move(value));
+  };
+  if (!recent->undo_value.empty()) {
+    // Explicit one-step restore; don't invoke a conversion or app Undo.
+    offer(recent->undo_value);
+  } else {
+    auto* client = private_context->GetClient();
+    SessionCommand command;
+    command.set_type(SessionCommand::CONVERT_REVERSE);
+    command.set_text(WideToUtf8(recent->original));
+    Output output;
+    if (!client->SendCommand(command, &output)) return E_FAIL;
+    // Never put the conversion Output into the document. Even if the app
+    // commits an active composition on focus loss, there isn't one here.
+    SessionCommand revert;
+    revert.set_type(SessionCommand::REVERT);
+    Output ignored;
+    if (!client->SendCommand(revert, &ignored)) return E_FAIL;
+    if (!output.has_preedit() || output.has_result() || output.has_callback())
+      return S_FALSE;
+    // An explicitly labeled correction covering one whole segment is a
+    // particularly useful alternative. A multi-segment candidate's span is
+    // not available here; don't guess which part it would replace.
+    if (output.preedit().segment_size() == 1 && output.has_candidate_window()) {
+      for (const auto& item : output.candidate_window().candidate()) {
+        if (item.has_annotation() &&
+            item.annotation().description() == "Rekey 読み補正") {
+          offer(Utf8ToWide(item.value()));
+        }
+      }
+    }
+    std::wstring top;
+    for (const auto& segment : output.preedit().segment()) {
+      top += Utf8ToWide(segment.value());
+    }
+    offer(std::move(top));
+    if (output.preedit().segment_size() == 1 && output.has_candidate_window()) {
+      for (const auto& item : output.candidate_window().candidate()) {
+        offer(Utf8ToWide(item.value()));
+      }
+    }
+  }
+  if (choices.empty() ||
+      !RecentCommitMatches(text_service, context, cookie, *recent, caret))
+    return S_FALSE;
+  proposal->recent = std::move(*recent);
+  proposal->replacements = std::move(choices);
+  proposal->owner = hwnd;
+  proposal->menu_position = {rect.left, rect.bottom};
+  thread->SetRecentProposalOpen(true);
+  return S_OK;
+}
+
+HRESULT TipEditSessionImpl::ApplyRecentCorrection(
+    TipTextService* text_service, ITfContext* context, TfEditCookie cookie,
+    const TipThreadContext::RecentCorrectionProposal& proposal, size_t choice) {
+  if (choice >= proposal.replacements.size()) return S_FALSE;
+  wil::com_ptr_nothrow<ITfRange> caret;
+  if (!RecentCommitMatches(text_service, context, cookie, proposal.recent, caret))
+    return S_FALSE;
+  const auto& replacement = proposal.replacements[choice];
+  auto range = proposal.recent.range;
+  const HRESULT replaced = range->SetText(cookie, 0, replacement.data(),
+                                         static_cast<LONG>(replacement.size()));
+  if (FAILED(replaced)) return replaced;
+  if (SUCCEEDED(range->Collapse(cookie, TF_ANCHOR_END)) &&
+      SUCCEEDED(TipRangeUtil::SetSelection(context, cookie, range.get(), TF_AE_END))) {
+    Output result;
+    result.mutable_result()->set_type(commands::Result::STRING);
+    result.mutable_result()->set_value(WideToUtf8(replacement));
+    RememberRecentResult(text_service, context, cookie, result);
+    auto* thread = text_service->GetThreadContext();
+    if (thread && thread->recent_commit()) {
+      auto record = thread->TakeRecentCommit();
+      record->undo_value = proposal.recent.original;
+      thread->RememberRecentCommit(std::move(*record));
+    }
+  }
+  // The only text mutation was the explicit selection applied to the
+  // previously attested range under this write lock.
+  return S_OK;
+}
+
 HRESULT TipEditSessionImpl::UpdateContext(TipTextService* text_service,
                                           ITfContext* context,
                                           TfEditCookie write_cookie,
                                           const commands::Output& output) {
+  if (auto* thread = text_service->GetThreadContext()) {
+    thread->ClearRecentCommit();
+  }
   const HRESULT result =
       DoEditSessionInComposition(text_service, context, write_cookie, output);
+  if (SUCCEEDED(result)) {
+    RememberRecentResult(text_service, context, write_cookie, output);
+  }
   UpdateUI(text_service, context, write_cookie);
   return result;
 }

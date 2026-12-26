@@ -84,7 +84,8 @@ std::optional<ZenzLiveResponse> ZenzLiveCorrector::TakeResult(
     return std::nullopt;
   }
   if (latest_result_->generation != generation) {
-    latest_result_.reset();
+    // A delayed poll for the old generation must not consume the new result.
+    // Submit and CancelPending already clear superseded results.
     return std::nullopt;
   }
 
@@ -131,6 +132,15 @@ void ZenzLiveCorrector::WorkerLoop() {
       response.debug = "zenz_client_unavailable";
     } else {
       response = client_->Convert(*request);
+      // Epoch guards protect against reordering between requests. Also verify
+      // the transport response identity even when the epoch is current.
+      if (response.generation != request->generation ||
+          response.key != request->key) {
+        response = ZenzLiveResponse();
+        response.generation = request->generation;
+        response.key = request->key;
+        response.debug = "zenz_response_identity_mismatch";
+      }
     }
 
     {

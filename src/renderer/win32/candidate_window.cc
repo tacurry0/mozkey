@@ -53,6 +53,7 @@
 #include "protocol/renderer_style.pb.h"
 #include "renderer/renderer_style_handler.h"
 #include "renderer/table_layout.h"
+#include "renderer/win32/rekey_candidate_label.h"
 #include "renderer/win32/resource.h"
 #include "renderer/win32/text_renderer.h"
 #include "renderer/win32/vertical_candidate_layout.h"
@@ -287,7 +288,8 @@ std::wstring GetDisplayStringByColumn(
       if (candidate.has_annotation()) {
         const commands::Annotation& annotation = candidate.annotation();
         if (annotation.has_description()) {
-          display_string = mozc::win32::Utf8ToWide(annotation.description());
+          display_string = mozc::win32::Utf8ToWide(
+              RekeyCandidateLabel(annotation.description()));
         }
       }
       break;
@@ -723,7 +725,7 @@ Size CandidateWindow::MeasureVerticalFooterSize() const {
   return footer_size;
 }
 
-bool CandidateWindow::TryUpdateVerticalLayout() {
+bool CandidateWindow::TryUpdateVerticalLayout(int extra_padding) {
   if (!text_renderer_->SupportsVerticalText(TextRenderer::FONTSET_CANDIDATE)) {
     return false;
   }
@@ -778,7 +780,7 @@ bool CandidateWindow::TryUpdateVerticalLayout() {
   parameters.window_border = kWindowBorder;
   parameters.cross_axis_edge_padding =
       scale_metric(kVerticalCrossAxisEdgePadding);
-  parameters.candidate_gap = scale_metric(kVerticalCandidateGap);
+  parameters.candidate_gap = scale_metric(kVerticalCandidateGap) + 2 * extra_padding;
   parameters.card_horizontal_padding =
       scale_metric(kVerticalCardHorizontalPadding);
   parameters.card_vertical_padding =
@@ -1262,8 +1264,11 @@ void CandidateWindow::UpdateLayout(
       return;
   }
 
+  const int extra_padding = RekeyExtraPadding(
+      RendererStyleHandler::GetCandidateWindowEffectStyle(style_type).extra_spacing,
+      dpi_);
   if (requested_layout_mode == LayoutMode::kVertical &&
-      TryUpdateVerticalLayout()) {
+      TryUpdateVerticalLayout(extra_padding)) {
     RenderToBitmapCache();
     return;
   }
@@ -1354,7 +1359,7 @@ void CandidateWindow::UpdateLayout(
   const int row_rect_padding = layout_style.has_row_rect_padding()
                                    ? layout_style.row_rect_padding()
                                    : kRowRectPadding;
-  table_layout_->SetRowRectPadding(std::max(0, row_rect_padding));
+  table_layout_->SetRowRectPadding(std::max(0, row_rect_padding) + extra_padding);
 
   // put a padding in COLUMN_GAP1.
   // the width is determined to be equal to the width of " ".

@@ -157,6 +157,7 @@ mozc_cc_library(
         "//converter:segments",
         "//protocol:config_cc_proto",
         "//request:conversion_request",
+        "//request:rekey_policy",
         "//session:zenz_feedback_store",
         "//session:zenz_orthography_policy",
         "//session:zenz_output_validator",
@@ -1560,6 +1561,72 @@ mozc_cc_test(
 )
 
 mozc_cc_library(
+    name = "rekey_lexicon",
+    srcs = ["rekey_lexicon.cc"],
+    hdrs = ["rekey_lexicon.h"],
+    visibility = ["//gui/config_dialog:__pkg__"],
+    deps = ["//protocol:rekey_app_profile"],
+)
+
+mozc_cc_library(
+    name = "rekey_lexicon_store",
+    srcs = ["rekey_lexicon_store.cc"],
+    hdrs = ["rekey_lexicon_store.h"],
+    visibility = ["//session:__pkg__"],
+    deps = [
+        ":rekey_lexicon",
+        "//base:file_stream",
+        "//base:file_util",
+        "//base:system_util",
+        "@com_google_absl//absl/base:no_destructor",
+        "@com_google_absl//absl/random",
+        "@com_google_absl//absl/status",
+    ],
+)
+
+mozc_cc_library(
+    name = "rekey_lexicon_rewriter",
+    srcs = ["rekey_lexicon_rewriter.cc"],
+    hdrs = ["rekey_lexicon_rewriter.h"],
+    deps = [
+        ":rekey_lexicon",
+        ":rekey_lexicon_store",
+        ":rewriter_interface",
+        "//base:util",
+        "//composer",
+        "//converter:attribute",
+        "//converter:segments",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "//request:rekey_policy",
+        "//transliteration",
+    ],
+)
+
+mozc_cc_test(
+    name = "rekey_lexicon_rewriter_test",
+    size = "small",
+    srcs = ["rekey_lexicon_rewriter_test.cc"],
+    deps = [
+        ":rekey_lexicon",
+        ":rekey_lexicon_rewriter",
+        ":rekey_lexicon_store",
+        "//base:file_util",
+        "//base/file:temp_dir",
+        "//composer",
+        "//composer:table",
+        "//converter:attribute",
+        "//converter:segments",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+    ],
+)
+
+mozc_cc_library(
     name = "external_dictionary_rewriter",
     srcs = ["external_dictionary_rewriter.cc"],
     hdrs = ["external_dictionary_rewriter.h"],
@@ -1593,17 +1660,37 @@ mozc_cc_test(
 )
 
 mozc_cc_library(
+    name = "rekey_tools",
+    hdrs = [
+        "rekey_stats.h",
+        "rekey_tools.h",
+        "rekey_network_match.h",
+    ],
+    visibility = ["//gui/config_dialog:__pkg__"],
+)
+
+mozc_cc_library(
     name = "rekey_template_rewriter",
     srcs = ["rekey_template_rewriter.cc"],
     hdrs = ["rekey_template_rewriter.h"],
     deps = [
+        ":rekey_lexicon",
+        ":rekey_tools",
         ":rewriter_interface",
+        "//dictionary:dictionary_interface",
+        "//dictionary:dictionary_token",
+        "//dictionary:pos_matcher",
+        "//base:config_file_stream",
+        "//base:process_mutex",
         "//base:util",
         "//composer",
         "//converter:attribute",
+        "//converter:inner_segment",
         "//converter:segments",
         "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
         "//request:conversion_request",
+        "//request:options",
         "@com_google_absl//absl/strings:string_view",
     ],
 )
@@ -1614,9 +1701,18 @@ mozc_cc_test(
     srcs = ["rekey_template_rewriter_test.cc"],
     deps = [
         ":rekey_template_rewriter",
+        ":rekey_tools",
+        "//dictionary:dictionary_interface",
+        "//dictionary:dictionary_token",
+        "//dictionary:pos_matcher",
+        "//data_manager/testing:mock_data_manager",
+        "//converter:attribute",
+        "//converter:inner_segment",
         "//converter:segments",
         "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
         "//request:conversion_request",
+        "//request:options",
         "//testing:gunit_main",
     ],
 )
@@ -1634,7 +1730,6 @@ mozc_cc_library(
     deps = [
         ":a11y_description_rewriter",
         ":calculator_rewriter",
-        ":rekey_template_rewriter",
         ":collocation_rewriter",
         ":command_rewriter",
         ":correction_rewriter",
@@ -1651,6 +1746,9 @@ mozc_cc_library(
         ":language_aware_rewriter",
         ":merger_rewriter",
         ":number_rewriter",
+        ":rekey_correction_rewriter",
+        ":rekey_lexicon_rewriter",
+        ":rekey_template_rewriter",
         ":remove_redundant_candidate_rewriter",
         ":single_kanji_rewriter",
         ":small_letter_rewriter",
@@ -1863,5 +1961,60 @@ mozc_cc_test(
         "//converter:segments",
         "//request:conversion_request",
         "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_library(
+    name = "rekey_kana",
+    srcs = ["rekey_kana.cc"],
+    hdrs = ["rekey_kana.h"],
+    visibility = ["//converter:__pkg__", "//rewriter:__pkg__"],
+    deps = ["//request:rekey_policy"],
+)
+
+mozc_cc_library(
+    name = "rekey_correction_rewriter",
+    srcs = ["rekey_correction_rewriter.cc"],
+    hdrs = ["rekey_correction_rewriter.h"],
+    deps = [
+        ":rekey_kana",
+        ":rewriter_interface",
+        "//base:util",
+        "//composer",
+        "//converter:attribute",
+        "//converter:inner_segment",
+        "//converter:segments",
+        "//dictionary:dictionary_interface",
+        "//dictionary:dictionary_token",
+        "//dictionary:pos_matcher",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "//request:options",
+        "//request:rekey_policy",
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_test(
+    name = "rekey_correction_rewriter_test",
+    size = "small",
+    srcs = ["rekey_correction_rewriter_test.cc"],
+    deps = [
+        ":rekey_correction_rewriter",
+        ":rekey_kana",
+        "//converter:attribute",
+        "//converter:inner_segment",
+        "//converter:segments",
+        "//data_manager/testing:mock_data_manager",
+        "//dictionary:dictionary_interface",
+        "//dictionary:dictionary_token",
+        "//dictionary:pos_matcher",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "//request:options",
+        "//testing:gunit_main",
+        "@com_google_absl//absl/strings:string_view",
     ],
 )

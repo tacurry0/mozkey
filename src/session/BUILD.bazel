@@ -237,8 +237,10 @@ mozc_cc_library(
         "//engine:engine_converter_interface",
         "//engine:engine_interface",
         "//engine:pinned_candidate_store",
+        "//engine:rekey_mixed_romaji",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
+        "//request:rekey_policy",
         "//transliteration",
         "//zenz:unix_socket_path",
         "//zenz:wire_protocol",
@@ -560,7 +562,9 @@ mozc_cc_library(
         "//protocol:config_cc_proto",
         "//protocol:dictionary_cost_limits",
         "//protocol:engine_builder_cc_proto",
+        "//protocol:rekey_app_profile",
         "//protocol:user_dictionary_storage_cc_proto",
+        "//rewriter:rekey_lexicon_store",
         "//storage:lru_cache",
         "@com_google_absl//absl/container:flat_hash_set",
         "@com_google_absl//absl/flags:flag",
@@ -648,6 +652,7 @@ mozc_cc_test(
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//protocol:engine_builder_cc_proto",
+        "//protocol:rekey_app_profile",
         "//testing:gunit_main",
         "//testing:mozctest",
         "//testing:test_peer",
@@ -1120,6 +1125,7 @@ mozc_cc_library(
     deps = [
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
+        "//request:rekey_policy",
     ],
 )
 
@@ -1167,5 +1173,28 @@ mozc_cc_test(
         "//protocol:config_cc_proto",
         "//testing:gunit_main",
         "//testing:mozctest",
+    ],
+)
+
+# Offline, isolated synthetic sessions. Not part of the installer.
+mozc_cc_binary(
+    name = "rekey_session_probe",
+    testonly = 1,
+    srcs = ["rekey_session_probe.cc"],
+    tags = ["manual", "noandroid"],
+    deps = [
+        ":session_handler",
+        "//base:init_mozc",
+        "//base:system_util",
+        "//base/file:temp_dir",
+        "//config:config_handler",
+        "//data_manager",
+        "//data_manager/oss:oss_data_manager",
+        "//engine",
+        "//protocol:candidate_window_cc_proto",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//protocol:rekey_app_profile",
+        "@com_google_absl//absl/flags:flag",
     ],
 )

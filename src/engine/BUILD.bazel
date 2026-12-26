@@ -542,6 +542,19 @@ mozc_cc_library(
 )
 
 mozc_cc_library(
+    name = "rekey_mixed_romaji",
+    hdrs = ["rekey_mixed_romaji.h", "rekey_mixed_romaji_table.h"],
+    visibility = ["//session:__pkg__"],
+)
+
+mozc_cc_test(
+    name = "rekey_mixed_romaji_test",
+    size = "small",
+    srcs = ["rekey_mixed_romaji_test.cc"],
+    deps = [":rekey_mixed_romaji", "//testing:gunit_main"],
+)
+
+mozc_cc_library(
     name = "engine_converter",
     srcs = ["engine_converter.cc"],
     hdrs = ["engine_converter.h"],
@@ -553,6 +566,7 @@ mozc_cc_library(
         ":engine_converter_interface",
         ":engine_output",
         ":pinned_candidate_store",
+        ":rekey_mixed_romaji",
         "//base:text_normalizer",
         "//base:util",
         "//base:vlog",

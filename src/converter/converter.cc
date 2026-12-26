@@ -63,6 +63,7 @@
 #include "converter/reverse_converter.h"
 #include "converter/segments.h"
 #include "dictionary/dictionary_interface.h"
+#include "dictionary/dictionary_token.h"
 #include "dictionary/pos_matcher.h"
 #include "engine/contextual_candidate_reranker.h"
 #include "engine/modules.h"
@@ -70,7 +71,9 @@
 #include "prediction/result.h"
 #include "protocol/commands.pb.h"
 #include "request/conversion_request.h"
+#include "request/options.h"
 #include "request/request_util.h"
+#include "rewriter/rekey_kana.h"
 #include "rewriter/rewriter_interface.h"
 #include "transliteration/transliteration.h"
 
@@ -268,8 +271,7 @@ bool Converter::StartPrediction(const ConversionRequest& request,
     // Prediction can fail for keys like "12". Even in such cases, rewriters
     // (e.g., number and variant rewriters) can populate some candidates.
     // Therefore, this is not an error.
-    MOZC_VLOG(1) << "PredictForRequest failed for key: "
-                 << segments->segment(0).key();
+    MOZC_VLOG(1) << "PredictForRequest failed";
   }
   ApplyPostProcessing(request, segments);
   return IsValidSegments(request, *segments);
@@ -1417,6 +1419,41 @@ bool Converter::EvaluateExternalConversionSegments(
   return true;
 }
 
+bool Converter::ConfirmRekeyNativeAction(absl::string_view reading,
+                                        absl::string_view value) const {
+  if(reading.size()<9||reading.size()>27||value.empty()||
+     !Util::IsValidUtf8(value)||Util::GetScriptType(value)!=Util::KANJI)return false;
+  rekey::StemRanker ranker;
+  ConversionOptions options;
+  options.kana_modifier_insensitive_conversion=false;
+  options.enable_hyphenless_zipcode_alias=false;
+  using Callback=dictionary::DictionaryInterface::Callback;
+  dictionary::InlineCallback callback;
+  callback.OnToken([&](absl::string_view key,absl::string_view actual,
+                       const dictionary::Token& token){
+    if(key!=reading||actual!=reading||token.key!=reading)return Callback::TRAVERSE_CONTINUE;
+    const bool action=pos_matcher_.IsUnknown(token.lid)&&
+        pos_matcher_.IsUnknown(token.rid)&&token.attributes==dictionary::Token::NONE;
+    const bool user=token.attributes&dictionary::Token::USER_DICTIONARY;
+    const bool proper=pos_matcher_.IsUniqueNoun(token.lid)||pos_matcher_.IsUniqueNoun(token.rid);
+    return ranker.Consider(token.value,token.cost,action,user,proper)?
+        Callback::TRAVERSE_CONTINUE:Callback::TRAVERSE_DONE;
+  });
+  // Explicit user dictionary evidence blocks even where a merged
+  // dictionary suppresses a duplicate token.
+  bool protected_user=false;
+  dictionary::InlineCallback user_callback;
+  user_callback.OnToken([&](absl::string_view,absl::string_view,const dictionary::Token& token){
+    if(token.key==reading){protected_user=true;return Callback::TRAVERSE_DONE;}
+    return Callback::TRAVERSE_CONTINUE;
+  });
+  user_dictionary_.LookupPrefix(reading,&user_callback);
+  if(protected_user)return false;
+  modules().GetDictionary().LookupExact(reading,options,&callback);
+  const auto stem=ranker.Finish();
+  return stem.known&&stem.surface==value&&stem.cost<=4200;
+}
+
 void Converter::LookupUserDictionaryPrefixEntries(
     absl::string_view key,
     std::vector<UserDictionaryLookupResult>* results) const {
@@ -1637,7 +1674,7 @@ void Converter::ApplyConversion(Segments* segments,
     // Conversion can fail for keys like "12". Even in such cases, rewriters
     // (e.g., number and variant rewriters) can populate some candidates.
     // Therefore, this is not an error.
-    MOZC_VLOG(1) << "Convert failed for key: " << segments->segment(0).key();
+    MOZC_VLOG(1) << "Convert failed";
   }
 
   MaybeApplyPredictionToConversion(request, segments);
@@ -1977,8 +2014,6 @@ void Converter::CompletePosIds(Candidate* candidate) const {
     }
   }
   MOZC_DVLOG(2) << "Cannot set lid/rid. use default value. "
-                << "key: " << candidate->key << ", "
-                << "value: " << candidate->value << ", "
                 << "lid: " << candidate->lid << ", "
                 << "rid: " << candidate->rid;
 }
@@ -2087,13 +2122,13 @@ std::optional<std::string> Converter::GetReading(absl::string_view text,
                                                  bool multi_segment) const {
   Segments segments;
   if (!StartReverseConversion(&segments, text)) {
-    LOG(ERROR) << "Reverse conversion failed to get the reading of " << text;
+    LOG(ERROR) << "Reverse conversion failed to get reading";
     return std::nullopt;
   }
 
   if (segments.conversion_segments_size() == 0 ||
       (!multi_segment && segments.conversion_segments_size() > 1)) {
-    LOG(ERROR) << "Reverse conversion returned an invalid result for " << text;
+    LOG(ERROR) << "Invalid reverse conversion result";
     return std::nullopt;
   }
 
@@ -2126,13 +2161,13 @@ void Converter::PopulateReadingOfCommittedCandidateIfMissing(
   }
 
   if (cand->content_value.empty()) {
-    LOG(ERROR) << "Content value is empty: " << *cand;
+    LOG(ERROR) << "Content value is empty";
     return;
   }
 
   const absl::string_view functional_value = cand->functional_value();
   if (Util::GetScriptType(functional_value) != Util::HIRAGANA) {
-    LOG(ERROR) << "The functional value is not hiragana: " << *cand;
+    LOG(ERROR) << "Functional value is not hiragana";
     return;
   }
   if (std::optional<std::string> content_key = GetReading(cand->content_value);

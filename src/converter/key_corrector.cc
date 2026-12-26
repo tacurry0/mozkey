@@ -472,7 +472,7 @@ bool KeyCorrector::Init(absl::string_view key, InputMode mode,
     const size_t corrected_mblen = corrected_key_.size() - org_len;
 
     if (corrected_mblen <= 0 && mblen <= 0) {
-      LOG(ERROR) << "Invalid pattern: " << key;
+      LOG(ERROR) << "Invalid correction pattern";
       return false;
     }
 

@@ -1,0 +1,31 @@
+# Synthetic native-boundary fixtures. Expected value is only the edited action.
+# group	reading	surface	level	style	predict	history	verified action top
+object_typo	きのうのせっていをかくにんしてくたさい	確認してください	4	0	0	-	top=確認して
+object_typo	しめきりまでにほうこくしょをていしゅつしてくだささい	提出してください	4	1	0	-	top=提出
+object_typo	かいぎのしりょうをきょうゆうしてくさだい	共有してください	4	1	0	-	top=共有して
+object_typo	あたらしいしょうさいをれんらくしてくさい	連絡してください	4	0	0	-	top=連絡
+object_typo	しゅうせいしたしょるいをそうしんいたましした	送信いたしました	4	0	0	-	top=送信
+object_typo	ごいらいのないようをへんこういたしましした	変更いたしました	4	1	0	-	top=変更いたし
+object_typo	こんげつのしりょうをはいふしまました	配布しました	4	1	0	-	top=配布
+object_typo	もんだいのかしょをしゅうせいしておます	修正しております	4	0	0	-	top=修正して
+object_clean	きのうのせっていをかくにんしてください	-	4	0	0	-	top=確認して
+object_clean	しめきりまでにほうこくしょをていしゅつしてください	-	4	1	0	-	top=提出
+object_clean	かいぎのしりょうをきょうゆうしてください	-	4	1	0	-	top=共有して
+object_clean	あたらしいしょうさいをれんらくしてください	-	4	0	0	-	top=連絡
+object_clean	しゅうせいしたしょるいをそうしんいたしました	-	4	0	0	-	top=送信
+object_clean	ごいらいのないようをへんこういたしました	-	4	1	0	-	top=変更いたし
+object_clean	こんげつのしりょうをはいふしました	-	4	1	0	-	top=配布
+object_clean	もんだいのかしょをしゅうせいしております	-	4	0	0	-	top=修正して
+object_control	きのうのせっていをかくにんしてくたさい	-	3	0	0	-	top=確認して
+object_control	きのうのせっていをかくにんしてくたさい	-	4	0	1	-	top=確認して
+object_control	きのうのせっていをかくにんしてくたさい	-	4	4	0	-	top=確認して
+object_control	きのうのせっていをかくにんしてくたさい	-	4	0	0	-
+object_control	きのうのせっていをかくにんしてくたさい	-	4	0	0	-	top=確任して
+object_control	きのうのせっていをかくにんしないでください	-	4	0	0	-	top=確認
+object_control	きのうのせっていをかくにんしてくださ	-	4	0	0	-	top=確認して
+object_control	きのうのせっていをかくにんしてます	-	4	0	0	-	top=確認して
+object_control	きのうのせっていをかくにんしましょう	-	4	0	0	-	top=確認し
+object_control	きのうのせっていをかくにんしたい	-	4	0	0	-	top=確認
+object_control	DNSせっていをかくにんしてくたさい	-	4	0	0	-	top=確認して
+object_control	せっていをえらんでないようをかくにんしてくたさい	-	4	0	0	-	top=確認して
+object_control	きのうのせっていをかくにんしてくたさい	-	4	0	0	-	top=確認者

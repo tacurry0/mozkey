@@ -45,6 +45,10 @@ class ImeUtil {
   //   0411:{TEXT_SERVICE_GUID}{PROFILE_GUID}
   static std::wstring GetInputTip();
 
+  // The registered Japanese profile under HKLM, or empty on failure. Shared by
+  // the settings reader and elevated icon writer; never accept a key from UI.
+  static std::wstring GetTsfProfileSubKey();
+
   // Set Mozkey as the current user's default input method and activate it
   // in the current desktop session. Returns false if a Windows API fails.
   static bool SetDefault();
