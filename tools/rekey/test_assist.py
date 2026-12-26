@@ -61,8 +61,15 @@ class AssistantContractTest(unittest.TestCase):
             'const auto* preset=FindOllamaRuntimePreset(preset_.toStdString());',
             'ValidOllamaInputSize(*preset,static_cast<size_t>(data_.size()))',
             'if(OllamaTaskProtectsValues(task_.toStdString())){',
-            'protected_plan=MaskOllamaValues(std::string_view(data_.constData(),data_.size()));',
-            'RestoreOllamaValues(*protected_plan',
+            'protected_plan=MaskOllamaTaskValues(task_.toStdString(),std::string_view(data_.constData(),data_.size()),',
+            'std::string_view(private_terms_.constData(),private_terms_.size()));',
+            '!SafeRuleSelection(task_,original,private_terms)',
+            'if(!protected_plan){data_.fill(0);return;}',
+            'text=QString::fromUtf8(protected_plan->masked.data(),static_cast<qsizetype>(protected_plan->masked.size()));',
+            'if(!SafeSelection(text)||!ValidOllamaInputSize(*preset,static_cast<size_t>(text.toUtf8().size())))',
+            'QJsonObject{{"role","user"},{"content",text}}',
+            'RestoreOllamaEnglishValues(*protected_plan,output):RestoreOllamaValues(*protected_plan,output)',
+            'if(SafePreview(task_,candidate))result_=candidate;',
             '{"num_ctx",preset->context},{"num_predict",preset->predict}',
             'const int timeout_ms=model_.isEmpty()?90000:preset->timeout_ms;',
             'const auto reply=JsonObject(OllamaHttp("/api/chat",&body,65536,*this,timer,timeout_ms));',
@@ -74,12 +81,34 @@ class AssistantContractTest(unittest.TestCase):
         guard = 'CloudDisabled(JsonObject(OllamaHttp("/api/status",nullptr'
         self.assertLess(local.rindex(guard), local.index('OllamaHttp("/api/chat",&body'))
         self.assertLess(local.index('!models_.contains(model_)'), local.index('OllamaHttp("/api/chat",&body'))
+        # Both the worker's source gate and masked-input gate must occur
+        # before serializing the only model-bound text. The explicit name
+        # mapping is never included in the JSON request or copied to disk.
+        before = local.index('QByteArray body=QJsonDocument')
+        post = local.index('OllamaHttp("/api/chat",&body')
+        self.assertLess(local.index('!SafeRuleSelection(task_,original,private_terms)'), before)
+        self.assertLess(local.index('protected_plan=MaskOllamaTaskValues'), local.index('if(!SafeSelection(text)'))
+        self.assertLess(local.index('text=QString::fromUtf8(protected_plan->masked.data()'), before)
+        self.assertLess(before, post)
+        body = local[before:local.index('data_.fill(0);', before)]
+        for forbidden in ('private_terms', 'protected_plan', 'original', 'data_.'):
+            self.assertNotIn(forbidden, body)
+        self.assertLess(post, local.index('RestoreOllamaEnglishValues(*protected_plan,output)'))
+        self.assertLess(local.index('RestoreOllamaValues(*protected_plan,output)'), local.index('if(SafePreview(task_,candidate))result_=candidate;'))
+
         for forbidden in ('--location', '--location-trusted', '--connect-to',
                           '--resolve', '--config', '--proxy-user', '--user',
                           '--oauth2-bearer', '--url', '"/api/pull"', '"/api/create"'):
             self.assertNotIn(forbidden, local)
         # No exception for HTTP literals in any other callsite or path.
         return target
+
+    def test_protected_dispatch_retains_both_strict_paths(self):
+        mask = (GUI / "draft_diff.h").read_text(encoding="utf-8")
+        self.assertIn('if(OllamaTaskEnglishSource(id))return MaskOllamaEnglishSource(source,private_terms);', mask)
+        self.assertIn('if(!private_terms.empty())return std::nullopt;', mask)
+        self.assertIn('return MaskOllamaValues(source);', mask)
+        self.assertIn('if(words<3||out.values.empty()||out.masked.size()>4096)return std::nullopt;', mask)
 
     def test_ollama_contract_rejects_remote_and_unbounded_variants(self):
         local = (GUI / "local_job.cc").read_text(encoding="utf-8")
@@ -93,6 +122,15 @@ class AssistantContractTest(unittest.TestCase):
             local.replace('!models_.contains(model_)', 'false'),
             local.replace('CloudDisabled(JsonObject(OllamaHttp("/api/status",nullptr', 'OtherGate(JsonObject(OllamaHttp("/api/status",nullptr', 1),
             local.replace('child.start(executable,args);', 'child.start(userExecutable,args);'),
+            local.replace('!SafeRuleSelection(task_,original,private_terms)', 'false'),
+            local.replace('protected_plan=MaskOllamaTaskValues', 'protected_plan=UnmaskedValues'),
+            local.replace('std::string_view(private_terms_.constData(),private_terms_.size()));', '{});'),
+            local.replace('if(!protected_plan){data_.fill(0);return;}', ''),
+            local.replace('if(!SafeSelection(text)||!ValidOllamaInputSize', 'if(false||!ValidOllamaInputSize'),
+            local.replace('QJsonObject{{"role","user"},{"content",text}}', 'QJsonObject{{"role","user"},{"content",original}}'),
+            local.replace('RestoreOllamaEnglishValues(*protected_plan,output):RestoreOllamaValues(*protected_plan,output)', 'output'),
+            local.replace('if(SafePreview(task_,candidate))result_=candidate;', 'result_=candidate;'),
+
         ):
             with self.assertRaises(AssertionError):
                 self.assert_explicit_ollama_loopback_only(altered)
