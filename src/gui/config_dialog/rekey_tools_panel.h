@@ -22,6 +22,7 @@ struct RekeyToolsDraft {
   bool typing_stats = false;
   QJsonArray typo_rules;
   QJsonArray pinned_tools;
+  QJsonArray terminology_presets;
   void Set(QPlainTextEdit* edit) const;
   static RekeyToolsDraft Get(const QPlainTextEdit* edit);
 };
@@ -30,6 +31,8 @@ using RekeyPrivacyProbe = std::function<bool()>;
 void OpenRekeyTools(QPlainTextEdit* edit, int initial_tab = 0);
 
 namespace tools_panel {
+QJsonArray CanonicalTerminologyPresets(const QJsonArray& input);
+QJsonArray DecodeTerminologyPresets(const QByteArray& data);
 struct EventXmlReport {
   QString events_tsv,fields_tsv,groups_tsv,hosts_tsv,activities_tsv,named_data_tsv,named_header,error;
   QMap<QString,QStringList> named_lines;

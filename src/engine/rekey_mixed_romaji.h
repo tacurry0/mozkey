@@ -59,6 +59,55 @@ inline std::string Surface(View key) {
   }
   return {};
 }
+// Honorific noun and native verb-stem requests are a separate grammar.
+// Explicitly enumerate the supported stems, as in the established kana
+// repair family. Never insert ご/お or infer an honorific from a bare noun.
+inline constexpr Phrase kHonorificHeads[]={
+    {"ごかくにん","ご確認"},{"ごほうこく","ご報告"},{"ごれんらく","ご連絡"},
+    {"ごたいおう","ご対応"},{"ごけんとう","ご検討"},{"ごしゅうせい","ご修正"},
+    {"ごせってい","ご設定"},{"ごこうしん","ご更新"},{"ごほぞん","ご保存"},
+    {"ごきょうゆう","ご共有"},{"ごそうふ","ご送付"},{"ごていしゅつ","ご提出"},
+    {"ごへんしん","ご返信"},{"ごかいとう","ご回答"},{"ごちょうせい","ご調整"},
+    {"ごしょうにん","ご承認"},{"ごにゅうりょく","ご入力"},{"ごとうろく","ご登録"},
+    {"ごりよう","ご利用"},{"ごさんしょう","ご参照"},
+    {"ごきょうりょく","ご協力"},{"ごせつめい","ご説明"},{"ごあんない","ご案内"},
+    {"おしらせ","お知らせ"},{"おまち","お待ち"},{"おおくり","お送り"},
+    {"おうけとり","お受け取り"},{"おもち","お持ち"},{"おわたし","お渡し"},
+    {"おもうしこみ","お申し込み"},{"おしはらい","お支払い"},
+    {"おつかい","お使い"},{"おためし","お試し"},{"おえらび","お選び"},
+    {"おしらべ","お調べ"},{"おこし","お越し"},{"おもどり","お戻り"},
+    {"おたずね","お尋ね"},{"おつたえ","お伝え"},{"おかえし","お返し"},
+    {"おあずけ","お預け"},{"および","お呼び"},{"おたちより","お立ち寄り"},
+    {"おとりかえ","お取り替え"},{"おひきとり","お引き取り"},
+    {"おはらいこみ","お払い込み"},{"おとどけ","お届け"},
+};
+inline constexpr Phrase kHonorificEndings[]={
+    {"ください","ください"},{"くださいませ","くださいませ"},
+    {"いただけますか","いただけますか"},{"いただけませんか","いただけませんか"},
+    {"いただけますでしょうか","いただけますでしょうか"},
+    {"いただけないでしょうか","いただけないでしょうか"},
+    {"いただければさいわいです","いただければ幸いです"},
+    {"いただけるとたすかります","いただけると助かります"},
+    {"いただきありがとうございます","いただきありがとうございます"},
+    {"くださりありがとうございます","くださりありがとうございます"},
+    {"くださいますようおねがいいたします","くださいますようお願いいたします"},
+};
+struct HonorificMatch {
+  std::string surface;
+  View head;
+};
+inline std::optional<HonorificMatch> HonorificSurface(View corrected,View original) {
+  // The entire stem must be physically settled. Only the grammatical
+  // suffix may contain omitted vowel(s). The engine additionally requires
+  // the same native converted stem rather than guessing a lexical head.
+  for(const auto& head:kHonorificHeads){
+    if(!corrected.starts_with(head.reading)||!original.starts_with(head.reading))continue;
+    const auto tail=corrected.substr(head.reading.size());
+    for(const auto& end:kHonorificEndings)
+      if(tail==end.reading)return HonorificMatch{std::string(head.surface)+std::string(end.surface),head.surface};
+  }
+  return std::nullopt;
+}
 inline bool Hiragana(View s) {
   if(s.size()%3!=0)return false;
   for(size_t i=0;i<s.size();i+=3) {
@@ -105,6 +154,7 @@ struct Repair {
   std::string literal;  // First onset; existing single-onset callers unchanged.
   std::array<std::string,2> onsets{};
   size_t onset_count=0;
+  std::string preserved_head;  // Nonempty for honorific suffix-only repairs.
 };
 // Per-native-segment proof: no missed onset may migrate to an unrelated
 // converted word. Compare runs without allocating or interpreting kanji.
@@ -124,7 +174,8 @@ inline bool NativeAsciiRunsEqual(View reading,View surface){
 // Native conversion must preserve the same complete ASCII runs in the same
 // order, with actual non-ASCII text between. Joining two runs is not proof.
 inline bool NativeOnsetsMatch(View native,const Repair& repair){
-  if(repair.onset_count==0||repair.onset_count>2)return false;
+  if(repair.onset_count==0||repair.onset_count>2||
+     (!repair.preserved_head.empty()&&!native.starts_with(repair.preserved_head)))return false;
   size_t count=0;
   for(size_t i=0;i<native.size();){
     if(static_cast<unsigned char>(native[i])>=128){++i;continue;}
@@ -159,7 +210,60 @@ inline bool EligibleRawReadingShape(View reading){
   return count>0&&reading.size()-previous>=3&&Hiragana(reading.substr(previous))&&
       (count==1||reading.size()>=24);
 }
-inline std::optional<Repair> Find(View reading,View raw) {
+// Complete productive action endings, independent of any lexical head.
+// The caller must establish a real, dictionary-verified native verbal noun
+// at an actual conversion boundary; this table is never used for free text.
+inline constexpr Phrase kProductiveEndings[]={
+    {"していただけませんか","していただけませんか"},
+    {"していただきました","していただきました"},
+    {"していただけるとたすかります","していただけると助かります"},
+    {"していただきありがとうございます","していただきありがとうございます"},
+    {"してくださりありがとうございます","してくださりありがとうございます"},
+    {"しておいていただけますか","しておいていただけますか"},
+    {"しておいていただけませんか","しておいていただけませんか"},
+    {"しておきました","しておきました"},
+    {"していません","していません"},
+    {"していませんでした","していませんでした"},
+    {"しておりませんでした","しておりませんでした"},
+    {"してもらえますか","してもらえますか"},
+    {"してもらえませんか","してもらえませんか"},
+    {"してもらえるとたすかります","してもらえると助かります"},
+    {"できます","できます"},{"できました","できました"},
+    {"できません","できません"},{"できませんでした","できませんでした"},
+};
+inline std::string ProductiveTail(View key) {
+  for(const auto& e:kEndings)
+    if(e.reading==key)return std::string(e.surface);
+  for(const auto& e:kProductiveEndings)
+    if(e.reading==key)return std::string(e.surface);
+  return {};
+}
+inline std::string HonorificTail(View key) {
+  for(const auto& e:kHonorificEndings)
+    if(e.reading==key)return std::string(e.surface);
+  return {};
+}
+// A physically settled explicit honorific is separate from the dictionary
+// verbal noun. Accept the native spelling (ご/お/御), never invent a prefix.
+inline bool HonorificMarker(View key,View value){
+  return (key=="ご"||key=="お")&&(value==key||value=="御");
+}
+struct ActionStemWitness {View reading,value;bool honorific=false;};
+inline std::optional<ActionStemWitness> ProductiveActionStem(
+    View key,View value,View previous_key={},View previous_value={}){
+  if(!Hiragana(key)||value.empty())return std::nullopt;
+  bool honorific=false;
+  if((key.starts_with("ご")||key.starts_with("お"))&&value.size()>3&&HonorificMarker(key.substr(0,3),value.substr(0,3))){
+    if(!previous_key.empty())return std::nullopt;
+    key.remove_prefix(3);value.remove_prefix(3);honorific=true;
+  }else if(!previous_key.empty()){
+    if(!HonorificMarker(previous_key,previous_value))return std::nullopt;
+    honorific=true;
+  }
+  if(key.size()<9||key.size()>27||value.empty())return std::nullopt;
+  return ActionStemWitness{key,value,honorific};
+}
+inline std::optional<Repair> Find(View reading,View raw,bool grammar_tail=false,bool honorific_tail=false) {
   if(raw.size()<6||raw.size()>96||reading.size()>145||
      raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=View::npos)return std::nullopt;
   struct Run{size_t begin,end;};
@@ -177,7 +281,9 @@ inline std::optional<Repair> Find(View reading,View raw) {
      !Hiragana(reading.substr(previous)))return std::nullopt;
   // Two missed vowels need a substantial complete phrase and separated
   // settled kana. Short words, adjacent fragments and partial input abstain.
-  if(count==2&&(reading.size()<24||raw.size()<12||runs[1].begin-runs[0].end<6))
+  if(count==2&&((!grammar_tail&&(reading.size()<24||raw.size()<12))||
+       (grammar_tail&&(reading.size()<15||raw.size()<9))||
+       runs[1].begin-runs[0].end<6))
     return std::nullopt;
   std::array<std::vector<View>,2> choices;
   for(size_t i=0;i<count;++i){
@@ -202,9 +308,18 @@ inline std::optional<Repair> Find(View reading,View raw) {
       key+=reading.substr(runs[0].end,runs[1].begin-runs[0].end);key+=b;
       key+=reading.substr(runs[1].end);
     }else key+=reading.substr(runs[0].end);
-    auto surface=Surface(key);if(surface.empty())continue;
-    if(result&&result->surface!=surface)return std::nullopt;
+    auto surface=grammar_tail?(honorific_tail?HonorificTail(key):ProductiveTail(key)):Surface(key);
+    std::string preserved_head;
+    if(surface.empty()){
+      if(grammar_tail)continue;
+      auto honorific=HonorificSurface(key,reading);
+      if(!honorific)continue;
+      surface=std::move(honorific->surface);
+      preserved_head=honorific->head;
+    }
+    if(result&&(result->surface!=surface||result->preserved_head!=preserved_head))return std::nullopt;
     Repair found;found.surface=std::move(surface);found.onset_count=count;
+    found.preserved_head=std::move(preserved_head);
     for(size_t i=0;i<count;++i)found.onsets[i]=std::string(reading.substr(runs[i].begin,runs[i].end-runs[i].begin));
     found.literal=found.onsets[0];result=std::move(found);
   }
@@ -238,5 +353,25 @@ inline std::optional<Repair> FindSuffixAtBoundary(View reading,View raw,size_t p
   return result;
 }
 
+// The prefix includes the entire verified native verbal-noun segment.
+// It is retained verbatim. The tail may repair only physical omitted onsets;
+// require the unique split and leave all unproved/partial input untouched.
+inline std::optional<Repair> FindGrammarTailAtBoundary(View reading,View raw,size_t prefix_bytes,bool honorific_tail=false){
+  if(raw.size()<9||raw.size()>96||reading.size()>145||prefix_bytes<9||
+     prefix_bytes>=reading.size()||raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=raw.npos)
+    return std::nullopt;
+  const View prefix=reading.substr(0,prefix_bytes),tail=reading.substr(prefix_bytes);
+  if(!Hiragana(prefix))return std::nullopt;
+  const auto ends=RawEndpoints(raw,prefix);
+  std::optional<Repair> result;
+  for(size_t split=1;split+6<=raw.size();++split){
+    if(!ends[split])continue;
+    auto found=Find(tail,raw.substr(split),true,honorific_tail);
+    if(!found)continue;
+    if(result)return std::nullopt;
+    result=std::move(found);
+  }
+  return result;
+}
 }  // namespace mozc::engine::rekey_mixed
 #endif

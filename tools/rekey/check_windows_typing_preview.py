@@ -39,6 +39,17 @@ DIGRAPH_POSITIVES = {
     'mixed_two_onsets': '確認してください',
     'mixed_suffix_two_onsets': '設定内容を確認してください',
 }
+HONORIFIC_POSITIVES = {
+    'mixed_honorific_request': 'ご確認ください',
+    'mixed_honorific_question': 'ご連絡いただけますか',
+    'mixed_native_honorific': 'お知らせください',
+    'mixed_honorific_object': '資料をご確認ください',
+}
+PRODUCTIVE_POSITIVES = {
+    'mixed_productive_search': '検索してください',
+    'mixed_productive_object': '資料を配布してください',
+    'mixed_productive_negative': '集計していませんでした',
+}
 TIMER_CASES = {
     'timer_stale_generation', 'timer_changed_focus', 'timer_no_focus',
     'timer_background_same_revision', 'timer_regained_same_revision',
@@ -121,7 +132,11 @@ def verify_trace(stdout, mode, delay, *, live, zenz):
             raise ValueError(f'Missing replay event: {case}/{step}') from err
 
     enabled = mode == 'max' and live and not zenz
-    expected_space = {'mixed_space_request':'確認してください', 'mixed_space_suffix':'設定内容を確認してください'}
+    expected_space = {'mixed_space_request':'確認してください',
+                      'mixed_space_suffix':'設定内容を確認してください',
+                      'mixed_space_honorific':'ご確認ください',
+                      'mixed_space_honorific_object':'資料をご確認ください',
+                      'mixed_space_productive':'検索してください'}
     if set(raw_space) != set(expected_space):
         raise ValueError('Incomplete explicit physical Space witnesses')
     for case, expected in expected_space.items():
@@ -169,6 +184,34 @@ def verify_trace(stdout, mode, delay, *, live, zenz):
                 raise ValueError(f'Incorrect digraph Roman scope/commit: {case}')
         elif result == expected and enabled:
             raise ValueError(f'Digraph Roman correction committed without matching preview: {case}')
+    # Actual dictionary / segmentation may decline the new cases. Report
+    # the observed preedit and explicit Space/Enter, never require a guess.
+    for case, expected in HONORIFIC_POSITIVES.items():
+        preedit, pending = event(case, 'ready')
+        _, result = event(case, 'enter')
+        if not preedit or pending or not result:
+            raise ValueError(f'Incomplete honorific Roman trace: {case}')
+        if preedit == expected:
+            if not enabled or result != expected:
+                raise ValueError(f'Incorrect honorific Roman scope/commit: {case}')
+        elif result == expected and enabled:
+            raise ValueError(f'Honorific Roman correction committed without matching preview: {case}')
+    identifier = event('mixed_honorific_identifier_guard', 'enter')[1]
+    if not identifier or identifier == HONORIFIC_POSITIVES['mixed_honorific_request']:
+        raise ValueError('Honorific Roman identifier was lost or truncated')
+    for case, expected in PRODUCTIVE_POSITIVES.items():
+        preedit, pending = event(case, 'ready')
+        _, result = event(case, 'enter')
+        if not preedit or pending or not result:
+            raise ValueError(f'Incomplete productive Roman trace: {case}')
+        if preedit == expected:
+            if not enabled or result != expected:
+                raise ValueError(f'Incorrect productive Roman scope/commit: {case}')
+        elif result == expected and enabled:
+            raise ValueError(f'Productive Roman correction committed without matching preview: {case}')
+    identifier = event('mixed_productive_identifier_guard', 'enter')[1]
+    if not identifier or identifier == PRODUCTIVE_POSITIVES['mixed_productive_search']:
+        raise ValueError('Productive Roman identifier was lost or truncated')
     if event('mixed_digraph_identifier_guard', 'enter')[1] == DIGRAPH_POSITIVES['mixed_digraph_request']:
         raise ValueError('Digraph Roman identifier was truncated')
     if not event('mixed_suffix_identifier_guard', 'enter')[1] or event('mixed_suffix_identifier_guard', 'enter')[1] == DIGRAPH_POSITIVES['mixed_suffix_two_onsets']:

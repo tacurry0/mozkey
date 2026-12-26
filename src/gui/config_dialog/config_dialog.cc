@@ -6520,6 +6520,8 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
     if (id < std::size(rekey_tools::kToolNavigation))
       tools.pinned_tools.append(static_cast<int>(id));
   }
+  tools.terminology_presets = tools_panel::DecodeTerminologyPresets(
+      QByteArray::fromStdString(config.rekey_terminology_presets()));
   tools.context_symbols = config.rekey_context_symbols();
   tools.typing_stats = config.rekey_local_typing_stats();
   rekeyPhrasesEdit->setProperty("rekeyLearning",
@@ -6995,6 +6997,10 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   }
   for (const int id : rekey_tools::NormalizeToolPins(pinned_tool_ids))
     config->add_rekey_pinned_tool_ids(static_cast<uint32_t>(id));
+  const auto term_presets=tools_panel::CanonicalTerminologyPresets(tools.terminology_presets);
+  if(term_presets.isEmpty())config->clear_rekey_terminology_presets();
+  else config->set_rekey_terminology_presets(
+      QJsonDocument(term_presets).toJson(QJsonDocument::Compact).toStdString());
   if (tools.picker.isEmpty()) {
     config->clear_rekey_picker_preferences();
   } else {

@@ -93,10 +93,42 @@ std::vector<int> ToolPinVector(const QJsonArray& input) {
 }
 }  // namespace
 
+// Explicit saved rule tables only; bounds and parsing match the actual
+// terminology tool. Neither the document nor its transformation is serialized.
+QJsonArray tools_panel::CanonicalTerminologyPresets(const QJsonArray& input){
+  constexpr int kMaxPresets=8,kMaxBytes=256*1024;
+  static const QRegularExpression invalid_name(
+      QStringLiteral(R"([\x00-\x1f\x7f-\x9f\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2060}-\x{206f}\x{feff}])"));
+  QJsonArray out;QSet<QString> names;
+  for(const auto& item:input){
+    if(out.size()>=kMaxPresets)break;
+    if(!item.isObject())continue;
+    const auto obj=item.toObject();const auto nv=obj.value("name"),rv=obj.value("rules");
+    if(!nv.isString()||!rv.isString())continue;
+    const auto name=nv.toString(),rules=rv.toString();
+    if(name.isEmpty()||name!=name.trimmed()||name.size()>40||name.contains(invalid_name)||
+       name.contains(QChar::ReplacementCharacter)||names.contains(name))continue;
+    const auto bytes=rules.toUtf8();
+    if(bytes.isEmpty()||bytes.size()>65536||QString::fromUtf8(bytes)!=rules)continue;
+    const auto validation=rekey_tools::NormalizeTerminology("確認用",std::string_view(bytes.constData(),bytes.size()));
+    if(!validation.error.empty())continue;
+    auto trial=out;trial.append(QJsonObject{{"name",name},{"rules",rules}});
+    if(QJsonDocument(trial).toJson(QJsonDocument::Compact).size()>kMaxBytes)continue;
+    out=std::move(trial);names.insert(name);
+  }
+  return out;
+}
+QJsonArray tools_panel::DecodeTerminologyPresets(const QByteArray& data){
+  if(data.isEmpty()||data.size()>256*1024)return {};
+  QJsonParseError error;const auto doc=QJsonDocument::fromJson(data,&error);
+  return error.error==QJsonParseError::NoError&&doc.isArray()?CanonicalTerminologyPresets(doc.array()):QJsonArray{};
+}
+
 void RekeyToolsDraft::Set(QPlainTextEdit* edit) const {
   const auto data = Compact({{"phrases", phrases}, {"picker", picker},
                              {"symbols", context_symbols}, {"stats", typing_stats},
-                             {"typo_rules", typo_rules}, {"pinned_tools", CanonicalToolPins(pinned_tools)}});
+                             {"typo_rules", typo_rules}, {"pinned_tools", CanonicalToolPins(pinned_tools)},
+                             {"terminology_presets", tools_panel::CanonicalTerminologyPresets(terminology_presets)}});
   // Qt plain text can normalize U+2028/U+2029; preserve exact payload bytes.
   edit->setPlainText(QString::fromLatin1(data.toBase64()));
 }
@@ -105,7 +137,8 @@ RekeyToolsDraft RekeyToolsDraft::Get(const QPlainTextEdit* edit) {
   const auto obj = QJsonDocument::fromJson(source).object();
   return {obj.value("phrases").toArray(), obj.value("picker").toObject(),
           obj.value("symbols").toBool(), obj.value("stats").toBool(),
-          obj.value("typo_rules").toArray(), CanonicalToolPins(obj.value("pinned_tools").toArray())};
+          obj.value("typo_rules").toArray(), CanonicalToolPins(obj.value("pinned_tools").toArray()),
+          tools_panel::CanonicalTerminologyPresets(obj.value("terminology_presets").toArray())};
 }
 
 namespace tools_panel {
@@ -866,6 +899,8 @@ class Tools final : public QDialog {
     BuildSchemaMapping(page(QStringLiteral("表の標準化")));
     BuildBatchPhrases(page(QStringLiteral("差し込み文")));
     BuildRecoveryPoints(page(QStringLiteral("復元時刻の照合")));
+    BuildTerminology(page(QStringLiteral("文書の用語統一")));
+    BuildColumnProfile(page(QStringLiteral("表の列プロファイル")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -2286,6 +2321,119 @@ class Tools final : public QDialog {
     for(auto* item:{header,skip})connect(item,&QCheckBox::toggled,this,[=](bool){clear();});
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
     v->addWidget(status);v->addWidget(Hint(QStringLiteral("キーの重複、列名の重複、先頭ゼロ、空欄をそのまま保持します。元レコードは見出しを含む1始まりのレコード番号で、引用符内の改行は数えません。空欄除外は明示選択時のみ。元データの変更・保存・通信はしません。")));
+  }
+
+  void BuildColumnProfile(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("台帳・CSVを点検する前に、列ごとの空欄、値の重複、一意キー候補、文字列の形式を一括で集計します。元データは変更しません。")));
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyProfileSource");
+    source->setAccessibleName(QStringLiteral("元の表"));source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    source->setPlaceholderText(QStringLiteral("端末ID\t状態\tIP\n001\t完了\t192.0.2.1\n002\t完了\t192.0.2.2\n003\t\t192.0.2.3"));source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setMinimumHeight(110);v->addWidget(source,1);
+    auto* format=new QComboBox;format->setObjectName("rekeyProfileFormat");format->addItems({QStringLiteral("TSV（タブ）"),QStringLiteral("CSV（カンマ）")});v->addWidget(format);
+    auto* header=new QCheckBox(QStringLiteral("先頭行を見出しとして扱う"));header->setObjectName("rekeyProfileHeader");header->setChecked(true);v->addWidget(header);
+    auto* view=new QComboBox;view->setObjectName("rekeyProfileView");view->addItems({QStringLiteral("列ごとの集計"),QStringLiteral("空欄・重複値の元レコード")});v->addWidget(view);
+    auto* status=Hint(QString());status->setObjectName("rekeyProfileStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyProfileOutput");output->setAccessibleName(QStringLiteral("列の点検結果"));output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(110);
+    auto result=std::make_shared<rekey_tools::ColumnProfileResult>();
+    auto show=[=]{const auto& txt=view->currentIndex()==0?result->summary:result->details;output->setPlainText(QString::fromUtf8(txt.data(),txt.size()));};
+    auto* run=Action(v,QStringLiteral("全列を集計"),[=]{
+      *result=rekey_tools::ProfileColumns(source->toPlainText().toUtf8().toStdString(),format->currentIndex()==1,header->isChecked());show();
+      const auto& r=*result;auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!r.error.empty()){status->setText(QStringLiteral("集計停止：表の形式・列数・上限を確認（%1 / %2レコード）").arg(QString::fromStdString(r.error)).arg(n(r.error_row)));return;}
+      QString msg=QStringLiteral("%1データ行 × %2列 / 一意キー候補 %3列 / 重複値 %4組 / 空欄・空白 %5組").arg(n(r.rows)).arg(n(r.columns.size())).arg(n(r.key_candidates)).arg(n(r.duplicate_groups)).arg(n(r.blank_groups));
+      if(r.detail_over_limit)msg+=QStringLiteral("\n詳細が上限を超えました。集計は全件、詳細は表を分割して再実行してください。");
+      if(r.formula_like)msg+=QStringLiteral("\n式に見える値があります。表計算へ貼る場合は文字列形式を使用してください。");
+      status->setText(msg);
+    });run->setObjectName("rekeyProfileRun");v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示中の結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyProfileCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    connect(source,&QPlainTextEdit::textChanged,this,clear);connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    v->addWidget(Hint(QStringLiteral("完全一致で数え、空文字と空白のみを別集計します。一意キーは貼り付け範囲の2行以上でのみ候補とし、実際の主キーとは断定しません。各形式の件数は重なることがあります。元レコード番号は見出しを含む1始まり、引用符内の改行は数えません。通信・保存・自動修正なし。")));
+  }
+
+  void BuildTerminology(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("報告書・手順書・議事録などに混在する表記を、自分で指定した対照表だけでまとめて統一します。原文に競合する箇所は変更しません。")));
+    auto* original=new QPlainTextEdit;original->setObjectName("rekeyTermOriginal");original->setAccessibleName(QStringLiteral("元の文章"));
+    original->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);original->setPlaceholderText(QStringLiteral("Fortigateの設定を更新しました。Fortigate-01は端末名です。"));original->setMinimumHeight(105);v->addWidget(original,1);
+    auto* rules=new QPlainTextEdit;rules->setObjectName("rekeyTermRules");rules->setAccessibleName(QStringLiteral("用語の対照表（TSV）"));
+    rules->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);rules->setLineWrapMode(QPlainTextEdit::NoWrap);rules->setMinimumHeight(90);
+    rules->setPlainText(QStringLiteral("元の用語\t統一後\t一致方法\nFortiGate\tFortiGate\t全半角・大小無視\nハイパーバックアップ\tHyper Backup\t文字列"));
+    v->addWidget(Hint(QStringLiteral("対照表：先頭行は 元の用語 / 統一後 / 一致方法。単語＝完全一致、大小無視＝英字の大小を無視、全半角無視＝英数字の幅を無視、全半角・大小無視＝両方、文字列＝日本語などの部分一致。")));v->addWidget(rules,1);
+    auto* preset=new QComboBox;preset->setObjectName("rekeyTermPreset");preset->setAccessibleName(QStringLiteral("保存済み対照表"));
+    auto* name=new QLineEdit;name->setObjectName("rekeyTermPresetName");name->setPlaceholderText(QStringLiteral("対照表名（例：業務用語）"));name->setMaxLength(40);
+    auto* load=new QPushButton(QStringLiteral("読込"));load->setObjectName("rekeyTermPresetLoad");
+    auto* save=new QPushButton(QStringLiteral("登録 / 選択中を更新"));save->setObjectName("rekeyTermPresetSave");
+    auto* remove=new QPushButton(QStringLiteral("削除"));remove->setObjectName("rekeyTermPresetRemove");
+    auto* rule_copy=new QPushButton(QStringLiteral("対照表をコピー"));rule_copy->setObjectName("rekeyTermPresetCopy");
+    auto* preset_status=Hint(QString());preset_status->setObjectName("rekeyTermPresetStatus");preset_status->setTextFormat(Qt::PlainText);
+    auto* controls=new QHBoxLayout;controls->addWidget(preset,1);controls->addWidget(load);controls->addWidget(remove);v->addLayout(controls);
+    auto* save_row=new QHBoxLayout;save_row->addWidget(name,1);save_row->addWidget(save);save_row->addWidget(rule_copy);v->addLayout(save_row);
+    v->addWidget(preset_status);
+    const auto refresh_presets=[=,this](const QString& selection){
+      const QSignalBlocker blocker(preset);preset->clear();preset->addItem(QStringLiteral("保存済み対照表を選択"),-1);
+      for(int i=0;i<draft_.terminology_presets.size();++i)
+        preset->addItem(draft_.terminology_presets.at(i).toObject().value("name").toString(),i);
+      const int picked=selection.isEmpty()?0:preset->findText(selection,Qt::MatchExactly);
+      preset->setCurrentIndex(qMax(0,picked));const bool chosen=preset->currentIndex()>0;load->setEnabled(chosen);remove->setEnabled(chosen);
+    };
+    refresh_presets({});
+    connect(preset,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int i){
+      load->setEnabled(i>0);remove->setEnabled(i>0);preset_status->clear();
+    });
+    connect(load,&QPushButton::clicked,this,[=,this]{
+      const int i=preset->currentData().toInt();if(i<0||i>=draft_.terminology_presets.size())return;
+      const auto row=draft_.terminology_presets.at(i).toObject();
+      rules->setPlainText(row.value("rules").toString());name->setText(row.value("name").toString());
+      preset_status->setText(QStringLiteral("対照表を読み込みました。原文・保存済み対照表は変更していません。"));
+    });
+    connect(save,&QPushButton::clicked,this,[=,this]{
+      const auto title=name->text();const auto table=rules->toPlainText();
+      auto next=draft_.terminology_presets;int existing=-1;
+      for(int i=0;i<next.size();++i)if(next.at(i).toObject().value("name").toString()==title){existing=i;break;}
+      if(existing>=0&&preset->currentData().toInt()!=existing){preset_status->setText(QStringLiteral("同名があります。更新する対照表を明示選択してください。"));return;}
+      const QJsonObject value{{"name",title},{"rules",table}};
+      if(existing>=0)next.replace(existing,value);else next.append(value);
+      const auto validated=tools_panel::CanonicalTerminologyPresets(next);
+      if(validated!=next){preset_status->setText(QStringLiteral("登録できません。名称、対照表、8件・合計256KiBの上限を確認してください。"));return;}
+      draft_.terminology_presets=validated;refresh_presets(title);
+      preset_status->setText(QStringLiteral("設定変更案に登録しました。設定に戻って適用すると保存されます。原文は保存しません。"));
+    });
+    connect(remove,&QPushButton::clicked,this,[=,this]{
+      const int i=preset->currentData().toInt();if(i<0||i>=draft_.terminology_presets.size())return;
+      draft_.terminology_presets.removeAt(i);refresh_presets({});name->clear();
+      preset_status->setText(QStringLiteral("設定変更案から削除しました。設定変更を破棄すれば元に戻ります。"));
+    });
+    connect(rule_copy,&QPushButton::clicked,this,[=,this]{
+      const QString table=rules->toPlainText();
+      if(tools_panel::CanonicalTerminologyPresets(QJsonArray{QJsonObject{{"name","copy"},{"rules",table}}}).isEmpty()){
+        preset_status->setText(QStringLiteral("対照表の形式を確認してください。"));return;
+      }
+      CopyText(table);preset_status->setText(QStringLiteral("対照表をコピーしました。原文はコピーしていません。"));
+    });
+    v->addWidget(Hint(QStringLiteral("保存対象は明示登録した対照表だけです。最大8件。読込は対照表欄のみを置換し、元の文章・自動変換辞書に影響しません。")));
+    auto* view=new QComboBox;view->setObjectName("rekeyTermView");view->addItems({QStringLiteral("統一案（原文は変更しません）"),QStringLiteral("適用・保留位置"),QStringLiteral("ルール別集計")});v->addWidget(view);
+    auto* status=Hint(QString());status->setObjectName("rekeyTermStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyTermOutput");output->setReadOnly(true);output->setMinimumHeight(100);
+    auto result=std::make_shared<rekey_tools::TerminologyResult>();
+    auto show=[=]{const auto& text=view->currentIndex()==0?result->text:view->currentIndex()==1?result->audit:result->summary;
+      output->setLineWrapMode(view->currentIndex()==0?QPlainTextEdit::WidgetWidth:QPlainTextEdit::NoWrap);
+      output->setPlainText(QString::fromUtf8(text.data(),text.size()));};
+    auto* run=Action(v,QStringLiteral("用語統一案を作成"),[=]{
+      *result=rekey_tools::NormalizeTerminology(original->toPlainText().toUtf8().toStdString(),rules->toPlainText().toUtf8().toStdString());show();
+      auto n=[](size_t v){return static_cast<qulonglong>(v);};const auto& r=*result;
+      if(!r.error.empty()){status->setText(QStringLiteral("処理を停止：元の文字列・対照表・一致方法・上限を確認（%1 / %2行）").arg(QString::fromStdString(r.error)).arg(n(r.error_row)));return;}
+      QString text=QStringLiteral("適用案 %1件 / 既に統一済み %2件 / 競合候補 %3件（%4箇所は原文を保持）").arg(n(r.applied)).arg(n(r.unchanged)).arg(n(r.held)).arg(n(r.conflict_groups));
+      if(r.formula_like)text+=QStringLiteral("\n監査表を表計算へ貼る際は文字列形式にしてください。");
+      status->setText(text);
+    });run->setObjectName("rekeyTermRun");v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示中の統一案・監査表をコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyTermCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    connect(original,&QPlainTextEdit::textChanged,this,clear);connect(rules,&QPlainTextEdit::textChanged,this,clear);
+    v->addWidget(Hint(QStringLiteral("例：単語指定と幅・大小の無視は Fortigate-01、ＦｏｒｔｉＧａｔｅ－01、URL、ファイル名の一部を避けます。原文の表記・ルール指定を監査表に分けます。文字列指定は部分一致を許すため原文を確認してください。置換後を再処理せず、重なる候補は全部保留。行番号は貼り付けた文章（1始まり）、文字位置はUnicode文字単位。自動置換・辞書登録・原文保存・通信なし。")));v->addStretch();
   }
 
   void BuildRecoveryPoints(QVBoxLayout* v) {

@@ -2135,9 +2135,7 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
       mixed_prefix_segments=i+1;
     }
   }
-  if (exact_short || exact_long || mixed.has_value()) {
-    if (PinnedCandidateStore::Instance().Lookup(reading).has_value()) return {};
-    constexpr uint32_t protected_top =
+  constexpr uint32_t protected_top =
         converter::Attribute::USER_DICTIONARY |
         converter::Attribute::NO_MODIFICATION |
         converter::Attribute::COMMAND_CANDIDATE |
@@ -2146,6 +2144,69 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
         converter::Attribute::RERANKED | converter::Attribute::NO_LEARNING |
         converter::Attribute::PARTIALLY_KEY_CONSUMED |
         converter::Attribute::NUMBER | converter::Attribute::ENGLISH;
+  // Productive suffix fallback: the native segment immediately before the
+  // tail must be an exact, complete, independently proven verbal noun.
+  // All earlier text must end at an explicit particle boundary. No edit to
+  // that lexical head or any native preceding segment is permitted.
+  if(!mixed&&!exact_short&&!exact_long&&!exact_raw.empty()&&count>1){
+    size_t start=0;
+    for(size_t i=0;i+1<count;++i){
+      const auto& segment=segments_.conversion_segment(i);
+      const size_t end=start+segment.key().size();
+      if(end>=reading.size())break;
+      const auto at_particle=[](absl::string_view prefix){
+        return prefix.empty()||prefix.ends_with("を")||prefix.ends_with("に")||
+               prefix.ends_with("で")||prefix.ends_with("へ");
+      };
+      const absl::string_view prefix=reading.substr(0,start);
+      if(segment.segment_type()==Segment::FREE&&segment.candidates_size()>0&&
+         reading.substr(start,segment.key().size())==segment.key()){
+        const auto& top=segment.candidate(0);
+        if(top.key==segment.key()&&top.effective_converted_segment_count()==1&&
+           !(top.attributes&protected_top)&&top.proper_noun_spans.empty()){
+          std::string_view previous_key,previous_value;
+          const bool direct=at_particle(prefix);
+          bool separate=false;
+          // A separate explicit honorific must be an actual settled native
+          // segment with no protected choice. The preceding object/locative
+          // text must independently end at an allowed particle boundary.
+          if(!direct&&i>0&&start>=3&&at_particle(prefix.substr(0,start-3))){
+            const auto& prior=segments_.conversion_segment(i-1);
+            if(prior.segment_type()==Segment::FREE&&prior.candidates_size()>0){
+              const auto& p=prior.candidate(0);
+              previous_key=std::string_view(prior.key().data(),prior.key().size());
+              previous_value=std::string_view(p.value.data(),p.value.size());
+              separate=prior.key()==prefix.substr(start-3)&&p.key==prior.key()&&
+                 p.effective_converted_segment_count()==1&&
+                 !(p.attributes&protected_top)&&p.proper_noun_spans.empty()&&
+                 rekey_mixed::HonorificMarker(previous_key,previous_value);
+            }
+          }
+          if(direct||separate){
+            const auto stem=rekey_mixed::ProductiveActionStem(
+                std::string_view(segment.key().data(),segment.key().size()),
+                std::string_view(top.value.data(),top.value.size()),
+                separate?previous_key:std::string_view(),
+                separate?previous_value:std::string_view());
+            if(stem){
+              auto candidate=rekey_mixed::FindGrammarTailAtBoundary(
+                  std::string_view(reading.data(),reading.size()),
+                  std::string_view(exact_raw.data(),exact_raw.size()),end,stem->honorific);
+              if(candidate&&converter_->ConfirmRekeyNativeAction(
+                  absl::string_view(stem->reading.data(),stem->reading.size()),
+                  absl::string_view(stem->value.data(),stem->value.size()))){
+                if(mixed)return {};
+                mixed=std::move(candidate);mixed_prefix_segments=i+1;
+              }
+            }
+          }
+        }
+      }
+      start=end;
+    }
+  }
+  if (exact_short || exact_long || mixed.has_value()) {
+    if (PinnedCandidateStore::Instance().Lookup(reading).has_value()) return {};
     absl::string_view rest = reading;
     std::string native, native_prefix;
     size_t native_index=0;
@@ -2167,7 +2228,7 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
           return {};
         }
       }
-      if(mixed&&(mixed->onset_count==2||mixed_prefix_segments>0)&&
+      if(mixed&&(mixed->onset_count==2||mixed_prefix_segments>0||!mixed->preserved_head.empty())&&
          !rekey_mixed::NativeAsciiRunsEqual(
              std::string_view(segment.key().data(),segment.key().size()),top.value))return {};
       if(native_index++<mixed_prefix_segments)native_prefix+=top.value;

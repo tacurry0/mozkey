@@ -25,7 +25,7 @@ class LocalJob final : public QThread {
  public:
   LocalJob(Addon addon, QByteArray data);
   // Empty model means explicit discovery only, never a draft request.
-  LocalJob(QString model, QString task, QByteArray data, QString preset = QStringLiteral("standard"));
+  LocalJob(QString model, QString task, QByteArray data, QString preset = QStringLiteral("standard"), QByteArray private_terms = {});
   const QStringList& models() const { return models_; }
   const QString& error() const { return error_; }
   const QString& result() const { return result_; }
@@ -45,6 +45,7 @@ class LocalJob final : public QThread {
   QStringList models_;
   QString error_;
   QByteArray data_;
+  QByteArray private_terms_;
   QString result_;
 };
 }  // namespace mozc::gui::assist

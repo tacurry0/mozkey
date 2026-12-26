@@ -7,6 +7,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
@@ -67,6 +68,16 @@ int main(int argc, char** argv) {
       {"phrase", "候補日時をお知らせください。\nよろしくお願いいたします。"}, {"favorite", true}});
   draft.Set(edit);
   REQUIRE(RekeyToolsDraft::Get(edit).phrases == draft.phrases);
+  const auto sample_terms=QStringLiteral("元の用語\t統一後\t一致方法\nFortiGate\tFortiGate\t全半角・大小無視");
+  const QJsonObject preset_example{{"name",QStringLiteral("業務用語")},{"rules",sample_terms}};
+  REQUIRE(CanonicalTerminologyPresets(QJsonArray{preset_example,preset_example,QJsonObject{{"name","invalid"},{"rules","not a table"}}})==QJsonArray{preset_example});
+  REQUIRE(DecodeTerminologyPresets(QJsonDocument(QJsonArray{preset_example}).toJson(QJsonDocument::Compact))==QJsonArray{preset_example});
+  REQUIRE(DecodeTerminologyPresets(QByteArray(256*1024+1,'x')).isEmpty());
+  REQUIRE(DecodeTerminologyPresets("{bad").isEmpty());
+  auto term_roundtrip=draft;term_roundtrip.terminology_presets=QJsonArray{preset_example};term_roundtrip.Set(edit);
+  REQUIRE(RekeyToolsDraft::Get(edit).terminology_presets==QJsonArray{preset_example});
+  draft.Set(edit);
+
   auto pin_roundtrip=draft;pin_roundtrip.pinned_tools=QJsonArray{44,0,44,-1,999,"1",1.5};
   pin_roundtrip.Set(edit);REQUIRE(RekeyToolsDraft::Get(edit).pinned_tools==QJsonArray({44,0}));
   draft.Set(edit);
@@ -252,11 +263,11 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 50);
+    REQUIRE(tabs && tabs->count() == 52);
     auto* category=w->findChild<QComboBox*>("rekeyToolCategory");
     auto* nav_search=w->findChild<QLineEdit*>("rekeyToolSearch");
     auto* nav_choose=w->findChild<QComboBox*>("rekeyToolSelect");
-    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==51);
+    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==53);
     auto* tool_pin=w->findChild<QPushButton*>("rekeyToolPin");
     REQUIRE(tool_pin&&tool_pin->text()==QStringLiteral("☆"));
     tool_pin->click();REQUIRE(tool_pin->text()==QStringLiteral("★"));
@@ -264,7 +275,7 @@ int main(int argc, char** argv) {
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==0);
     tool_pin->click();REQUIRE(nav_choose->count()==1&&!nav_choose->isEnabled());
     category->setCurrentIndex(category->findData(-1));
-    REQUIRE(nav_choose->count()==51);
+    REQUIRE(nav_choose->count()==53);
 
     category->setCurrentIndex(category->findData(4));
     REQUIRE(nav_choose->count()==9&&tabs->currentIndex()==0);  // Eight network tools plus placeholder.
@@ -275,7 +286,7 @@ int main(int argc, char** argv) {
     nav_search->setText("notfound");
     REQUIRE(!nav_choose->isEnabled()&&tabs->currentIndex()==17);
     nav_search->clear();category->setCurrentIndex(0);
-    REQUIRE(nav_choose->count()==51&&nav_choose->currentData().toInt()==17);
+    REQUIRE(nav_choose->count()==53&&nav_choose->currentData().toInt()==17);
     nav_search->setText(QStringLiteral("差し込み文"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==48&&tabs->currentIndex()==17);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==48);
@@ -317,6 +328,72 @@ int main(int argc, char** argv) {
     recovery_b->setPlainText("bad");REQUIRE(recovery_out->toPlainText().isEmpty()&&!recovery_copy->isEnabled());
     recovery_run->click();REQUIRE(recovery_out->toPlainText().contains(QStringLiteral("時刻不正")));
     recovery_view->setCurrentIndex(0);REQUIRE(recovery_out->toPlainText().contains(QStringLiteral("以前の記録なし")));
+    nav_search->setText(QStringLiteral("文書の用語統一"));
+    REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==50);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==50);
+    nav_search->setText(QStringLiteral("表の列プロファイル"));REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==51);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==51);
+    auto* profile_source=w->findChild<QPlainTextEdit*>("rekeyProfileSource");
+    auto* profile_run=w->findChild<QPushButton*>("rekeyProfileRun");
+    auto* profile_copy=w->findChild<QPushButton*>("rekeyProfileCopy");
+    auto* profile_output=w->findChild<QPlainTextEdit*>("rekeyProfileOutput");
+    auto* profile_view=w->findChild<QComboBox*>("rekeyProfileView");
+    REQUIRE(profile_source&&profile_run&&profile_copy&&profile_output&&profile_view&&!profile_copy->isEnabled());
+    profile_source->setPlainText(QStringLiteral("ID\t状態\n001\t済\n002\t済\n003\t　"));
+    profile_run->click();REQUIRE(profile_copy->isEnabled()&&profile_output->toPlainText().contains(QStringLiteral("一意キー候補")));
+    profile_view->setCurrentIndex(1);REQUIRE(profile_output->toPlainText().contains(QStringLiteral("済\t2\t2,3")));
+    profile_source->setPlainText("ID\tstate\n001");REQUIRE(!profile_copy->isEnabled()&&profile_output->toPlainText().isEmpty());
+    profile_run->click();REQUIRE(!profile_copy->isEnabled());
+    nav_search->setText(QStringLiteral("文書の用語統一"));nav_search->returnPressed();REQUIRE(tabs->currentIndex()==50);
+    auto* terms_original=w->findChild<QPlainTextEdit*>("rekeyTermOriginal");
+    auto* terms_rules=w->findChild<QPlainTextEdit*>("rekeyTermRules");
+    auto* terms_run=w->findChild<QPushButton*>("rekeyTermRun");
+    auto* terms_out=w->findChild<QPlainTextEdit*>("rekeyTermOutput");
+    auto* terms_copy=w->findChild<QPushButton*>("rekeyTermCopy");
+    auto* terms_view=w->findChild<QComboBox*>("rekeyTermView");
+    REQUIRE(terms_original&&terms_rules&&terms_run&&terms_out&&terms_copy&&terms_view&&!terms_copy->isEnabled());
+    terms_original->setPlainText(QStringLiteral("FortigateとFortigate-01\nハイパーバックアップ"));
+    terms_rules->setPlainText(QStringLiteral("元の用語\t統一後\t一致方法\nFortigate\tFortiGate\t単語\nハイパーバックアップ\tHyper Backup\t文字列\nバックアップ\tBackup\t文字列"));
+    terms_run->click();REQUIRE(terms_copy->isEnabled()&&terms_out->toPlainText()==QStringLiteral("FortiGateとFortigate-01\nハイパーバックアップ"));
+    terms_view->setCurrentIndex(1);REQUIRE(terms_out->toPlainText().contains(QStringLiteral("競合・原文保持")));
+    terms_view->setCurrentIndex(2);REQUIRE(terms_out->toPlainText().contains(QStringLiteral("競合保留")));
+    terms_rules->setPlainText(QStringLiteral("元の用語\t統一後\t一致方法\nFortigate\tFortiGate\t単語"));REQUIRE(terms_out->toPlainText().isEmpty()&&!terms_copy->isEnabled());
+    terms_view->setCurrentIndex(0);terms_run->click();REQUIRE(terms_out->toPlainText()==QStringLiteral("FortiGateとFortigate-01\nハイパーバックアップ"));
+    terms_original->setPlainText(QStringLiteral("🙏 ＦＯＲＴＩＧＡＴＥ FortiGate fortigate－01"));
+    terms_rules->setPlainText(QStringLiteral("元の用語\t統一後\t一致方法\nFortiGate\tFortiGate\t全半角・大小無視"));
+    REQUIRE(!terms_copy->isEnabled());
+    terms_run->click();
+    REQUIRE(terms_copy->isEnabled()&&terms_out->toPlainText()==QStringLiteral("🙏 FortiGate FortiGate fortigate－01"));
+    REQUIRE(terms_original->toPlainText()==QStringLiteral("🙏 ＦＯＲＴＩＧＡＴＥ FortiGate fortigate－01"));
+    terms_view->setCurrentIndex(1);
+    REQUIRE(terms_out->toPlainText().contains(QStringLiteral("ＦＯＲＴＩＧＡＴＥ"))&&terms_out->toPlainText().contains(QStringLiteral("既に統一済み")));
+    terms_view->setCurrentIndex(2);
+    REQUIRE(terms_out->toPlainText().contains(QStringLiteral("全半角・大小無視"))&&terms_out->toPlainText().contains(QStringLiteral("既に統一済み")));
+    auto* term_presets=w->findChild<QComboBox*>("rekeyTermPreset");
+    auto* term_name=w->findChild<QLineEdit*>("rekeyTermPresetName");
+    auto* term_save=w->findChild<QPushButton*>("rekeyTermPresetSave");
+    auto* term_load=w->findChild<QPushButton*>("rekeyTermPresetLoad");
+    auto* term_remove=w->findChild<QPushButton*>("rekeyTermPresetRemove");
+    auto* term_status=w->findChild<QLabel*>("rekeyTermPresetStatus");
+    REQUIRE(term_presets&&term_name&&term_save&&term_load&&term_remove&&term_status);
+    const auto heading_example=QStringLiteral("■Fortigate\nＦｏｒｔｉＧａｔｅの資料を確認しました。\nFortiGate の補足。以上、ご共有までです。\nFortigate-01\nhttps://example.invalid/Fortigate/report\nVer.0.0.0");
+    terms_original->setPlainText(heading_example);
+    terms_rules->setPlainText(sample_terms);
+    terms_view->setCurrentIndex(0);terms_run->click();
+    REQUIRE(terms_out->toPlainText()==QStringLiteral("■FortiGate\nFortiGateの資料を確認しました。\nFortiGate の補足。以上、ご共有までです。\nFortigate-01\nhttps://example.invalid/Fortigate/report\nVer.0.0.0"));
+    term_name->setText(QStringLiteral("業務用語"));term_save->click();
+    REQUIRE(term_presets->count()==2&&term_presets->currentText()==QStringLiteral("業務用語"));
+    terms_rules->setPlainText("bad");term_save->click();REQUIRE(term_status->text().contains(QStringLiteral("登録できません")));
+    term_load->click();REQUIRE(terms_rules->toPlainText()==sample_terms&&terms_original->toPlainText()==heading_example&&terms_out->toPlainText().isEmpty());
+    term_presets->setCurrentIndex(0);term_save->click();REQUIRE(term_status->text().contains(QStringLiteral("同名")));
+    term_presets->setCurrentIndex(1);term_load->click();
+    term_name->setText(QStringLiteral("別名"));term_save->click();REQUIRE(term_presets->count()==3);
+    term_remove->click();REQUIRE(term_presets->count()==2);
+
+    terms_rules->setPlainText(QStringLiteral("元の用語\t統一後\t一致方法\nFortiGate\tFortiGate\t全半角・大小無視\nFORTIGATE\tゲート\t全半角・大小無視"));
+    REQUIRE(terms_out->toPlainText().isEmpty()&&!terms_copy->isEnabled());
+    terms_view->setCurrentIndex(0);terms_run->click();REQUIRE(terms_out->toPlainText()==terms_original->toPlainText());
+    terms_view->setCurrentIndex(1);REQUIRE(terms_out->toPlainText().contains(QStringLiteral("競合・原文保持")));
     nav_search->setText(QStringLiteral("最新行抽出"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==30);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==30);
@@ -1395,6 +1472,20 @@ C:\Database\x)"));
   OpenRekeyTools(edit);
   const auto changed = RekeyToolsDraft::Get(edit);
   REQUIRE(changed.pinned_tools==QJsonArray({16,43}));
+  REQUIRE(changed.terminology_presets==QJsonArray{preset_example});
+  REQUIRE(!QJsonDocument(changed.terminology_presets).toJson().contains("example.invalid"));
+  QTimer::singleShot(30,[&]{
+    auto* w=qobject_cast<QDialog*>(QApplication::activeModalWidget());REQUIRE(w);
+    auto* presets=w->findChild<QComboBox*>("rekeyTermPreset");auto* load=w->findChild<QPushButton*>("rekeyTermPresetLoad");
+    auto* rules=w->findChild<QPlainTextEdit*>("rekeyTermRules");auto* source=w->findChild<QPlainTextEdit*>("rekeyTermOriginal");
+    auto* remove=w->findChild<QPushButton*>("rekeyTermPresetRemove");
+    REQUIRE(presets&&load&&rules&&source&&remove&&presets->count()==2&&source->toPlainText().isEmpty());
+    presets->setCurrentIndex(1);load->click();REQUIRE(rules->toPlainText()==sample_terms);
+    remove->click();REQUIRE(presets->count()==1);w->reject();
+  });
+  OpenRekeyTools(edit,50);
+  REQUIRE(RekeyToolsDraft::Get(edit).terminology_presets==QJsonArray{preset_example});
+
   QTimer::singleShot(30,[&]{
     auto* w=qobject_cast<QDialog*>(QApplication::activeModalWidget());REQUIRE(w);
     auto* tabs=w->findChild<QTabWidget*>("rekeyToolPages");

@@ -105,19 +105,34 @@ bool IsLocalRule(const QString& task) {
          task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "verification-register";
 }
 
-bool SafeRuleSelection(const QString& task, const QString& text) {
+bool SafeRuleSelection(const QString& task, const QString& text, const QString& private_terms) {
+  if(!private_terms.isEmpty()&&!OllamaTaskEnglishSource(task.toStdString()))return false;
   if(OllamaTaskProtectsValues(task.toStdString())){
     // Explicit separate opt-in. Source is never passed to the local daemon
     // in its original form. Refuse secrets, command/code, URLs and paths
     // before masking, and reapply the original strict gate to the result.
-    if(text.toUtf8().size()>4096||!SafeBusinessProse(text))return false;
+    const bool english_source=OllamaTaskEnglishSource(task.toStdString());
+    const bool translating=english_source||OllamaTaskIsProtectedTranslation(task.toStdString());
+    if(text.toUtf8().size()>4096||!SafeBusinessProse(text,!translating))return false;
+    // The exact-value mask preserves every source Latin token. English-only
+    // source would hide the complete meaning, so protected translation is
+    // limited to actual CJK prose; ordinary translation remains separate.
+    if(translating){
+      static const QRegularExpression cjk(QStringLiteral("[ぁ-ゖァ-ヺ一-龯가-힣]"));
+      if(english_source){
+        static const QRegularExpression non_english(QStringLiteral(R"([^\x20-\x7e\r\n\tＡ-Ｚａ-ｚ０-９．＿－／：＋％])"));
+        if(text.contains(non_english)||text.contains(cjk))return false;
+      }else if(!text.contains(cjk))return false;
+    }
     const auto normalized=text.normalized(QString::NormalizationForm_KC);
     static const QRegularExpression code(QStringLiteral(
         R"([=;|#~]|(?:^|\s)[A-Za-z]:[/\\]|(?:^|[^A-Za-z])(?:netsh|regedit|diskpart|ipconfig|net\s+use|robocopy|certutil|invoke-webrequest)(?=$|[^A-Za-z])|個人番号|クレジットカード|口座番号|ワンタイムパスワード)"),
         QRegularExpression::CaseInsensitiveOption);
     if(normalized.contains(code))return false;
     const auto bytes=text.toUtf8();
-    auto plan=MaskOllamaValues(std::string_view(bytes.constData(),bytes.size()));
+    const auto terms=private_terms.toUtf8();
+    auto plan=MaskOllamaTaskValues(task.toStdString(),std::string_view(bytes.constData(),bytes.size()),
+                                  std::string_view(terms.constData(),terms.size()));
     if(!plan)return false;
     return SafeSelection(QString::fromUtf8(plan->masked.data(),static_cast<qsizetype>(plan->masked.size())));
   }

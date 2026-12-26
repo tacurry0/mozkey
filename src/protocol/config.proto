@@ -916,6 +916,9 @@ message Config {
   optional string rekey_picker_preferences = 11012;
   // Explicit local tool page IDs, not inferred usage history. Stable order.
   repeated uint32 rekey_pinned_tool_ids = 11013;
+  // Explicit named document terminology rule tables only; not source text,
+  // previews, history, or learned vocabulary. Local bounded JSON.
+  optional string rekey_terminology_presets = 11014;
   message RekeyPhrase {
     optional string reading = 1;
     optional string phrase = 2;

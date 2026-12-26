@@ -35,11 +35,22 @@ def sample(enabled):
     for case in gate.DIGRAPH_POSITIVES:
         event(case, 'ready', before='通常候補')
         event(case, 'enter', result='通常候補')
+    for case in gate.HONORIFIC_POSITIVES:
+        event(case, 'ready', before='通常候補')
+        event(case, 'enter', result='通常候補')
+    event('mixed_honorific_identifier_guard', 'enter', result='ご確認くdさいIT')
+    for case in gate.PRODUCTIVE_POSITIVES:
+        event(case, 'ready', before='通常候補')
+        event(case, 'enter', result='通常候補')
+    event('mixed_productive_identifier_guard', 'enter', result='検索してくdさいIT')
+
     event('mixed_digraph_identifier_guard', 'enter', result='確認shてくださいIT')
     event('mixed_suffix_identifier_guard', 'enter', result='設定内容を確認shてくdさいIT')
     event('mixed_raw_identifier_guard', 'enter', result='確認してくdさいIT')
     event('mixed_raw_exact_guard', 'enter', result='確認してください')
-    rows.extend(['raw-space\tmixed_space_request\tabsent\t','raw-space\tmixed_space_suffix\tabsent\t'])
+    rows.extend(['raw-space\tmixed_space_request\tabsent\t','raw-space\tmixed_space_suffix\tabsent\t',
+                 'raw-space\tmixed_space_honorific\tabsent\t','raw-space\tmixed_space_honorific_object\tabsent\t',
+                 'raw-space\tmixed_space_productive\tabsent\t'])
     for i in range(144):
         event(f'other{i}', 'after-typing', before='仮')
     if enabled:
@@ -56,6 +67,22 @@ def sample(enabled):
 
 
 class WindowsPreviewGateTest(unittest.TestCase):
+    def test_honorific_physical_trace_requires_scope_and_explicit_commit(self):
+        base=sample(True)
+        good=base.replace('preview\tmixed_honorific_request\tready\t通常候補',
+                          'preview\tmixed_honorific_request\tready\tご確認ください').replace(
+                          'preview\tmixed_honorific_request\tenter\t\t通常候補',
+                          'preview\tmixed_honorific_request\tenter\t\tご確認ください')
+        gate.verify_trace(good,'max',228,live=True,zenz=False)
+        for bad in [
+            good.replace('preview\tmixed_honorific_request\tenter\t\tご確認ください',
+                         'preview\tmixed_honorific_request\tenter\t\t通常候補'),
+            base.replace('preview\tmixed_honorific_identifier_guard\tenter\t\tご確認くdさいIT',
+                         'preview\tmixed_honorific_identifier_guard\tenter\t\tご確認ください'),
+            base.replace('raw-space\tmixed_space_honorific\tabsent\t\n','')
+        ]:
+            with self.assertRaises(ValueError):
+                gate.verify_trace(bad,'max',228,live=True,zenz=False)
     def test_scope_must_be_present_executed_and_passed(self):
         gate.verify_scope_xml(PASS_SCOPE)
         for xml in (

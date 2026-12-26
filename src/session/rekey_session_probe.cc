@@ -572,6 +572,15 @@ class Probe {
         {"mixed_two_onsets", "kakuninnshtekudsai"},
         {"mixed_suffix_two_onsets", "setteinaiyouwokakuninnshtekudsai"},
         {"mixed_suffix_identifier_guard", "setteinaiyouwokakuninnshtekkudsaifunction"},
+        {"mixed_honorific_request", "gokakuninnkudsai"},
+        {"mixed_honorific_question", "gorenrakuitadakemaska"},
+        {"mixed_native_honorific", "oshirasekudsai"},
+        {"mixed_honorific_object", "shiryouwogokakuninnkudsai"},
+        {"mixed_honorific_identifier_guard", "gokakuninnkudsaifunction"},
+        {"mixed_productive_search", "kensakushitekudsai"},
+        {"mixed_productive_object", "shiryouwohaifushitekudsai"},
+        {"mixed_productive_negative", "syuukeishiteimasndeshita"},
+        {"mixed_productive_identifier_guard", "kensakushitekudsaifunction"},
 
 
         {"ascii_identifiers", "youroshikufunction"},
@@ -624,9 +633,12 @@ class Probe {
     // Explicit Space may offer an independently selectable local repair.
     // Log actual witnesses, never manufacture a candidate if native
     // segmentation or host scope cannot establish it.
-    for(const auto& [id,keys,expected]:std::array<std::array<std::string_view,3>,2>{{
+    for(const auto& [id,keys,expected]:std::array<std::array<std::string_view,3>,5>{{
         {"mixed_space_request","kakuninshitekudsai","確認してください"},
-        {"mixed_space_suffix","setteinaiyouwokakuninnshtekudsai","設定内容を確認してください"}}}){
+        {"mixed_space_suffix","setteinaiyouwokakuninnshtekudsai","設定内容を確認してください"},
+        {"mixed_space_honorific","gokakuninnkudsai","ご確認ください"},
+        {"mixed_space_honorific_object","shiryouwogokakuninnkudsai","資料をご確認ください"},
+        {"mixed_space_productive","kensakushitekudsai","検索してください"}}}){
       if(!reset()||!type(keys)||!mature()||!Special(KeyEvent::SPACE)||out().has_result())return false;
       int candidate_id=-1;
       for(const auto& word:out().all_candidate_words().candidates()){

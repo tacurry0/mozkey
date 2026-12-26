@@ -63,6 +63,7 @@
 #include "converter/reverse_converter.h"
 #include "converter/segments.h"
 #include "dictionary/dictionary_interface.h"
+#include "dictionary/dictionary_token.h"
 #include "dictionary/pos_matcher.h"
 #include "engine/contextual_candidate_reranker.h"
 #include "engine/modules.h"
@@ -70,7 +71,9 @@
 #include "prediction/result.h"
 #include "protocol/commands.pb.h"
 #include "request/conversion_request.h"
+#include "request/options.h"
 #include "request/request_util.h"
+#include "rewriter/rekey_kana.h"
 #include "rewriter/rewriter_interface.h"
 #include "transliteration/transliteration.h"
 
@@ -1414,6 +1417,41 @@ bool Converter::EvaluateExternalConversionSegments(
 
   *evaluated_segments = std::move(evaluated);
   return true;
+}
+
+bool Converter::ConfirmRekeyNativeAction(absl::string_view reading,
+                                        absl::string_view value) const {
+  if(reading.size()<9||reading.size()>27||value.empty()||
+     !Util::IsValidUtf8(value)||Util::GetScriptType(value)!=Util::KANJI)return false;
+  rekey::StemRanker ranker;
+  ConversionOptions options;
+  options.kana_modifier_insensitive_conversion=false;
+  options.enable_hyphenless_zipcode_alias=false;
+  using Callback=dictionary::DictionaryInterface::Callback;
+  dictionary::InlineCallback callback;
+  callback.OnToken([&](absl::string_view key,absl::string_view actual,
+                       const dictionary::Token& token){
+    if(key!=reading||actual!=reading||token.key!=reading)return Callback::TRAVERSE_CONTINUE;
+    const bool action=pos_matcher_.IsUnknown(token.lid)&&
+        pos_matcher_.IsUnknown(token.rid)&&token.attributes==dictionary::Token::NONE;
+    const bool user=token.attributes&dictionary::Token::USER_DICTIONARY;
+    const bool proper=pos_matcher_.IsUniqueNoun(token.lid)||pos_matcher_.IsUniqueNoun(token.rid);
+    return ranker.Consider(token.value,token.cost,action,user,proper)?
+        Callback::TRAVERSE_CONTINUE:Callback::TRAVERSE_DONE;
+  });
+  // Explicit user dictionary evidence blocks even where a merged
+  // dictionary suppresses a duplicate token.
+  bool protected_user=false;
+  dictionary::InlineCallback user_callback;
+  user_callback.OnToken([&](absl::string_view,absl::string_view,const dictionary::Token& token){
+    if(token.key==reading){protected_user=true;return Callback::TRAVERSE_DONE;}
+    return Callback::TRAVERSE_CONTINUE;
+  });
+  user_dictionary_.LookupPrefix(reading,&user_callback);
+  if(protected_user)return false;
+  modules().GetDictionary().LookupExact(reading,options,&callback);
+  const auto stem=ranker.Finish();
+  return stem.known&&stem.surface==value&&stem.cost<=4200;
 }
 
 void Converter::LookupUserDictionaryPrefixEntries(

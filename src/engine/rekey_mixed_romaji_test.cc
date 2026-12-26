@@ -76,6 +76,68 @@ TEST(RekeyMixedRomajiTest, MixedSuffixRequiresCleanParticleAndExactRawSplit) {
   EXPECT_FALSE(FindSuffixAtBoundary("せっていないようがかくにんshてくdさい","setteinaiyougakakuninnshtekudsai",prefix.size()));
   EXPECT_FALSE(FindSuffixAtBoundary(reading,raw+"0",prefix.size()));
 }
+TEST(RekeyMixedRomajiTest, HonorificSuffixRequiresUnchangedNativeHead) {
+  for(const auto& [reading,raw,expected,head]:std::array<std::array<View,4>,4>{{
+      {"ごかくにんくdさい","gokakuninnkudsai","ご確認ください","ご確認"},
+      {"ごれんらくいただけまsか","gorenrakuitadakemaska","ご連絡いただけますか","ご連絡"},
+      {"おしらせくdさい","oshirasekudsai","お知らせください","お知らせ"},
+      {"おおくりいただけまsか","ookuriitadakemaska","お送りいただけますか","お送り"},
+  }}){
+    auto got=Find(reading,raw);
+    ASSERT_TRUE(got)<<reading;
+    EXPECT_EQ(got->surface,expected);
+    EXPECT_EQ(got->preserved_head,head);
+    const auto tail=reading.substr(reading.find("くdさい")!=View::npos?
+        reading.find("くdさい"):reading.find("いただけまsか"));
+    EXPECT_TRUE(NativeOnsetsMatch(std::string(head)+std::string(tail),*got));
+    EXPECT_FALSE(NativeOnsetsMatch(std::string("別の語")+std::string(tail),*got));
+    EXPECT_FALSE(Find(reading,std::string(raw)+"0"));
+  }
+  EXPECT_FALSE(Find("ごかkにんください","gokaknin-kudasai"));
+  EXPECT_FALSE(Find("ごかkにんください","gokakninnkudasai"));
+  EXPECT_FALSE(Find("ごかくにんくdさ","gokakuninnkudsa"));
+  EXPECT_FALSE(Find("ごかくにんくdさい","gokakuninnkudasai"));
+  EXPECT_FALSE(Find("ごかくにんくdさい","gokakuninnkudsai0"));
+  const auto suffix=FindSuffixAtBoundary("しりょうをごかくにんくdさい",
+      "shiryouwogokakuninnkudsai",View("しりょうを").size());
+  ASSERT_TRUE(suffix);
+  EXPECT_EQ(suffix->surface,"ご確認ください");
+  EXPECT_EQ(suffix->preserved_head,"ご確認");
+}
+TEST(RekeyMixedRomajiTest, ProductiveTailRequiresCleanSplit) {
+  const View prefix="しりょうをけんさく";
+  const std::string reading=std::string(prefix)+"shてくdさい";
+  const std::string raw="shiryouwokensakushtekudsai";
+  ASSERT_FALSE(Find(reading,raw));
+  auto result=FindGrammarTailAtBoundary(reading,raw,prefix.size());
+  ASSERT_TRUE(result);EXPECT_EQ(result->surface,"してください");
+  EXPECT_EQ(result->onset_count,2);
+  EXPECT_FALSE(FindGrammarTailAtBoundary(reading,raw,prefix.size()-1));
+  EXPECT_FALSE(FindGrammarTailAtBoundary(reading,raw+"0",prefix.size()));
+  EXPECT_FALSE(FindGrammarTailAtBoundary(reading,
+      "shiryouwokensakushitekudasai",prefix.size()));
+  EXPECT_FALSE(FindGrammarTailAtBoundary("しりょうwけんさくshてくdさい",
+      "shiryouwkensakushtekudsai",View("しりょうwけんさく").size()));
+  auto negative=FindGrammarTailAtBoundary("けんさくしていまsんでした",
+      "kensakushiteimasndeshita",View("けんさく").size());
+  ASSERT_TRUE(negative);EXPECT_EQ(negative->surface,"していませんでした");
+}
+
+TEST(RekeyMixedRomajiTest, ProductiveHonorificAndObjectRequestTail) {
+  const auto fused=ProductiveActionStem("ごそうだん","ご相談");
+  ASSERT_TRUE(fused);EXPECT_TRUE(fused->honorific);EXPECT_EQ(fused->reading,"そうだん");EXPECT_EQ(fused->value,"相談");
+  const auto split=ProductiveActionStem("そうだん","相談","ご","御");
+  ASSERT_TRUE(split);EXPECT_TRUE(split->honorific);EXPECT_EQ(split->value,"相談");
+  const auto unmarked=ProductiveActionStem("ごそうだん","相談");ASSERT_TRUE(unmarked);EXPECT_FALSE(unmarked->honorific);
+  EXPECT_FALSE(ProductiveActionStem("そうだん","相談","を","を"));
+  const View prefix="しりょうをごそうだん";
+  auto got=FindGrammarTailAtBoundary(std::string(prefix)+"くdさい","shiryouwogosoudannkudsai",prefix.size(),true);
+  ASSERT_TRUE(got);EXPECT_EQ(got->surface,"ください");
+  EXPECT_FALSE(FindGrammarTailAtBoundary(std::string(prefix)+"くdさい","shiryouwogosoudannkudsai",prefix.size()));
+  EXPECT_FALSE(FindGrammarTailAtBoundary(std::string(prefix)+"くdさい","shiryouwogosoudannkudasai",prefix.size(),true));
+  const auto req=FindGrammarTailAtBoundary("けんさくをおねがいしmす","kensakuwoonegaishimsu",View("けんさく").size());
+  ASSERT_TRUE(req);EXPECT_EQ(req->surface,"をお願いします");
+}
 TEST(RekeyMixedRomajiTest, NoGuessOnPartialOrProtectedReading) {
   EXPECT_FALSE(Find("yろしく","yoroshiku"));
   EXPECT_FALSE(Find("よろしk","yoroshik"));

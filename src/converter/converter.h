@@ -223,6 +223,9 @@ class Converter final : public ConverterInterface {
     return *modules_;
   }
 
+  bool ConfirmRekeyNativeAction(absl::string_view reading,
+                                absl::string_view value) const override;
+
   void LookupUserDictionaryPrefixEntries(
       absl::string_view key,
       std::vector<UserDictionaryLookupResult>* results) const override;

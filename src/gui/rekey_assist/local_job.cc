@@ -198,9 +198,10 @@ QStringList LocalModels(const std::optional<QJsonObject>& data) {
 }  // namespace
 #endif
 
-LocalJob::LocalJob(QString model,QString task,QByteArray data,QString preset)
+LocalJob::LocalJob(QString model,QString task,QByteArray data,QString preset,QByteArray private_terms)
     : addon_{QString(),false},ollama_(true),model_(std::move(model)),
-      task_(std::move(task)),preset_(std::move(preset)),data_(std::move(data)) {}
+      task_(std::move(task)),preset_(std::move(preset)),data_(std::move(data)),
+      private_terms_(std::move(private_terms)) {}
 
 void LocalJob::RunOllama() {
 #ifdef _WIN32
@@ -234,11 +235,15 @@ void LocalJob::RunOllama() {
   const auto original=QString::fromUtf8(data_);
   // Defense in depth: the worker enforces the same task-specific guard
   // even when invoked independently of the dialog.
-  if(original.toUtf8()!=data_||!SafeRuleSelection(task_,original)){data_.fill(0);return;}
+  const auto private_terms=QString::fromUtf8(private_terms_);
+  if(original.toUtf8()!=data_||private_terms.toUtf8()!=private_terms_||
+     !SafeRuleSelection(task_,original,private_terms)){data_.fill(0);private_terms_.fill(0);return;}
   std::optional<OllamaProtectedDraft> protected_plan;
   QString text=original;
   if(OllamaTaskProtectsValues(task_.toStdString())){
-    protected_plan=MaskOllamaValues(std::string_view(data_.constData(),data_.size()));
+    protected_plan=MaskOllamaTaskValues(task_.toStdString(),std::string_view(data_.constData(),data_.size()),
+                                       std::string_view(private_terms_.constData(),private_terms_.size()));
+    private_terms_.fill(0);
     if(!protected_plan){data_.fill(0);return;}
     text=QString::fromUtf8(protected_plan->masked.data(),static_cast<qsizetype>(protected_plan->masked.size()));
     if(!SafeSelection(text)||!ValidOllamaInputSize(*preset,static_cast<size_t>(text.toUtf8().size()))){
@@ -278,7 +283,9 @@ void LocalJob::RunOllama() {
     if(!SafeSelection(content)){
       error_=QStringLiteral("保護した項目または入力条件を維持できない候補は破棄しました。");return;
     }
-    const auto restored=RestoreOllamaValues(*protected_plan,std::string_view(bytes.constData(),bytes.size()));
+    const auto output=std::string_view(bytes.constData(),bytes.size());
+    const auto restored=OllamaProtectedAllowsEnglish(task_.toStdString())?
+      RestoreOllamaEnglishValues(*protected_plan,output):RestoreOllamaValues(*protected_plan,output);
     if(!restored){
       error_=QStringLiteral("英数字の保護マーカーが変更されたため、候補を破棄しました。原文は変更していません。");return;
     }
@@ -299,7 +306,7 @@ void LocalJob::RunOllama() {
 }
 
 void LocalJob::run() {
-  if(ollama_){RunOllama();return;}
+  if(ollama_){RunOllama();private_terms_.fill(0);return;}
   QElapsedTimer timer;
   timer.start();
   if (!addon_.present()) return;

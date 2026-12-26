@@ -75,6 +75,8 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"表の標準化 列対応 列名 変換 提出形式 スキーマ 別名 ひな形 schema mapping normalize export alias template"},
   {3,"差し込み文 一括 下書き 案内 通知 台帳 定型文 文章 csv tsv mail merge batch draft"},
   {2,"復元時刻の照合 復元候補 スナップショット バックアップ 時点 世代 RPO restore point snapshot recovery"},
+  {0,"文書の用語統一 表記ゆれ 一括置換 略称 説明文 校正 用語 glossary terminology replace document"},
+  {3,"表の列プロファイル 列点検 分布 欠損 空白 重複 一意キー 候補 先頭ゼロ 型 csv tsv profiling column profile quality"},
 };
 // Explicit pin preferences only. The page ids are stable; appending
 // a tool never changes the meaning of existing pins. No use/visit history.
@@ -4030,6 +4032,161 @@ inline std::optional<std::vector<size_t>> DiffScalarOffsets(std::string_view v){
   }
   return out;
 }
+// Explicit pasted-text terminology mapping. Never write the source,
+// cascade replacements, guess spelling, or silently choose overlapping rules.
+struct TerminologyResult {
+  std::string text,audit,summary,error;
+  size_t applied=0,held=0,conflict_groups=0,error_row=0,unchanged=0;
+  bool formula_like=false;
+};
+// Input is validated by DiffScalarOffsets before decoding. Each folded
+// scalar has a one-to-one original position; never apply general NFKC,
+// transliteration, or non-ASCII case conversion.
+inline char32_t TermScalar(std::string_view glyph) {
+  char32_t cp=static_cast<unsigned char>(glyph[0]);
+  if(glyph.size()>1){
+    cp &= (1u<<(7-glyph.size()))-1u;
+    for(size_t i=1;i<glyph.size();++i)cp=(cp<<6)|(static_cast<unsigned char>(glyph[i])&63);
+  }
+  return cp;
+}
+inline std::u32string TermScalars(std::string_view text,const std::vector<size_t>& offsets) {
+  std::u32string out;out.reserve(offsets.size()-1);
+  for(size_t i=0;i+1<offsets.size();++i)
+    out+=TermScalar(text.substr(offsets[i],offsets[i+1]-offsets[i]));
+  return out;
+}
+inline char32_t TermAsciiWidth(char32_t cp) {
+  return cp>=0xff01&&cp<=0xff5e?cp-0xfee0:cp;
+}
+inline char32_t TermFold(char32_t cp,int mode) {
+  if(mode&2)cp=TermAsciiWidth(cp);
+  if(mode&1){
+    if(cp>='A'&&cp<='Z')cp+=32;
+    else if(cp>=0xff21&&cp<=0xff3a)cp+=32;
+  }
+  return cp;
+}
+inline bool TermIdentifier(char32_t cp) {
+  cp=TermAsciiWidth(cp);
+  // Protect adjacent ASCII/fullwidth path/hostname/account/code glyphs.
+  // Japanese prose remains a boundary; explicit 文字列 enables otherwise.
+  return (cp>='0'&&cp<='9')||(cp>='A'&&cp<='Z')||(cp>='a'&&cp<='z')||
+    (cp<128&&std::string_view("_.-:/@\\+%?&=#").find(static_cast<char>(cp))!=std::string_view::npos)||
+    cp==0x00a5||cp==0xffe5||cp==0x2010||cp==0x2011||cp==0x2212;
+}
+inline bool TermAlphabeticOrNumeric(char32_t cp){
+  cp=TermAsciiWidth(cp);
+  return (cp>='0'&&cp<='9')||(cp>='A'&&cp<='Z')||(cp>='a'&&cp<='z');
+}
+inline TerminologyResult NormalizeTerminology(std::string_view source,std::string_view rules) {
+  TerminologyResult r;
+  auto fail=[&](std::string why,size_t row=0){r={};r.error=std::move(why);r.error_row=row;return r;};
+  if(source.empty()||source.size()>262144||rules.size()>65536||
+     !TextDiffLines(source))return fail("source");
+  const auto scalar_offsets=DiffScalarOffsets(source);if(!scalar_offsets)return fail("source");
+  const auto scalars=TermScalars(source,*scalar_offsets);
+  const auto table=ParseTable(rules,'\t');
+  if(!table.error.empty()||table.rows.size()<2||table.rows.size()>129||
+     table.rows[0]!=TableRow{"元の用語","統一後","一致方法"})return fail("rules");
+  struct Rule {std::string from,to,method;std::u32string key;int mode=0;size_t applied=0,held=0,unchanged=0;};
+  std::vector<Rule> map;std::set<std::string> unique;
+  // 0: exact token; 1: Latin case; 2: fullwidth ASCII; 3: both; 4:
+  // literal substring. Case/width opt-in is per rule, never the document.
+  auto valid_term=[](std::string_view s){
+    return !s.empty()&&s.size()<=192&&DiffScalarOffsets(s).has_value()&&
+      std::none_of(s.begin(),s.end(),[](unsigned char c){return c<32||c==127;});
+  };
+  for(size_t i=1;i<table.rows.size();++i){
+    const auto& row=table.rows[i];
+    if(row.size()!=3||!valid_term(row[0])||!valid_term(row[1])||
+       !unique.insert(row[0]).second)return fail("rule",i+1);
+    const int mode=row[2]=="単語"?0:row[2]=="大小無視"?1:row[2]=="全半角無視"?2:
+      row[2]=="全半角・大小無視"?3:row[2]=="文字列"?4:-1;
+    if(mode<0||((mode==0||mode==4)&&row[0]==row[1]))return fail("rule",i+1);
+    auto key=TermScalars(row[0],*DiffScalarOffsets(row[0]));
+    if(mode!=4){
+      if(!std::all_of(key.begin(),key.end(),TermIdentifier))return fail("token",i+1);
+      if(mode!=0&&!std::any_of(key.begin(),key.end(),TermAlphabeticOrNumeric))return fail("token",i+1);
+      for(auto& cp:key)cp=TermFold(cp,mode);
+    }
+    map.push_back({row[0],row[1],row[2],std::move(key),mode});
+  }
+  // Fold source once per explicitly requested case/width mode. Keep the
+  // original offsets for exact original spelling/line/character in audit.
+  std::array<std::optional<std::u32string>,4> folded;
+  struct Hit {size_t begin,end,rule;};
+  std::vector<Hit> matches;
+  for(size_t i=0;i<map.size();++i){
+    const auto& rule=map[i];size_t at=0;
+    const std::u32string* searchable=&scalars;
+    if(rule.mode>0&&rule.mode<4){
+      auto& f=folded[rule.mode];
+      if(!f){f=scalars;for(auto& cp:*f)cp=TermFold(cp,rule.mode);}
+      searchable=&*f;
+    }
+    while((at=searchable->find(rule.key,at))!=searchable->npos){
+      const size_t end=at+rule.key.size();
+      const bool left=at==0||!TermIdentifier(scalars[at-1]);
+      const bool right=end==scalars.size()||!TermIdentifier(scalars[end]);
+      if(rule.mode==4||(left&&right)){
+        if(matches.size()==4096)return fail("matches");
+        matches.push_back({(*scalar_offsets)[at],(*scalar_offsets)[end],i});
+      }
+      ++at; // Keep overlapping occurrences for explicit conflict audit.
+    }
+  }
+  std::sort(matches.begin(),matches.end(),[](const Hit& a,const Hit& b){
+    if(a.begin!=b.begin)return a.begin<b.begin;
+    if(a.end!=b.end)return a.end<b.end;
+    return a.rule<b.rule;
+  });
+  std::vector<size_t> lines{0};
+  for(size_t i=0;i<source.size();++i)if(source[i]=='\r'||source[i]=='\n'){
+    if(source[i]=='\r'&&i+1<source.size()&&source[i+1]=='\n')++i;
+    lines.push_back(i+1);
+  }
+  auto append=[&](std::string& out,const TableRow& row){
+    if(!out.empty())out+='\n';
+    for(size_t i=0;i<row.size();++i){if(i)out+='\t';const auto& v=row[i];const auto q=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=v.npos&&std::string_view("=+-@").find(v[q])!=v.npos;
+      const bool quoted=v.find_first_of("\t\r\n\"")!=v.npos;if(quoted)out+='\"';
+      for(char c:v){if(c=='\"')out+='\"';out+=c;if(out.size()>1048576)return false;}
+      if(quoted)out+='\"';if(out.size()>1048576)return false;
+    }return true;
+  };
+  if(!append(r.audit,{"原文行","原文開始位置（文字）","ルール行","原文一致文字列","統一後","判定","ルール指定","一致方法"})||
+     !append(r.summary,{"ルール行","元の用語","統一後","一致方法","適用","競合保留","既に統一済み"}))return fail("limit");
+  size_t cursor=0;
+  for(size_t i=0;i<matches.size();){
+    size_t j=i+1,end=matches[i].end;
+    while(j<matches.size()&&matches[j].begin<end){end=std::max(end,matches[j].end);++j;}
+    const bool conflict=j-i>1;
+    const auto start=matches[i].begin;
+    r.text.append(source.substr(cursor,start-cursor));
+    if(conflict){r.text.append(source.substr(start,end-start));++r.conflict_groups;}
+    else r.text+=map[matches[i].rule].to;
+    for(size_t k=i;k<j;++k){
+      const auto& hit=matches[k];auto& rule=map[hit.rule];
+      const auto matched=source.substr(hit.begin,hit.end-hit.begin);
+      const size_t row=static_cast<size_t>(std::upper_bound(lines.begin(),lines.end(),hit.begin)-lines.begin());
+      const auto start_scalar=std::lower_bound(scalar_offsets->begin(),scalar_offsets->end(),hit.begin);
+      const auto line_scalar=std::lower_bound(scalar_offsets->begin(),scalar_offsets->end(),lines[row-1]);
+      if(start_scalar==scalar_offsets->end()||*start_scalar!=hit.begin||line_scalar==scalar_offsets->end()||*line_scalar!=lines[row-1])return fail("offset");
+      const bool unchanged=matched==rule.to;
+      if(conflict){++r.held;++rule.held;}
+      else if(unchanged){++r.unchanged;++rule.unchanged;}
+      else{++r.applied;++rule.applied;}
+      if(!append(r.audit,{std::to_string(row),std::to_string(start_scalar-line_scalar+1),std::to_string(hit.rule+2),std::string(matched),rule.to,conflict?"競合・原文保持":unchanged?"既に統一済み":"適用案",rule.from,rule.method}))return fail("limit");
+    }
+    cursor=end;i=j;
+    if(r.text.size()>1048576)return fail("limit");
+  }
+  r.text.append(source.substr(cursor));if(r.text.size()>1048576)return fail("limit");
+  for(size_t i=0;i<map.size();++i){const auto& rule=map[i];if(!append(r.summary,{
+    std::to_string(i+2),rule.from,rule.to,rule.method,std::to_string(rule.applied),std::to_string(rule.held),std::to_string(rule.unchanged)}))return fail("limit");}
+  return r;
+}
 inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,const TextDiffOptions& o={}){
   auto fail=[](std::string e){TextDiffResult r;r.error=std::move(e);return r;};
   const auto left=TextDiffLines(a),right=TextDiffLines(b);
@@ -6927,6 +7084,91 @@ inline LedgerAuditResult AuditLedger(std::string_view input,const LedgerAuditOpt
     TableRow row={std::to_string(i+1),ok?"指定項目内OK":"要確認",std::move(reason)};
     row.insert(row.end(),rows[i].begin(),rows[i].end());
     if(!append(r.all,row)||!append(ok?r.passed:r.issues,row))return fail("limit");
+  }
+  return r;
+}
+
+// Automatic, descriptive column profiling before defining ledger rules.
+// Counts are exact observed cells, not guessed field types or validity.
+// A candidate key is only unique and nonblank IN THIS pasted sample.
+struct ColumnProfile {
+  size_t empty=0,whitespace=0,nonblank=0,distinct=0,duplicate_values=0,duplicate_rows=0,
+         digits=0,leading_zeros=0,dates=0,ipv4=0,ipv6=0,mac=0,formula_like=0;
+  bool key_candidate=false;
+  std::string heading,heading_status;
+};
+struct ColumnProfileResult {
+  std::string summary,details,error;
+  std::vector<ColumnProfile> columns;
+  size_t rows=0,key_candidates=0,duplicate_groups=0,blank_groups=0,error_row=0;
+  bool detail_over_limit=false,formula_like=false;
+};
+inline ColumnProfileResult ProfileColumns(std::string_view input,bool csv,bool header){
+  ColumnProfileResult r;
+  auto fail=[](std::string why,size_t row=0){ColumnProfileResult x;x.error=std::move(why);x.error_row=row;return x;};
+  const auto parsed=ParseTable(input,csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& table=parsed.rows;
+  const size_t first=header?1:0,width=table.front().size();
+  if(table.size()<=first)return fail("empty");
+  for(size_t i=0;i<table.size();++i)if(table[i].size()!=width)return fail("rectangle",i+1);
+  r.rows=table.size()-first;r.columns.resize(width);
+  std::map<std::string,size_t> headings;
+  if(header)for(const auto& h:table.front())++headings[h];
+  constexpr size_t kMaxOutput=1048576;
+  auto formula=[](std::string_view v){
+    while(!v.empty()&&(v.starts_with(" ")||v.starts_with("\t")||v.starts_with("\r")||v.starts_with("\n")||v.starts_with("　"))){
+      v.remove_prefix(v.starts_with("　")?3:1);
+    }
+    return !v.empty()&&std::string_view("=+-@").find(v.front())!=std::string_view::npos;
+  };
+  auto append=[&](std::string& target,const TableRow& row){
+    if(!target.empty())target+='\n';
+    for(size_t c=0;c<row.size();++c){
+      if(c)target+='\t';
+      const auto& v=row[c];r.formula_like|=formula(v);
+      const bool quote=v.find_first_of("\t\r\n\"")!=v.npos;
+      if(quote)target+='\"';
+      for(char ch:v){if(ch=='\"')target+='\"';target+=ch;if(target.size()>kMaxOutput)return false;}
+      if(quote)target+='\"';
+    }
+    return target.size()<=kMaxOutput;
+  };
+  auto n=[](size_t x){return std::to_string(x);};
+  if(!append(r.summary,{"列番号","列名","見出し確認","データ数","空文字","空白のみ","非空白","ユニーク値数（非空白）","重複値の種類数","重複対象行数","数字のみ","先頭ゼロ付き数字","日付形式","IPv4形式","IPv6形式","MAC形式","式に見える値","一意キー候補（貼付範囲）"}))return fail("limit");
+  append(r.details,{"列番号","列名","確認区分","原値","出現件数","元レコード番号"});
+  for(size_t c=0;c<width;++c){
+    auto& x=r.columns[c];
+    x.heading=header?table.front()[c]:"第"+n(c+1)+"列";
+    x.heading_status=!header?"見出しなし":LedgerBlank(x.heading)?"空欄":headings[x.heading]>1?"同名見出し":"";
+    std::map<std::string,std::vector<size_t>> groups;
+    for(size_t i=first;i<table.size();++i){
+      const auto& v=table[i][c];groups[v].push_back(i+1);
+      if(v.empty()){++x.empty;continue;}
+      if(LedgerBlank(v)){++x.whitespace;continue;}
+      ++x.nonblank;
+      if(LedgerFormatValid(v,"digits")){++x.digits;if(v.size()>1&&v.front()=='0')++x.leading_zeros;}
+      if(LedgerFormatValid(v,"date"))++x.dates;
+      if(LedgerFormatValid(v,"ipv4"))++x.ipv4;
+      if(LedgerFormatValid(v,"ipv6"))++x.ipv6;
+      if(LedgerFormatValid(v,"mac"))++x.mac;
+      if(formula(v))++x.formula_like;
+    }
+    for(const auto& [value,records]:groups){
+      const bool blank=LedgerBlank(value);
+      if(!blank){++x.distinct;if(records.size()>1){++x.duplicate_values;x.duplicate_rows+=records.size();++r.duplicate_groups;}}
+      else ++r.blank_groups;
+      if((blank||records.size()>1)&&!r.detail_over_limit){
+        std::string list;for(size_t record:records){if(!list.empty())list+=',';list+=n(record);}
+        if(!append(r.details,{n(c+1),x.heading,value.empty()?"空文字":blank?"空白のみ":"重複値",value,n(records.size()),std::move(list)})){
+          r.details.clear();r.detail_over_limit=true;
+        }
+      }
+    }
+    x.key_candidate=r.rows>=2&&x.nonblank==r.rows&&x.distinct==r.rows;
+    if(x.key_candidate)++r.key_candidates;
+    r.formula_like|=x.formula_like>0;
+    if(!append(r.summary,{n(c+1),x.heading,x.heading_status,n(r.rows),n(x.empty),n(x.whitespace),n(x.nonblank),n(x.distinct),n(x.duplicate_values),n(x.duplicate_rows),n(x.digits),n(x.leading_zeros),n(x.dates),n(x.ipv4),n(x.ipv6),n(x.mac),n(x.formula_like),x.key_candidate?"候補":"対象外"}))return fail("limit");
   }
   return r;
 }

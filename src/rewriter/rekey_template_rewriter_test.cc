@@ -1743,12 +1743,29 @@ TEST(RekeyToolsTest, BatchPhraseDraftsUseExactColumnsAndNeverReexpandValues) {
   EXPECT_EQ(FindToolNavigation(3,"差し込み文"),(std::vector<int>{48}));
 }
 
+TEST(RekeyToolsTest, ColumnProfileKeepsBlankAndOriginalRows) {
+  using namespace rekey_tools;
+  const auto r=ProfileColumns("ID\t状態\tIP\t状態\n001\t済\t192.0.2.1\t=1+1\n002\t済\t192.0.2.2\t\n003\t　\t192.0.2.3\tx",false,true);
+  ASSERT_TRUE(r.error.empty());ASSERT_EQ(r.columns.size(),4);
+  EXPECT_EQ(r.rows,3);EXPECT_EQ(r.key_candidates,2);
+  EXPECT_TRUE(r.columns[0].key_candidate);EXPECT_EQ(r.columns[0].leading_zeros,3);
+  EXPECT_EQ(r.columns[1].whitespace,1);EXPECT_EQ(r.columns[1].duplicate_rows,2);
+  EXPECT_EQ(r.columns[1].heading_status,"同名見出し");EXPECT_EQ(r.columns[2].ipv4,3);
+  EXPECT_EQ(r.columns[3].empty,1);EXPECT_TRUE(r.formula_like);
+  EXPECT_TRUE(r.details.find("済\t2\t2,3")!=std::string::npos);
+  EXPECT_EQ(ProfileColumns("ID\t状態\n001",false,true).error,"rectangle");
+  EXPECT_FALSE(ProfileColumns("one",false,false).columns[0].key_candidate);
+  EXPECT_EQ(ProfileColumns("A,A\n001,\"a\nb\"\n002,\"a\nb\"",true,true).columns[1].duplicate_rows,2);
+}
+
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
   std::vector<int> expected_ids;
-  for(int id=0;id<50;++id)expected_ids.push_back(id);
+  for(int id=0;id<52;++id)expected_ids.push_back(id);
   EXPECT_EQ(FindToolNavigation(-1,""),expected_ids);
   EXPECT_EQ(FindToolNavigation(2,"復元時刻の照合 restore point"),(std::vector<int>{49}));
+  EXPECT_EQ(FindToolNavigation(0,"文書の用語統一 terminology"),(std::vector<int>{50}));
+  EXPECT_EQ(FindToolNavigation(3,"表の列プロファイル column profile"),(std::vector<int>{51}));
   EXPECT_EQ(FindToolNavigation(2,"windows event xml"),(std::vector<int>{46}));
   EXPECT_EQ(FindToolNavigation(3,"schema mapping"),(std::vector<int>{47}));
   EXPECT_EQ(FindToolNavigation(3,"最新行抽出 latest"),(std::vector<int>{30}));
@@ -2660,6 +2677,53 @@ TEST(RekeyTemplateRewriterTest, RecoveryRecordsUseOnlyPriorTimes) {
   EXPECT_EQ(CompareRecoveryPoints("x\ty","","",o).error,"target_column");
   EXPECT_EQ(CompareRecoveryPoints("x","a\tb","",o).error,"source_a_column");
   o.zone=0;EXPECT_EQ(CompareRecoveryPoints("2026-12-24 16:35:00","","",o).invalid_targets,1);
+}
+
+TEST(RekeyTemplateRewriterTest, TerminologyPreservesIdentifiersAndConflicts) {
+  using namespace rekey_tools;
+  const std::string head="元の用語\t統一後\t一致方法\n";
+  const auto r=NormalizeTerminology("FortigateとFortigate-01\r\nハイパーバックアップ",
+      head+"Fortigate\tFortiGate\t単語\nハイパーバックアップ\tHyper Backup\t文字列\nバックアップ\tBackup\t文字列");
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.text,"FortiGateとFortigate-01\r\nハイパーバックアップ");
+  EXPECT_EQ(r.applied,1);
+  EXPECT_EQ(r.held,2);
+  EXPECT_EQ(r.conflict_groups,1);
+  const auto audit=ParseTable(r.audit,'\t');
+  ASSERT_EQ(audit.rows.size(),4);
+  EXPECT_EQ(audit.rows[2][0],"2");
+  EXPECT_EQ(audit.rows[2][5],"競合・原文保持");
+  EXPECT_EQ(NormalizeTerminology("A B",head+"A\tB\t単語\nB\tC\t単語").text,"B C");
+  EXPECT_EQ(NormalizeTerminology("日本語",head+"日本\tJapan\t単語").error,"token");
+  EXPECT_EQ(NormalizeTerminology("AAAA",head+"AA\tB\t文字列").text,"AAAA");
+  EXPECT_EQ(FindToolNavigation(0,"文書の用語統一"),(std::vector<int>{50}));
+}
+
+TEST(RekeyTemplateRewriterTest, TerminologyExplicitWidthAndCaseAudit) {
+  using namespace rekey_tools;
+  const std::string h="元の用語\t統一後\t一致方法\n";
+  const std::string input="🙏 ＦＯＲＴＩＧＡＴＥ FortiGate fortigate－01";
+  const auto r=NormalizeTerminology(input,h+"FortiGate\tFortiGate\t全半角・大小無視");
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.text,"🙏 FortiGate FortiGate fortigate－01");
+  EXPECT_EQ(r.applied,1);
+  EXPECT_EQ(r.unchanged,1);
+  EXPECT_EQ(r.held,0);
+  const auto audit=ParseTable(r.audit,'\t');
+  ASSERT_EQ(audit.rows.size(),3);
+  EXPECT_EQ(audit.rows[1][1],"3");
+  EXPECT_EQ(audit.rows[1][3],"ＦＯＲＴＩＧＡＴＥ");
+  EXPECT_EQ(audit.rows[1][6],"FortiGate");
+  EXPECT_EQ(audit.rows[2][5],"既に統一済み");
+  const auto overlap=NormalizeTerminology("FortiGate",
+      h+"FortiGate\tFortiGate\t全半角・大小無視\nFORTIGATE\tゲート\t大小無視");
+  EXPECT_EQ(overlap.text,"FortiGate");
+  EXPECT_EQ(overlap.held,2);
+  EXPECT_EQ(overlap.unchanged,0);
+  EXPECT_EQ(NormalizeTerminology("Ａbc ABC Abc",h+"Abc\tAbc\t全半角無視").text,"Abc ABC Abc");
+  EXPECT_EQ(NormalizeTerminology("ＡＢＣ ABC Abc",h+"Abc\tAbc\t大小無視").text,"ＡＢＣ Abc Abc");
+  EXPECT_EQ(NormalizeTerminology("FortiGate－01 ＦｏｒｔｉＧａｔｅ",h+"FortiGate\t変換\t単語").applied,0);
+  EXPECT_EQ(NormalizeTerminology("日本",h+"日本\t日本\t全半角・大小無視").error,"token");
 }
 
 }  // namespace

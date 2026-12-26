@@ -226,6 +226,26 @@ TEST(DraftTest, ExplicitGlossaryReplacementDoesNotCascadeOrTouchIdentifiers) {
   EXPECT_FALSE(ReplaceDraftGlossary(std::string(32769,'a'),*rules));
 }
 
+TEST(DraftTest, ExplicitGlossaryCanHoldOverlapsInSelectedDraft) {
+  const auto rules=ParseDraftGlossary("NAS\tNetwork Storage\nNAS製品\tNAS\nバックアップ\tBackup");
+  ASSERT_TRUE(rules);
+  const auto source="NAS製品とNAS、NAS-01、バックアップ";
+  const auto ordinary=ReplaceDraftGlossary(source,*rules);
+  ASSERT_TRUE(ordinary);
+  EXPECT_EQ(ordinary->text,"NASとNetwork Storage、NAS-01、Backup");
+  const auto strict=ReplaceDraftGlossary(source,*rules,true);
+  ASSERT_TRUE(strict);
+  EXPECT_EQ(strict->text,"NAS製品とNetwork Storage、NAS-01、Backup");
+  EXPECT_EQ(strict->total,2);
+  EXPECT_EQ(strict->held,2);
+  EXPECT_EQ(strict->conflict_groups,1);
+  EXPECT_EQ(strict->held_counts,(std::vector<size_t>{1,1,0}));
+  const auto literal=ParseDraftGlossary("AA\tB");
+  ASSERT_TRUE(literal);
+  const auto hold=ReplaceDraftGlossary("AAA",*literal,true);
+  ASSERT_TRUE(hold);EXPECT_EQ(hold->text,"AAA");  // identifier boundary means no matches
+}
+
 TEST(DraftTest, OllamaLocalOnlyGateRejectsCloudRemoteAndMalformedModels) {
   const std::string digest(64,'a');
   auto allow=[&](bool local,std::string_view name,std::string_view model,
@@ -271,7 +291,7 @@ TEST(DraftTest, OllamaRuntimePresetsAndMeasuredSpeed) {
   }
 }
 TEST(DraftTest, OllamaExplicitCatalogTranslationAndBusinessModes) {
-  EXPECT_EQ(kOllamaTasks.size(),14);
+  EXPECT_EQ(kOllamaTasks.size(),21);
   for(const auto& task:kOllamaTasks){
     EXPECT_EQ(FindOllamaTask(task.id),&task);
     EXPECT_TRUE(OllamaInstruction(task.id).starts_with(task.instruction));
@@ -336,6 +356,77 @@ TEST(DraftTest, ProtectedBusinessSummaryMailAndBullets) {
     EXPECT_FALSE(OllamaTaskProtectsValues(id));
     EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),source));
   }
+}
+TEST(DraftTest, ProtectedCjkTranslationsRestoreOrderedTerms) {
+  const auto source=QStringLiteral("NAS-01は08:15に完了しました。120件中2件は未確認です。");
+  const auto bytes=source.toUtf8();
+  const auto plan=MaskOllamaValues(std::string_view(bytes.constData(),bytes.size()));
+  ASSERT_TRUE(plan);
+  EXPECT_EQ(plan->values,(std::vector<std::string>{"NAS-01","08:15","120","2"}));
+  for (auto id:{"ollama-protected-translate-ja","ollama-protected-translate-en",
+               "ollama-protected-translate-tw","ollama-protected-translate-ko"}) {
+    ASSERT_TRUE(OllamaTaskIsProtectedTranslation(id));EXPECT_TRUE(OllamaTaskProtectsValues(id));
+    EXPECT_FALSE(FindOllamaTask(id)->reviewable);
+    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(id),source));
+    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("備份已於08:15完成。")));
+    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("백업은 08:15에 완료되었습니다.")));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),"Backup completed at 08:15."));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("パスワードは1234です。")));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("https://example.invalidを確認した。")));
+  }
+  const std::string en="For 【REKEYAA】, the backup completed at 【REKEYAB】, and of 【REKEYAC】 items, 【REKEYAD】 remain unverified.";
+  EXPECT_TRUE(SafeSelection(QString::fromStdString(en)));
+  const auto en_ok=RestoreOllamaEnglishValues(*plan,en);
+  ASSERT_TRUE(en_ok);
+  EXPECT_EQ(*en_ok,"For NAS-01, the backup completed at 08:15, and of 120 items, 2 remain unverified.");
+  EXPECT_TRUE(SafePreview("ollama-protected-translate-en",QString::fromStdString(*en_ok)));
+  EXPECT_TRUE(OllamaProtectedAllowsEnglish("ollama-protected-translate-en"));
+  EXPECT_FALSE(OllamaProtectedAllowsEnglish("ollama-protected-translate-tw"));
+  EXPECT_FALSE(RestoreOllamaValues(*plan,en));
+  EXPECT_FALSE(RestoreOllamaEnglishValues(*plan,en+" 99"));
+  EXPECT_FALSE(RestoreOllamaEnglishValues(*plan,en+" １２"));
+  EXPECT_FALSE(RestoreOllamaEnglishValues(*plan,en+" 【REKEYAA】"));
+  EXPECT_FALSE(RestoreOllamaEnglishValues(*plan,"For 【REKEYAB】 and 【REKEYAA】, 【REKEYAC】 items, 【REKEYAD】 unverified."));
+  EXPECT_FALSE(RestoreOllamaEnglishValues(*plan,"For 【REKEYAA】suffix, at 【REKEYAB】, 【REKEYAC】 items, 【REKEYAD】 unverified."));
+  EXPECT_FALSE(RestoreOllamaEnglishValues(*plan,"For 【REKEYAA】【REKEYAB】, 【REKEYAC】 items, 【REKEYAD】 unverified."));
+  EXPECT_EQ(RestoreOllamaValues(*plan,"【REKEYAA】於【REKEYAB】完成，總計【REKEYAC】件，其中【REKEYAD】件尚未確認。"),
+      "NAS-01於08:15完成，總計120件，其中2件尚未確認。");
+  EXPECT_EQ(RestoreOllamaValues(*plan,"【REKEYAA】은 【REKEYAB】에 완료했습니다. 【REKEYAC】건 중 【REKEYAD】건은 미확인입니다."),
+      "NAS-01은 08:15에 완료했습니다. 120건 중 2건은 미확인입니다.");
+}
+
+TEST(DraftTest, ProtectedEnglishSourceTranslationMasksIdentifiers) {
+  const std::string source="Please review NAS-01 at 08:15. There are 120 items.";
+  for(auto id:{"ollama-protected-from-en-ja","ollama-protected-from-en-tw","ollama-protected-from-en-ko"}){
+    EXPECT_TRUE(OllamaTaskEnglishSource(id));
+    EXPECT_TRUE(OllamaTaskProtectsValues(id));
+    EXPECT_FALSE(FindOllamaTask(id)->reviewable);
+    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(id),QString::fromStdString(source)));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),"Please review the password for NAS-01."));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),"Please check https://example.invalid and NAS-01."));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),"Please review the report."));
+    auto plan=MaskOllamaTaskValues(id,source);ASSERT_TRUE(plan);
+    EXPECT_EQ(plan->values,(std::vector<std::string>{"NAS-01","08:15","120"}));
+    EXPECT_EQ(plan->masked,"Please review 【REKEYAA】 at 【REKEYAB】. There are 【REKEYAC】 items.");
+    EXPECT_EQ(RestoreOllamaValues(*plan,"【REKEYAA】を【REKEYAB】に確認してください。全【REKEYAC】件です。"),
+      "NAS-01を08:15に確認してください。全120件です。");
+    EXPECT_FALSE(RestoreOllamaValues(*plan,"【REKEYAA】を【REKEYAB】に確認してください。全【REKEYAC】件です。99"));
+    EXPECT_FALSE(RestoreOllamaValues(*plan,"【REKEYAB】と【REKEYAA】、【REKEYAC】件。"));
+  }
+}
+TEST(DraftTest, ProtectedEnglishSourceExplicitNames) {
+  const std::string source="Please send the report to Acme Corp and Alice at 08:15. Contact Acme Corp.";
+  const auto plan=MaskOllamaEnglishSource(source,"Acme Corp\nAlice");
+  ASSERT_TRUE(plan);EXPECT_EQ(plan->values,(std::vector<std::string>{"Acme Corp","Alice","08:15","Acme Corp"}));
+  EXPECT_EQ(plan->masked,"Please send the report to 【REKEYAA】 and 【REKEYAB】 at 【REKEYAC】. Contact 【REKEYAD】.");
+  EXPECT_EQ(RestoreOllamaValues(*plan,"【REKEYAA】と【REKEYAB】に【REKEYAC】に送ってください。【REKEYAD】に連絡します。"),
+    "Acme CorpとAliceに08:15に送ってください。Acme Corpに連絡します。");
+  EXPECT_FALSE(MaskOllamaEnglishSource(source,"Acme\nAcme Corp"));
+  EXPECT_FALSE(MaskOllamaEnglishSource(source,"acme Corp"));
+  EXPECT_FALSE(MaskOllamaEnglishSource(source,"Acme Corp\nAcme Corp"));
+  EXPECT_FALSE(RestoreOllamaValues(*plan,"【REKEYAA】【REKEYAB】に【REKEYAC】に送ってください。【REKEYAD】に連絡します。"));
+  EXPECT_TRUE(SafeRuleSelection("ollama-protected-from-en-ja",QString::fromStdString(source),"Acme Corp\nAlice"));
+  EXPECT_FALSE(SafeRuleSelection("ollama-protected-from-en-ja","Please review the password for Acme Corp.","Acme Corp"));
 }
 TEST(DraftTest, StructuredQuickReplyPreservesExplicitScheduleAndValues) {
   const auto r=Suggestions("quick-reply",QStringLiteral("種類：日程\n第一希望：7日\n調整可能：8日\n同席：田中さん"));

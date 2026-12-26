@@ -1968,6 +1968,7 @@ mozc_cc_library(
     name = "rekey_kana",
     srcs = ["rekey_kana.cc"],
     hdrs = ["rekey_kana.h"],
+    visibility = ["//converter:__pkg__", "//rewriter:__pkg__"],
     deps = ["//request:rekey_policy"],
 )
 

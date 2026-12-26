@@ -200,6 +200,14 @@ class ConverterInterface {
     }
   }
 
+  // Read-only exact dictionary proof for a fully settled native action.
+  // No learning, conversion, inference from arbitrary text, or default
+  // acceptance in lightweight converters.
+  virtual bool ConfirmRekeyNativeAction(absl::string_view reading,
+                                        absl::string_view value) const {
+    return false;
+  }
+
   // Clear segments and keep the context
   virtual void CancelConversion(Segments* segments) const = 0;
 
