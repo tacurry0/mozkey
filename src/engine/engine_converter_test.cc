@@ -1096,6 +1096,91 @@ TEST_F(EngineConverterTest, RekeyProductiveMixedTailNeedsDictionaryProof) {
   EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(0).value,"資料を");
   EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(1).value,"資料を検索してください");
 }
+TEST_F(EngineConverterTest, RekeyNativeTeRawNeedsVerbConnectorWitness) {
+  auto backend=std::make_shared<MockConverter>();
+  EngineConverter converter(backend,request_,config_);
+  const std::string reading="しりょうをよんでくdさい";
+  const std::string raw="shiryouwoyonndekudsai";
+  composer_->SetPreeditTextForTestOnly(reading);
+  Segments segments;
+  AddSegmentWithSingleCandidate(&segments,"しりょうを","資料を");
+  AddSegmentWithSingleCandidate(&segments,"よん","読ん");
+  AddSegmentWithSingleCandidate(&segments,"で","で");
+  AddSegmentWithSingleCandidate(&segments,"くdさい","くdさい");
+  EXPECT_CALL(*backend,StartConversion(_,_))
+      .WillOnce(DoAll(SetArgPointee<1>(segments),Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  EXPECT_CALL(*backend,ConfirmRekeyNativeTe(_,_)).WillOnce(Return(false));
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+  EXPECT_CALL(*backend,ConfirmRekeyNativeTe(_,_)).WillRepeatedly(
+      [](const Segment& seg,const Segment* prior){
+        return seg.key()=="で"&&prior&&prior->key()=="よん"&&prior->candidate(0).value=="読ん";
+      });
+  EXPECT_EQ(converter.GetRekeyReversibleLivePreview(reading,raw),"資料を読んでください");
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,"shiryouwoyonndekudasai").empty());
+  auto bad=segments;bad.mutable_conversion_segment(1)->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
+  SetSegments(bad,&converter);
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+  SetSegments(segments,&converter);
+  ASSERT_TRUE(converter.OfferRekeyMixedReadingCandidate(reading,raw));
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(0).value,"資料を");
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(1).value,"資料を読んでください");
+}
+TEST_F(EngineConverterTest, RekeyNativePoliteRawShortTailNeedsRenyoWitness) {
+  auto backend=std::make_shared<MockConverter>();
+  EngineConverter converter(backend,request_,config_);
+  const std::string reading="しりょうをおくりmす";
+  const std::string raw="shiryouwookurimsu";
+  composer_->SetPreeditTextForTestOnly(reading);
+  Segments segments;
+  AddSegmentWithSingleCandidate(&segments,"しりょうを","資料を");
+  AddSegmentWithSingleCandidate(&segments,"おくり","送り");
+  AddSegmentWithSingleCandidate(&segments,"mす","mす");
+  EXPECT_CALL(*backend,StartConversion(_,_))
+      .WillOnce(DoAll(SetArgPointee<1>(segments),Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  EXPECT_CALL(*backend,ConfirmRekeyNativePolite(_)).WillOnce(Return(false));
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+  EXPECT_CALL(*backend,ConfirmRekeyNativePolite(_)).WillRepeatedly(
+      [](const Segment& stem){return stem.key()=="おくり"&&stem.candidate(0).value=="送り";});
+  EXPECT_EQ(converter.GetRekeyReversibleLivePreview(reading,raw),"資料を送ります");
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,"shiryouwookurimasu").empty());
+  auto bad=segments;bad.mutable_conversion_segment(1)->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
+  SetSegments(bad,&converter);
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+  SetSegments(segments,&converter);
+  ASSERT_TRUE(converter.OfferRekeyMixedReadingCandidate(reading,raw));
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(0).value,"資料を");
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(1).value,"資料を送ります");
+}
+TEST_F(EngineConverterTest, RekeyNativeNegativeRawNeedsMizenWitness) {
+  auto backend=std::make_shared<MockConverter>();
+  EngineConverter converter(backend,request_,config_);
+  const std::string reading="しりょうをおくらないでくdさい";
+  const std::string raw="shiryouwookuranaidekudsai";
+  composer_->SetPreeditTextForTestOnly(reading);
+  Segments segments;
+  AddSegmentWithSingleCandidate(&segments,"しりょうを","資料を");
+  AddSegmentWithSingleCandidate(&segments,"おくら","送ら");
+  AddSegmentWithSingleCandidate(&segments,"ないで","ないで");
+  AddSegmentWithSingleCandidate(&segments,"くdさい","くdさい");
+  EXPECT_CALL(*backend,StartConversion(_,_))
+      .WillOnce(DoAll(SetArgPointee<1>(segments),Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  EXPECT_CALL(*backend,ConfirmRekeyNativeNegative(_)).WillOnce(Return(false));
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+  EXPECT_CALL(*backend,ConfirmRekeyNativeNegative(_)).WillRepeatedly(
+      [](const Segment& stem){return stem.key()=="おくら"&&stem.candidate(0).value=="送ら";});
+  EXPECT_EQ(converter.GetRekeyReversibleLivePreview(reading,raw),"資料を送らないでください");
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,"shiryouwookuranaidekudasai").empty());
+  auto bad=segments;bad.mutable_conversion_segment(1)->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
+  SetSegments(bad,&converter);
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+  SetSegments(segments,&converter);
+  ASSERT_TRUE(converter.OfferRekeyMixedReadingCandidate(reading,raw));
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(0).value,"資料を");
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(1).value,"資料を送らないでください");
+}
 TEST_F(EngineConverterTest, RekeyProductivePlanPreservesNegativeAndNativeHead) {
   auto backend=std::make_shared<MockConverter>();
   EngineConverter converter(backend,request_,config_);

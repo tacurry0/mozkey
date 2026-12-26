@@ -208,6 +208,21 @@ class ConverterInterface {
     return false;
   }
 
+  // Read-only native verb + connector POS evidence for a physical typo
+  // in a following settled auxiliary. Lightweight converters abstain.
+  virtual bool ConfirmRekeyNativeTe(const Segment& current,
+                                   const Segment* before) const {
+    return false;
+  }
+
+  virtual bool ConfirmRekeyNativePolite(const Segment& stem) const {
+    return false;
+  }
+
+  virtual bool ConfirmRekeyNativeNegative(const Segment& stem) const {
+    return false;
+  }
+
   // Clear segments and keep the context
   virtual void CancelConversion(Segments* segments) const = 0;
 

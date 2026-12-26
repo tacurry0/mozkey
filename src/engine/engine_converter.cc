@@ -2205,6 +2205,69 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
       start=end;
     }
   }
+  // General independent native verbs with a settled te/de marker. A
+  // separate connector must have the witnessed stem immediately before it;
+  // earlier text must end at the same explicit object/locative boundary.
+  if(!mixed&&!exact_short&&!exact_long&&!exact_raw.empty()&&count>1){
+    size_t start=0;
+    for(size_t i=0;i+1<count;++i){
+      const auto& seg=segments_.conversion_segment(i);
+      const size_t end=start+seg.key().size();
+      if(end>=reading.size())break;
+      const bool split=seg.key()=="て"||seg.key()=="で";
+      const Segment* prior=split&&i>0?&segments_.conversion_segment(i-1):nullptr;
+      if((!split||prior)&&seg.segment_type()==Segment::FREE&&seg.candidates_size()>0&&
+         reading.substr(start,seg.key().size())==seg.key()){
+        size_t prefix_end=start;
+        if(prior){if(prior->key().size()>start){start=end;continue;}prefix_end-=prior->key().size();}
+        const auto prefix=reading.substr(0,prefix_end);
+        if(prefix.empty()||prefix.ends_with("を")||prefix.ends_with("に")||
+           prefix.ends_with("で")||prefix.ends_with("へ")){
+          auto candidate=rekey_mixed::FindGrammarTailAtBoundary(
+              std::string_view(reading.data(),reading.size()),
+              std::string_view(exact_raw.data(),exact_raw.size()),end,false,true);
+          if(candidate&&converter_->ConfirmRekeyNativeTe(seg,prior)){
+            if(mixed)return {};
+            mixed=std::move(candidate);mixed_prefix_segments=i+1;
+          }
+        }
+      }
+      start=end;
+    }
+  }
+  // Short polite/desire tails only after an exact native continuative
+  // stem. A separate proof route leaves the existing te/de and action
+  // grammar unchanged. Do not use the relaxed tail length on free text.
+  if(!mixed&&!exact_short&&!exact_long&&!exact_raw.empty()&&count>1){
+    size_t start=0;
+    for(size_t i=0;i+1<count;++i){
+      const auto& segment=segments_.conversion_segment(i);
+      const size_t end=start+segment.key().size();
+      if(end>=reading.size())break;
+      const auto prefix=reading.substr(0,start);
+      if((prefix.empty()||prefix.ends_with("を")||prefix.ends_with("に")||
+          prefix.ends_with("で")||prefix.ends_with("へ"))&&
+         segment.segment_type()==Segment::FREE&&segment.candidates_size()>0&&
+         reading.substr(start,segment.key().size())==segment.key()){
+        auto candidate=rekey_mixed::FindGrammarTailAtBoundary(
+            std::string_view(reading.data(),reading.size()),
+            std::string_view(exact_raw.data(),exact_raw.size()),end,false,false,true);
+        if(candidate&&converter_->ConfirmRekeyNativePolite(segment)){
+          if(mixed)return {};
+          mixed=std::move(candidate);mixed_prefix_segments=i+1;
+        }
+        // The negative tail must have its own actual mizen POS witness.
+        auto negative=rekey_mixed::FindGrammarTailAtBoundary(
+            std::string_view(reading.data(),reading.size()),
+            std::string_view(exact_raw.data(),exact_raw.size()),end,false,false,false,true);
+        if(negative&&converter_->ConfirmRekeyNativeNegative(segment)){
+          if(mixed)return {};
+          mixed=std::move(negative);mixed_prefix_segments=i+1;
+        }
+      }
+      start=end;
+    }
+  }
   if (exact_short || exact_long || mixed.has_value()) {
     if (PinnedCandidateStore::Instance().Lookup(reading).has_value()) return {};
     absl::string_view rest = reading;

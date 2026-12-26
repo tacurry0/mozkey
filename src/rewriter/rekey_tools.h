@@ -7511,6 +7511,143 @@ inline ColumnProfileResult ProfileColumns(std::string_view input,bool csv,bool h
   return r;
 }
 
+// Candidate keys are measured only within an explicitly nominated sample
+// of at most eight columns. Tuple boundaries are structural, never joined
+// with a delimiter. Empty/whitespace-only components exclude a row.
+struct CompositeKeyObservation {
+  std::vector<size_t> columns;
+  size_t blank_rows=0,distinct=0,duplicate_groups=0,duplicate_rows=0;
+  bool unique=false,minimal=false;
+};
+struct CompositeKeyResult {
+  std::vector<CompositeKeyObservation> observations;
+  std::string text,error;
+  size_t rows=0,minimal_candidates=0,error_row=0;
+};
+inline CompositeKeyResult InspectCompositeKeys(std::string_view input,bool csv,bool header,
+                                                std::string_view nominated){
+  CompositeKeyResult r;
+  auto fail=[](std::string why,size_t row=0){CompositeKeyResult x;x.error=std::move(why);x.error_row=row;return x;};
+  const auto parsed=ParseTable(input,csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& table=parsed.rows;const size_t first=header?1:0,width=table.front().size();
+  if(table.size()<=first)return fail("empty");
+  for(size_t i=0;i<table.size();++i)if(table[i].size()!=width)return fail("rectangle",i+1);
+  auto selected=LookupColumns(nominated,width,8);
+  if(!selected||selected->size()<2)return fail("columns");
+  std::sort(selected->begin(),selected->end());
+  r.rows=table.size()-first;
+  std::set<std::vector<size_t>> unique;
+  auto inspect=[&](std::vector<size_t> cols){
+    CompositeKeyObservation x;x.columns=cols;
+    // No string copies; comparison is lexicographic on the exact fields.
+    std::map<std::array<std::string_view,3>,size_t> counts;
+    for(size_t i=first;i<table.size();++i){
+      std::array<std::string_view,3> key{};bool missing=false;
+      for(size_t c=0;c<cols.size();++c){
+        key[c]=table[i][cols[c]];
+        missing|=LedgerBlank(key[c]);
+      }
+      if(missing)++x.blank_rows;else ++counts[key];
+    }
+    x.distinct=counts.size();
+    for(const auto& [key,count]:counts)if(count>1){++x.duplicate_groups;x.duplicate_rows+=count;}
+    x.unique=r.rows>=2&&x.blank_rows==0&&x.distinct==r.rows;
+    x.minimal=x.unique;
+    // All smaller subsets are evaluated before this candidate.
+    if(x.unique){
+      for(const auto& sub:unique)if(sub.size()<cols.size()&&
+          std::includes(cols.begin(),cols.end(),sub.begin(),sub.end())){x.minimal=false;break;}
+      unique.insert(cols);
+    }
+    if(cols.size()>1){
+      if(x.minimal)++r.minimal_candidates;
+      for(auto& c:x.columns)++c;
+      r.observations.push_back(std::move(x));
+    }
+  };
+  const auto& c=*selected;
+  for(size_t a:c)inspect({a});
+  for(size_t i=0;i<c.size();++i)for(size_t j=i+1;j<c.size();++j)inspect({c[i],c[j]});
+  for(size_t i=0;i<c.size();++i)for(size_t j=i+1;j<c.size();++j)
+    for(size_t k=j+1;k<c.size();++k)inspect({c[i],c[j],c[k]});
+  r.text="列番号の組合せ\tデータ数\t欠損行数\tユニーク値数（非欠損）\t重複組数\t重複対象行数\t判定（貼付範囲のみ）";
+  for(const auto& x:r.observations){
+    r.text+='\n';for(size_t i=0;i<x.columns.size();++i){if(i)r.text+=',';r.text+=std::to_string(x.columns[i]);}
+    for(size_t v:{r.rows,x.blank_rows,x.distinct,x.duplicate_groups,x.duplicate_rows})r.text+='\t'+std::to_string(v);
+    r.text+='\t';r.text+=r.rows<2?"データ不足":x.minimal?"最小複合キー候補":x.unique?"より少ない列で一意":"候補外";
+  }
+  return r;
+}
+
+// Only a selected candidate is expanded to source rows. Structural tuple
+// matching, exact source order and original values; blank components are
+// a separate issue, never a shared key. Group ID = first original record.
+struct CompositeKeyAuditResult {
+  std::string all,issues,error;
+  size_t rows=0,blank_rows=0,duplicate_rows=0,duplicate_groups=0,error_row=0;
+  bool formula_like=false;
+};
+inline CompositeKeyAuditResult AuditCompositeKey(std::string_view input,bool csv,bool header,
+                                                  std::string_view chosen){
+  CompositeKeyAuditResult r;
+  auto fail=[](std::string why,size_t row=0){CompositeKeyAuditResult x;x.error=std::move(why);x.error_row=row;return x;};
+  const auto parsed=ParseTable(input,csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& table=parsed.rows;const size_t first=header?1:0,width=table.front().size();
+  if(table.size()<=first)return fail("empty");
+  for(size_t i=0;i<table.size();++i)if(table[i].size()!=width)return fail("rectangle",i+1);
+  const auto selected=LookupColumns(chosen,width,3);
+  if(!selected||selected->size()<2)return fail("columns");
+  if(width+5>256)return fail("limit");
+  r.rows=table.size()-first;
+  std::vector<std::string> missing(table.size());
+  std::vector<size_t> group_first(table.size()),group_count(table.size());
+  std::map<std::array<std::string_view,3>,std::vector<size_t>> groups;
+  for(size_t i=first;i<table.size();++i){
+    std::array<std::string_view,3> key{};
+    for(size_t k=0;k<selected->size();++k){
+      const auto col=(*selected)[k];key[k]=table[i][col];
+      if(LedgerBlank(key[k])){if(!missing[i].empty())missing[i]+=',';missing[i]+=std::to_string(col+1);}
+    }
+    if(!missing[i].empty())++r.blank_rows;
+    else groups[key].push_back(i);
+  }
+  for(const auto& [key,indices]:groups)if(indices.size()>1){
+    ++r.duplicate_groups;r.duplicate_rows+=indices.size();
+    for(size_t i:indices){group_first[i]=indices.front()+1;group_count[i]=indices.size();}
+  }
+  auto append=[&](std::string& target,const TableRow& cells){
+    constexpr size_t kLimit=1048576;
+    if(!target.empty())target+='\n';
+    for(size_t i=0;i<cells.size();++i){
+      if(i)target+='\t';
+      const auto& cell=cells[i];std::string_view v=cell;
+      while(!v.empty()&&(v.starts_with("　")||std::string_view(" \t\r\n").find(v.front())!=v.npos))
+        v.remove_prefix(v.starts_with("　")?3:1);
+      r.formula_like|=!v.empty()&&std::string_view("=+-@").find(v.front())!=v.npos;
+      const bool quote=cell.find_first_of("\t\r\n\"")!=cell.npos;
+      if(quote)target+='"';
+      for(char ch:cell){if(ch=='"')target+='"';target+=ch;if(target.size()>kLimit)return false;}
+      if(quote)target+='"';
+      if(target.size()>kLimit)return false;
+    }
+    return true;
+  };
+  TableRow heading={"原表レコード","判定","重複組の先頭レコード","重複組の行数","欠損列番号"};
+  if(header)heading.insert(heading.end(),table.front().begin(),table.front().end());
+  else for(size_t c=0;c<width;++c)heading.push_back("第"+std::to_string(c+1)+"列");
+  if(!append(r.all,heading)||!append(r.issues,heading))return fail("limit");
+  for(size_t i=first;i<table.size();++i){
+    const bool absent=!missing[i].empty(),duplicate=group_count[i]>0;
+    TableRow row={std::to_string(i+1),absent?"キー欠損":duplicate?"キー重複":"指定キー内一意",
+      duplicate?std::to_string(group_first[i]):"",duplicate?std::to_string(group_count[i]):"",missing[i]};
+    row.insert(row.end(),table[i].begin(),table[i].end());
+    if(!append(r.all,row)||((absent||duplicate)&&!append(r.issues,row)))return fail("limit");
+  }
+  return r;
+}
+
 // Pair explicitly identified start/finish event rows. Never invent a
 // missing endpoint, infer success, or guess which overlapping job ended.
 struct EventPairOptions {

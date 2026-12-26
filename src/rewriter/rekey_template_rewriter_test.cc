@@ -1798,6 +1798,31 @@ TEST(RekeyToolsTest, ColumnProfileKeepsBlankAndOriginalRows) {
   EXPECT_EQ(ProfileColumns("A,A\n001,\"a\nb\"\n002,\"a\nb\"",true,true).columns[1].duplicate_rows,2);
 }
 
+TEST(RekeyToolsTest, CompositeKeysRequireExactNonblankMinimalTuples) {
+  using namespace rekey_tools;
+  const auto r=InspectCompositeKeys("ID\t区分\t部署\n001\ta\tx\n001\tb\tx\n01\ta\tx\n01\tb\tx",false,true,"3,1,2");
+  ASSERT_TRUE(r.error.empty());ASSERT_EQ(r.observations.size(),4);
+  EXPECT_EQ(r.minimal_candidates,1);EXPECT_TRUE(r.observations[0].minimal);
+  EXPECT_EQ(r.observations[0].columns,(std::vector<size_t>{1,2}));
+  EXPECT_EQ(r.observations[1].duplicate_rows,4);
+  EXPECT_TRUE(r.observations[3].unique);EXPECT_FALSE(r.observations[3].minimal);
+  const auto missing=InspectCompositeKeys("1,\n2,　\n3,x",true,false,"1,2");
+  ASSERT_TRUE(missing.error.empty());EXPECT_EQ(missing.observations[0].blank_rows,2);
+  EXPECT_FALSE(missing.observations[0].unique);
+  EXPECT_EQ(InspectCompositeKeys("a\tb\nx\ty",false,true,"1,1").error,"columns");
+}
+TEST(RekeyToolsTest, CompositeKeyAuditReturnsExactWholeRowsAndGroups) {
+  using namespace rekey_tools;
+  const auto r=AuditCompositeKey("ID,区分,備考\n001,a,first\n01,a,unique\n001,a,\"two\nlines\"\n001,,=1+1",true,true,"1,2");
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.blank_rows,1);EXPECT_EQ(r.duplicate_rows,2);
+  EXPECT_EQ(r.duplicate_groups,1);EXPECT_TRUE(r.formula_like);
+  const auto parsed=ParseTable(r.issues,'\t');ASSERT_TRUE(parsed.error.empty());ASSERT_EQ(parsed.rows.size(),4);
+  EXPECT_EQ(parsed.rows[1],(TableRow{"2","キー重複","2","2","","001","a","first"}));
+  EXPECT_EQ(parsed.rows[2][7],"two\nlines");EXPECT_EQ(parsed.rows[3][4],"2");
+  EXPECT_EQ(ParseTable(r.all,'\t').rows.size(),5);
+  EXPECT_EQ(AuditCompositeKey("a,b\nx,y",true,true,"1,1").error,"columns");
+}
+
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
   std::vector<int> expected_ids;

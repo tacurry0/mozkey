@@ -2416,16 +2416,55 @@ class Tools final : public QDialog {
     source->setPlaceholderText(QStringLiteral("端末ID\t状態\tIP\n001\t完了\t192.0.2.1\n002\t完了\t192.0.2.2\n003\t\t192.0.2.3"));source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setMinimumHeight(110);v->addWidget(source,1);
     auto* format=new QComboBox;format->setObjectName("rekeyProfileFormat");format->addItems({QStringLiteral("TSV（タブ）"),QStringLiteral("CSV（カンマ）")});v->addWidget(format);
     auto* header=new QCheckBox(QStringLiteral("先頭行を見出しとして扱う"));header->setObjectName("rekeyProfileHeader");header->setChecked(true);v->addWidget(header);
-    auto* view=new QComboBox;view->setObjectName("rekeyProfileView");view->addItems({QStringLiteral("列ごとの集計"),QStringLiteral("空欄・重複値の元レコード")});v->addWidget(view);
+    auto* key_columns=new QLineEdit;key_columns->setObjectName("rekeyProfileKeyColumns");
+    key_columns->setPlaceholderText(QStringLiteral("例：1,2,4（任意・最大8列）"));
+    key_columns->setAccessibleName(QStringLiteral("複合キーの調査対象列番号"));
+    v->addWidget(Hint(QStringLiteral("複合キー候補：調べたい列番号をカンマ区切りで指定（2～8列）。2列・3列の組合せを照合します。")));v->addWidget(key_columns);
+    auto* view=new QComboBox;view->setObjectName("rekeyProfileView");view->addItems({QStringLiteral("列ごとの集計"),QStringLiteral("空欄・重複値の元レコード"),QStringLiteral("複合キー候補（2～3列）"),QStringLiteral("選択キー：欠損・重複行"),QStringLiteral("選択キー：全行の判定")});v->addWidget(view);
+    auto* combo=new QComboBox;combo->setObjectName("rekeyProfileKeyChoice");combo->setAccessibleName(QStringLiteral("詳細を確認する複合キー"));combo->setEnabled(false);v->addWidget(combo);
+    auto* detail_status=Hint(QString());detail_status->setObjectName("rekeyProfileKeyStatus");detail_status->setTextFormat(Qt::PlainText);v->addWidget(detail_status);
     auto* status=Hint(QString());status->setObjectName("rekeyProfileStatus");status->setTextFormat(Qt::PlainText);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyProfileOutput");output->setAccessibleName(QStringLiteral("列の点検結果"));output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(110);
     auto result=std::make_shared<rekey_tools::ColumnProfileResult>();
-    auto show=[=]{const auto& txt=view->currentIndex()==0?result->summary:result->details;output->setPlainText(QString::fromUtf8(txt.data(),txt.size()));};
+    auto keys=std::make_shared<rekey_tools::CompositeKeyResult>();
+    auto show=[=]{
+      const int index=view->currentIndex();
+      combo->setVisible(index>=3);detail_status->setVisible(index>=3);
+      detail_status->clear();
+      if(index<3){
+        const auto& txt=index==0?result->summary:index==1?result->details:keys->text;
+        output->setPlainText(QString::fromUtf8(txt.data(),txt.size()));return;
+      }
+      if(keys->observations.empty()||combo->currentIndex()<0){output->clear();return;}
+      const auto audit=rekey_tools::AuditCompositeKey(source->toPlainText().toUtf8().toStdString(),format->currentIndex()==1,header->isChecked(),combo->currentData().toString().toUtf8().toStdString());
+      if(!audit.error.empty()){output->clear();detail_status->setText(QStringLiteral("詳細を表示できません（%1）").arg(QString::fromStdString(audit.error)));return;}
+      const auto& txt=index==3?audit.issues:audit.all;
+      output->setPlainText(QString::fromUtf8(txt.data(),txt.size()));
+      QString msg=QStringLiteral("キー欠損 %1行 / 重複 %2組・%3行。重複組は先頭の元レコード番号で識別。").arg(static_cast<qulonglong>(audit.blank_rows)).arg(static_cast<qulonglong>(audit.duplicate_groups)).arg(static_cast<qulonglong>(audit.duplicate_rows));
+      if(audit.formula_like)msg+=QStringLiteral("\n式に見える値があります。表計算では文字列形式を使用。");
+      detail_status->setText(msg);
+    };
+    combo->hide();detail_status->hide();
     auto* run=Action(v,QStringLiteral("全列を集計"),[=]{
-      *result=rekey_tools::ProfileColumns(source->toPlainText().toUtf8().toStdString(),format->currentIndex()==1,header->isChecked());show();
+      *result=rekey_tools::ProfileColumns(source->toPlainText().toUtf8().toStdString(),format->currentIndex()==1,header->isChecked());
+      *keys={};
+      if(result->error.empty()&&!key_columns->text().trimmed().isEmpty())
+        *keys=rekey_tools::InspectCompositeKeys(source->toPlainText().toUtf8().toStdString(),format->currentIndex()==1,header->isChecked(),key_columns->text().toUtf8().toStdString());
+      {
+        const QSignalBlocker blocker(combo);combo->clear();
+        for(const auto& key:keys->observations){
+          QStringList parts;for(size_t c:key.columns)parts.push_back(QString::number(static_cast<qulonglong>(c)));
+          const QString spec=parts.join(",");
+          combo->addItem(QStringLiteral("列 %1（欠損 %2 / 重複 %3行）").arg(spec).arg(static_cast<qulonglong>(key.blank_rows)).arg(static_cast<qulonglong>(key.duplicate_rows)),spec);
+        }
+        combo->setEnabled(combo->count()>0);
+      }
+      show();
       const auto& r=*result;auto n=[](size_t x){return static_cast<qulonglong>(x);};
       if(!r.error.empty()){status->setText(QStringLiteral("集計停止：表の形式・列数・上限を確認（%1 / %2レコード）").arg(QString::fromStdString(r.error)).arg(n(r.error_row)));return;}
       QString msg=QStringLiteral("%1データ行 × %2列 / 一意キー候補 %3列 / 重複値 %4組 / 空欄・空白 %5組").arg(n(r.rows)).arg(n(r.columns.size())).arg(n(r.key_candidates)).arg(n(r.duplicate_groups)).arg(n(r.blank_groups));
+      if(!keys->error.empty())msg+=QStringLiteral("\n複合キーの列番号を確認してください（2～8列、重複不可）。");
+      else if(!keys->observations.empty())msg+=QStringLiteral("\n複合キー：%1組を点検 / 最小候補 %2組（貼付範囲のみ）").arg(n(keys->observations.size())).arg(n(keys->minimal_candidates));
       if(r.detail_over_limit)msg+=QStringLiteral("\n詳細が上限を超えました。集計は全件、詳細は表を分割して再実行してください。");
       if(r.formula_like)msg+=QStringLiteral("\n式に見える値があります。表計算へ貼る場合は文字列形式を使用してください。");
       status->setText(msg);
@@ -2433,10 +2472,12 @@ class Tools final : public QDialog {
     auto* copy=Action(v,QStringLiteral("表示中の結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyProfileCopy");copy->setEnabled(false);
     connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
     connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
-    auto clear=[=]{*result={};output->clear();status->clear();};
+    connect(combo,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};*keys={};const QSignalBlocker blocker(combo);combo->clear();combo->setEnabled(false);output->clear();status->clear();detail_status->clear();};
+    connect(key_columns,&QLineEdit::textChanged,this,[=](const QString&){clear();});
     connect(source,&QPlainTextEdit::textChanged,this,clear);connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
-    v->addWidget(Hint(QStringLiteral("完全一致で数え、空文字と空白のみを別集計します。一意キーは貼り付け範囲の2行以上でのみ候補とし、実際の主キーとは断定しません。各形式の件数は重なることがあります。元レコード番号は見出しを含む1始まり、引用符内の改行は数えません。通信・保存・自動修正なし。")));
+    v->addWidget(Hint(QStringLiteral("完全一致で数え、空文字と空白のみを別集計します。一意キーは貼り付け範囲の2行以上でのみ候補とし、実際の主キーとは断定しません。各形式の件数は重なることがあります。元レコード番号は見出しを含む1始まり、引用符内の改行は数えません。複合キー候補は欠損がなく、より少ない列の組合せで一意にならないものだけです。選択した組合せの欠損・重複行（または全行）を、元レコード番号・全元列付きで確認できます。通信・保存・自動修正なし。")));
   }
 
   void BuildTerminology(QVBoxLayout* v) {
