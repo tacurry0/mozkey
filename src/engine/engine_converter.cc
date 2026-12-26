@@ -2235,6 +2235,64 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
       start=end;
     }
   }
+  // Independent past ta/da witness, either a separate marker or a native
+  // merged segment with the exact lexical content boundary.
+  if(!mixed&&!exact_short&&!exact_long&&!exact_raw.empty()&&count>1){
+    size_t start=0;
+    for(size_t i=0;i+1<count;++i){
+      const auto& seg=segments_.conversion_segment(i);
+      const size_t end=start+seg.key().size();
+      if(end>=reading.size())break;
+      const bool split=seg.key()=="た"||seg.key()=="だ";
+      const Segment* prior=split&&i>0?&segments_.conversion_segment(i-1):nullptr;
+      if((!split||prior)&&seg.segment_type()==Segment::FREE&&seg.candidates_size()>0&&
+         reading.substr(start,seg.key().size())==seg.key()){
+        size_t prefix_end=start;
+        if(prior){if(prior->key().size()>start){start=end;continue;}prefix_end-=prior->key().size();}
+        const auto prefix=reading.substr(0,prefix_end);
+        if(prefix.empty()||prefix.ends_with("を")||prefix.ends_with("に")||
+           prefix.ends_with("で")||prefix.ends_with("へ")){
+          auto candidate=rekey_mixed::FindGrammarTailAtBoundary(
+              std::string_view(reading.data(),reading.size()),
+              std::string_view(exact_raw.data(),exact_raw.size()),end,false,false,false,false,false,true);
+          if(candidate&&converter_->ConfirmRekeyNativePast(seg,prior)){
+            if(mixed)return {};
+            mixed=std::move(candidate);mixed_prefix_segments=i+1;
+          }
+        }
+      }
+      start=end;
+    }
+  }
+  // Independent conditional ba witness, either a separate marker or a native
+  // merged segment with the exact lexical content boundary.
+  if(!mixed&&!exact_short&&!exact_long&&!exact_raw.empty()&&count>1){
+    size_t start=0;
+    for(size_t i=0;i+1<count;++i){
+      const auto& seg=segments_.conversion_segment(i);
+      const size_t end=start+seg.key().size();
+      if(end>=reading.size())break;
+      const bool split=seg.key()=="ば";
+      const Segment* prior=split&&i>0?&segments_.conversion_segment(i-1):nullptr;
+      if((!split||prior)&&seg.segment_type()==Segment::FREE&&seg.candidates_size()>0&&
+         reading.substr(start,seg.key().size())==seg.key()){
+        size_t prefix_end=start;
+        if(prior){if(prior->key().size()>start){start=end;continue;}prefix_end-=prior->key().size();}
+        const auto prefix=reading.substr(0,prefix_end);
+        if(prefix.empty()||prefix.ends_with("を")||prefix.ends_with("に")||
+           prefix.ends_with("で")||prefix.ends_with("へ")){
+          auto candidate=rekey_mixed::FindGrammarTailAtBoundary(
+              std::string_view(reading.data(),reading.size()),
+              std::string_view(exact_raw.data(),exact_raw.size()),end,false,false,false,false,false,false,true);
+          if(candidate&&converter_->ConfirmRekeyNativeConditional(seg,prior)){
+            if(mixed)return {};
+            mixed=std::move(candidate);mixed_prefix_segments=i+1;
+          }
+        }
+      }
+      start=end;
+    }
+  }
   // Short polite/desire tails only after an exact native continuative
   // stem. A separate proof route leaves the existing te/de and action
   // grammar unchanged. Do not use the relaxed tail length on free text.
@@ -2263,6 +2321,15 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
         if(negative&&converter_->ConfirmRekeyNativeNegative(segment)){
           if(mixed)return {};
           mixed=std::move(negative);mixed_prefix_segments=i+1;
+        }
+        // Independent dictionary-form verb; the original native value is
+        // retained. Only a complete, uniquely recoverable suffix is offered.
+        auto terminal=rekey_mixed::FindGrammarTailAtBoundary(
+            std::string_view(reading.data(),reading.size()),
+            std::string_view(exact_raw.data(),exact_raw.size()),end,false,false,false,false,true);
+        if(terminal&&converter_->ConfirmRekeyNativeTerminal(segment)){
+          if(mixed)return {};
+          mixed=std::move(terminal);mixed_prefix_segments=i+1;
         }
       }
       start=end;

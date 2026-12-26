@@ -5445,6 +5445,11 @@ struct TableGroupMember {
   TableRow key;
   std::vector<size_t> rows;  // original zero-based records in input order
 };
+struct TableGroupAggregate {
+  size_t count=0,values=0;
+  bool sum_negative=false;
+  std::string sum_digits;
+};
 struct TableGroupResult {
   std::string text,error,shares,distribution;
   size_t input_rows=0,groups=0,error_row=0;
@@ -5452,6 +5457,8 @@ struct TableGroupResult {
   std::string numeric_share_note;
   std::vector<TableRow> source_rows;
   std::vector<TableGroupMember> members;
+  TableRow key_headings;
+  std::vector<TableGroupAggregate> aggregates;
 };
 struct TableGroupDetail {
   std::string text,error;
@@ -5799,10 +5806,12 @@ inline TableGroupResult GroupTable(std::string_view input,const TableGroupOption
   r.groups=groups.size();
   std::vector<TableRow> output;TableRow heading;
   for(size_t c:keys)heading.push_back(o.header?rows.front()[c]:"列"+std::to_string(c+1));
+  r.key_headings=heading;
   heading.push_back("件数");
   if(o.measure_col){heading.insert(heading.end(),{"数値件数","空欄件数","合計","最小","最大"});}
   output.push_back(std::move(heading));
   for(const auto& g:groups){
+    r.aggregates.push_back({g.count,g.values,g.sum.negative,g.sum.digits});
     TableRow row=g.key;row.push_back(std::to_string(g.count));
     if(o.measure_col){
       row.push_back(std::to_string(g.values));row.push_back(std::to_string(g.count-g.values));
@@ -5898,6 +5907,96 @@ inline TableGroupResult GroupTable(std::string_view input,const TableGroupOption
     if(!ok){r.distribution.clear();r.distribution_limited=true;r.distribution_formula_like=false;}
   }
   r.header=o.header;r.source_rows=std::move(p.rows);
+  return r;
+}
+
+// Group-level comparison of two pasted snapshots, with independently
+// selected key/measure columns. No claim about individual record changes.
+// One-sided groups contribute zero count, not invented numeric totals.
+struct TableGroupComparisonMember {
+  TableRow key;
+  std::array<std::optional<size_t>,2> index;
+};
+struct TableGroupComparison {
+  std::string text,changed,error;
+  size_t error_row=0,error_side=0,a_rows=0,b_rows=0,both=0,a_only=0,b_only=0,differences=0;
+  bool formula_like=false,changed_formula_like=false;
+  // Preserve independently parsed sources and group membership. No attempt
+  // to pair individual records or combine different schemas.
+  std::array<TableGroupResult,2> sources;
+  std::vector<TableGroupComparisonMember> members;
+};
+inline TableGroupDetail ExtractComparedTableGroup(const TableGroupComparison& source,size_t group,size_t side){
+  if(!source.error.empty()||group>=source.members.size()||side>=source.sources.size()){
+    TableGroupDetail out;out.error="group";return out;
+  }
+  const auto i=source.members[group].index[side];
+  if(!i)return {};  // no records on this side, not a fabricated empty record
+  return ExtractTableGroup(source.sources[side],*i);
+}
+inline TableGroupComparison CompareTableGroups(std::string_view a,std::string_view b,
+    const TableGroupOptions& ao,const TableGroupOptions& bo) {
+  auto fail=[](std::string why,size_t side=0,size_t row=0){
+    TableGroupComparison x;x.error=std::move(why);x.error_side=side;x.error_row=row;return x;};
+  if(bool(ao.measure_col)!=bool(bo.measure_col))return fail("measure_pair");
+  auto x=GroupTable(a,ao);if(!x.error.empty())return fail(x.error,1,x.error_row);
+  auto y=GroupTable(b,bo);if(!y.error.empty())return fail(y.error,2,y.error_row);
+  if(x.key_headings.size()!=y.key_headings.size()||x.key_headings.empty())return fail("key_pair");
+  TableGroupComparison r;r.a_rows=x.input_rows;r.b_rows=y.input_rows;
+  using Pair=std::array<std::optional<size_t>,2>;
+  std::map<TableRow,size_t> positions;std::vector<std::pair<TableRow,Pair>> pairs;
+  for(size_t side=0;side<2;++side){
+    const auto& s=side?y:x;
+    for(size_t i=0;i<s.members.size();++i){
+      auto [it,fresh]=positions.emplace(s.members[i].key,pairs.size());
+      if(fresh)pairs.push_back({s.members[i].key,{}});
+      pairs[it->second].second[side]=i;
+    }
+  }
+  auto append=[](std::string& text,bool& formula,const TableRow& row){
+    if(!text.empty())text+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)text+='\t';const auto& f=row[j];
+      const auto pos=f.find_first_not_of(" \t\r\n");
+      formula|=pos!=f.npos&&std::string_view("=+-@").find(f[pos])!=f.npos;
+      const bool quoted=f.find_first_of("\t\r\n\"")!=f.npos;
+      if(quoted)text+='\"';
+      for(char c:f){if(c=='\"')text+='\"';text+=c;if(text.size()>524288)return false;}
+      if(quoted)text+='\"';
+    }return text.size()<=524288;
+  };
+  TableRow head;
+  for(size_t i=0;i<x.key_headings.size();++i)
+    head.push_back(x.key_headings[i]==y.key_headings[i]?x.key_headings[i]:
+       "A:"+x.key_headings[i]+" / B:"+y.key_headings[i]);
+  head.insert(head.end(),{"分類の対応","A件数","B件数","件数差(B-A)"});
+  if(ao.measure_col)head.insert(head.end(),{"A数値件数","B数値件数","A空欄件数","B空欄件数","A合計","B合計","合計差(B-A)"});
+  if(!append(r.text,r.formula_like,head)||!append(r.changed,r.changed_formula_like,head))return fail("limit");
+  const TableGroupAggregate absent{};
+  for(const auto& [key,match]:pairs){
+    const auto& ax=match[0]?x.aggregates[*match[0]]:absent;
+    const auto& by=match[1]?y.aggregates[*match[1]]:absent;
+    const bool joint=match[0]&&match[1];
+    bool difference=!joint||ax.count!=by.count;
+    if(joint)++r.both;else if(match[0])++r.a_only;else ++r.b_only;
+    const auto delta=static_cast<int64_t>(by.count)-static_cast<int64_t>(ax.count);
+    TableRow row=key;
+    row.insert(row.end(),{joint?"両方":match[0]?"Aのみ":"Bのみ",std::to_string(ax.count),std::to_string(by.count),std::to_string(delta)});
+    if(ao.measure_col){
+      const bool av=ax.values>0,bv=by.values>0;
+      const GroupDecimal as{ax.sum_negative,av?ax.sum_digits:"0"},bs{by.sum_negative,bv?by.sum_digits:"0"};
+      const std::string at=av?GroupFormat(as):"",bt=bv?GroupFormat(bs):"";
+      std::string diff;
+      if(av&&bv){auto opposite=as;if(opposite.digits!="0")opposite.negative=!opposite.negative;diff=GroupFormat(GroupAdd(bs,opposite));}
+      difference|=ax.values!=by.values||ax.count-ax.values!=by.count-by.values||at!=bt;
+      row.insert(row.end(),{std::to_string(ax.values),std::to_string(by.values),std::to_string(ax.count-ax.values),std::to_string(by.count-by.values),at,bt,diff});
+    }
+    if(!append(r.text,r.formula_like,row))return fail("limit");
+    if(difference){++r.differences;if(!append(r.changed,r.changed_formula_like,row))return fail("limit");}
+  }
+  r.members.reserve(pairs.size());
+  for(auto& [key,match]:pairs)r.members.push_back({std::move(key),match});
+  r.sources={std::move(x),std::move(y)};
   return r;
 }
 

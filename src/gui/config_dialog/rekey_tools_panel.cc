@@ -1267,13 +1267,44 @@ class Tools final : public QDialog {
     keys->setPlaceholderText(QStringLiteral("分類列：例 1,2（1～8列）"));v->addWidget(keys);
     auto* measure=new QSpinBox;measure->setObjectName("rekeyGroupMeasure");measure->setRange(0,256);measure->setSpecialValueText(QStringLiteral("件数だけ集計"));
     measure->setPrefix(QStringLiteral("数値列 "));v->addWidget(measure);
+    auto* compare=new QCheckBox(QStringLiteral("2時点の分類集計を比較する（A→B）"));compare->setObjectName("rekeyGroupCompare");v->addWidget(compare);
+    auto* bpanel=new QWidget;auto* bform=new QVBoxLayout(bpanel);bform->setContentsMargins(0,0,0,0);v->addWidget(bpanel);bpanel->hide();
+    auto* bsource=new QPlainTextEdit;bsource->setObjectName("rekeyGroupBSource");bsource->setAccessibleName(QStringLiteral("比較先Bの表"));
+    bsource->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);bsource->setLineWrapMode(QPlainTextEdit::NoWrap);bsource->setMinimumHeight(88);
+    bsource->setPlaceholderText(QStringLiteral("比較先B：部署\t状態\t容量"));bform->addWidget(bsource);
+    auto* bformat=new QComboBox;bformat->setObjectName("rekeyGroupBFormat");bformat->addItems({QStringLiteral("B: TSV"),QStringLiteral("B: CSV")});bform->addWidget(bformat);
+    auto* bheader=new QCheckBox(QStringLiteral("Bの先頭行は列名"));bheader->setObjectName("rekeyGroupBHeader");bheader->setChecked(true);bform->addWidget(bheader);
+    auto* bkeys=new QLineEdit("1");bkeys->setObjectName("rekeyGroupBKeys");bkeys->setAccessibleName(QStringLiteral("Bの対応する分類列番号"));bkeys->setPlaceholderText(QStringLiteral("B分類列（Aと同じ意味・順序）"));bform->addWidget(bkeys);
+    auto* bmeasure=new QSpinBox;bmeasure->setObjectName("rekeyGroupBMeasure");bmeasure->setRange(0,256);bmeasure->setSpecialValueText(QStringLiteral("B: 件数だけ"));bmeasure->setPrefix(QStringLiteral("B数値列 "));bform->addWidget(bmeasure);
     auto* status=Hint(QString());status->setObjectName("rekeyGroupStatus");
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyGroupOutput");output->setAccessibleName(QStringLiteral("集計結果または分類別の原表"));output->setReadOnly(true);
     output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
     auto* group_view=new QComboBox;group_view->setObjectName("rekeyGroupView");group_view->setAccessibleName(QStringLiteral("集計表または分類別の原表"));group_view->addItem(QStringLiteral("全分類の集計"));group_view->setEnabled(false);v->addWidget(group_view);
     auto result=std::make_shared<rekey_tools::TableGroupResult>();
-    auto reset=[=]{const QSignalBlocker blocker(group_view);*result={};group_view->clear();group_view->addItem(QStringLiteral("全分類の集計"));group_view->setEnabled(false);output->clear();status->clear();};
+    auto group_comparison=std::make_shared<rekey_tools::TableGroupComparison>();
+    auto reset=[=]{const QSignalBlocker blocker(group_view);*result={};*group_comparison={};group_view->clear();group_view->addItem(compare->isChecked()?QStringLiteral("両時点の分類差分"):QStringLiteral("全分類の集計"));group_view->setEnabled(false);output->clear();status->clear();};
     auto show=[=]{
+      if(compare->isChecked()){
+        const auto& c=*group_comparison;if(!c.error.empty()||c.text.empty()){output->clear();return;}
+        const int selected=group_view->currentIndex();
+        if(selected>=2){
+          const size_t group=static_cast<size_t>(selected-2)/2,side=static_cast<size_t>(selected-2)%2;
+          const auto detail=rekey_tools::ExtractComparedTableGroup(c,group,side);
+          const QString label=side?QStringLiteral("B"):QStringLiteral("A");
+          if(!detail.error.empty()){output->clear();status->setText(QStringLiteral("元データの出力上限を超えたか選択が無効です。"));return;}
+          output->setPlainText(QString::fromUtf8(detail.text.data(),detail.text.size()));
+          QString msg=QStringLiteral("%1の原表：分類 %2、%3件（元の行順・元の列）").arg(label).arg(static_cast<qulonglong>(group+1)).arg(static_cast<qulonglong>(detail.rows));
+          if(!detail.rows)msg+=QStringLiteral("\nこの時点に該当する行はありません。");
+          if(detail.formula_like)msg+=QStringLiteral("\n式に見える値があります。Excelでは文字列として貼り付けてください。");
+          status->setText(msg);return;
+        }
+        const bool only=selected==1;const auto& data=only?c.changed:c.text;
+        output->setPlainText(QString::fromUtf8(data.data(),data.size()));
+        auto n=[](size_t v){return static_cast<qulonglong>(v);};
+        QString msg=QStringLiteral("A %1行 / B %2行、両方 %3分類 / Aのみ %4 / Bのみ %5 / 集計差あり %6").arg(n(c.a_rows)).arg(n(c.b_rows)).arg(n(c.both)).arg(n(c.a_only)).arg(n(c.b_only)).arg(n(c.differences));
+        if(only?c.changed_formula_like:c.formula_like)msg+=QStringLiteral("\n式に見える値があります。Excelでは文字列として貼り付けてください。");
+        status->setText(msg);return;
+      }
       if(!result->error.empty()||result->text.empty()){output->clear();return;}
       const int selected=group_view->currentIndex();
       auto n=[](size_t v){return static_cast<qulonglong>(v);};
@@ -1300,7 +1331,36 @@ class Tools final : public QDialog {
     auto* run=Action(v,QStringLiteral("分類ごとに集計する"),[=]{
       reset();rekey_tools::TableGroupOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();
       o.keys=keys->text().toUtf8().toStdString();o.measure_col=static_cast<size_t>(measure->value());
-      auto bytes=input->toPlainText().toUtf8();*result=rekey_tools::GroupTable(std::string_view(bytes.constData(),bytes.size()),o);const auto& r=*result;
+      auto bytes=input->toPlainText().toUtf8();
+      if(compare->isChecked()){
+        rekey_tools::TableGroupOptions bo;bo.csv=bformat->currentIndex()==1;bo.header=bheader->isChecked();bo.keys=bkeys->text().toUtf8().toStdString();bo.measure_col=static_cast<size_t>(bmeasure->value());
+        auto bb=bsource->toPlainText().toUtf8();
+        *group_comparison=rekey_tools::CompareTableGroups(std::string_view(bytes.constData(),bytes.size()),std::string_view(bb.constData(),bb.size()),o,bo);const auto& c=*group_comparison;
+        if(!c.error.empty()){
+          if(c.error=="key_pair"||c.error=="measure_pair"){status->setText(QStringLiteral("A・Bの分類列数と数値集計の有無を揃えてください。"));return;}
+          status->setText(QStringLiteral("%1の集計を停止：%2（%3行目）。列番号、引用符、数値、入力上限をご確認ください。").arg(c.error_side==1?QStringLiteral("A"):c.error_side==2?QStringLiteral("B"):QStringLiteral("比較")).arg(QString::fromStdString(c.error)).arg(static_cast<qulonglong>(c.error_row)));return;
+        }
+        {
+          const QSignalBlocker blocker(group_view);group_view->addItem(QStringLiteral("集計差がある分類だけ"));
+          for(size_t i=0;i<c.members.size();++i){
+            const auto& member=c.members[i];QStringList parts;
+            for(const auto& key:member.key){
+              auto label=QString::fromStdString(key);
+              if(label.isEmpty())label=QStringLiteral("（空欄）");
+              else {label.replace('\n',QStringLiteral("↵"));label.replace('\t',QStringLiteral("⇥"));label=QStringLiteral("「")+label.left(48)+QStringLiteral("」");}
+              parts<<label;
+            }
+            for(size_t side=0;side<2;++side){
+              const auto index=member.index[side];
+              const size_t count=index?c.sources[side].members[*index].rows.size():0;
+              group_view->addItem(QStringLiteral("%1：%2の原表 %3 (%4件)").arg(static_cast<qulonglong>(i+1)).arg(side?QStringLiteral("B"):QStringLiteral("A")).arg(parts.join(QStringLiteral(" / "))).arg(static_cast<qulonglong>(count)));
+            }
+          }
+          group_view->setEnabled(true);
+        }
+        show();return;
+      }
+      *result=rekey_tools::GroupTable(std::string_view(bytes.constData(),bytes.size()),o);const auto& r=*result;
       if(!r.error.empty()){
         QString msg=QStringLiteral("集計できません。引用符・入力上限を確認してください。");
         if(r.error=="rectangle")msg=QStringLiteral("%1行目の列数が一致しません。").arg(static_cast<qulonglong>(r.error_row));
@@ -1335,6 +1395,10 @@ class Tools final : public QDialog {
     connect(header,&QCheckBox::toggled,this,[=](bool){reset();});
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){reset();});
     connect(measure,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){reset();});
+    connect(compare,&QCheckBox::toggled,this,[=](bool on){bpanel->setVisible(on);run->setText(on?QStringLiteral("A・Bの分類集計を比較する"):QStringLiteral("分類ごとに集計する"));reset();});
+    connect(bsource,&QPlainTextEdit::textChanged,this,reset);connect(bkeys,&QLineEdit::textChanged,this,[=](const QString&){reset();});
+    connect(bheader,&QCheckBox::toggled,this,[=](bool){reset();});connect(bformat,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){reset();});connect(bmeasure,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){reset();});
+    v->addWidget(Hint(QStringLiteral("比較では同じ意味の分類列をA/Bで指定。片側にない分類は件数0、数値合計は空欄。両時点に数値がある場合だけ合計差を算出します。各分類のA/B原表を別々に表示して明細を確認できます。集計が同じでも個々の元レコードが一致するとは限りません。")));
     v->addWidget(status);v->addWidget(Hint(QStringLiteral("分類は元の文字列で完全一致（空欄、先頭ゼロも保持）。各分類の原表を選ぶと、全列・元の行順・見出し（指定した場合）を維持してTSVでコピーできます。数値は空欄以外を厳密に合計。構成比は正の合計で負数がない場合のみ数値比を表示し、空欄だけの分類には数値比を出しません。分布表示では平均・中央値・P90・P95を空欄と区別して確認できます。元の表は変更・保存・通信しません。")));v->addStretch();
   }
   void BuildLatestRows(QVBoxLayout* v) {

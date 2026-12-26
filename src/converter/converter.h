@@ -233,6 +233,12 @@ class Converter final : public ConverterInterface {
 
   bool ConfirmRekeyNativeNegative(const Segment& stem) const override;
 
+  bool ConfirmRekeyNativeTerminal(const Segment& verb) const override;
+
+  bool ConfirmRekeyNativePast(const Segment& current,const Segment* before) const override;
+
+  bool ConfirmRekeyNativeConditional(const Segment& current,const Segment* before) const override;
+
   void LookupUserDictionaryPrefixEntries(
       absl::string_view key,
       std::vector<UserDictionaryLookupResult>* results) const override;
@@ -240,7 +246,7 @@ class Converter final : public ConverterInterface {
  private:
   friend class ConverterTestPeer;
   bool ConfirmRekeyVerbToken(absl::string_view key,absl::string_view value,
-                            bool polite,bool negative=false) const;
+                            bool polite,bool negative=false,bool terminal=false,bool past=false,bool conditional=false) const;
 
   // Complete Left id/Right id if they are not defined.
   // Some users don't push conversion button but directly

@@ -223,6 +223,18 @@ class ConverterInterface {
     return false;
   }
 
+  virtual bool ConfirmRekeyNativeTerminal(const Segment& verb) const {
+    return false;
+  }
+
+  virtual bool ConfirmRekeyNativePast(const Segment& current,const Segment* before) const {
+    return false;
+  }
+
+  virtual bool ConfirmRekeyNativeConditional(const Segment& current,const Segment* before) const {
+    return false;
+  }
+
   // Clear segments and keep the context
   virtual void CancelConversion(Segments* segments) const = 0;
 

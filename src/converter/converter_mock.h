@@ -74,6 +74,12 @@ class StrictMockConverter : public ConverterInterface {
               (const Segment&), (const, override));
   MOCK_METHOD(bool, ConfirmRekeyNativeNegative,
               (const Segment&), (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativeTerminal,
+              (const Segment&), (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativePast,
+              (const Segment&, const Segment*), (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativeConditional,
+              (const Segment&, const Segment*), (const, override));
   MOCK_METHOD(void, CancelConversion, (Segments * segments), (const, override));
   MOCK_METHOD(void, ResetConversion, (Segments * segments), (const, override));
   MOCK_METHOD(void, RevertConversion, (Segments * segments), (const, override));

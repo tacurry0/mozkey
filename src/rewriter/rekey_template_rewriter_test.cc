@@ -2857,6 +2857,19 @@ TEST(RekeyTemplateRewriterTest, TerminologyPreservesIdentifiersAndConflicts) {
   EXPECT_EQ(FindToolNavigation(0,"文書の用語統一"),(std::vector<int>{50}));
 }
 
+TEST(RekeyTemplateRewriterTest, CompareGroupSnapshotsExactNumericAndMissing) {
+  using namespace rekey_tools;
+  TableGroupOptions a;a.keys="1,2";a.measure_col=3;
+  TableGroupOptions b;b.csv=true;b.keys="3,1";b.measure_col=2;
+  const auto r=CompareTableGroups("部署\t状態\t量\n001\t済\t0.1\n001\t済\t0.2\n002\t未\t\n003\t済\t1",
+      "状態,量,部署\n済,0.5,001\n未,0,002\n済,7,004",a,b);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.both,2);EXPECT_EQ(r.a_only,1);EXPECT_EQ(r.b_only,1);EXPECT_EQ(r.differences,4);
+  auto rows=ParseTable(r.text,'\t').rows;ASSERT_EQ(rows.size(),5);
+  EXPECT_EQ(rows[1],(TableRow{"001","済","両方","2","1","-1","2","1","0","0","0.3","0.5","0.2"}));
+  EXPECT_EQ(rows[2].back(),"");EXPECT_EQ(rows[2][10],"");EXPECT_EQ(rows[2][11],"0");
+  EXPECT_EQ(rows[3][2],"Aのみ");EXPECT_EQ(rows[4][2],"Bのみ");
+  EXPECT_EQ(CompareTableGroups("部署\t状態\t量\n001\t済\t1","状態,量,部署\n済,1e3,001",a,b).error_side,2);
+}
 TEST(RekeyTemplateRewriterTest, TerminologyExplicitWidthAndCaseAudit) {
   using namespace rekey_tools;
   const std::string h="元の用語\t統一後\t一致方法\n";

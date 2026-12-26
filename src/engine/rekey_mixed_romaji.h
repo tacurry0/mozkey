@@ -305,6 +305,51 @@ inline constexpr Phrase kNativeTeEndings[]={
     {"いるさいちゅうです","いる最中です"},{"もよろしいでしょうか","もよろしいでしょうか"},
     {"もかまいませんか","も構いませんか"},
     {"いくよていです","いく予定です"},{"いきたいとおもいます","いきたいと思います"},
+    // Aspect, ongoing work, completion, preparation and obligation.
+    {"います","います"},
+    {"いました","いました"},
+    {"いません","いません"},
+    {"いませんでした","いませんでした"},
+    {"おります","おります"},
+    {"おりました","おりました"},
+    {"おりません","おりません"},
+    {"おりませんでした","おりませんでした"},
+    {"いますか","いますか"},
+    {"いましたか","いましたか"},
+    {"いませんか","いませんか"},
+    {"いるかもしれません","いるかもしれません"},
+    {"いるとおもいます","いると思います"},
+    {"いないとおもいます","いないと思います"},
+    {"いたとおもいます","いたと思います"},
+    {"いますので","いますので"},
+    {"いましたので","いましたので"},
+    {"いませんので","いませんので"},
+    {"いますが","いますが"},
+    {"いましたが","いましたが"},
+    {"おりますので","おりますので"},
+    {"おりますが","おりますが"},
+    {"おきます","おきます"},
+    {"おきました","おきました"},
+    {"おきません","おきません"},
+    {"おいていただけますか","おいていただけますか"},
+    {"しまいます","しまいます"},
+    {"しまいました","しまいました"},
+    {"しまわないようにします","しまわないようにします"},
+    {"しまいもうしわけありません","しまい申し訳ありません"},
+    {"しまいもうしわけございません","しまい申し訳ございません"},
+    {"もだいじょうぶです","も大丈夫です"},
+    {"もだいじょうぶでしょうか","も大丈夫でしょうか"},
+    {"はいけません","はいけません"},
+    {"はなりません","はなりません"},
+    {"みます","みます"},
+    {"みました","みました"},
+    {"みたいです","みたいです"},
+    {"みたいとおもいます","みたいと思います"},
+    {"いきます","いきます"},
+    {"まいります","まいります"},
+    {"いくひつようがあります","いく必要があります"},
+    {"いただきありがとうございます","いただきありがとうございます"},
+    {"いただきありがとうございました","いただきありがとうございました"},
 };
 inline std::string NativeTeTail(View key){
   for(const auto& e:kNativeTeEndings)if(e.reading==key)return std::string(e.surface);
@@ -347,6 +392,67 @@ inline std::string NativeNegativeTail(View key){
   for(const auto& e:kNativeNegativeEndings)if(e.reading==key)return std::string(e.surface);
   return {};
 }
+// Complete clause continuations after a separately witnessed native
+// dictionary-form verb. Never apply these relaxed lexical boundaries to
+// an unknown noun, partial stem, adjective or user-dictionary spelling.
+inline constexpr Phrase kNativeTerminalEndings[]={
+    {"ひつようがあります","必要があります"},{"ひつようはありません","必要はありません"},
+    {"よていです","予定です"},{"よていはありません","予定はありません"},
+    {"ことにします","ことにします"},{"ことにしました","ことにしました"},
+    {"ことになります","ことになります"},{"ことになりました","ことになりました"},
+    {"ことができます","ことができます"},{"ことができました","ことができました"},
+    {"ことができません","ことができません"},{"ことができませんでした","ことができませんでした"},
+    {"ことができるでしょうか","ことができるでしょうか"},{"ことはできますか","ことはできますか"},
+    {"ことがあります","ことがあります"},{"ことはありません","ことはありません"},
+    {"ようにします","ようにします"},{"ようにしました","ようにしました"},
+    {"ようにしてください","ようにしてください"},{"ようにしていただけますか","ようにしていただけますか"},
+    {"ようにしておきます","ようにしておきます"},{"ようにしております","ようにしております"},
+    {"までおまちください","までお待ちください"},{"までおまちいただけますか","までお待ちいただけますか"},
+};
+inline std::string NativeTerminalTail(View key){
+  for(const auto& e:kNativeTerminalEndings)if(e.reading==key)return std::string(e.surface);
+  return {};
+}
+// Post-past clauses require a separately witnessed ta/da auxiliary and
+// the exact independent lexical stem. Never manufacture a past tense.
+inline constexpr Phrase kNativePastEndings[]={
+    {"ことがあります","ことがあります"},{"ことがありました","ことがありました"},
+    {"ことはありません","ことはありません"},{"ことはありませんでした","ことはありませんでした"},
+    {"こともあります","こともあります"},{"こともありました","こともありました"},
+    {"ことがありますか","ことがありますか"},{"ことはありますか","ことはありますか"},
+    {"ばかりです","ばかりです"},{"ばかりでした","ばかりでした"},
+    {"ばかりなのですが","ばかりなのですが"},{"ばかりでしょうか","ばかりでしょうか"},
+    {"ほうがいいです","方がいいです"},{"ほうがよいです","方がよいです"},
+    {"ほうがいいでしょうか","方がいいでしょうか"},{"ほうがよいでしょうか","方がよいでしょうか"},
+    {"ほうがよかったです","方がよかったです"},{"ほうがいいとおもいます","方がいいと思います"},
+    {"のでかくにんしてください","ので確認してください"},{"のでれんらくします","ので連絡します"},
+    {"のでよろしくおねがいします","のでよろしくお願いします"},{"のでしょうか","のでしょうか"},
+    {"あとで","後で"},{"あとに","後に"},{"ときに","時に"},{"ときは","時は"},
+};
+inline std::string NativePastTail(View key){
+  for(const auto& e:kNativePastEndings)if(e.reading==key)return std::string(e.surface);
+  return {};
+}
+// Conditional requests require a real dictionary conjugation and the
+// explicit native ba marker; no condition is invented from free text.
+inline constexpr Phrase kNativeConditionalEndings[]={
+    {"いいです","いいです"},{"いいでしょうか","いいでしょうか"},{"いいですか","いいですか"},
+    {"いいのですが","いいのですが"},{"いいとおもいます","いいと思います"},
+    {"よいです","よいです"},{"よいでしょうか","よいでしょうか"},{"よいですか","よいですか"},
+    {"よいかもしれません","よいかもしれません"},{"よろしいですか","よろしいですか"},
+    {"よろしいでしょうか","よろしいでしょうか"},{"よろしいかとおもいます","よろしいかと思います"},
+    {"もんだいありません","問題ありません"},{"もんだいないです","問題ないです"},
+    {"だいじょうぶです","大丈夫です"},{"だいじょうぶでしょうか","大丈夫でしょうか"},
+    {"おしえてください","教えてください"},{"おしえていただけますか","教えていただけますか"},
+    {"ごれんらくください","ご連絡ください"},{"ごれんらくいただけますか","ご連絡いただけますか"},
+    {"ごかくにんください","ご確認ください"},{"ごかくにんいただけますか","ご確認いただけますか"},
+    {"たすかります","助かります"},{"ありがたいです","ありがたいです"},
+    {"さいわいです","幸いです"},{"どうなりますか","どうなりますか"},
+};
+inline std::string NativeConditionalTail(View key){
+  for(const auto& e:kNativeConditionalEndings)if(e.reading==key)return std::string(e.surface);
+  return {};
+}
 struct ActionStemWitness {View reading,value;bool honorific=false;};
 inline std::optional<ActionStemWitness> ProductiveActionStem(
     View key,View value,View previous_key={},View previous_value={}){
@@ -362,9 +468,13 @@ inline std::optional<ActionStemWitness> ProductiveActionStem(
   if(key.size()<9||key.size()>27||value.empty())return std::nullopt;
   return ActionStemWitness{key,value,honorific};
 }
-inline std::optional<Repair> Find(View reading,View raw,bool grammar_tail=false,bool honorific_tail=false,bool native_te_tail=false,bool native_polite_tail=false,bool native_negative_tail=false) {
-  if((native_polite_tail||native_negative_tail)&&(!grammar_tail||honorific_tail||native_te_tail||(native_polite_tail&&native_negative_tail)))return std::nullopt;
-  if(raw.size()<(native_polite_tail?3:(native_negative_tail?4:6))||raw.size()>96||reading.size()>145||
+inline std::optional<Repair> Find(View reading,View raw,bool grammar_tail=false,bool honorific_tail=false,bool native_te_tail=false,bool native_polite_tail=false,bool native_negative_tail=false,bool native_terminal_tail=false,bool native_past_tail=false,bool native_conditional_tail=false) {
+  if((native_te_tail)&&(!grammar_tail||honorific_tail))return std::nullopt;
+  if((native_polite_tail||native_negative_tail||native_terminal_tail||native_past_tail||native_conditional_tail)&&
+     (!grammar_tail||honorific_tail||native_te_tail||
+      (static_cast<int>(native_polite_tail)+static_cast<int>(native_negative_tail)+
+       static_cast<int>(native_terminal_tail)+static_cast<int>(native_past_tail)+static_cast<int>(native_conditional_tail)>1)))return std::nullopt;
+  if(raw.size()<(native_polite_tail?3:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?4:6))||raw.size()>96||reading.size()>145||
      raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=View::npos)return std::nullopt;
   struct Run{size_t begin,end;};
   std::array<Run,2> runs{};
@@ -377,7 +487,7 @@ inline std::optional<Repair> Find(View reading,View raw,bool grammar_tail=false,
     if(end-i>2||!AllowedOnset(reading.substr(i,end-i)))return std::nullopt;
     runs[count++]={i,end};previous=end;i=end;
   }
-  if(count==0||reading.size()<(native_polite_tail?4:(native_negative_tail?7:10))||reading.size()-previous<3||
+  if(count==0||reading.size()<(native_polite_tail?4:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?7:10))||reading.size()-previous<3||
      !Hiragana(reading.substr(previous)))return std::nullopt;
   // Two missed vowels need a substantial complete phrase and separated
   // settled kana. Short words, adjacent fragments and partial input abstain.
@@ -408,7 +518,7 @@ inline std::optional<Repair> Find(View reading,View raw,bool grammar_tail=false,
       key+=reading.substr(runs[0].end,runs[1].begin-runs[0].end);key+=b;
       key+=reading.substr(runs[1].end);
     }else key+=reading.substr(runs[0].end);
-    auto surface=grammar_tail?(native_negative_tail?NativeNegativeTail(key):(native_polite_tail?NativePoliteTail(key):(native_te_tail?NativeTeTail(key):(honorific_tail?HonorificTail(key):ProductiveTail(key))))):Surface(key);
+    auto surface=grammar_tail?(native_conditional_tail?NativeConditionalTail(key):(native_past_tail?NativePastTail(key):(native_terminal_tail?NativeTerminalTail(key):(native_negative_tail?NativeNegativeTail(key):(native_polite_tail?NativePoliteTail(key):(native_te_tail?NativeTeTail(key):(honorific_tail?HonorificTail(key):ProductiveTail(key)))))))):Surface(key);
     std::string preserved_head;
     if(surface.empty()){
       if(grammar_tail)continue;
@@ -456,17 +566,17 @@ inline std::optional<Repair> FindSuffixAtBoundary(View reading,View raw,size_t p
 // The prefix includes the entire verified native verbal-noun segment.
 // It is retained verbatim. The tail may repair only physical omitted onsets;
 // require the unique split and leave all unproved/partial input untouched.
-inline std::optional<Repair> FindGrammarTailAtBoundary(View reading,View raw,size_t prefix_bytes,bool honorific_tail=false,bool native_te_tail=false,bool native_polite_tail=false,bool native_negative_tail=false){
-  if(raw.size()<(native_polite_tail?5:(native_negative_tail?6:9))||raw.size()>96||reading.size()>145||prefix_bytes<((native_polite_tail||native_negative_tail)?3:(native_te_tail?6:9))||
+inline std::optional<Repair> FindGrammarTailAtBoundary(View reading,View raw,size_t prefix_bytes,bool honorific_tail=false,bool native_te_tail=false,bool native_polite_tail=false,bool native_negative_tail=false,bool native_terminal_tail=false,bool native_past_tail=false,bool native_conditional_tail=false){
+  if(raw.size()<(native_polite_tail?5:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?6:9))||raw.size()>96||reading.size()>145||prefix_bytes<((native_polite_tail||native_negative_tail)?3:((native_te_tail||native_terminal_tail||native_past_tail||native_conditional_tail)?6:9))||
      prefix_bytes>=reading.size()||raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=raw.npos)
     return std::nullopt;
   const View prefix=reading.substr(0,prefix_bytes),tail=reading.substr(prefix_bytes);
-  if(!Hiragana(prefix)||(native_te_tail&&(!prefix.ends_with("て")&&!prefix.ends_with("で"))))return std::nullopt;
+  if(!Hiragana(prefix)||(native_te_tail&&(!prefix.ends_with("て")&&!prefix.ends_with("で")))||(native_past_tail&&(!prefix.ends_with("た")&&!prefix.ends_with("だ")))||(native_conditional_tail&&!prefix.ends_with("ば")))return std::nullopt;
   const auto ends=RawEndpoints(raw,prefix);
   std::optional<Repair> result;
-  for(size_t split=1;split+(native_polite_tail?3:(native_negative_tail?4:6))<=raw.size();++split){
+  for(size_t split=1;split+(native_polite_tail?3:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?4:6))<=raw.size();++split){
     if(!ends[split])continue;
-    auto found=Find(tail,raw.substr(split),true,honorific_tail,native_te_tail,native_polite_tail,native_negative_tail);
+    auto found=Find(tail,raw.substr(split),true,honorific_tail,native_te_tail,native_polite_tail,native_negative_tail,native_terminal_tail,native_past_tail,native_conditional_tail);
     if(!found)continue;
     if(result)return std::nullopt;
     result=std::move(found);
