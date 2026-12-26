@@ -106,7 +106,7 @@ bool IsLocalRule(const QString& task) {
 }
 
 bool SafeRuleSelection(const QString& task, const QString& text) {
-  if(task=="ollama-protected"){
+  if(OllamaTaskProtectsValues(task.toStdString())){
     // Explicit separate opt-in. Source is never passed to the local daemon
     // in its original form. Refuse secrets, command/code, URLs and paths
     // before masking, and reapply the original strict gate to the result.

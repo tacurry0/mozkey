@@ -1,5 +1,6 @@
 // Licensed under the same terms as Mozc.
 // Fixed synthetic cases only. This binary never opens a live IME session.
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <iostream>
@@ -352,7 +353,7 @@ class Probe {
     if (restricted_) {
       for (const auto& word : out().all_candidate_words().candidates()) {
         const auto& label = word.annotation().description();
-        if (label == "Rekey 読み補正" || label == "Rekey 表現" ||
+        if (label == "Rekey 読み補正" || label == "Rekey 読み補正（ローマ字）" || label == "Rekey 表現" ||
             label == "Rekey 予測") {
           std::cerr << "Unexpected Rekey candidate in restricted mode\n";
           return false;
@@ -568,6 +569,9 @@ class Probe {
         {"mixed_digraph_negative", "kakuninnshnaidekudasai"},
         {"mixed_digraph_output", "sytsuryokushimasu"},
         {"mixed_digraph_identifier_guard", "kakuninnshtekudasaifunction"},
+        {"mixed_two_onsets", "kakuninnshtekudsai"},
+        {"mixed_suffix_two_onsets", "setteinaiyouwokakuninnshtekudsai"},
+        {"mixed_suffix_identifier_guard", "setteinaiyouwokakuninnshtekkudsaifunction"},
 
 
         {"ascii_identifiers", "youroshikufunction"},
@@ -616,6 +620,32 @@ class Probe {
       write(id, "ready");
       if (!Special(KeyEvent::ENTER)) return false;
       write(id, "enter");
+    }
+    // Explicit Space may offer an independently selectable local repair.
+    // Log actual witnesses, never manufacture a candidate if native
+    // segmentation or host scope cannot establish it.
+    for(const auto& [id,keys,expected]:std::array<std::array<std::string_view,3>,2>{{
+        {"mixed_space_request","kakuninshitekudsai","確認してください"},
+        {"mixed_space_suffix","setteinaiyouwokakuninnshtekudsai","設定内容を確認してください"}}}){
+      if(!reset()||!type(keys)||!mature()||!Special(KeyEvent::SPACE)||out().has_result())return false;
+      int candidate_id=-1;
+      for(const auto& word:out().all_candidate_words().candidates()){
+        if(word.has_id()&&word.value()==expected&&
+           word.annotation().description()=="Rekey 読み補正（ローマ字）"){
+          candidate_id=word.id();break;
+        }
+      }
+      if(candidate_id>=0){
+        if(candidate_id!=1)return false;
+        auto* action=Begin(Input::SEND_COMMAND)->mutable_command();
+        action->set_type(SessionCommand::SELECT_CANDIDATE);
+        action->set_id(candidate_id);
+        if(!Eval()||out().has_result()||Preedit()!=expected||
+           !Special(KeyEvent::ENTER)||!out().has_result()||out().result().value()!=expected)return false;
+        std::cout<<"raw-space\t"<<id<<"\tselected\t"<<out().result().value()<<'\n';
+      }else{
+        std::cout<<"raw-space\t"<<id<<"\tabsent\t\n";
+      }
     }
     // An old-generation timer may fire after editing, and a same-generation
     // timer is not permission to show the old text after a focus transition.

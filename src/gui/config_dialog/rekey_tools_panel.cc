@@ -864,6 +864,8 @@ class Tools final : public QDialog {
     BuildRelationDiff(page(QStringLiteral("所属・権限の差分")));
     BuildEventXml(page(QStringLiteral("WindowsイベントXML")));
     BuildSchemaMapping(page(QStringLiteral("表の標準化")));
+    BuildBatchPhrases(page(QStringLiteral("差し込み文")));
+    BuildRecoveryPoints(page(QStringLiteral("復元時刻の照合")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -2284,6 +2286,110 @@ class Tools final : public QDialog {
     for(auto* item:{header,skip})connect(item,&QCheckBox::toggled,this,[=](bool){clear();});
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
     v->addWidget(status);v->addWidget(Hint(QStringLiteral("キーの重複、列名の重複、先頭ゼロ、空欄をそのまま保持します。元レコードは見出しを含む1始まりのレコード番号で、引用符内の改行は数えません。空欄除外は明示選択時のみ。元データの変更・保存・通信はしません。")));
+  }
+
+  void BuildRecoveryPoints(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("復元したい時刻の直前に存在する記録を、A（例：Hyper Backup）とB（例：スナップショット）で別々に照合します。記録は実際の復元成功を保証しません。")));
+    auto input=[=](const char* id,const QString& label,const QString& example){
+      v->addWidget(Hint(label));auto* e=new QPlainTextEdit;e->setObjectName(id);
+      e->setAccessibleName(label);e->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+      e->setPlaceholderText(example);e->setLineWrapMode(QPlainTextEdit::NoWrap);e->setMinimumHeight(60);v->addWidget(e,1);return e;
+    };
+    auto* targets=input("rekeyRecoveryTargets",QStringLiteral("希望時刻（1行1時刻・見出しなし）"),QStringLiteral("2026-12-24 16:35:00"));
+    auto* a=input("rekeyRecoveryA",QStringLiteral("Aの取得済み記録時刻（例：Hyper Backup）"),QStringLiteral("2026-12-24 02:00:00"));
+    auto* b=input("rekeyRecoveryB",QStringLiteral("Bの取得済み記録時刻（例：スナップショット）"),QStringLiteral("2026-12-24 16:00:00"));
+    auto* form=new QFormLayout;
+    auto* zone=new QComboBox;zone->setObjectName("rekeyRecoveryZone");zone->addItems({QStringLiteral("時差指定必須"),QStringLiteral("時差なしはJST"),QStringLiteral("時差なしはUTC")});zone->setCurrentIndex(1);form->addRow(QStringLiteral("時差の扱い"),zone);
+    auto* max_a=new QSpinBox;max_a->setObjectName("rekeyRecoveryMaxA");max_a->setRange(0,527040);max_a->setValue(1440);form->addRow(QStringLiteral("A 記録との差の上限（分）"),max_a);
+    auto* max_b=new QSpinBox;max_b->setObjectName("rekeyRecoveryMaxB");max_b->setRange(0,527040);max_b->setValue(60);form->addRow(QStringLiteral("B 記録との差の上限（分）"),max_b);
+    v->addLayout(form);
+    auto* view=new QComboBox;view->setObjectName("rekeyRecoveryView");view->addItems({QStringLiteral("希望時刻と候補記録の比較"),QStringLiteral("全元記録の確認")});v->addWidget(view);
+    auto* status=Hint(QString());status->setObjectName("rekeyRecoveryStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyRecoveryOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(100);
+    auto result=std::make_shared<rekey_tools::RecoveryPointResult>();
+    auto show=[=]{const auto& s=view->currentIndex()==0?result->text:result->audit;output->setPlainText(QString::fromUtf8(s.data(),s.size()));};
+    auto* run=Action(v,QStringLiteral("各希望時刻の直前記録を照合"),[=]{
+      rekey_tools::RecoveryPointOptions o;o.zone=zone->currentIndex();o.max_age_minutes={max_a->value(),max_b->value()};
+      *result=rekey_tools::CompareRecoveryPoints(targets->toPlainText().toUtf8().toStdString(),a->toPlainText().toUtf8().toStdString(),b->toPlainText().toUtf8().toStdString(),o);
+      const auto& r=*result;show();
+      auto n=[](size_t v){return static_cast<qulonglong>(v);};
+      if(!r.error.empty()){status->setText(QStringLiteral("照合を停止：1行1時刻・上限をご確認ください（%1 / %2行）").arg(QString::fromStdString(r.error)).arg(n(r.error_row)));return;}
+      QString text=QStringLiteral("希望 %1件 / 時刻不正 %2件。貼付記録だけの照合です。").arg(n(r.targets)).arg(n(r.invalid_targets));
+      for(size_t k=0;k<2;++k)text+=QStringLiteral("\n%1：記録 %2 / 不正 %3 / 同時刻重複 %4 / 指定差以内 %5 / 超過 %6 / 以前なし %7 / 複数候補 %8")
+        .arg(k?QStringLiteral("B"):QStringLiteral("A")).arg(n(r.valid[k])).arg(n(r.invalid[k])).arg(n(r.duplicates[k])).arg(n(r.within[k])).arg(n(r.older[k])).arg(n(r.missing[k])).arg(n(r.ties[k]));
+      if(r.formula_like)text+=QStringLiteral("\n貼り付け先を文字列形式にしてください。");
+      status->setText(text);
+    });run->setObjectName("rekeyRecoveryRun");v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示中の表をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyRecoveryCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    for(auto* t:{targets,a,b})connect(t,&QPlainTextEdit::textChanged,this,clear);
+    for(auto* t:{max_a,max_b})connect(t,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    connect(zone,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    v->addWidget(Hint(QStringLiteral("希望より後の記録は候補にしません。元時刻、差、元行、同時刻重複、不正行を確認できます。記録なしは復元不可と断定しません。実際に現在残っている世代・バックアップの内容・復元検証は別途確認してください。入力の自動保存・通信・復元操作なし。")));
+    v->addStretch();
+  }
+
+  void BuildBatchPhrases(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("台帳の各行から連絡文・作業報告の下書きを作ります。列名と {{rekey-input:列名}} を完全一致で対応させ、作成済み本文を1件ずつ確認できます。送信機能はありません。")));
+    auto* format=new QComboBox;format->setObjectName("rekeyBatchPhraseFormat");
+    format->addItems({QStringLiteral("TSV（Excel貼り付け）"),QStringLiteral("CSV")});v->addWidget(format);
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyBatchPhraseSource");
+    source->setAccessibleName(QStringLiteral("差し込む表（先頭は列名）"));
+    source->setPlaceholderText(QStringLiteral("端末名\t対応日\t備考\nDEMO-PC\t2027/01/12\t再起動後の確認"));
+    source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);source->setMinimumHeight(100);source->setLineWrapMode(QPlainTextEdit::NoWrap);v->addWidget(source,1);
+    auto* pattern=new QPlainTextEdit;pattern->setObjectName("rekeyBatchPhrasePattern");
+    pattern->setAccessibleName(QStringLiteral("差し込み文のテンプレート"));
+    pattern->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);pattern->setMinimumHeight(95);
+    pattern->setPlaceholderText(QStringLiteral("対象：{{rekey-input:端末名}}\n対応日：{{rekey-input:対応日}}\n備考：{{rekey-input:備考}}"));
+    v->addWidget(pattern,1);
+    auto* row=new QComboBox;row->setObjectName("rekeyBatchPhraseRow");row->setAccessibleName(QStringLiteral("下書きの元レコード"));row->setEnabled(false);
+    auto* status=Hint(QString());status->setObjectName("rekeyBatchPhraseStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyBatchPhraseOutput");output->setReadOnly(true);output->setMinimumHeight(100);
+    auto result=std::make_shared<rekey_tools::BatchPhraseResult>();
+    auto* copy=Action(v,QStringLiteral("選択中の下書きをコピー"),[this,row,result]{
+      const int i=row->currentIndex();if(i>=0&&static_cast<size_t>(i)<result->rows.size()&&result->rows[i].issue.empty()&&!result->rows[i].text.empty())
+        CopyText(QString::fromStdString(result->rows[i].text));
+    });copy->setObjectName("rekeyBatchPhraseCopy");copy->setEnabled(false);
+    auto* all=Action(v,QStringLiteral("全行の状態・本文をTSVでコピー"),[this,result]{if(!result->tsv.empty())CopyText(QString::fromStdString(result->tsv));});
+    all->setObjectName("rekeyBatchPhraseCopyAll");all->setEnabled(false);
+    auto show=[=]{
+      int i=row->currentIndex();output->clear();copy->setEnabled(false);
+      if(i<0||static_cast<size_t>(i)>=result->rows.size())return;
+      const auto& item=result->rows[i];
+      if(item.issue.empty()){output->setPlainText(QString::fromStdString(item.text));copy->setEnabled(!item.text.empty());}
+      else output->setPlainText(QStringLiteral("下書き未作成\n確認：")+QString::fromStdString(item.issue));
+    };
+    auto clear=[=]{*result={};row->clear();row->setEnabled(false);status->clear();output->clear();copy->setEnabled(false);all->setEnabled(false);};
+    auto* run=Action(v,QStringLiteral("行ごとに下書きを作成"),[=]{
+      clear();
+      *result=rekey_tools::MergeBatchPhrases(source->toPlainText().toUtf8().toStdString(),format->currentIndex()==1,
+          pattern->toPlainText().toUtf8().toStdString(),rekey_tools::LocalTemplateClock());
+      if(!result->error.empty()){
+        QString msg=QStringLiteral("入力形式・列名・上限を確認してください。");
+        if(result->error=="fields"||result->error=="template")msg=QStringLiteral("有効なテンプレートと明示差し込み欄が必要です。");
+        else if(result->error=="missing_header")msg=QStringLiteral("必要な元列がありません：")+QString::fromStdString(result->missing_field);
+        else if(result->error=="headers")msg=QStringLiteral("元表の列名が空欄・不正・重複しています。");
+        else if(result->error=="rectangle")msg=QStringLiteral("元表の列数が行によって異なります。");
+        else if(result->error=="output_limit")msg=QStringLiteral("出力上限を超えました。対象を分割してください。");
+        status->setText(msg);return;
+      }
+      for(const auto& item:result->rows)row->addItem(QStringLiteral("元レコード %1：%2").arg(static_cast<qulonglong>(item.row)).arg(item.issue.empty()?QStringLiteral("作成済"):QStringLiteral("要確認")));
+      row->setEnabled(!result->rows.empty());all->setEnabled(!result->tsv.empty());show();
+      QString msg=QStringLiteral("作成 %1件 / 空欄 %2件 / 不正 %3件。全件を確認してからコピーしてください。")
+          .arg(static_cast<qulonglong>(result->generated)).arg(static_cast<qulonglong>(result->missing)).arg(static_cast<qulonglong>(result->invalid));
+      if(result->formula_like)msg+=QStringLiteral(" 式に見える本文があります。Excelは文字列形式へ貼り付けてください。");
+      status->setText(msg);
+    });run->setObjectName("rekeyBatchPhraseRun");
+    // Move action buttons after the preview without changing their handlers.
+    v->removeWidget(copy);v->removeWidget(all);v->addWidget(status);v->addWidget(row);v->addWidget(output,1);
+    v->addWidget(copy);v->addWidget(all);
+    connect(row,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    connect(source,&QPlainTextEdit::textChanged,this,clear);connect(pattern,&QPlainTextEdit::textChanged,this,clear);
+    connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    v->addWidget(Hint(QStringLiteral("同じ列名は1列だけ。空欄や不正値の行は本文を生成しません。表の元レコード順、先頭ゼロ、引用符内改行を保持。時計変数は生成時の同じ時刻を使用し、セル内の変数は文字列のままです。入力や結果の自動保存・通信・送信・自動コピーなし。")));
+    v->addStretch();
   }
 
   void BuildSchemaMapping(QVBoxLayout* v) {

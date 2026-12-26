@@ -73,6 +73,8 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"所属・権限の差分 グループ メンバー アクセス リスト AD ACL 権限 所属 membership relation permissions"},
   {2,"WindowsイベントXML イベントビューアー XML ログ イベント ID システム EventData Provider windows event xml"},
   {3,"表の標準化 列対応 列名 変換 提出形式 スキーマ 別名 ひな形 schema mapping normalize export alias template"},
+  {3,"差し込み文 一括 下書き 案内 通知 台帳 定型文 文章 csv tsv mail merge batch draft"},
+  {2,"復元時刻の照合 復元候補 スナップショット バックアップ 時点 世代 RPO restore point snapshot recovery"},
 };
 // Explicit pin preferences only. The page ids are stable; appending
 // a tool never changes the meaning of existing pins. No use/visit history.
@@ -2890,6 +2892,94 @@ inline ParsedTable ParseTable(std::string_view input, char source) {
   if (!ended_row && !push_row()) return fail("limit");
   if (table.empty()) return fail("size");
   return result;
+}
+
+// Local batch drafts from explicitly pasted table data. Always match full
+// field names to unique headings, never recurse into inserted values,
+// infer mail recipients, send messages, or modify registered templates.
+struct BatchPhraseRow {
+  size_t row=0;
+  std::string text,issue;
+};
+struct BatchPhraseResult {
+  std::vector<BatchPhraseRow> rows;
+  std::string tsv,error,missing_field;
+  size_t generated=0,missing=0,invalid=0,error_row=0;
+  bool formula_like=false;
+};
+inline bool SafeBatchPhraseText(std::string_view text) {
+  if(text.empty()||text.size()>4096)return false;
+  std::string normalized(text);
+  for(size_t i=0;i<text.size();++i){
+    if(text[i]=='\r'&&(i+1>=text.size()||text[i+1]!='\n'))return false;
+    if(text[i]=='\r'||text[i]=='\n'||text[i]=='\t')normalized[i]=' ';
+  }
+  return SafeManualFieldText(normalized,false);
+}
+inline BatchPhraseResult MergeBatchPhrases(std::string_view input,bool csv,
+                                            std::string_view source,TemplateClock clock){
+  BatchPhraseResult r;
+  auto fail=[](std::string error,size_t row=0,std::string field={}){
+    BatchPhraseResult out;out.error=std::move(error);out.error_row=row;out.missing_field=std::move(field);return out;
+  };
+  if(!SafeBatchPhraseText(source))return fail("template");
+  const auto expanded=ExpandLocalTemplate(source,clock);
+  if(!expanded)return fail("template");
+  const auto manual_slots=ManualTemplateSlots(*expanded);
+  const auto fields=ManualTemplateFields(*expanded);
+  if(!manual_slots||!fields||fields->empty())return fail("fields");
+  const auto parsed=ParseTable(input,csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& table=parsed.rows;
+  if(table.size()<2||table.size()>257)return fail("rows");
+  const auto& headings=table.front();
+  std::map<std::string,size_t> columns;
+  for(size_t j=0;j<headings.size();++j)
+    if(!SafeBatchPhraseText(headings[j])||!columns.emplace(headings[j],j).second)return fail("headers",1);
+  for(const auto& field:*fields)
+    if(!columns.count(field))return fail("missing_header",1,field);
+  for(size_t i=1;i<table.size();++i)if(table[i].size()!=headings.size())return fail("rectangle",i+1);
+  r.tsv="元レコード\t状態\t確認項目\t本文";
+  constexpr size_t kOutput=1048576;
+  auto append=[&](std::string_view value){
+    const auto first=value.find_first_not_of(" \t\r\n");
+    r.formula_like|=first!=value.npos&&std::string_view("=+-@").find(value[first])!=value.npos;
+    const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+    if(quote)r.tsv+='\"';
+    for(char c:value){if(c=='\"')r.tsv+='\"';r.tsv+=c;if(r.tsv.size()>kOutput)return false;}
+    if(quote)r.tsv+='\"';
+    return r.tsv.size()<=kOutput;
+  };
+  for(size_t i=1;i<table.size();++i){
+    BatchPhraseRow row;row.row=i+1;bool missing=false,invalid=false;
+    std::string issue;
+    for(const auto& field:*fields){
+      const auto& value=table[i][columns.at(field)];
+      if(!value.empty()&&SafeBatchPhraseText(value))continue;
+      if(!issue.empty())issue+=" / ";
+      issue+=field;issue+=value.empty()?"：空欄":"：不正値";
+      missing|=value.empty();invalid|=!value.empty();
+    }
+    if(!missing&&!invalid){
+      size_t previous=0;
+      for(const auto& slot:*manual_slots){
+        row.text+=std::string_view(*expanded).substr(previous,slot.start-previous);
+        row.text+=table[i][columns.at(slot.name)];
+        previous=slot.end;
+        if(row.text.size()>16384)break;
+      }
+      if(row.text.size()<=16384)row.text+=std::string_view(*expanded).substr(previous);
+      if(row.text.size()>16384){row.text.clear();issue="本文の上限";invalid=true;}
+    }
+    row.issue=std::move(issue);
+    if(invalid)++r.invalid;else if(missing)++r.missing;else ++r.generated;
+    const std::string state=invalid?"不正・要確認":missing?"空欄・要確認":"作成済";
+    r.tsv+='\n';
+    const std::array<std::string,4> out={std::to_string(row.row),state,row.issue,row.text};
+    for(size_t j=0;j<out.size();++j){if(j)r.tsv+='\t';if(!append(out[j]))return fail("output_limit");}
+    r.rows.push_back(std::move(row));
+  }
+  return r;
 }
 
 // Spreadsheet-friendly bulk phrase import/export. Input is explicit pasted
@@ -7142,6 +7232,101 @@ inline CadenceResult AuditCadence(std::string_view input,const CadenceOptions& o
     else if(x.slot==SIZE_MAX)row[1]="予定枠外";
     else{row[1]=groups[x.slot].size()==1?"単一記録":"複数記録・要確認";row[2]=FormatTimestamp(grid[x.slot]).jst;row[3]=TimestampDeltaMillis(*x.delta);}
     row.insert(row.end(),rows[i].begin(),rows[i].end());if(!append(r.audit,row))return fail("limit",i+1);
+  }
+  return r;
+}
+
+// Compare only pasted observation times with explicit requested times.
+// A listed record is not evidence of successful backup or recoverability.
+struct RecoveryPointOptions {
+  int zone=1;
+  std::array<int,2> max_age_minutes={1440,60};
+};
+struct RecoveryPointResult {
+  std::string text,audit,error;
+  std::array<size_t,2> valid{},invalid{},duplicates{},within{},older{},missing{},ties{};
+  size_t targets=0,invalid_targets=0,error_row=0;
+  bool formula_like=false;
+};
+inline RecoveryPointResult CompareRecoveryPoints(std::string_view targets,
+    std::string_view a,std::string_view b,const RecoveryPointOptions& o) {
+  RecoveryPointResult r;
+  auto fail=[&](std::string reason,size_t row=0){r={};r.error=std::move(reason);r.error_row=row;return r;};
+  if(o.zone<0||o.zone>2||std::any_of(o.max_age_minutes.begin(),o.max_age_minutes.end(),
+     [](int m){return m<0||m>527040;}))return fail("limits");
+  if(targets.empty()||targets.size()>262144||a.size()>262144||b.size()>262144)return fail("size");
+  const auto query=ParseTable(targets,'\t');
+  if(!query.error.empty()||query.rows.size()>512)return fail("targets");
+  for(size_t i=0;i<query.rows.size();++i)if(query.rows[i].size()!=1)return fail("target_column",i+1);
+  std::array<ParsedTable,2> src;
+  const std::array<std::string_view,2> inputs={a,b};
+  using Index=std::map<int64_t,std::vector<size_t>>;
+  std::array<Index,2> index;
+  std::array<std::vector<std::optional<int64_t>>,2> times;
+  for(size_t k=0;k<2;++k){
+    if(inputs[k].empty())continue;
+    src[k]=ParseTable(inputs[k],'\t');
+    if(!src[k].error.empty()||src[k].rows.size()>2048)return fail(k?"source_b":"source_a");
+    for(size_t i=0;i<src[k].rows.size();++i){
+      if(src[k].rows[i].size()!=1)return fail(k?"source_b_column":"source_a_column",i+1);
+      auto at=IntervalEndpoint(src[k].rows[i][0],o.zone);times[k].push_back(at);
+      if(!at){++r.invalid[k];continue;}
+      auto& rows=index[k][*at];if(!rows.empty())++r.duplicates[k];
+      rows.push_back(i+1);++r.valid[k];
+    }
+  }
+  auto append=[&](std::string& text,const TableRow& row){
+    if(!text.empty())text+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)text+='\t';const auto& v=row[i];const auto at=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=at!=v.npos&&std::string_view("=+-@").find(v[at])!=v.npos;
+      bool quote=v.find_first_of("\t\r\n\"")!=v.npos;
+      if(quote)text+='\"';for(char c:v){if(c=='\"')text+='\"';text+=c;if(text.size()>1048576)return false;}
+      if(quote)text+='\"';if(text.size()>1048576)return false;
+    }return true;
+  };
+  if(!append(r.text,{"希望元行","希望時刻原文","希望時刻(JST)",
+    "A 判定（記録のみ）","A 時刻(JST)","A 経過時間","A 元行","A 同時刻件数",
+    "B 判定（記録のみ）","B 時刻(JST)","B 経過時間","B 元行","B 同時刻件数"}))return fail("limit");
+  for(size_t i=0;i<query.rows.size();++i){
+    ++r.targets;const auto& raw=query.rows[i][0];const auto at=IntervalEndpoint(raw,o.zone);
+    TableRow row={std::to_string(i+1),raw,at?FormatTimestamp(*at).jst:""};
+    if(!at)++r.invalid_targets;
+    for(size_t k=0;k<2;++k){
+      TableRow found(5);
+      if(!at)found[0]="希望時刻不正";
+      else {
+        auto it=index[k].upper_bound(*at);
+        if(it==index[k].begin()){found[0]="以前の記録なし";++r.missing[k];}
+        else {
+          --it;const int64_t stamp=it->first;
+          found[1]=FormatTimestamp(stamp).jst;
+          found[4]=std::to_string(it->second.size());
+          if(it->second.size()==1)found[3]=std::to_string(it->second.front());
+          else {++r.ties[k];found[0]="同時刻複数・要確認";}
+          // A prior timestamp may be across the entire civil-time range.
+          // Never overflow or fabricate a duration.
+          if(stamp<0&&*at>INT64_MAX+stamp)found[0]="期間上限・要確認";
+          else{
+            const int64_t age=*at-stamp;
+            found[2]=IntervalClock(age);
+            const bool within=age<=int64_t{o.max_age_minutes[k]}*60000000000LL;
+            if(it->second.size()==1){found[0]=within?"指定差以内":"指定差超過";if(within)++r.within[k];else ++r.older[k];}
+          }
+          if(r.invalid[k])found[0]+="（不正原行あり）";
+        }
+      }
+      row.insert(row.end(),found.begin(),found.end());
+    }
+    if(!append(r.text,row))return fail("limit",i+1);
+  }
+  if(!append(r.audit,{"入力元","元行","時刻原文","時刻(JST)","状態","同時刻件数"}))return fail("limit");
+  for(size_t k=0;k<2;++k){
+    for(size_t i=0;i<times[k].size();++i){
+      const auto at=times[k][i];const size_t count=at?index[k].at(*at).size():0;
+      if(!append(r.audit,{k?"B":"A",std::to_string(i+1),src[k].rows[i][0],
+        at?FormatTimestamp(*at).jst:"",!at?"時刻不正":count>1?"同時刻複数":"時刻記録",at?std::to_string(count):""}))return fail("limit",i+1);
+    }
   }
   return r;
 }

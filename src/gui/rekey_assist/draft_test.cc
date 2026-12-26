@@ -248,8 +248,30 @@ TEST(DraftTest, OllamaLocalOnlyGateRejectsCloudRemoteAndMalformedModels) {
   EXPECT_FALSE(SafePreview("ollama-proof","English output"));
   EXPECT_TRUE(SafePreview("ollama-proof",QStringLiteral("確認してください。")));
 }
+TEST(DraftTest, OllamaRuntimePresetsAndMeasuredSpeed) {
+  const auto* standard=FindOllamaRuntimePreset("standard");
+  const auto* light=FindOllamaRuntimePreset("light");
+  const auto* longer=FindOllamaRuntimePreset("long");
+  ASSERT_TRUE(standard&&light&&longer);
+  EXPECT_EQ(standard->context,4096); EXPECT_EQ(standard->predict,512);
+  EXPECT_EQ(standard->timeout_ms,90000);
+  EXPECT_EQ(light->context,2048); EXPECT_EQ(light->predict,256);
+  EXPECT_EQ(light->timeout_ms,180000);
+  EXPECT_EQ(longer->context,8192); EXPECT_EQ(longer->predict,1024);
+  EXPECT_FALSE(FindOllamaRuntimePreset("arbitrary"));
+  for(const auto& preset:kOllamaRuntimePresets){
+    EXPECT_FALSE(ValidOllamaInputSize(preset,0));
+    EXPECT_TRUE(ValidOllamaInputSize(preset,preset.input_bytes));
+    EXPECT_FALSE(ValidOllamaInputSize(preset,preset.input_bytes+1));
+    EXPECT_EQ(OllamaMeasuredTokensPerSecond(preset,120,30000000000.0),4.0);
+    EXPECT_FALSE(OllamaMeasuredTokensPerSecond(preset,preset.predict+1,1e9));
+    EXPECT_FALSE(OllamaMeasuredTokensPerSecond(preset,1.5,1e9));
+    EXPECT_FALSE(OllamaMeasuredTokensPerSecond(preset,10,0));
+    EXPECT_FALSE(OllamaMeasuredTokensPerSecond(preset,10,1e15));
+  }
+}
 TEST(DraftTest, OllamaExplicitCatalogTranslationAndBusinessModes) {
-  EXPECT_EQ(kOllamaTasks.size(),11);
+  EXPECT_EQ(kOllamaTasks.size(),14);
   for(const auto& task:kOllamaTasks){
     EXPECT_EQ(FindOllamaTask(task.id),&task);
     EXPECT_TRUE(OllamaInstruction(task.id).starts_with(task.instruction));
@@ -288,6 +310,32 @@ TEST(DraftTest, ProtectedOllamaBusinessTextPreservesOrderedValues) {
   EXPECT_FALSE(SafeRuleSelection("ollama-protected",QStringLiteral("netshで確認します。")));
   EXPECT_FALSE(SafeRuleSelection("ollama-protected",QStringLiteral("https://example.invalidを確認します。")));
   EXPECT_FALSE(SafeRuleSelection("ollama-protected",QStringLiteral("管理番号【REKEYAA】を確認します。")));
+}
+TEST(DraftTest, ProtectedBusinessSummaryMailAndBullets) {
+  const QString source=QStringLiteral("検証環境のバックアップは08:15に完了。対象は120件。うち2件は権限確認が必要。結果は担当者が確認後に共有予定。");
+  const auto bytes=source.toUtf8();
+  const auto plan=MaskOllamaValues(std::string_view(bytes.constData(),bytes.size()));
+  ASSERT_TRUE(plan);
+  EXPECT_EQ(plan->values,(std::vector<std::string>{"08:15","120","2"}));
+  for(auto id:{"ollama-protected","ollama-protected-summary","ollama-protected-mail","ollama-protected-bullets"}){
+    ASSERT_TRUE(OllamaTaskProtectsValues(id));
+    EXPECT_FALSE(FindOllamaTask(id)->reviewable);
+    EXPECT_TRUE(OllamaInstruction(id).find("Copy every marker verbatim")!=std::string::npos);
+    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(id),source));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("パスワードは1234です。")));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("netshで確認します。")));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("https://example.invalidを確認します。")));
+    EXPECT_FALSE(RestoreOllamaValues(*plan,"完了しました。"));
+    EXPECT_FALSE(RestoreOllamaValues(*plan,"【REKEYAB】と【REKEYAA】、【REKEYAC】。"));
+    EXPECT_FALSE(RestoreOllamaValues(*plan,plan->masked+"【REKEYAA】"));
+    EXPECT_FALSE(RestoreOllamaValues(*plan,plan->masked+"99"));
+  }
+  EXPECT_EQ(RestoreOllamaValues(*plan,"バックアップは【REKEYAA】に完了、【REKEYAB】件中【REKEYAC】件は権限確認が必要です。担当者の確認後に共有予定です。"),
+      "バックアップは08:15に完了、120件中2件は権限確認が必要です。担当者の確認後に共有予定です。");
+  for(auto id:{"ollama-summary","ollama-mail","ollama-bullets","ollama-protected-custom"}){
+    EXPECT_FALSE(OllamaTaskProtectsValues(id));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),source));
+  }
 }
 TEST(DraftTest, StructuredQuickReplyPreservesExplicitScheduleAndValues) {
   const auto r=Suggestions("quick-reply",QStringLiteral("種類：日程\n第一希望：7日\n調整可能：8日\n同席：田中さん"));

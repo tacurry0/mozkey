@@ -58,7 +58,14 @@ class AssistantContractTest(unittest.TestCase):
             'return v.isBool()&&v.toBool();',
             'ValidLocalModelRecord(true,',
             '!models_.contains(model_)',
-            'const auto reply=JsonObject(OllamaHttp("/api/chat",&body,65536,*this,timer));',
+            'const auto* preset=FindOllamaRuntimePreset(preset_.toStdString());',
+            'ValidOllamaInputSize(*preset,static_cast<size_t>(data_.size()))',
+            'if(OllamaTaskProtectsValues(task_.toStdString())){',
+            'protected_plan=MaskOllamaValues(std::string_view(data_.constData(),data_.size()));',
+            'RestoreOllamaValues(*protected_plan',
+            '{"num_ctx",preset->context},{"num_predict",preset->predict}',
+            'const int timeout_ms=model_.isEmpty()?90000:preset->timeout_ms;',
+            'const auto reply=JsonObject(OllamaHttp("/api/chat",&body,65536,*this,timer,timeout_ms));',
         ):
             self.assertIn(required, local)
         self.assertEqual(local.count('child.start(executable,args);'), 1)

@@ -36,8 +36,10 @@ def sample(enabled):
         event(case, 'ready', before='通常候補')
         event(case, 'enter', result='通常候補')
     event('mixed_digraph_identifier_guard', 'enter', result='確認shてくださいIT')
+    event('mixed_suffix_identifier_guard', 'enter', result='設定内容を確認shてくdさいIT')
     event('mixed_raw_identifier_guard', 'enter', result='確認してくdさいIT')
     event('mixed_raw_exact_guard', 'enter', result='確認してください')
+    rows.extend(['raw-space\tmixed_space_request\tabsent\t','raw-space\tmixed_space_suffix\tabsent\t'])
     for i in range(144):
         event(f'other{i}', 'after-typing', before='仮')
     if enabled:
@@ -148,10 +150,29 @@ class WindowsPreviewGateTest(unittest.TestCase):
         for damaged in (
             good.replace(f'preview\t{case}\tenter\t\t{expected}',f'preview\t{case}\tenter\t\t通常候補'),
             good.replace('確認shてくださいIT',expected),
+            good.replace('設定内容を確認shてくdさいIT',gate.DIGRAPH_POSITIVES['mixed_suffix_two_onsets']),
             '\n'.join(row for row in good.splitlines() if not row.startswith(f'preview\t{case}\t')),
         ):
             with self.assertRaises(ValueError):
                 gate.verify_trace(damaged, 'max', 228, live=True, zenz=False)
+
+    def test_explicit_raw_space_requires_eligible_manual_selection(self):
+        good=sample(True).replace('raw-space\tmixed_space_request\tabsent\t',
+                                  'raw-space\tmixed_space_request\tselected\t確認してください')
+        gate.verify_trace(good,'max',228,live=True,zenz=False)
+        for damaged in (
+            good.replace('raw-space\tmixed_space_request\tselected\t確認してください',
+                         'raw-space\tmixed_space_request\tselected\t確認してくたさい'),
+            good.replace('raw-space\tmixed_space_suffix\tabsent\t\n',''),
+            good.replace('raw-space\tmixed_space_request\tselected\t確認してください',
+                         'raw-space\tmixed_space_request\tabsent\t確認してください'),
+        ):
+            with self.assertRaises(ValueError):
+                gate.verify_trace(damaged,'max',228,live=True,zenz=False)
+        disabled=sample(False).replace('raw-space\tmixed_space_request\tabsent\t',
+                                       'raw-space\tmixed_space_request\tselected\t確認してください')
+        with self.assertRaises(ValueError):
+            gate.verify_trace(disabled,'standard',228,live=True,zenz=False)
 
     def test_standard_mode_cannot_enable_preview(self):
         good = sample(False)

@@ -25,10 +25,11 @@ class LocalJob final : public QThread {
  public:
   LocalJob(Addon addon, QByteArray data);
   // Empty model means explicit discovery only, never a draft request.
-  LocalJob(QString model, QString task, QByteArray data);
+  LocalJob(QString model, QString task, QByteArray data, QString preset = QStringLiteral("standard"));
   const QStringList& models() const { return models_; }
   const QString& error() const { return error_; }
   const QString& result() const { return result_; }
+  const QString& performance() const { return performance_; }
 
  protected:
   void run() override;
@@ -39,6 +40,8 @@ class LocalJob final : public QThread {
   bool ollama_ = false;
   QString model_;
   QString task_;
+  QString preset_;
+  QString performance_;
   QStringList models_;
   QString error_;
   QByteArray data_;

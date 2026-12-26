@@ -105,10 +105,10 @@ namespace {
 // -q disables user curl config. No proxies, redirects, arbitrary URLs or
 // model downloads. JSON is stdin, never an argument or a temporary file.
 std::optional<QByteArray> OllamaHttp(const QString& path,const QByteArray* body,
-                                     int limit,QThread& owner,const QElapsedTimer& timer) {
+                                     int limit,QThread& owner,const QElapsedTimer& timer,int timeout_ms) {
   if(path!="/api/status"&&path!="/api/tags"&&path!="/api/chat")return std::nullopt;
   if((path=="/api/chat")!=(body!=nullptr))return std::nullopt;
-  const int remaining=90000-static_cast<int>(timer.elapsed());
+  const int remaining=timeout_ms-static_cast<int>(timer.elapsed());
   if(remaining<=0||owner.isInterruptionRequested())return std::nullopt;
   wchar_t system_dir[MAX_PATH]={};
   const UINT length=GetSystemDirectoryW(system_dir,MAX_PATH);
@@ -141,7 +141,7 @@ std::optional<QByteArray> OllamaHttp(const QString& path,const QByteArray* body,
   child.closeWriteChannel();
   QByteArray response;
   while(child.state()!=QProcess::NotRunning){
-    if(owner.isInterruptionRequested()||timer.elapsed()>=90000){
+    if(owner.isInterruptionRequested()||timer.elapsed()>=timeout_ms){
       child.kill();child.waitForFinished(1000);response.fill(0);return std::nullopt;
     }
     child.waitForReadyRead(30);
@@ -198,20 +198,26 @@ QStringList LocalModels(const std::optional<QJsonObject>& data) {
 }  // namespace
 #endif
 
-LocalJob::LocalJob(QString model,QString task,QByteArray data)
+LocalJob::LocalJob(QString model,QString task,QByteArray data,QString preset)
     : addon_{QString(),false},ollama_(true),model_(std::move(model)),
-      task_(std::move(task)),data_(std::move(data)) {}
+      task_(std::move(task)),preset_(std::move(preset)),data_(std::move(data)) {}
 
 void LocalJob::RunOllama() {
 #ifdef _WIN32
   QElapsedTimer timer;timer.start();
+  const auto* preset=FindOllamaRuntimePreset(preset_.toStdString());
+  if(!preset){data_.fill(0);return;}
+  const int timeout_ms=model_.isEmpty()?90000:preset->timeout_ms;
+  if(!model_.isEmpty()&&!ValidOllamaInputSize(*preset,static_cast<size_t>(data_.size()))){
+    error_=QStringLiteral("選んだ設定の入力上限を超えました。文章は送信していません。");data_.fill(0);return;
+  }
   // No draft is sent until every preflight gate succeeds. Status is an
   // experimental Ollama endpoint: older versions fail closed.
-  if(!CloudDisabled(JsonObject(OllamaHttp("/api/status",nullptr,65536,*this,timer)))){
+  if(!CloudDisabled(JsonObject(OllamaHttp("/api/status",nullptr,65536,*this,timer,timeout_ms)))){
     error_=QStringLiteral("Ollamaのクラウド無効状態を確認できません。OLLAMA_NO_CLOUD=1で再起動し、対応版のローカルサーバーを起動してください。文章は送信していません。");
     data_.fill(0);return;
   }
-  models_=LocalModels(JsonObject(OllamaHttp("/api/tags",nullptr,1048576,*this,timer)));
+  models_=LocalModels(JsonObject(OllamaHttp("/api/tags",nullptr,1048576,*this,timer,timeout_ms)));
   if(model_.isEmpty()){
     if(models_.isEmpty())error_=QStringLiteral("確認できるGGUFのローカルモデルがありません。モデルの一覧を確認してください。");
     return;
@@ -231,29 +237,33 @@ void LocalJob::RunOllama() {
   if(original.toUtf8()!=data_||!SafeRuleSelection(task_,original)){data_.fill(0);return;}
   std::optional<OllamaProtectedDraft> protected_plan;
   QString text=original;
-  if(task_=="ollama-protected"){
+  if(OllamaTaskProtectsValues(task_.toStdString())){
     protected_plan=MaskOllamaValues(std::string_view(data_.constData(),data_.size()));
     if(!protected_plan){data_.fill(0);return;}
     text=QString::fromUtf8(protected_plan->masked.data(),static_cast<qsizetype>(protected_plan->masked.size()));
-    if(!SafeSelection(text)){data_.fill(0);return;}
+    if(!SafeSelection(text)||!ValidOllamaInputSize(*preset,static_cast<size_t>(text.toUtf8().size()))){
+      error_=QStringLiteral("保護後の文章が設定の上限を超えたか、条件を満たしません。文章は送信していません。");data_.fill(0);return;
+    }
   }
   QByteArray body=QJsonDocument(QJsonObject{
     {"model",model_},{"stream",false},{"think",false},
-    {"options",QJsonObject{{"num_ctx",4096},{"num_predict",512},{"temperature",0.1}}},
+    {"options",QJsonObject{{"num_ctx",preset->context},{"num_predict",preset->predict},{"temperature",0.1}}},
     {"messages",QJsonArray{QJsonObject{{"role","system"},{"content",instruction}},
                             QJsonObject{{"role","user"},{"content",text}}}}
   }).toJson(QJsonDocument::Compact);
   data_.fill(0);
   // Recheck immediately before POST, even after local model discovery.
-  if(!CloudDisabled(JsonObject(OllamaHttp("/api/status",nullptr,65536,*this,timer)))){
+  if(!CloudDisabled(JsonObject(OllamaHttp("/api/status",nullptr,65536,*this,timer,timeout_ms)))){
     body.fill(0);error_=QStringLiteral("ローカル専用状態が変わったため、文章は送信していません。");return;
   }
-  const auto reply=JsonObject(OllamaHttp("/api/chat",&body,65536,*this,timer));
+  const auto reply=JsonObject(OllamaHttp("/api/chat",&body,65536,*this,timer,timeout_ms));
   body.fill(0);
   if(!reply||reply->value("model").toString()!=model_||
      !reply->value("done").isBool()||!reply->value("done").toBool()||
      reply->value("done_reason").toString()!="stop"||isInterruptionRequested()){
-    error_=QStringLiteral("ローカルモデルの応答が完了しませんでした。途中の文章は候補にしません。");return;
+    error_=reply&&reply->value("done_reason").toString()=="length"?
+      QStringLiteral("生成上限に達したため、途中の文章は破棄しました。短い範囲を選ぶか、長文設定を使用してください。"):
+      QStringLiteral("ローカルモデルの応答が完了しませんでした。途中の文章は候補にしません。");return;
   }
   const auto message=reply->value("message").toObject();
   if(message.value("role").toString()!="assistant"||
@@ -275,6 +285,13 @@ void LocalJob::RunOllama() {
     const auto candidate=QString::fromUtf8(restored->data(),static_cast<qsizetype>(restored->size()));
     if(SafePreview(task_,candidate))result_=candidate;
   }else if(!content.isEmpty()&&content.toUtf8().size()<=16384)result_=content;
+  if(!result_.isEmpty()){
+    const auto count=reply->value("eval_count"),duration=reply->value("eval_duration");
+    const auto rate=count.isDouble()&&duration.isDouble()?
+      OllamaMeasuredTokensPerSecond(*preset,count.toDouble(),duration.toDouble()):std::nullopt;
+    performance_=QStringLiteral("処理時間 %1秒").arg(timer.elapsed()/1000.0,0,'f',1);
+    if(rate)performance_+=QStringLiteral(" / 生成 %1 tokens/s").arg(*rate,0,'f',2);
+  }
 #else
   error_=QStringLiteral("Ollama連携はWindows用です。");
   data_.fill(0);

@@ -2114,9 +2114,27 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
   const bool exact_long = reading == "yろしくおねがいします" &&
       (exact_raw == "yroshikuonegaishimasu" ||
        exact_raw == "yrosikuonegaisimasu");
-  const auto mixed = exact_raw.empty() ? std::nullopt :
+  auto mixed = exact_raw.empty() ? std::nullopt :
       rekey_mixed::Find(std::string_view(reading.data(),reading.size()),
                         std::string_view(exact_raw.data(),exact_raw.size()));
+  size_t mixed_prefix_segments=0;
+  // Work phrases in real sentences often follow an already-converted
+  // object/locative phrase. Recognize only a complete suffix at an actual
+  // segment boundary with an exact raw split and a clean particle prefix.
+  if(!mixed&&!exact_short&&!exact_long&&!exact_raw.empty()&&count>1){
+    size_t boundary=0;
+    for(size_t i=0;i+1<count;++i){
+      boundary+=segments_.conversion_segment(i).key().size();
+      if(boundary>=reading.size())break;
+      auto candidate=rekey_mixed::FindSuffixAtBoundary(
+          std::string_view(reading.data(),reading.size()),
+          std::string_view(exact_raw.data(),exact_raw.size()),boundary);
+      if(!candidate)continue;
+      if(mixed)return {};
+      mixed=std::move(candidate);
+      mixed_prefix_segments=i+1;
+    }
+  }
   if (exact_short || exact_long || mixed.has_value()) {
     if (PinnedCandidateStore::Instance().Lookup(reading).has_value()) return {};
     constexpr uint32_t protected_top =
@@ -2129,7 +2147,8 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
         converter::Attribute::PARTIALLY_KEY_CONSUMED |
         converter::Attribute::NUMBER | converter::Attribute::ENGLISH;
     absl::string_view rest = reading;
-    std::string native;
+    std::string native, native_prefix;
+    size_t native_index=0;
     for (const Segment& segment : segments_.conversion_segments()) {
       if (segment.segment_type() != Segment::FREE || segment.key().empty() ||
           segment.candidates_size() == 0 || !rest.starts_with(segment.key())) {
@@ -2148,10 +2167,11 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
           return {};
         }
       }
-      if(mixed&&mixed->onset_count==2&&
+      if(mixed&&(mixed->onset_count==2||mixed_prefix_segments>0)&&
          !rekey_mixed::NativeAsciiRunsEqual(
              std::string_view(segment.key().data(),segment.key().size()),top.value))return {};
-      native += top.value;
+      if(native_index++<mixed_prefix_segments)native_prefix+=top.value;
+      else native+=top.value;
       rest.remove_prefix(segment.key().size());
     }
     if (!rest.empty()) return {};
@@ -2168,7 +2188,7 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
       if (script!=Util::HIRAGANA && script!=Util::KATAKANA &&
           script!=Util::KANJI) return {};
     }
-    return mixed->surface;
+    return native_prefix+mixed->surface;
   }
   constexpr uint8_t preview_mask =
       converter::RankingConstraint::NO_TOP |
@@ -2289,6 +2309,50 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
     prefix += segment.candidate(0).value;
   }
   return unique;
+}
+
+bool EngineConverter::OfferRekeyMixedReadingCandidate(
+    absl::string_view reading,absl::string_view exact_raw) {
+  // This is explicit candidate generation, not adoption of the preview.
+  // Do not add after any candidate navigation or a previous selection.
+  if(exact_raw.empty()||!rekey_mixed::EligibleRawReadingShape(
+        std::string_view(reading.data(),reading.size()))||
+     !CheckState(CONVERSION)||candidate_list_.size()==0||
+     candidate_list_.focused_id()!=0)return false;
+  const std::string repaired=GetRekeyReversibleLivePreview(reading,exact_raw);
+  if(repaired.empty())return false;
+  const size_t span=segments_.conversion_segments_size();
+  Segment* head=segments_.mutable_conversion_segment(0);
+  // CandidateList deduplicates by surface. Do not shadow any existing
+  // candidate of a different span or change a user/provider candidate.
+  for(const auto& c:head->candidates()){
+    if(c->value==repaired)return c->effective_converted_segment_count()==span&&
+        c->key==reading;
+  }
+  const auto& first=head->candidate(0);
+  const auto lid=first.lid;
+  const auto rid=segments_.conversion_segment(span-1).candidate(0).rid;
+  const auto cost=first.cost;
+  auto* added=head->insert_candidate(1);
+  if(!added)return false;
+  added->key.assign(reading.data(),reading.size());
+  added->content_key=added->key;
+  added->value=repaired;
+  added->content_value=repaired;
+  added->converted_segment_count=static_cast<uint32_t>(span);
+  added->lid=lid;added->rid=rid;added->cost=cost;
+  added->description="Rekey 読み補正（ローマ字）";
+  added->attributes|=converter::Attribute::NO_LEARNING|
+      converter::Attribute::NO_VARIANTS_EXPANSION|
+      converter::Attribute::NO_MODIFICATION|
+      converter::Attribute::DISABLE_RESCORING;
+  added->ranking_constraints|=converter::RankingConstraint::NO_TOP;
+  UpdateCandidateList();
+  // Original candidate remains ID zero, not the newly added alternative.
+  if(!candidate_list_.MoveToId(0))return false;
+  UpdateSelectedCandidateIndex();
+  ResetResult();
+  return true;
 }
 
 bool EngineConverter::PromotePinnedCandidate(int candidate_id,

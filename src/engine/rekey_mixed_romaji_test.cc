@@ -49,6 +49,33 @@ TEST(RekeyMixedRomajiTest, TwoSeparatedOmissionsRequireExactNativeRuns) {
   EXPECT_FALSE(Find("yろsく","yrosku"));
 }
 
+TEST(RekeyMixedRomajiTest, SessionRawShapeAdmitsSettledDigraphAndTwoOnsets) {
+  EXPECT_TRUE(EligibleRawReadingShape("yろしく"));
+  EXPECT_TRUE(EligibleRawReadingShape("かくにんshてください"));
+  EXPECT_TRUE(EligibleRawReadingShape("かくにんshてくdさい"));
+  EXPECT_TRUE(EligibleRawReadingShape("せっていないようをかくにんshてくdさい"));
+  EXPECT_FALSE(EligibleRawReadingShape("確認shてください"));
+  EXPECT_FALSE(EligibleRawReadingShape("かくにんshてk"));
+  EXPECT_FALSE(EligibleRawReadingShape("かくにんsh0てください"));
+  EXPECT_FALSE(EligibleRawReadingShape("かくにんshてくdさiい"));
+  EXPECT_FALSE(EligibleRawReadingShape("かくにんshdてください"));
+  EXPECT_FALSE(EligibleRawReadingShape("かくにんしてくだい"));
+}
+TEST(RekeyMixedRomajiTest, MixedSuffixRequiresCleanParticleAndExactRawSplit) {
+  const std::string prefix="せっていないようを";
+  const std::string reading=prefix+"かくにんshてくdさい";
+  const std::string raw="setteinaiyouwokakuninnshtekudsai";
+  const auto result=FindSuffixAtBoundary(reading,raw,prefix.size());
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->surface,"確認してください");
+  EXPECT_EQ(result->onset_count,2);
+  EXPECT_FALSE(Find(reading,raw));
+  EXPECT_FALSE(FindSuffixAtBoundary(reading,raw,prefix.size()-3));
+  EXPECT_FALSE(FindSuffixAtBoundary(reading,raw,prefix.size()+1));
+  EXPECT_FALSE(FindSuffixAtBoundary(reading,"setteinaiyougakakuninnshtekudsai",prefix.size()));
+  EXPECT_FALSE(FindSuffixAtBoundary("せっていないようがかくにんshてくdさい","setteinaiyougakakuninnshtekudsai",prefix.size()));
+  EXPECT_FALSE(FindSuffixAtBoundary(reading,raw+"0",prefix.size()));
+}
 TEST(RekeyMixedRomajiTest, NoGuessOnPartialOrProtectedReading) {
   EXPECT_FALSE(Find("yろしく","yoroshiku"));
   EXPECT_FALSE(Find("よろしk","yoroshik"));

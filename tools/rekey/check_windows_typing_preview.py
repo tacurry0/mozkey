@@ -36,6 +36,8 @@ DIGRAPH_POSITIVES = {
     'mixed_digraph_request': '確認してください',
     'mixed_digraph_negative': '確認しないでください',
     'mixed_digraph_output': '出力します',
+    'mixed_two_onsets': '確認してください',
+    'mixed_suffix_two_onsets': '設定内容を確認してください',
 }
 TIMER_CASES = {
     'timer_stale_generation', 'timer_changed_focus', 'timer_no_focus',
@@ -87,13 +89,17 @@ def verify_trace(stdout, mode, delay, *, live, zenz):
     lines = stdout.splitlines()
     if not lines or lines[0] != f'rekey-session-v1\t{mode}':
         raise ValueError('Unexpected session replay or mode')
-    rows, anchors, timers = {}, {}, set()
+    rows, anchors, timers, raw_space = {}, {}, set(), {}
     for row in lines[1:]:
         fields = row.split('\t')
         if fields[0] == 'preview':
             if len(fields) != 10 or tuple(fields[1:3]) in rows:
                 raise ValueError('Bad or duplicate session event')
             rows[tuple(fields[1:3])] = tuple(fields[3:5])
+        elif fields[0] == 'raw-space':
+            if len(fields) != 4 or fields[1] in raw_space:
+                raise ValueError('Bad or duplicate physical Space witness')
+            raw_space[fields[1]] = tuple(fields[2:])
         elif fields[0] == 'anchor-protected':
             if len(fields) != 3 or fields[1] in anchors:
                 raise ValueError('Bad or duplicate anchor outcome')
@@ -115,6 +121,15 @@ def verify_trace(stdout, mode, delay, *, live, zenz):
             raise ValueError(f'Missing replay event: {case}/{step}') from err
 
     enabled = mode == 'max' and live and not zenz
+    expected_space = {'mixed_space_request':'確認してください', 'mixed_space_suffix':'設定内容を確認してください'}
+    if set(raw_space) != set(expected_space):
+        raise ValueError('Incomplete explicit physical Space witnesses')
+    for case, expected in expected_space.items():
+        state, committed = raw_space[case]
+        if (state,committed)==('absent',''):
+            continue
+        if mode!='max' or zenz or (state,committed)!=('selected',expected):
+            raise ValueError(f'Invalid explicit mixed Space selection: {case}')
     for case, expected in POSITIVES.items():
         preedit, _ = event(case, 'ready')
         _, result = event(case, 'enter')
@@ -156,6 +171,8 @@ def verify_trace(stdout, mode, delay, *, live, zenz):
             raise ValueError(f'Digraph Roman correction committed without matching preview: {case}')
     if event('mixed_digraph_identifier_guard', 'enter')[1] == DIGRAPH_POSITIVES['mixed_digraph_request']:
         raise ValueError('Digraph Roman identifier was truncated')
+    if not event('mixed_suffix_identifier_guard', 'enter')[1] or event('mixed_suffix_identifier_guard', 'enter')[1] == DIGRAPH_POSITIVES['mixed_suffix_two_onsets']:
+        raise ValueError('Mixed suffix identifier was lost or truncated')
     if event('mixed_raw_identifier_guard', 'enter')[1] == MIXED_POSITIVES['mixed_raw_request']:
         raise ValueError('Mixed Roman identifier was truncated')
     if not event('mixed_raw_exact_guard', 'enter')[1]:

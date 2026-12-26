@@ -1724,9 +1724,28 @@ TEST(RekeyToolsTest, SchemaAliasesAndTemplateAreExplicit) {
   EXPECT_EQ(SchemaTemplateFromTable("ID,ID\n1,2",true).error,"source_header");
 }
 
+TEST(RekeyToolsTest, BatchPhraseDraftsUseExactColumnsAndNeverReexpandValues) {
+  using namespace rekey_tools;
+  using namespace std::chrono;
+  const TemplateClock clock{year{2026}/12/26,9,5};
+  const auto pattern="{{rekey:日付}} {{rekey-input:ID}}\n{{rekey-input:備考}}";
+  const auto r=MergeBatchPhrases("備考\tID\n\"確認\n完了\"\t0001\n\t002\n{{rekey-input:ID}}\t003",false,pattern,clock);
+  ASSERT_TRUE(r.error.empty());ASSERT_EQ(r.rows.size(),3);
+  EXPECT_EQ(r.generated,2);EXPECT_EQ(r.missing,1);
+  EXPECT_EQ(r.rows[0].text,"2026/12/26 0001\n確認\n完了");
+  EXPECT_EQ(r.rows[1].issue,"備考：空欄");EXPECT_TRUE(r.rows[1].text.empty());
+  EXPECT_EQ(r.rows[2].text,"2026/12/26 003\n{{rekey-input:ID}}");
+  EXPECT_EQ(ParseTable(r.tsv,'\t').rows[1][3],r.rows[0].text);
+  EXPECT_EQ(MergeBatchPhrases("ID\tID\t備考\na\tb\tc",false,pattern,clock).error,"headers");
+  EXPECT_EQ(MergeBatchPhrases("ID\n001",false,pattern,clock).missing_field,"備考");
+  EXPECT_EQ(MergeBatchPhrases("ID\t備考\n001",false,pattern,clock).error,"rectangle");
+  EXPECT_TRUE(MergeBatchPhrases("ID\n=1+1",false,"{{rekey-input:ID}}",clock).formula_like);
+  EXPECT_EQ(FindToolNavigation(3,"差し込み文"),(std::vector<int>{48}));
+}
+
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
-  EXPECT_EQ(FindToolNavigation(-1,"").size(),48);
+  EXPECT_EQ(FindToolNavigation(-1,"").size(),49);
   EXPECT_EQ(FindToolNavigation(2,"windows event xml"),(std::vector<int>{46}));
   EXPECT_EQ(FindToolNavigation(3,"schema mapping"),(std::vector<int>{47}));
   EXPECT_EQ(FindToolNavigation(3,"最新行抽出 latest"),(std::vector<int>{30}));
@@ -2609,6 +2628,35 @@ TEST(RekeyTemplateRewriterTest, ExtractLocalAddressLiterals) {
   EXPECT_EQ(evidence.values[0].count,3);
   EXPECT_EQ(evidence.values[0].lines,(std::vector<size_t>{1,4}));
   EXPECT_EQ(evidence.values[2].lines,(std::vector<size_t>{5}));
+}
+
+TEST(RekeyTemplateRewriterTest, RecoveryRecordsUseOnlyPriorTimes) {
+  using namespace rekey_tools;
+  RecoveryPointOptions o;
+  auto r=CompareRecoveryPoints("2026-12-24 16:35:00\n2026-12-24 01:00:00\nbad",
+      "2026-12-25 02:00:00\n2026-12-24 02:00:00\nbad",
+      "2026-12-24 17:00:00\n2026-12-24 16:00:00\n2026-12-24T07:00:00Z",o);
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.invalid_targets,1);
+  EXPECT_EQ(r.invalid[0],1);
+  EXPECT_EQ(r.duplicates[1],1);
+  EXPECT_EQ(r.within[0],1);
+  EXPECT_EQ(r.missing[0],1);
+  EXPECT_EQ(r.ties[1],1);
+  const auto rows=ParseTable(r.text,'\t');
+  ASSERT_TRUE(rows.error.empty());
+  ASSERT_EQ(rows.rows.size(),4);
+  EXPECT_EQ(rows.rows[1][5],"14:35:00");
+  EXPECT_EQ(rows.rows[1][6],"2");
+  EXPECT_EQ(rows.rows[1][10],"0:35:00");
+  EXPECT_TRUE(rows.rows[1][11].empty());
+  EXPECT_EQ(rows.rows[1][12],"2");
+  EXPECT_EQ(rows.rows[2][3],"以前の記録なし");
+  EXPECT_EQ(rows.rows[3][3],"希望時刻不正");
+  EXPECT_EQ(FindToolNavigation(2,"復元時刻の照合"),(std::vector<int>{49}));
+  EXPECT_EQ(CompareRecoveryPoints("x\ty","","",o).error,"target_column");
+  EXPECT_EQ(CompareRecoveryPoints("x","a\tb","",o).error,"source_a_column");
+  o.zone=0;EXPECT_EQ(CompareRecoveryPoints("2026-12-24 16:35:00","","",o).invalid_targets,1);
 }
 
 }  // namespace

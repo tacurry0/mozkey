@@ -168,7 +168,7 @@ class DraftDialog final : public QDialog {
     ollama_panel_=new QWidget;
     auto* ol=new QVBoxLayout(ollama_panel_);
     ol->setContentsMargins(0,0,0,0);
-    auto* oh=new QLabel(QStringLiteral("既存のOllamaをPC内で使用します。クラウド無効とローカルGGUFを確認します。業務文校正では英数字を伏せ、原文の値を復元します。モデルの追加・起動は行いません。"));
+    auto* oh=new QLabel(QStringLiteral("既存のOllamaをPC内で使用します。クラウド無効とローカルGGUFを確認します。英数字を保護する業務文モードでは値を伏せ、原文の値を復元します。モデルの追加・起動は行いません。"));
     oh->setWordWrap(true);
     ol->addWidget(oh);
     auto* ob=new QHBoxLayout;
@@ -179,6 +179,22 @@ class DraftDialog final : public QDialog {
     ollama_discover_=Button("assistOllamaDiscover","ローカルモデルを確認");
     ob->addWidget(ollama_discover_);
     ol->addLayout(ob);
+    auto* preset_bar=new QHBoxLayout;
+    auto* preset_label=new QLabel(QStringLiteral("動作設定"));
+    preset_bar->addWidget(preset_label);
+    ollama_preset_=new QComboBox;
+    ollama_preset_->setObjectName("assistOllamaPreset");
+    ollama_preset_->setAccessibleName(QStringLiteral("ローカルAI動作設定"));
+    for(const auto& preset:kOllamaRuntimePresets)
+      ollama_preset_->addItem(QString::fromUtf8(preset.label.data(),preset.label.size()),QString::fromLatin1(preset.id.data(),preset.id.size()));
+    preset_label->setBuddy(ollama_preset_);
+    preset_bar->addWidget(ollama_preset_,1);
+    ol->addLayout(preset_bar);
+    ollama_preset_info_=new QLabel;
+    ollama_preset_info_->setObjectName("assistOllamaPresetInfo");
+    ollama_preset_info_->setWordWrap(true);
+    ol->addWidget(ollama_preset_info_);
+    UpdateOllamaPresetInfo();
     ollama_panel_->hide();
     root->addWidget(ollama_panel_);
     reply_panel_=new QWidget;
@@ -334,6 +350,7 @@ class DraftDialog final : public QDialog {
     });
     connect(ollama_discover_,&QPushButton::clicked,this,[this]{DiscoverOllama();});
     connect(ollama_models_,&QComboBox::currentIndexChanged,this,[this]{Invalidate();});
+    connect(ollama_preset_,&QComboBox::currentIndexChanged,this,[this]{Invalidate();UpdateOllamaPresetInfo();});
     connect(preview_, &QPushButton::clicked, this, [this] { Preview(); });
     connect(cancel_, &QPushButton::clicked, this, [this] {
       Invalidate();
@@ -425,6 +442,7 @@ class DraftDialog final : public QDialog {
     preview_->setEnabled(free&&(!IsOllama()||ollama_models_->currentIndex()>=0));
     ollama_discover_->setEnabled(free);
     ollama_models_->setEnabled(free&&ollama_models_->count()>0);
+    ollama_preset_->setEnabled(free);
     reply_template_->setEnabled(free);
     reply_fill_->setEnabled(free&&source_->toPlainText().isEmpty());
     action_->setEnabled(free);
@@ -440,6 +458,12 @@ class DraftDialog final : public QDialog {
     return task=="draft-audit"||task=="task-register"||task=="verification-register";
   }
   bool IsOllama()const {return action_->currentData().toString().startsWith("ollama-");}
+  void UpdateOllamaPresetInfo(){
+    const auto* preset=FindOllamaRuntimePreset(ollama_preset_->currentData().toString().toStdString());
+    if(!preset){ollama_preset_info_->clear();return;}
+    ollama_preset_info_->setText(QStringLiteral("コンテキスト %1 / 最大生成 %2 tokens / 入力 %3 UTF-8バイト / 最長 %4秒。メモリ使用量や速度はモデルによって異なります。")
+      .arg(preset->context).arg(preset->predict).arg(preset->input_bytes).arg(preset->timeout_ms/1000));
+  }
   void Invalidate() {
     discovering_=false;
     valid_ = false;
@@ -536,17 +560,23 @@ class DraftDialog final : public QDialog {
       Invalidate();
       status_->setText(QStringLiteral(
           "入力内容が処理できません。通常のAI編集では数値・識別子を除外します。"
-          "Ollamaの業務文校正では英数字を伏せて保持できます。機密らしい表記、"
+          "Ollamaの英数字を保護する業務文モードでは値を伏せて保持できます。機密らしい表記、"
           "コード、URL、上限を超えた入力は対象外です。"));
       return;
     }
     if(task_.startsWith("ollama-")){
       const auto model=ollama_models_->currentText();
       if(model.isEmpty()){Invalidate();return;}
-      status_->setText(task_=="ollama-protected"?
-          QStringLiteral("英数字を伏せ、ローカル専用モデルで校正します。保持できない候補は破棄します。最長90秒です。"):
-          QStringLiteral("ローカル専用状態を再確認し、既存モデルで処理します。最長90秒です。"));
-      StartJob(new LocalJob(model,task_,original_.toUtf8()));
+      const auto preset_id=ollama_preset_->currentData().toString();
+      const auto* preset=FindOllamaRuntimePreset(preset_id.toStdString());
+      if(!preset||!ValidOllamaInputSize(*preset,static_cast<size_t>(original_.toUtf8().size()))){
+        Invalidate();status_->setText(QStringLiteral("設定の入力上限を超えています。短い範囲を選ぶか、設定を変更してください。文章は送信していません。"));return;
+      }
+      status_->setText((OllamaTaskProtectsValues(task_.toStdString())?
+          QStringLiteral("英数字を伏せてローカルモデルで文章を整えます。値を保持できない候補は破棄します。"):
+          QStringLiteral("ローカル専用状態を再確認し、既存モデルで処理します。"))+
+          QStringLiteral(" 最長%1秒です。").arg(preset->timeout_ms/1000));
+      StartJob(new LocalJob(model,task_,original_.toUtf8(),preset_id));
     } else if(task_=="glossary"){
       const auto table=glossary_rules_->toPlainText();
       if(!SafeRuleSelection(task_,table)){
@@ -651,9 +681,9 @@ class DraftDialog final : public QDialog {
             QStringLiteral("候補を取得できませんでした。追加パックと入力内容を確認してください。"));
         return;
       }
-      if (task_ == "ollama-protected") {
+      if (OllamaTaskProtectsValues(task_.toStdString())) {
         ShowSuggestions({text});
-        if(Matches())status_->setText(QStringLiteral("英数字は原文どおりに復元済みです。意味や事実を確認して反映してください。手動編集は自由です。"));
+        if(Matches())status_->setText(QStringLiteral("保護した英数字は原文どおりに復元済みです。単位・数値の対象・意味・事実を確認して反映してください。手動編集は自由です。 ")+done->performance());
         return;
       }
       if (task_ == "bullets" && text.contains('\n')) {
@@ -674,6 +704,7 @@ class DraftDialog final : public QDialog {
           !QStringLiteral("。！？!?…").contains(text.back()))
         text.append(QStringLiteral("。"));
       ShowSuggestions({text});
+      if(task_.startsWith("ollama-")&&Matches()&&!done->performance().isEmpty())status_->setText(status_->text()+QStringLiteral(" ")+done->performance());
     });
     job_->start(QThread::LowPriority);
   }
@@ -958,6 +989,8 @@ class DraftDialog final : public QDialog {
   QPushButton* reply_fill_=nullptr;
   QWidget* ollama_panel_=nullptr;
   QComboBox* ollama_models_=nullptr;
+  QComboBox* ollama_preset_=nullptr;
+  QLabel* ollama_preset_info_=nullptr;
   QPushButton* ollama_discover_=nullptr;
   bool discovering_=false;
   QWidget* glossary_ = nullptr;

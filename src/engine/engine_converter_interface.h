@@ -404,6 +404,15 @@ class EngineConverterInterface {
   // Explicit Rekey Space only; no new conversion or persistent pin.
   virtual bool PreferRekeyGreetingCandidate() { return false; }
 
+  // On a verified physical Space, offer a proven mixed-Roman repair as
+  // an alternative without replacing the native default or learning.
+  virtual bool OfferRekeyMixedReadingCandidate(absl::string_view reading,
+                                               absl::string_view exact_raw) {
+    (void)reading;
+    (void)exact_raw;
+    return false;
+  }
+
   // Return the unique qualified reading repair without changing the
   // converter's default, selection, candidates, or learning.
   virtual std::string GetRekeyReversibleLivePreview(

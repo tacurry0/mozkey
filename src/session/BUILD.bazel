@@ -237,6 +237,7 @@ mozc_cc_library(
         "//engine:engine_converter_interface",
         "//engine:engine_interface",
         "//engine:pinned_candidate_store",
+        "//engine:rekey_mixed_romaji",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//request:rekey_policy",

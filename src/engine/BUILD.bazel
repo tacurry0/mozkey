@@ -544,6 +544,7 @@ mozc_cc_library(
 mozc_cc_library(
     name = "rekey_mixed_romaji",
     hdrs = ["rekey_mixed_romaji.h", "rekey_mixed_romaji_table.h"],
+    visibility = ["//session:__pkg__"],
 )
 
 mozc_cc_test(

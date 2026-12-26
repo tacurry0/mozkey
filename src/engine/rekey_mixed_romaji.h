@@ -70,8 +70,8 @@ inline bool Hiragana(View s) {
 // Verify physical Roman input against the settled composer reading. The
 // remaining literal consumes one or two unchanged adjacent physical keys; table
 // matching is not a replacement composer. Actual settled reading required.
-inline bool RawMatches(View raw,View reading) {
-  if(raw.size()>96||reading.size()>145)return false;
+inline std::array<bool,97> RawEndpoints(View raw,View reading) {
+  if(raw.size()>96||reading.size()>145)return {};
   std::array<std::array<bool,146>,97> dp{};
   dp[0][0]=true;
   for(size_t i=0;i<=raw.size();++i)for(size_t j=0;j<=reading.size();++j){
@@ -79,7 +79,7 @@ inline bool RawMatches(View raw,View reading) {
     const auto r=raw.substr(i),k=reading.substr(j);
     if(static_cast<unsigned char>(k.front())<128){
       size_t n=0;while(n<k.size()&&static_cast<unsigned char>(k[n])<128)++n;
-      if(n>2)return false;
+      if(n>2)return {};
       const auto literal=k.substr(0,n);
       if(r.starts_with(literal))dp[i+n][j+n]=true;
       continue;
@@ -93,7 +93,12 @@ inline bool RawMatches(View raw,View reading) {
        ((r[0]==r[1]&&View("qvlxkgszjtdhfbpmyrwc").find(r[0])!=View::npos)||r.starts_with("tch")))
       dp[i+1][j+3]=true;
   }
-  return dp[raw.size()][reading.size()];
+  std::array<bool,97> endpoints{};
+  for(size_t i=0;i<=raw.size();++i)endpoints[i]=dp[i][reading.size()];
+  return endpoints;
+}
+inline bool RawMatches(View raw,View reading) {
+  return raw.size()<=96&&RawEndpoints(raw,reading)[raw.size()];
 }
 struct Repair {
   std::string surface;
@@ -136,6 +141,23 @@ inline bool AllowedOnset(View literal) {
   constexpr View pairs[]={"sh","ch","ts","ky","gy","hy","my","ry","ny","by","py","sy","ty","zy","dy"};
   for(View p:pairs)if(literal==p)return true;
   return false;
+}
+// Cheap session-side filter before accessing the composer's exact raw keys.
+// The engine still independently proves each table transition and expression.
+inline bool EligibleRawReadingShape(View reading){
+  if(reading.size()<10||reading.size()>145)return false;
+  size_t previous=0,count=0;
+  for(size_t i=0;i<reading.size();){
+    if(static_cast<unsigned char>(reading[i])>=128){++i;continue;}
+    if(count==2||!Hiragana(reading.substr(previous,i-previous))||
+       (count==1&&i-previous<6))return false;
+    size_t end=i+1;
+    while(end<reading.size()&&static_cast<unsigned char>(reading[end])<128)++end;
+    if(!AllowedOnset(reading.substr(i,end-i)))return false;
+    ++count;previous=end;i=end;
+  }
+  return count>0&&reading.size()-previous>=3&&Hiragana(reading.substr(previous))&&
+      (count==1||reading.size()>=24);
 }
 inline std::optional<Repair> Find(View reading,View raw) {
   if(raw.size()<6||raw.size()>96||reading.size()>145||
@@ -187,6 +209,32 @@ inline std::optional<Repair> Find(View reading,View raw) {
     found.literal=found.onsets[0];result=std::move(found);
   }
   if(!result||!RawMatches(raw,reading))return std::nullopt;
+  return result;
+}
+
+// Only called at a genuine native conversion-segment boundary. A clean
+// settled Japanese prefix ending in an explicit particle stays verbatim in
+// the native candidate, and the supported complete suffix is repaired alone.
+// A unique exact physical Roman split must reproduce both parts.
+inline std::optional<Repair> FindSuffixAtBoundary(View reading,View raw,size_t prefix_bytes){
+  if(raw.size()<9||raw.size()>96||reading.size()>145||prefix_bytes<6||
+     prefix_bytes>=reading.size()||raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=raw.npos)
+    return std::nullopt;
+  const View prefix=reading.substr(0,prefix_bytes),suffix=reading.substr(prefix_bytes);
+  if(!Hiragana(prefix)||!(prefix.ends_with("を")||prefix.ends_with("に")||
+      prefix.ends_with("で")||prefix.ends_with("へ")))return std::nullopt;
+  bool has_literal=false;for(unsigned char c:suffix)has_literal|=c<128;
+  if(!has_literal)return std::nullopt;
+  const auto ends=RawEndpoints(raw,prefix);
+  std::optional<Repair> result;
+  for(size_t split=1;split+6<=raw.size();++split){
+    if(!ends[split])continue;
+    auto candidate=Find(suffix,raw.substr(split));
+    if(!candidate)continue;
+    // Even an equal surface with a different raw split is ambiguous.
+    if(result)return std::nullopt;
+    result=std::move(candidate);
+  }
   return result;
 }
 

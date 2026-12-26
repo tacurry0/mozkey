@@ -38,6 +38,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -57,6 +58,7 @@
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_interface.h"
 #include "engine/pinned_candidate_store.h"
+#include "engine/rekey_mixed_romaji.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "request/rekey_policy.h"
@@ -1776,10 +1778,10 @@ bool IsSafeRekeyLiveReadingContext(const commands::Context& client,
          before.ends_with("？");
 }
 
-bool IsRekeyLiveReadingPreviewEligible(const ImeContext& context) {
+bool IsRekeyReadingRepairEligible(const ImeContext& context) {
   const auto& cfg = context.GetConfig();
   const auto& composer = context.composer();
-  return cfg.use_live_conversion() && cfg.use_spelling_correction() &&
+  return cfg.use_spelling_correction() &&
          rekey::Policy(cfg).aggressive_candidates() &&
          !cfg.incognito_mode() && !cfg.presentation_mode() &&
          !context.GetRequest().is_incognito_mode() &&
@@ -1791,16 +1793,20 @@ bool IsRekeyLiveReadingPreviewEligible(const ImeContext& context) {
          composer.GetPendingRomanInputLength() == 0;
 }
 
+bool IsRekeyLiveReadingPreviewEligible(const ImeContext& context) {
+  return context.GetConfig().use_live_conversion() &&
+      IsRekeyReadingRepairEligible(context);
+}
+
 std::string RekeyMixedReadingRaw(absl::string_view reading,
                                 const composer::Composer& composer) {
-  // Read physical Roman input only for one settled lowercase leftover letter.
-  // All original native revision/focus/IME/selection/spelling guards remain.
-  size_t literal_count=0;
-  for (unsigned char ch:reading) {
-    if (ch>=128) continue;
-    if (ch<'a'||ch>'z'||++literal_count>1) return {};
-  }
-  return literal_count==1 ? composer.GetRawString() : std::string();
+  // Read exact physical Roman keys only for bounded settled lowercase
+  // leftover onsets. The previously single-letter-only gate prevented the
+  // engine's verified digraph/two-separated-onset repair from being reached.
+  // Existing native focus/scope/selection/commit guards remain unchanged.
+  if(!engine::rekey_mixed::EligibleRawReadingShape(
+      std::string_view(reading.data(),reading.size())))return {};
+  return composer.GetRawString();
 }
 
 bool IsPlainRekeyLiveSendKey(const commands::Input& input) {
@@ -1808,6 +1814,23 @@ bool IsPlainRekeyLiveSendKey(const commands::Input& input) {
          input.key().input_style() == commands::KeyEvent::FOLLOW_MODE &&
          input.key().modifier_keys_size() == 0 &&
          input.key().modifiers() == 0 && input.has_context();
+}
+
+bool OfferRekeyMixedOnSpace(ImeContext& context,const commands::Input& input) {
+  if(!IsPlainRekeyLiveSendKey(input)||!IsPureSpaceKey(input.key())||
+     !IsRekeyReadingRepairEligible(context))return false;
+  const auto& initial=context.client_context();
+  const auto& current=input.context();
+  if(!IsSafeRekeyLiveReadingContext(initial,true)||
+     !IsSafeRekeyLiveReadingContext(current,false)||
+     initial.revision()!=current.revision()||
+     initial.following_text()!=current.following_text()||
+     initial.rekey_live_native_focus_generation()!=current.rekey_live_native_focus_generation())
+    return false;
+  const auto reading=context.composer().GetQueryForConversion();
+  const auto raw=RekeyMixedReadingRaw(reading,context.composer());
+  if(raw.empty())return false;
+  return context.mutable_converter()->OfferRekeyMixedReadingCandidate(reading,raw);
 }
 
 bool PreferRekeyGreetingOnSpace(ImeContext& context,
@@ -3592,7 +3615,8 @@ bool Session::SendKeyConversionState(commands::Command* command) {
     // The deferred/visible Zenz paths above retain their original behavior.
     if (live_keymap_active && command_sequence.size() == 1 &&
         key_command == keymap::ConversionState::CONVERT_NEXT &&
-        PreferRekeyGreetingOnSpace(*context_, command->input())) {
+        (PreferRekeyGreetingOnSpace(*context_, command->input()) ||
+         (!pending_zenz_live_.pending&&OfferRekeyMixedOnSpace(*context_,command->input())))) {
       ClearZenzLiveCorrectionState();
       live_conversion_active_ = false;
       live_conversion_from_composition_ = false;
@@ -11072,7 +11096,10 @@ bool Session::Convert(commands::Command* command) {
   SetSessionState(ImeContext::CONVERSION, context_.get());
   const bool preferred_greeting =
       initial_composition && PreferRekeyGreetingOnSpace(*context_, command->input());
-  if (should_show_candidate_window_on_initial_conversion || preferred_greeting) {
+  const bool mixed_alternative=initial_composition&&!preferred_greeting&&
+      !HasVisibleZenzLiveCorrection()&&!HasDeferredZenzLivePresentation()&&
+      !pending_zenz_live_.pending&&OfferRekeyMixedOnSpace(*context_,command->input());
+  if (should_show_candidate_window_on_initial_conversion || preferred_greeting || mixed_alternative) {
     context_->mutable_converter()->SetCandidateListVisible(true);
   }
   Output(command);
