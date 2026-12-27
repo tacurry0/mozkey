@@ -959,3 +959,389 @@ o_guard	しりょうをおとどけくたさい	-	4	0	0	-	top=おとどけ
 o_guard	おとどけいただけまますか	-	3	0	0	-
 o_guard	おとどけいただけまますか	-	4	4	0	-
 o_guard	おとどけいただけまますか	-	4	0	1	-
+
+# Native honorific compound formal closures: synthetic regression
+native_compound	おしらせいたたけますでしょか	お知らせいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおしらせいたたけますでしょか	お知らせいただけますでしょうか	4	0	0	-	top=お知らせ	preview=1
+native_compound_guard	おしらせいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おしらせいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおしらせいたたけますでしょか	-	4	0	0	-	top=お知らせ書
+native_compound_guard	おしらせいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おしらせいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おしらせいたたけますでしょか	-	4	0	1	-
+native_compound	おしらせいたたけないでしょか	お知らせいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおしらせいたたけないでしょか	お知らせいただけないでしょうか	4	0	0	-	top=お知らせ	preview=1
+native_compound_guard	おしらせいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おしらせいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおしらせいたたけないでしょか	-	4	0	0	-	top=お知らせ書
+native_compound_guard	おしらせいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おしらせいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おしらせいたたけないでしょか	-	4	0	1	-
+native_compound	おまちいたたけますでしょか	お待ちいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおまちいたたけますでしょか	お待ちいただけますでしょうか	4	0	0	-	top=お待ち	preview=1
+native_compound_guard	おまちいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おまちいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおまちいたたけますでしょか	-	4	0	0	-	top=お待ち書
+native_compound_guard	おまちいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おまちいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おまちいたたけますでしょか	-	4	0	1	-
+native_compound	おまちいたたけないでしょか	お待ちいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおまちいたたけないでしょか	お待ちいただけないでしょうか	4	0	0	-	top=お待ち	preview=1
+native_compound_guard	おまちいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おまちいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおまちいたたけないでしょか	-	4	0	0	-	top=お待ち書
+native_compound_guard	おまちいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おまちいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おまちいたたけないでしょか	-	4	0	1	-
+native_compound	おおくりいたたけますでしょか	お送りいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおおくりいたたけますでしょか	お送りいただけますでしょうか	4	0	0	-	top=お送り	preview=1
+native_compound_guard	おおくりいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おおくりいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおおくりいたたけますでしょか	-	4	0	0	-	top=お送り書
+native_compound_guard	おおくりいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おおくりいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おおくりいたたけますでしょか	-	4	0	1	-
+native_compound	おおくりいたたけないでしょか	お送りいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおおくりいたたけないでしょか	お送りいただけないでしょうか	4	0	0	-	top=お送り	preview=1
+native_compound_guard	おおくりいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おおくりいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおおくりいたたけないでしょか	-	4	0	0	-	top=お送り書
+native_compound_guard	おおくりいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おおくりいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おおくりいたたけないでしょか	-	4	0	1	-
+native_compound	おうけとりいたたけますでしょか	お受け取りいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおうけとりいたたけますでしょか	お受け取りいただけますでしょうか	4	0	0	-	top=お受け取り	preview=1
+native_compound_guard	おうけとりいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おうけとりいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおうけとりいたたけますでしょか	-	4	0	0	-	top=お受け取り書
+native_compound_guard	おうけとりいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おうけとりいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おうけとりいたたけますでしょか	-	4	0	1	-
+native_compound	おうけとりいたたけないでしょか	お受け取りいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおうけとりいたたけないでしょか	お受け取りいただけないでしょうか	4	0	0	-	top=お受け取り	preview=1
+native_compound_guard	おうけとりいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おうけとりいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおうけとりいたたけないでしょか	-	4	0	0	-	top=お受け取り書
+native_compound_guard	おうけとりいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おうけとりいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おうけとりいたたけないでしょか	-	4	0	1	-
+native_compound	おもちいたたけますでしょか	お持ちいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおもちいたたけますでしょか	お持ちいただけますでしょうか	4	0	0	-	top=お持ち	preview=1
+native_compound_guard	おもちいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おもちいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおもちいたたけますでしょか	-	4	0	0	-	top=お持ち書
+native_compound_guard	おもちいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おもちいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おもちいたたけますでしょか	-	4	0	1	-
+native_compound	おもちいたたけないでしょか	お持ちいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおもちいたたけないでしょか	お持ちいただけないでしょうか	4	0	0	-	top=お持ち	preview=1
+native_compound_guard	おもちいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おもちいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおもちいたたけないでしょか	-	4	0	0	-	top=お持ち書
+native_compound_guard	おもちいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おもちいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おもちいたたけないでしょか	-	4	0	1	-
+native_compound	おわたしいたたけますでしょか	お渡しいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおわたしいたたけますでしょか	お渡しいただけますでしょうか	4	0	0	-	top=お渡し	preview=1
+native_compound_guard	おわたしいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おわたしいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおわたしいたたけますでしょか	-	4	0	0	-	top=お渡し書
+native_compound_guard	おわたしいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おわたしいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おわたしいたたけますでしょか	-	4	0	1	-
+native_compound	おわたしいたたけないでしょか	お渡しいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおわたしいたたけないでしょか	お渡しいただけないでしょうか	4	0	0	-	top=お渡し	preview=1
+native_compound_guard	おわたしいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おわたしいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおわたしいたたけないでしょか	-	4	0	0	-	top=お渡し書
+native_compound_guard	おわたしいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おわたしいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おわたしいたたけないでしょか	-	4	0	1	-
+native_compound	おもうしこみいたたけますでしょか	お申し込みいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおもうしこみいたたけますでしょか	お申し込みいただけますでしょうか	4	0	0	-	top=お申し込み	preview=1
+native_compound_guard	おもうしこみいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おもうしこみいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおもうしこみいたたけますでしょか	-	4	0	0	-	top=お申し込み書
+native_compound_guard	おもうしこみいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おもうしこみいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おもうしこみいたたけますでしょか	-	4	0	1	-
+native_compound	おもうしこみいたたけないでしょか	お申し込みいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおもうしこみいたたけないでしょか	お申し込みいただけないでしょうか	4	0	0	-	top=お申し込み	preview=1
+native_compound_guard	おもうしこみいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おもうしこみいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおもうしこみいたたけないでしょか	-	4	0	0	-	top=お申し込み書
+native_compound_guard	おもうしこみいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おもうしこみいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おもうしこみいたたけないでしょか	-	4	0	1	-
+native_compound	おしはらいいたたけますでしょか	お支払いいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおしはらいいたたけますでしょか	お支払いいただけますでしょうか	4	0	0	-	top=お支払い	preview=1
+native_compound_guard	おしはらいいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おしはらいいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおしはらいいたたけますでしょか	-	4	0	0	-	top=お支払い書
+native_compound_guard	おしはらいいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おしはらいいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おしはらいいたたけますでしょか	-	4	0	1	-
+native_compound	おしはらいいたたけないでしょか	お支払いいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおしはらいいたたけないでしょか	お支払いいただけないでしょうか	4	0	0	-	top=お支払い	preview=1
+native_compound_guard	おしはらいいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おしはらいいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおしはらいいたたけないでしょか	-	4	0	0	-	top=お支払い書
+native_compound_guard	おしはらいいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おしはらいいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おしはらいいたたけないでしょか	-	4	0	1	-
+native_compound	おつかいいたたけますでしょか	お使いいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおつかいいたたけますでしょか	お使いいただけますでしょうか	4	0	0	-	top=お使い	preview=1
+native_compound_guard	おつかいいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おつかいいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおつかいいたたけますでしょか	-	4	0	0	-	top=お使い書
+native_compound_guard	おつかいいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おつかいいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おつかいいたたけますでしょか	-	4	0	1	-
+native_compound	おつかいいたたけないでしょか	お使いいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおつかいいたたけないでしょか	お使いいただけないでしょうか	4	0	0	-	top=お使い	preview=1
+native_compound_guard	おつかいいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おつかいいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおつかいいたたけないでしょか	-	4	0	0	-	top=お使い書
+native_compound_guard	おつかいいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おつかいいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おつかいいたたけないでしょか	-	4	0	1	-
+native_compound	おためしいたたけますでしょか	お試しいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおためしいたたけますでしょか	お試しいただけますでしょうか	4	0	0	-	top=お試し	preview=1
+native_compound_guard	おためしいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おためしいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおためしいたたけますでしょか	-	4	0	0	-	top=お試し書
+native_compound_guard	おためしいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おためしいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おためしいたたけますでしょか	-	4	0	1	-
+native_compound	おためしいたたけないでしょか	お試しいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおためしいたたけないでしょか	お試しいただけないでしょうか	4	0	0	-	top=お試し	preview=1
+native_compound_guard	おためしいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おためしいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおためしいたたけないでしょか	-	4	0	0	-	top=お試し書
+native_compound_guard	おためしいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おためしいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おためしいたたけないでしょか	-	4	0	1	-
+native_compound	おえらびいたたけますでしょか	お選びいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおえらびいたたけますでしょか	お選びいただけますでしょうか	4	0	0	-	top=お選び	preview=1
+native_compound_guard	おえらびいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おえらびいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおえらびいたたけますでしょか	-	4	0	0	-	top=お選び書
+native_compound_guard	おえらびいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おえらびいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おえらびいたたけますでしょか	-	4	0	1	-
+native_compound	おえらびいたたけないでしょか	お選びいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおえらびいたたけないでしょか	お選びいただけないでしょうか	4	0	0	-	top=お選び	preview=1
+native_compound_guard	おえらびいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おえらびいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおえらびいたたけないでしょか	-	4	0	0	-	top=お選び書
+native_compound_guard	おえらびいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おえらびいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おえらびいたたけないでしょか	-	4	0	1	-
+native_compound	おしらべいたたけますでしょか	お調べいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおしらべいたたけますでしょか	お調べいただけますでしょうか	4	0	0	-	top=お調べ	preview=1
+native_compound_guard	おしらべいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おしらべいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおしらべいたたけますでしょか	-	4	0	0	-	top=お調べ書
+native_compound_guard	おしらべいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おしらべいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おしらべいたたけますでしょか	-	4	0	1	-
+native_compound	おしらべいたたけないでしょか	お調べいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおしらべいたたけないでしょか	お調べいただけないでしょうか	4	0	0	-	top=お調べ	preview=1
+native_compound_guard	おしらべいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おしらべいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおしらべいたたけないでしょか	-	4	0	0	-	top=お調べ書
+native_compound_guard	おしらべいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おしらべいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おしらべいたたけないでしょか	-	4	0	1	-
+native_compound	おこしいたたけますでしょか	お越しいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおこしいたたけますでしょか	お越しいただけますでしょうか	4	0	0	-	top=お越し	preview=1
+native_compound_guard	おこしいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おこしいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおこしいたたけますでしょか	-	4	0	0	-	top=お越し書
+native_compound_guard	おこしいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おこしいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おこしいたたけますでしょか	-	4	0	1	-
+native_compound	おこしいたたけないでしょか	お越しいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおこしいたたけないでしょか	お越しいただけないでしょうか	4	0	0	-	top=お越し	preview=1
+native_compound_guard	おこしいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おこしいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおこしいたたけないでしょか	-	4	0	0	-	top=お越し書
+native_compound_guard	おこしいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おこしいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おこしいたたけないでしょか	-	4	0	1	-
+native_compound	おもどりいたたけますでしょか	お戻りいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおもどりいたたけますでしょか	お戻りいただけますでしょうか	4	0	0	-	top=お戻り	preview=1
+native_compound_guard	おもどりいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おもどりいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおもどりいたたけますでしょか	-	4	0	0	-	top=お戻り書
+native_compound_guard	おもどりいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おもどりいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おもどりいたたけますでしょか	-	4	0	1	-
+native_compound	おもどりいたたけないでしょか	お戻りいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおもどりいたたけないでしょか	お戻りいただけないでしょうか	4	0	0	-	top=お戻り	preview=1
+native_compound_guard	おもどりいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おもどりいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおもどりいたたけないでしょか	-	4	0	0	-	top=お戻り書
+native_compound_guard	おもどりいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おもどりいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おもどりいたたけないでしょか	-	4	0	1	-
+native_compound	おたずねいたたけますでしょか	お尋ねいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおたずねいたたけますでしょか	お尋ねいただけますでしょうか	4	0	0	-	top=お尋ね	preview=1
+native_compound_guard	おたずねいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おたずねいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおたずねいたたけますでしょか	-	4	0	0	-	top=お尋ね書
+native_compound_guard	おたずねいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おたずねいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おたずねいたたけますでしょか	-	4	0	1	-
+native_compound	おたずねいたたけないでしょか	お尋ねいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおたずねいたたけないでしょか	お尋ねいただけないでしょうか	4	0	0	-	top=お尋ね	preview=1
+native_compound_guard	おたずねいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おたずねいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおたずねいたたけないでしょか	-	4	0	0	-	top=お尋ね書
+native_compound_guard	おたずねいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おたずねいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おたずねいたたけないでしょか	-	4	0	1	-
+native_compound	おつたえいたたけますでしょか	お伝えいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおつたえいたたけますでしょか	お伝えいただけますでしょうか	4	0	0	-	top=お伝え	preview=1
+native_compound_guard	おつたえいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おつたえいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおつたえいたたけますでしょか	-	4	0	0	-	top=お伝え書
+native_compound_guard	おつたえいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おつたえいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おつたえいたたけますでしょか	-	4	0	1	-
+native_compound	おつたえいたたけないでしょか	お伝えいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおつたえいたたけないでしょか	お伝えいただけないでしょうか	4	0	0	-	top=お伝え	preview=1
+native_compound_guard	おつたえいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おつたえいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおつたえいたたけないでしょか	-	4	0	0	-	top=お伝え書
+native_compound_guard	おつたえいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おつたえいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おつたえいたたけないでしょか	-	4	0	1	-
+native_compound	おかえしいたたけますでしょか	お返しいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおかえしいたたけますでしょか	お返しいただけますでしょうか	4	0	0	-	top=お返し	preview=1
+native_compound_guard	おかえしいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おかえしいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおかえしいたたけますでしょか	-	4	0	0	-	top=お返し書
+native_compound_guard	おかえしいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おかえしいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おかえしいたたけますでしょか	-	4	0	1	-
+native_compound	おかえしいたたけないでしょか	お返しいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおかえしいたたけないでしょか	お返しいただけないでしょうか	4	0	0	-	top=お返し	preview=1
+native_compound_guard	おかえしいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おかえしいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおかえしいたたけないでしょか	-	4	0	0	-	top=お返し書
+native_compound_guard	おかえしいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おかえしいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おかえしいたたけないでしょか	-	4	0	1	-
+native_compound	おあずけいたたけますでしょか	お預けいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおあずけいたたけますでしょか	お預けいただけますでしょうか	4	0	0	-	top=お預け	preview=1
+native_compound_guard	おあずけいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おあずけいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおあずけいたたけますでしょか	-	4	0	0	-	top=お預け書
+native_compound_guard	おあずけいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おあずけいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おあずけいたたけますでしょか	-	4	0	1	-
+native_compound	おあずけいたたけないでしょか	お預けいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおあずけいたたけないでしょか	お預けいただけないでしょうか	4	0	0	-	top=お預け	preview=1
+native_compound_guard	おあずけいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おあずけいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおあずけいたたけないでしょか	-	4	0	0	-	top=お預け書
+native_compound_guard	おあずけいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おあずけいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おあずけいたたけないでしょか	-	4	0	1	-
+native_compound	およびいたたけますでしょか	お呼びいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおよびいたたけますでしょか	お呼びいただけますでしょうか	4	0	0	-	top=お呼び	preview=1
+native_compound_guard	およびいただけますでしょうか	-	4	0	0	-
+native_compound_guard	およびいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおよびいたたけますでしょか	-	4	0	0	-	top=お呼び書
+native_compound_guard	およびいたたけますでしょか	-	3	0	0	-
+native_compound_guard	およびいたたけますでしょか	-	4	4	0	-
+native_compound_guard	およびいたたけますでしょか	-	4	0	1	-
+native_compound	およびいたたけないでしょか	お呼びいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおよびいたたけないでしょか	お呼びいただけないでしょうか	4	0	0	-	top=お呼び	preview=1
+native_compound_guard	およびいただけないでしょうか	-	4	0	0	-
+native_compound_guard	およびいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおよびいたたけないでしょか	-	4	0	0	-	top=お呼び書
+native_compound_guard	およびいたたけないでしょか	-	3	0	0	-
+native_compound_guard	およびいたたけないでしょか	-	4	4	0	-
+native_compound_guard	およびいたたけないでしょか	-	4	0	1	-
+native_compound	おたちよりいたたけますでしょか	お立ち寄りいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおたちよりいたたけますでしょか	お立ち寄りいただけますでしょうか	4	0	0	-	top=お立ち寄り	preview=1
+native_compound_guard	おたちよりいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おたちよりいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおたちよりいたたけますでしょか	-	4	0	0	-	top=お立ち寄り書
+native_compound_guard	おたちよりいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おたちよりいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おたちよりいたたけますでしょか	-	4	0	1	-
+native_compound	おたちよりいたたけないでしょか	お立ち寄りいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおたちよりいたたけないでしょか	お立ち寄りいただけないでしょうか	4	0	0	-	top=お立ち寄り	preview=1
+native_compound_guard	おたちよりいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おたちよりいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおたちよりいたたけないでしょか	-	4	0	0	-	top=お立ち寄り書
+native_compound_guard	おたちよりいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おたちよりいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おたちよりいたたけないでしょか	-	4	0	1	-
+native_compound	おとりかえいたたけますでしょか	お取り替えいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおとりかえいたたけますでしょか	お取り替えいただけますでしょうか	4	0	0	-	top=お取り替え	preview=1
+native_compound_guard	おとりかえいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おとりかえいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおとりかえいたたけますでしょか	-	4	0	0	-	top=お取り替え書
+native_compound_guard	おとりかえいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おとりかえいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おとりかえいたたけますでしょか	-	4	0	1	-
+native_compound	おとりかえいたたけないでしょか	お取り替えいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおとりかえいたたけないでしょか	お取り替えいただけないでしょうか	4	0	0	-	top=お取り替え	preview=1
+native_compound_guard	おとりかえいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おとりかえいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおとりかえいたたけないでしょか	-	4	0	0	-	top=お取り替え書
+native_compound_guard	おとりかえいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おとりかえいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おとりかえいたたけないでしょか	-	4	0	1	-
+native_compound	おひきとりいたたけますでしょか	お引き取りいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおひきとりいたたけますでしょか	お引き取りいただけますでしょうか	4	0	0	-	top=お引き取り	preview=1
+native_compound_guard	おひきとりいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おひきとりいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおひきとりいたたけますでしょか	-	4	0	0	-	top=お引き取り書
+native_compound_guard	おひきとりいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おひきとりいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おひきとりいたたけますでしょか	-	4	0	1	-
+native_compound	おひきとりいたたけないでしょか	お引き取りいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおひきとりいたたけないでしょか	お引き取りいただけないでしょうか	4	0	0	-	top=お引き取り	preview=1
+native_compound_guard	おひきとりいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おひきとりいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおひきとりいたたけないでしょか	-	4	0	0	-	top=お引き取り書
+native_compound_guard	おひきとりいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おひきとりいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おひきとりいたたけないでしょか	-	4	0	1	-
+native_compound	おはらいこみいたたけますでしょか	お払い込みいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおはらいこみいたたけますでしょか	お払い込みいただけますでしょうか	4	0	0	-	top=お払い込み	preview=1
+native_compound_guard	おはらいこみいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おはらいこみいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおはらいこみいたたけますでしょか	-	4	0	0	-	top=お払い込み書
+native_compound_guard	おはらいこみいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おはらいこみいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おはらいこみいたたけますでしょか	-	4	0	1	-
+native_compound	おはらいこみいたたけないでしょか	お払い込みいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおはらいこみいたたけないでしょか	お払い込みいただけないでしょうか	4	0	0	-	top=お払い込み	preview=1
+native_compound_guard	おはらいこみいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おはらいこみいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおはらいこみいたたけないでしょか	-	4	0	0	-	top=お払い込み書
+native_compound_guard	おはらいこみいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おはらいこみいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おはらいこみいたたけないでしょか	-	4	0	1	-
+native_compound	おとどけいたたけますでしょか	お届けいただけますでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおとどけいたたけますでしょか	お届けいただけますでしょうか	4	0	0	-	top=お届け	preview=1
+native_compound_guard	おとどけいただけますでしょうか	-	4	0	0	-
+native_compound_guard	おとどけいただけますでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおとどけいたたけますでしょか	-	4	0	0	-	top=お届け書
+native_compound_guard	おとどけいたたけますでしょか	-	3	0	0	-
+native_compound_guard	おとどけいたたけますでしょか	-	4	4	0	-
+native_compound_guard	おとどけいたたけますでしょか	-	4	0	1	-
+native_compound	おとどけいたたけないでしょか	お届けいただけないでしょうか	4	0	0	-	preview=1
+native_compound_object	しりょうをおとどけいたたけないでしょか	お届けいただけないでしょうか	4	0	0	-	top=お届け	preview=1
+native_compound_guard	おとどけいただけないでしょうか	-	4	0	0	-
+native_compound_guard	おとどけいただけないでしょう	-	4	0	0	-
+native_compound_guard	しりょうをおとどけいたたけないでしょか	-	4	0	0	-	top=お届け書
+native_compound_guard	おとどけいたたけないでしょか	-	3	0	0	-
+native_compound_guard	おとどけいたたけないでしょか	-	4	4	0	-
+native_compound_guard	おとどけいたたけないでしょか	-	4	0	1	-

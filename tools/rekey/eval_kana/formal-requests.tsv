@@ -1523,3 +1523,460 @@ compound_protected	かにんしていただけますでしょか	-	4	4	0	-	previ
 compound_direct	かにんしてもよろしいでしょか	確認してもよろしいでしょうか	4	0	0	-	preview=0
 compound_object	しりょうをかにんしてもよろしいでしょか	確認してもよろしいでしょうか	4	0	0	-	top=かにんして	preview=0
 compound_protected	かにんしてもよろしいでしょか	-	4	4	0	-	preview=0
+# Missing dakuten + independently observed fixed closing. Synthetic only.
+compound-direct	かくにんしていたたけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	かくにんしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	かくにんしていたたけないでしょか	確認していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	かくにんしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	かくにんしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	かくにんしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	かくにんしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	かくにんしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	かくにんしてくたさりありがとうござます	確認してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	かくにんしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	かくにんしてくたさりありがとございます	確認してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	かくにんしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	かくにんしておいていたたけますでしょか	確認しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	かくにんしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	かくにんしておいていたたけないでしょか	確認しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	かくにんしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	かくにんさせていたたいてもよろしいでしょか	確認させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	かくにんさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	かくにんしていたたいてもよろしいでしょか	確認していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	かくにんしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをかくにんしていたたけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=1	top=確認して
+protect-off	かくにんしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	かくにんしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをかくにんしていたたけないでしょか	確認していただけないでしょうか	4	0	0	-	preview=1	top=確認して
+protect-off	かくにんしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	かくにんしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをかくにんしていたたきありがとうござます	-	4	0	0	-	preview=0	top=確認して
+protect-off	かくにんしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	かくにんしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	かくにんしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かくにんしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かくにんしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かくにんしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かくにんしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	ほぞんしていたたけますでしょか	保存していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	ほぞんしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	ほぞんしていたたけないでしょか	保存していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	ほぞんしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	ほぞんしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	ほぞんしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	ほぞんしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	ほぞんしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	ほぞんしてくたさりありがとうござます	保存してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	ほぞんしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	ほぞんしてくたさりありがとございます	保存してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	ほぞんしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	ほぞんしておいていたたけますでしょか	保存しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	ほぞんしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	ほぞんしておいていたたけないでしょか	保存しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	ほぞんしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	ほぞんさせていたたいてもよろしいでしょか	保存させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	ほぞんさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	ほぞんしていたたいてもよろしいでしょか	保存していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	ほぞんしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをほぞんしていたたけますでしょか	保存していただけますでしょうか	4	0	0	-	preview=1	top=保存して
+protect-off	ほぞんしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	ほぞんしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをほぞんしていたたけないでしょか	保存していただけないでしょうか	4	0	0	-	preview=1	top=保存して
+protect-off	ほぞんしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	ほぞんしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをほぞんしていたたきありがとうござます	-	4	0	0	-	preview=0	top=保存して
+protect-off	ほぞんしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	ほぞんしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	ほぞんしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	ほぞんしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	ほぞんしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	ほぞんしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	ほぞんしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	れんらくしていたたけますでしょか	連絡していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	れんらくしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	れんらくしていたたけないでしょか	連絡していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	れんらくしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	れんらくしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	れんらくしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	れんらくしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	れんらくしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	れんらくしてくたさりありがとうござます	連絡してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	れんらくしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	れんらくしてくたさりありがとございます	連絡してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	れんらくしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	れんらくしておいていたたけますでしょか	連絡しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	れんらくしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	れんらくしておいていたたけないでしょか	連絡しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	れんらくしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	れんらくさせていたたいてもよろしいでしょか	連絡させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	れんらくさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	れんらくしていたたいてもよろしいでしょか	連絡していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	れんらくしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをれんらくしていたたけますでしょか	連絡していただけますでしょうか	4	0	0	-	preview=1	top=連絡して
+protect-off	れんらくしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	れんらくしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをれんらくしていたたけないでしょか	連絡していただけないでしょうか	4	0	0	-	preview=1	top=連絡して
+protect-off	れんらくしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	れんらくしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをれんらくしていたたきありがとうござます	-	4	0	0	-	preview=0	top=連絡して
+protect-off	れんらくしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	れんらくしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	れんらくしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	れんらくしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	れんらくしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	れんらくしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	れんらくしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	へんこうしていたたけますでしょか	変更していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	へんこうしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	へんこうしていたたけないでしょか	変更していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	へんこうしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	へんこうしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	へんこうしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	へんこうしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	へんこうしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	へんこうしてくたさりありがとうござます	変更してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	へんこうしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	へんこうしてくたさりありがとございます	変更してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	へんこうしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	へんこうしておいていたたけますでしょか	変更しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	へんこうしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	へんこうしておいていたたけないでしょか	変更しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	へんこうしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	へんこうさせていたたいてもよろしいでしょか	変更させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	へんこうさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	へんこうしていたたいてもよろしいでしょか	変更していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	へんこうしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをへんこうしていたたけますでしょか	変更していただけますでしょうか	4	0	0	-	preview=1	top=変更して
+protect-off	へんこうしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	へんこうしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをへんこうしていたたけないでしょか	変更していただけないでしょうか	4	0	0	-	preview=1	top=変更して
+protect-off	へんこうしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	へんこうしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをへんこうしていたたきありがとうござます	-	4	0	0	-	preview=0	top=変更して
+protect-off	へんこうしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	へんこうしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	へんこうしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	へんこうしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	へんこうしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	へんこうしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	へんこうしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	とうろくしていたたけますでしょか	登録していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	とうろくしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	とうろくしていたたけないでしょか	登録していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	とうろくしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	とうろくしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	とうろくしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	とうろくしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	とうろくしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	とうろくしてくたさりありがとうござます	登録してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	とうろくしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	とうろくしてくたさりありがとございます	登録してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	とうろくしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	とうろくしておいていたたけますでしょか	登録しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	とうろくしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	とうろくしておいていたたけないでしょか	登録しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	とうろくしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	とうろくさせていたたいてもよろしいでしょか	登録させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	とうろくさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	とうろくしていたたいてもよろしいでしょか	登録していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	とうろくしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをとうろくしていたたけますでしょか	登録していただけますでしょうか	4	0	0	-	preview=1	top=登録して
+protect-off	とうろくしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	とうろくしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをとうろくしていたたけないでしょか	登録していただけないでしょうか	4	0	0	-	preview=1	top=登録して
+protect-off	とうろくしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	とうろくしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをとうろくしていたたきありがとうござます	-	4	0	0	-	preview=0	top=登録して
+protect-off	とうろくしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	とうろくしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	とうろくしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	とうろくしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	とうろくしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	とうろくしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	とうろくしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	せっていしていたたけますでしょか	設定していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	せっていしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	せっていしていたたけないでしょか	設定していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	せっていしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	せっていしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	せっていしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	せっていしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	せっていしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	せっていしてくたさりありがとうござます	設定してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	せっていしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	せっていしてくたさりありがとございます	設定してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	せっていしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	せっていしておいていたたけますでしょか	設定しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	せっていしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	せっていしておいていたたけないでしょか	設定しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	せっていしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	せっていさせていたたいてもよろしいでしょか	設定させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	せっていさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	せっていしていたたいてもよろしいでしょか	設定していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	せっていしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをせっていしていたたけますでしょか	設定していただけますでしょうか	4	0	0	-	preview=1	top=設定して
+protect-off	せっていしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	せっていしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをせっていしていたたけないでしょか	設定していただけないでしょうか	4	0	0	-	preview=1	top=設定して
+protect-off	せっていしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	せっていしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをせっていしていたたきありがとうござます	-	4	0	0	-	preview=0	top=設定して
+protect-off	せっていしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	せっていしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	せっていしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	せっていしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	せっていしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	せっていしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	せっていしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	さくせいしていたたけますでしょか	作成していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	さくせいしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	さくせいしていたたけないでしょか	作成していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	さくせいしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	さくせいしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	さくせいしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	さくせいしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	さくせいしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	さくせいしてくたさりありがとうござます	作成してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	さくせいしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	さくせいしてくたさりありがとございます	作成してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	さくせいしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	さくせいしておいていたたけますでしょか	作成しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	さくせいしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	さくせいしておいていたたけないでしょか	作成しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	さくせいしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	さくせいさせていたたいてもよろしいでしょか	作成させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	さくせいさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	さくせいしていたたいてもよろしいでしょか	作成していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	さくせいしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをさくせいしていたたけますでしょか	作成していただけますでしょうか	4	0	0	-	preview=1	top=作成して
+protect-off	さくせいしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	さくせいしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをさくせいしていたたけないでしょか	作成していただけないでしょうか	4	0	0	-	preview=1	top=作成して
+protect-off	さくせいしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	さくせいしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをさくせいしていたたきありがとうござます	-	4	0	0	-	preview=0	top=作成して
+protect-off	さくせいしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	さくせいしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	さくせいしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	さくせいしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	さくせいしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	さくせいしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	さくせいしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	しょりしていたたけますでしょか	処理していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	しょりしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	しょりしていたたけないでしょか	処理していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	しょりしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	しょりしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	しょりしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	しょりしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	しょりしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	しょりしてくたさりありがとうござます	処理してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	しょりしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	しょりしてくたさりありがとございます	処理してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	しょりしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	しょりしておいていたたけますでしょか	処理しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	しょりしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	しょりしておいていたたけないでしょか	処理しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	しょりしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	しょりさせていたたいてもよろしいでしょか	処理させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	しょりさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	しょりしていたたいてもよろしいでしょか	処理していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	しょりしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをしょりしていたたけますでしょか	処理していただけますでしょうか	4	0	0	-	preview=1	top=処理して
+protect-off	しょりしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	しょりしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをしょりしていたたけないでしょか	処理していただけないでしょうか	4	0	0	-	preview=1	top=処理して
+protect-off	しょりしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	しょりしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをしょりしていたたきありがとうござます	-	4	0	0	-	preview=0	top=処理して
+protect-off	しょりしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	しょりしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	しょりしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しょりしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しょりしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しょりしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しょりしていたたけいでしょか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしていたたけますでしょか	-	4	0	0	-	preview=0
+protect-correct	こうしんしていただけますでしょうか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしていたたけないでしょか	-	4	0	0	-	preview=0
+protect-correct	こうしんしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	こうしんしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	こうしんしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしてくたさりありがとうござます	-	4	0	0	-	preview=0
+protect-correct	こうしんしてくださりありがとうございます	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしてくたさりありがとございます	-	4	0	0	-	preview=0
+protect-correct	こうしんしてくださりありがとうございます	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしておいていたたけますでしょか	-	4	0	0	-	preview=0
+protect-correct	こうしんしておいていただけますでしょうか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしておいていたたけないでしょか	-	4	0	0	-	preview=0
+protect-correct	こうしんしておいていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんさせていたたいてもよろしいでしょか	-	4	0	0	-	preview=0
+protect-correct	こうしんさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしていたたいてもよろしいでしょか	-	4	0	0	-	preview=0
+protect-correct	こうしんしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	しりょうをこうしんしていたたけますでしょか	-	4	0	0	-	preview=0	top=更新して
+protect-off	こうしんしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	こうしんしていたたけますでしょか	-	4	4	0	-	preview=0
+protect-compound-ambiguous	しりょうをこうしんしていたたけないでしょか	-	4	0	0	-	preview=0	top=更新して
+protect-off	こうしんしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	こうしんしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-ambiguous	しりょうをこうしんしていたたきありがとうござます	-	4	0	0	-	preview=0	top=更新して
+protect-off	こうしんしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	こうしんしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	こうしんしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	こうしんしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	こうしんしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	こうしんしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	こうしんしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	そうしんしていたたけますでしょか	送信していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	そうしんしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	そうしんしていたたけないでしょか	送信していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	そうしんしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	そうしんしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	そうしんしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	そうしんしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	そうしんしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	そうしんしてくたさりありがとうござます	送信してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	そうしんしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	そうしんしてくたさりありがとございます	送信してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	そうしんしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	そうしんしておいていたたけますでしょか	送信しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	そうしんしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	そうしんしておいていたたけないでしょか	送信しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	そうしんしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	そうしんさせていたたいてもよろしいでしょか	送信させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	そうしんさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	そうしんしていたたいてもよろしいでしょか	送信していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	そうしんしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをそうしんしていたたけますでしょか	送信していただけますでしょうか	4	0	0	-	preview=1	top=送信して
+protect-off	そうしんしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	そうしんしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをそうしんしていたたけないでしょか	送信していただけないでしょうか	4	0	0	-	preview=1	top=送信して
+protect-off	そうしんしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	そうしんしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをそうしんしていたたきありがとうござます	-	4	0	0	-	preview=0	top=送信して
+protect-off	そうしんしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	そうしんしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	そうしんしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	そうしんしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	そうしんしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	そうしんしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	そうしんしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしていたたけますでしょか	修正していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	しゅうせいしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしていたたけないでしょか	修正していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	しゅうせいしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	しゅうせいしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	しゅうせいしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	しゅうせいしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	しゅうせいしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしてくたさりありがとうござます	修正してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	しゅうせいしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしてくたさりありがとございます	修正してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	しゅうせいしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしておいていたたけますでしょか	修正しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	しゅうせいしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしておいていたたけないでしょか	修正しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	しゅうせいしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	しゅうせいさせていたたいてもよろしいでしょか	修正させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	しゅうせいさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしていたたいてもよろしいでしょか	修正していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	しゅうせいしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをしゅうせいしていたたけますでしょか	修正していただけますでしょうか	4	0	0	-	preview=1	top=修正して
+protect-off	しゅうせいしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	しゅうせいしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをしゅうせいしていたたけないでしょか	修正していただけないでしょうか	4	0	0	-	preview=1	top=修正して
+protect-off	しゅうせいしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	しゅうせいしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをしゅうせいしていたたきありがとうござます	-	4	0	0	-	preview=0	top=修正して
+protect-off	しゅうせいしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	しゅうせいしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	しゅうせいしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しゅうせいしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しゅうせいしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しゅうせいしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しゅうせいしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	かいとうしていたたけますでしょか	回答していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	かいとうしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	かいとうしていたたけないでしょか	回答していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	かいとうしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	かいとうしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	かいとうしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	かいとうしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	かいとうしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	かいとうしてくたさりありがとうござます	回答してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	かいとうしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	かいとうしてくたさりありがとございます	回答してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	かいとうしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	かいとうしておいていたたけますでしょか	回答しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	かいとうしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	かいとうしておいていたたけないでしょか	回答しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	かいとうしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	かいとうさせていたたいてもよろしいでしょか	回答させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	かいとうさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	かいとうしていたたいてもよろしいでしょか	回答していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	かいとうしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをかいとうしていたたけますでしょか	回答していただけますでしょうか	4	0	0	-	preview=1	top=回答して
+protect-off	かいとうしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	かいとうしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをかいとうしていたたけないでしょか	回答していただけないでしょうか	4	0	0	-	preview=1	top=回答して
+protect-off	かいとうしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	かいとうしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをかいとうしていたたきありがとうござます	-	4	0	0	-	preview=0	top=回答して
+protect-off	かいとうしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	かいとうしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	かいとうしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かいとうしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かいとうしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かいとうしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かいとうしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-honorific	ごかくにんいたたけますでしょか	ご確認いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごかくにんいたたけますでしょか	ご確認いただけますでしょうか	4	0	0	-	preview=1	top=ご確認いた
+compound-honorific	ごかくにんいたたけないでしょか	ご確認いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごかくにんいたたけないでしょか	ご確認いただけないでしょうか	4	0	0	-	preview=1	top=ご確認いた
+compound-honorific	ごほぞんいたたけますでしょか	ご保存いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごほぞんいたたけますでしょか	ご保存いただけますでしょうか	4	0	0	-	preview=1	top=ご保存いた
+compound-honorific	ごほぞんいたたけないでしょか	ご保存いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごほぞんいたたけないでしょか	ご保存いただけないでしょうか	4	0	0	-	preview=1	top=ご保存いた
+compound-honorific	ごれんらくいたたけますでしょか	ご連絡いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごれんらくいたたけますでしょか	ご連絡いただけますでしょうか	4	0	0	-	preview=1	top=ご連絡いた
+compound-honorific	ごれんらくいたたけないでしょか	ご連絡いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごれんらくいたたけないでしょか	ご連絡いただけないでしょうか	4	0	0	-	preview=1	top=ご連絡いた
+compound-honorific	ごへんこういたたけますでしょか	ご変更いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごへんこういたたけますでしょか	ご変更いただけますでしょうか	4	0	0	-	preview=1	top=ご変更いた
+compound-honorific	ごへんこういたたけないでしょか	ご変更いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごへんこういたたけないでしょか	ご変更いただけないでしょうか	4	0	0	-	preview=1	top=ご変更いた
+compound-honorific	ごとうろくいたたけますでしょか	ご登録いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごとうろくいたたけますでしょか	ご登録いただけますでしょうか	4	0	0	-	preview=1	top=ご登録いた
+compound-honorific	ごとうろくいたたけないでしょか	ご登録いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごとうろくいたたけないでしょか	ご登録いただけないでしょうか	4	0	0	-	preview=1	top=ご登録いた
+compound-honorific	ごせっていいたたけますでしょか	ご設定いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごせっていいたたけますでしょか	ご設定いただけますでしょうか	4	0	0	-	preview=1	top=ご設定いた
+compound-honorific	ごせっていいたたけないでしょか	ご設定いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごせっていいたたけないでしょか	ご設定いただけないでしょうか	4	0	0	-	preview=1	top=ご設定いた
+compound-honorific	ごさくせいいたたけますでしょか	ご作成いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごさくせいいたたけますでしょか	ご作成いただけますでしょうか	4	0	0	-	preview=1	top=ご作成いた
+compound-honorific	ごさくせいいたたけないでしょか	ご作成いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごさくせいいたたけないでしょか	ご作成いただけないでしょうか	4	0	0	-	preview=1	top=ご作成いた
+compound-honorific	ごしょりいたたけますでしょか	ご処理いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごしょりいたたけますでしょか	ご処理いただけますでしょうか	4	0	0	-	preview=1	top=ご処理いた
+compound-honorific	ごしょりいたたけないでしょか	ご処理いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごしょりいたたけないでしょか	ご処理いただけないでしょうか	4	0	0	-	preview=1	top=ご処理いた
+protect-compound-ambiguous	ごこうしんいたたけますでしょか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	しりょうをごこうしんいたたけますでしょか	-	4	0	0	-	preview=0	top=ご更新いた
+protect-compound-ambiguous	ごこうしんいたたけないでしょか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	しりょうをごこうしんいたたけないでしょか	-	4	0	0	-	preview=0	top=ご更新いた
+compound-honorific	ごそうしんいたたけますでしょか	ご送信いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごそうしんいたたけますでしょか	ご送信いただけますでしょうか	4	0	0	-	preview=1	top=ご送信いた
+compound-honorific	ごそうしんいたたけないでしょか	ご送信いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごそうしんいたたけないでしょか	ご送信いただけないでしょうか	4	0	0	-	preview=1	top=ご送信いた
+compound-honorific	ごしゅうせいいたたけますでしょか	ご修正いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごしゅうせいいたたけますでしょか	ご修正いただけますでしょうか	4	0	0	-	preview=1	top=ご修正いた
+compound-honorific	ごしゅうせいいたたけないでしょか	ご修正いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごしゅうせいいたたけないでしょか	ご修正いただけないでしょうか	4	0	0	-	preview=1	top=ご修正いた
+compound-honorific	ごかいとういたたけますでしょか	ご回答いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごかいとういたたけますでしょか	ご回答いただけますでしょうか	4	0	0	-	preview=1	top=ご回答いた
+compound-honorific	ごかいとういたたけないでしょか	ご回答いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごかいとういたたけないでしょか	ご回答いただけないでしょうか	4	0	0	-	preview=1	top=ご回答いた

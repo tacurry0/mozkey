@@ -614,16 +614,16 @@ constexpr Pair kLongAuxiliaryEndings[] = {
 // established malformed closing phrases. The caller must prove the unchanged
 // lexical head and keep negation/question/tense exactly. Never fix arbitrary
 // homophones, arbitrary terminal substitutions or incomplete prefixes.
-int FormalClosingEdit(View typed, View target) {
-  constexpr Pair closing[] = {
+constexpr Pair kFormalClosingTypos[] = {
     {"でしょか", "でしょうか"},
     {"くたさい", "ください"},
     {"くだささい", "ください"},
     {"くだい", "ください"},
     {"ありがとうござます", "ありがとうございます"},
     {"ありがとございます", "ありがとうございます"},
-  };
-  for (const auto& [bad, good] : closing) {
+};
+int FormalClosingEdit(View typed, View target) {
+  for (const auto& [bad, good] : kFormalClosingTypos) {
     if (!typed.ends_with(bad) || !target.ends_with(good)) continue;
     const auto prefix = target.substr(0,target.size()-good.size());
     if (prefix.size() < 2*kKana ||
@@ -632,6 +632,8 @@ int FormalClosingEdit(View typed, View target) {
   }
   return kNoMatch;
 }
+
+bool MissingDakutenBeforeFormalClosing(View typed,View target);
 
 // Native Japanese honorific verbs use お + an exact inflected stem, rather
 // than ご + a Sino-Japanese verbal noun. Keep the stem untouched. This
@@ -699,12 +701,17 @@ std::optional<Suggestion> RepairNativeHonorific(View key, View native_top) {
       if(one<=2&&typed.ends_with(tail.substr(tail.size()-2*kKana))&&
           IsReversibleLiveReadingEdit(typed,tail))cost=std::min(cost,one);
     }
+    // A separately licensed missing dakuten and known malformed closing
+    // now also work with these exact native honorific heads. The unchanged
+    // beginning of the tail remains part of the reversible preview witness.
+    const bool voiced_closing=MissingDakutenBeforeFormalClosing(typed,tail);
+    if(voiced_closing)cost=std::min(cost,4);
     if(cost>=kNoMatch)continue;
     const auto value=std::string(head->surface).append(surface);
     // Do not accept a different lexical segmentation or kanji compound.
     // If even the first tail kana did not survive normal native conversion,
     // offer the explicit candidate but never auto-preview it.
-    const auto witness=std::string(head->surface).append(typed.substr(0,kKana));
+    const auto witness=std::string(head->surface).append(typed.substr(0,voiced_closing?2*kKana:kKana));
     repair.Offer(cost,value,true,witness);
   }
   if(repair.ambiguous||repair.surface.empty())return std::nullopt;
@@ -764,6 +771,37 @@ bool RepeatedBeforeFormalClosing(View typed,View target) {
   return false;
 }
 
+bool FixedAuxiliaryDakutenEdit(View typed,View target);
+
+// Two separate, specifically licensed slips in a complete long request:
+// a missing dakuten within an existing fixed auxiliary, then a known
+// malformed closing. This is not a generic second-edit distance rule.
+// The full intended grammar, noun, native prefix and final two kana still
+// have to be independently witnessed by the ordinary request path.
+bool MissingDakutenBeforeFormalClosing(View typed,View target) {
+  if(!IsKana(typed)||!IsKana(target)||target.size()<10*kKana||
+     target.size()>22*kKana||!typed.starts_with(target.substr(0,2*kKana)))return false;
+  size_t proofs=0;
+  for(const auto& [bad,good]:kFormalClosingTypos){
+    if(!typed.ends_with(bad)||!target.ends_with(good))continue;
+    const View prefix=typed.substr(0,typed.size()-bad.size());
+    const size_t closing=target.size()-good.size();
+    if(prefix.size()!=closing||closing<5*kKana)continue;
+    std::string restored(prefix);restored.append(good);
+    if(!FixedAuxiliaryDakutenEdit(restored,target))continue;
+    size_t missing=0;
+    while(missing<closing&&View(restored).substr(missing,kKana)==target.substr(missing,kKana))
+      missing+=kKana;
+    // Require two unchanged kana strictly between errors. No edits to the
+    // first two kana, and no polarity/tense or novel closure inference.
+    if(missing<2*kKana||missing+3*kKana>closing)continue;
+    std::string corrected(target.substr(0,closing));corrected.append(bad);
+    if(FormalClosingEdit(corrected,target)!=2)continue;
+    if(++proofs>1)return false;
+  }
+  return proofs==1;
+}
+
 std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
                                                LookupBudget& lookup) {
   // Never rewrite already-complete legitimate endings, even if another
@@ -786,8 +824,9 @@ std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
                               IsReversibleLiveReadingEdit(typed,tail);
         const bool repeat_pair=delta==2&&DoubleRepeatedLongEnding(typed,tail);
         const bool repeat_closing=delta>=0&&RepeatedBeforeFormalClosing(typed,tail);
-        if (!ordinary && closing_cost == kNoMatch && !repeat_pair && !repeat_closing) continue;
-        const int cost = ordinary ? ordinary_cost : repeat_pair||repeat_closing ? 4 : closing_cost;
+        const bool voiced_closing=MissingDakutenBeforeFormalClosing(typed,tail);
+        if (!ordinary && closing_cost == kNoMatch && !repeat_pair && !repeat_closing && !voiced_closing) continue;
+        const int cost = ordinary ? ordinary_cost : repeat_pair||repeat_closing||voiced_closing ? 4 : closing_cost;
         const auto head = SplitEndingHead(action.substr(0,action.size()-size));
         const bool honorific = tail.starts_with("いただ") || tail.starts_with("くださ");
         if (honorific && (head.action.prefix != "ご" ||
@@ -1574,6 +1613,8 @@ std::optional<std::string> RepairTeFormAuxiliary(
       {"みてください","みてください"},
       {"みていただけますか","みていただけますか"},
       {"みていただけませんか","みていただけませんか"},
+      {"みていただけますでしょうか","みていただけますでしょうか"},
+      {"みていただけないでしょうか","みていただけないでしょうか"},
       {"おいていただけますでしょうか","おいていただけますでしょうか"},
       {"おいていただけないでしょうか","おいていただけないでしょうか"},
       // Productive native te/de receipt, preparation, progress and permission.
@@ -2115,9 +2156,15 @@ std::optional<std::string> RepairTeFormAuxiliary(
     if(dakuten||early_swap||repeated_opening)cost=std::min(cost,2);
     const bool compound=cost>2&&(FixedAuxiliaryCompoundEdit(typed,tail)||FixedAuxiliarySokuonEdit(typed,tail));
     if(compound)cost=std::min(cost,4);
+    // Native te/de and o+renyo callers independently establish the verb
+    // boundary and exact tail. Unlike arbitrary two-edit distance, a known
+    // missing dakuten plus a separately proven closing may qualify for
+    // reversible preview. Other compound and small-tsu repairs stay explicit.
+    const bool voiced_closing=MissingDakutenBeforeFormalClosing(typed,tail);
+    if(voiced_closing)cost=std::min(cost,4);
     if (cost<kNoMatch) {
       const bool eligible=surface==tail&&
-          (known_request_preview||dakuten||early_swap||repeated_opening||(cost<=2&&IsReversibleLiveReadingEdit(typed,tail)));
+          (known_request_preview||dakuten||early_swap||repeated_opening||voiced_closing||(cost<=2&&IsReversibleLiveReadingEdit(typed,tail)));
       repair.Offer(cost,std::string(surface),eligible);
     }
   }

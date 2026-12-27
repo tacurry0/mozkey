@@ -1214,6 +1214,44 @@ TEST_F(RekeyCorrectionTest, NativeTeFormRecoveryMergedAndSplitPreview) {
   Add("くたさい","くたさい");
   EXPECT_FALSE(Run("かいぎでくたさい"));
 }
+TEST_F(RekeyCorrectionTest, NativeCompoundFormalClosingPreviewWithUnchangedHead) {
+  config_.set_rekey_correction_level(4);
+  for(const auto& [good,bad]:std::array<std::array<std::string_view,2>,4>{{
+      {"いただけますでしょうか","いたたけますでしょか"},
+      {"いただけないでしょうか","いたたけないでしょか"},
+      {"おいていただけますでしょうか","おいていたたけますでしょか"},
+      {"みていただけますでしょうか","みていたたけますでしょか"},
+  }}){
+    segments_.Clear();
+    Add("しりょうを","資料を");
+    auto* verb=Add("おくって","送って");
+    verb->lid=pos_.GetWeakCompoundVerbSuffixId();verb->rid=pos_.GetTeSuffixId();
+    Add(std::string(bad),std::string(bad));
+    ASSERT_TRUE(Run("しりょうをおくって"+std::string(bad)))<<bad;
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料を");
+    EXPECT_EQ(segments_.conversion_segment(1).candidate(0).value,"送って");
+    const auto& repair=segments_.conversion_segment(2).candidate(1);
+    EXPECT_EQ(repair.value,good);
+    EXPECT_TRUE(repair.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    EXPECT_TRUE(repair.ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(repair.attributes&converter::Attribute::NO_LEARNING);
+  }
+  auto split=[&](bool noun){
+    segments_.Clear();
+    auto* verb=Add("よん","読ん");
+    verb->lid=verb->rid=noun?pos_.GetGeneralNounId():pos_.GetWeakCompoundVerbSuffixId();
+    auto* link=Add("で","で");link->lid=link->rid=pos_.GetVerbSuffixId();
+    Add("いたたけます","いたたけます");Add("でしょか","でしょか");
+  };
+  split(false);
+  ASSERT_TRUE(Run("よんでいたたけますでしょか"));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"読ん");
+  EXPECT_EQ(segments_.conversion_segment(2).candidate(1).value,"いただけますでしょうか");
+  EXPECT_EQ(segments_.conversion_segment(2).candidate(1).effective_converted_segment_count(),2);
+  split(true);EXPECT_FALSE(Run("よんでいたたけますでしょか"));
+  split(false);context_.set_is_private_input(true);EXPECT_FALSE(Run("よんでいたたけますでしょか"));
+}
+
 TEST_F(RekeyCorrectionTest, NativeTeReceiptPreparationProgressAndPermission) {
   config_.set_rekey_correction_level(4);
   for(const auto& [good,bad]:std::array<std::array<std::string_view,2>,16>{{

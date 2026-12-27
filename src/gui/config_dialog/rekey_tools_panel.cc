@@ -903,6 +903,7 @@ class Tools final : public QDialog {
     BuildTerminology(page(QStringLiteral("文書の用語統一")));
     BuildColumnProfile(page(QStringLiteral("表の列プロファイル")));
     BuildStorageTrend(page(QStringLiteral("保存先容量推移")));
+    BuildDnsAudit(page(QStringLiteral("DNS正逆引き照合")));
     BuildWorkTray(layout, toolbar, tabs);
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
@@ -2524,6 +2525,65 @@ class Tools final : public QDialog {
     auto clear=[=]{*result={};output->clear();status->clear();};for(auto* edit:{ranges,source})connect(edit,&QPlainTextEdit::textChanged,this,clear);
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});connect(ipcol,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});connect(keycol,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
     v->addWidget(Hint(QStringLiteral("CIDRはネットワークアドレスのみ。IPv4とIPv6を区別し、重複した最長CIDRを勝手に選びません。最長同率候補件数は同じ台帳行を複数CIDRで数えることがあります。これは範囲分類だけで実際の経路・制御・通信可否は判定しません。元表の保存・通信・設定変更なし。")));v->addStretch();
+  }
+
+  void BuildDnsAudit(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("A/AAAAとPTRの取得済み一覧を貼り付け、名前とIPの組み合わせを照合します。DNSサーバーへの問い合わせは行いません。")));
+    auto input=[&](const char* object,const char* format_name,const QString& title,const QString& example){
+      v->addWidget(Hint(title));
+      auto* format=new QComboBox;format->setObjectName(format_name);
+      format->addItems({QStringLiteral("TSV（Excel貼り付け）"),QStringLiteral("CSV")});v->addWidget(format);
+      auto* edit=new QPlainTextEdit;edit->setObjectName(object);edit->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+      edit->setMinimumHeight(90);edit->setLineWrapMode(QPlainTextEdit::NoWrap);edit->setPlaceholderText(example);v->addWidget(edit,1);
+      return std::pair{edit,format};
+    };
+    const auto [forward,fa]=input("rekeyDnsForward","rekeyDnsForwardFormat",QStringLiteral("正引き：名前、IPを含む一覧"),QStringLiteral("名前\tIP\nserver.example.test\t192.0.2.10"));
+    const auto [reverse,fb]=input("rekeyDnsReverse","rekeyDnsReverseFormat",QStringLiteral("逆引き：IPまたは逆引き名、PTR名を含む一覧"),QStringLiteral("IP\tPTR\n10.2.0.192.in-addr.arpa.\tserver.example.test."));
+    auto* header=new QCheckBox(QStringLiteral("両方とも先頭行は見出し"));header->setObjectName("rekeyDnsHeader");header->setChecked(true);v->addWidget(header);
+    auto* cols=new QFormLayout;
+    auto col=[&](const char* object,const QString& title,int value,bool optional=false){
+      auto* spin=new QSpinBox;spin->setObjectName(object);spin->setRange(optional?0:1,256);
+      if(optional)spin->setSpecialValueText(QStringLiteral("指定しない"));
+      spin->setValue(value);cols->addRow(title,spin);return spin;
+    };
+    auto* a_name=col("rekeyDnsAName",QStringLiteral("正引き：名前の列"),1);
+    auto* a_ip=col("rekeyDnsAIP",QStringLiteral("正引き：IPの列"),2);
+    auto* a_type=col("rekeyDnsAType",QStringLiteral("正引き：種別列（A/AAAAのみ）"),0,true);
+    auto* b_ip=col("rekeyDnsBIP",QStringLiteral("逆引き：IP・逆引き名の列"),1);
+    auto* b_name=col("rekeyDnsBName",QStringLiteral("逆引き：PTR名の列"),2);
+    auto* b_type=col("rekeyDnsBType",QStringLiteral("逆引き：種別列（PTRのみ）"),0,true);
+    v->addLayout(cols);
+    auto* view=new QComboBox;view->setObjectName("rekeyDnsView");view->addItems({QStringLiteral("名前・IP別の照合結果"),QStringLiteral("未一致・重複・不正の元行"),QStringLiteral("入力全行の確認")});v->addWidget(view);
+    auto* status=Hint(QString());status->setObjectName("rekeyDnsStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyDnsOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
+    auto result=std::make_shared<rekey_tools::DnsAuditResult>();
+    auto refresh=[=]{
+      const auto& text=view->currentIndex()==0?result->pairs:view->currentIndex()==1?result->issues:result->details;
+      output->setPlainText(QString::fromUtf8(text.data(),text.size()));
+    };
+    auto* run=Action(v,QStringLiteral("正引き・逆引きの記録を照合"),[=]{
+      *result={};output->clear();status->clear();
+      rekey_tools::DnsAuditOptions o;o.csv_forward=fa->currentIndex()==1;o.csv_reverse=fb->currentIndex()==1;o.header=header->isChecked();
+      o.forward_name=a_name->value();o.forward_ip=a_ip->value();o.forward_type=a_type->value();o.reverse_ip=b_ip->value();o.reverse_name=b_name->value();o.reverse_type=b_type->value();
+      *result=rekey_tools::AuditDnsPairs(forward->toPlainText().toUtf8().toStdString(),reverse->toPlainText().toUtf8().toStdString(),o);
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!result->error.empty()){status->setText(QStringLiteral("正引き・PTRの列指定、件数・文字を確認してください。%1 元行 %2").arg(QString::fromStdString(result->error)).arg(n(result->error_row)));return;}
+      const auto& r=*result;
+      QString msg=QStringLiteral("正引き %1行 / PTR %2行\n正逆一致 %3組 / 正引きのみ %4組 / PTRのみ %5組\n不正な正引き %6行 / 不正PTR %7行 / 重複 %8組\n複数IPの名前 %9件 / 複数PTR名のIP %10件（必ずしも異常ではない）")
+        .arg(n(r.forward_rows)).arg(n(r.reverse_rows)).arg(n(r.matched)).arg(n(r.forward_only)).arg(n(r.reverse_only)).arg(n(r.invalid_forward)).arg(n(r.invalid_reverse)).arg(n(r.duplicate_pairs)).arg(n(r.multi_forward_ips)).arg(n(r.multi_ptr_names));
+      msg+=QStringLiteral("\n対象外レコード：正引き %1行 / PTR %2行").arg(n(r.skipped_forward)).arg(n(r.skipped_reverse));
+      if(r.formula_like)msg+=QStringLiteral("\nExcelの貼り付け先は文字列形式にしてください。");
+      status->setText(msg);refresh();
+    });run->setObjectName("rekeyDnsRun");v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示結果をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyDnsCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    for(auto* e:{forward,reverse})connect(e,&QPlainTextEdit::textChanged,this,clear);
+    for(auto* f:{fa,fb})connect(f,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    for(auto* c:{a_name,a_ip,a_type,b_ip,b_name,b_type})connect(c,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){refresh();});
+    v->addWidget(Hint(QStringLiteral("名前はASCIIの大文字小文字・末尾ドット・前後の半角空白を同一視し、短縮名のドメイン補完・CNAME追跡はしません。IPv4/IPv6および完全なin-addr.arpa／ip6.arpaに対応。CIDR・ポート・ゾーンIDは対象外です。任意の列を選べます。種別列を指定した場合はA/AAAA/PTRのみ照合し、その他の種別は元行表示に残します。種別空欄やA/AAAAとIP種別の不一致は要確認です。複数A/AAAA・PTRは正当な場合もあります。未収録は貼り付けた一覧内に無いことのみを示し、DNS設定の異常・実際の到達性は断定しません。元記録を残したまま確認し、保存・通信・設定変更は行いません。")));v->addStretch();
   }
 
   void BuildStorageTrend(QVBoxLayout* v) {

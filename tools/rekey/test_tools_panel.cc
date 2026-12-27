@@ -263,11 +263,11 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 53);
+    REQUIRE(tabs && tabs->count() == 54);
     auto* category=w->findChild<QComboBox*>("rekeyToolCategory");
     auto* nav_search=w->findChild<QLineEdit*>("rekeyToolSearch");
     auto* nav_choose=w->findChild<QComboBox*>("rekeyToolSelect");
-    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==54);
+    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==55);
     auto* tool_pin=w->findChild<QPushButton*>("rekeyToolPin");
     REQUIRE(tool_pin&&tool_pin->text()==QStringLiteral("☆"));
     tool_pin->click();REQUIRE(tool_pin->text()==QStringLiteral("★"));
@@ -275,10 +275,10 @@ int main(int argc, char** argv) {
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==0);
     tool_pin->click();REQUIRE(nav_choose->count()==1&&!nav_choose->isEnabled());
     category->setCurrentIndex(category->findData(-1));
-    REQUIRE(nav_choose->count()==54);
+    REQUIRE(nav_choose->count()==55);
 
     category->setCurrentIndex(category->findData(4));
-    REQUIRE(nav_choose->count()==9&&tabs->currentIndex()==0);  // Eight network tools plus placeholder.
+    REQUIRE(nav_choose->count()==10&&tabs->currentIndex()==0);  // Nine network tools plus placeholder.
     nav_search->setText("CIDR SPLIT");
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==17&&tabs->currentIndex()==0);
     nav_search->returnPressed();
@@ -286,7 +286,7 @@ int main(int argc, char** argv) {
     nav_search->setText("notfound");
     REQUIRE(!nav_choose->isEnabled()&&tabs->currentIndex()==17);
     nav_search->clear();category->setCurrentIndex(0);
-    REQUIRE(nav_choose->count()==54&&nav_choose->currentData().toInt()==17);
+    REQUIRE(nav_choose->count()==55&&nav_choose->currentData().toInt()==17);
     nav_search->setText(QStringLiteral("差し込み文"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==48&&tabs->currentIndex()==17);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==48);
@@ -660,6 +660,34 @@ int main(int argc, char** argv) {
     REQUIRE(tcopy->isEnabled()&&tout->toPlainText().contains("50\t4500\t16800\t-2800\t2800"));
     tlimit->setValue(0);REQUIRE(!tcopy->isEnabled()&&tout->toPlainText().isEmpty());
     trun->click();REQUIRE(tcopy->isEnabled());tsrc->clear();REQUIRE(!tcopy->isEnabled());
+    nav_search->setText(QStringLiteral("DNS正逆引き照合"));
+    REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==53);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==53);
+    auto* dns_a=w->findChild<QPlainTextEdit*>("rekeyDnsForward");
+    auto* dns_b=w->findChild<QPlainTextEdit*>("rekeyDnsReverse");
+    auto* dns_out=w->findChild<QPlainTextEdit*>("rekeyDnsOutput");
+    auto* dns_run=w->findChild<QPushButton*>("rekeyDnsRun");
+    auto* dns_copy=w->findChild<QPushButton*>("rekeyDnsCopy");
+    auto* dns_view=w->findChild<QComboBox*>("rekeyDnsView");
+    REQUIRE(dns_a&&dns_b&&dns_out&&dns_run&&dns_copy&&dns_view);
+    dns_a->setPlainText(QStringLiteral("Name\tIP\nServer.Example.test.\t192.0.2.10\nserver.example.test\t192.0.2.10\nserver.example.test\t2001:db8::1\nother.example.test\t192.0.2.11"));
+    dns_b->setPlainText(QStringLiteral("IP\tPTR\n10.2.0.192.in-addr.arpa.\tserver.example.test\n2001:0db8:0:0:0:0:0:1\tserver.example.test.\n192.0.2.11\tunrelated.example.test"));
+    dns_run->click();REQUIRE(dns_copy->isEnabled()&&dns_out->toPlainText().contains(QStringLiteral("正逆一致\tserver.example.test\t192.0.2.10\t2\t1\t2,3\t2\t正引き重複"))&&dns_out->toPlainText().contains(QStringLiteral("PTR名不一致")));
+    dns_view->setCurrentIndex(1);REQUIRE(dns_out->toPlainText().contains(QStringLiteral("正引き重複"))&&dns_out->toPlainText().contains(QStringLiteral("元の名前")));
+    dns_view->setCurrentIndex(2);REQUIRE(dns_out->toPlainText().contains(QStringLiteral("Server.Example.test."))&&dns_out->toPlainText().contains(QStringLiteral("10.2.0.192.in-addr.arpa.")));
+    dns_a->clear();REQUIRE(!dns_copy->isEnabled()&&dns_out->toPlainText().isEmpty());
+    dns_b->clear();
+    auto* a_name=w->findChild<QSpinBox*>("rekeyDnsAName");auto* a_ip=w->findChild<QSpinBox*>("rekeyDnsAIP");auto* a_type=w->findChild<QSpinBox*>("rekeyDnsAType");
+    auto* b_ip=w->findChild<QSpinBox*>("rekeyDnsBIP");auto* b_name=w->findChild<QSpinBox*>("rekeyDnsBName");auto* b_type=w->findChild<QSpinBox*>("rekeyDnsBType");
+    REQUIRE(a_name&&a_ip&&a_type&&b_ip&&b_name&&b_type);
+    dns_a->setPlainText(QStringLiteral("種別\tTTL\t名前\t値\nA\t3600\tnew.test\t192.0.2.20\nCNAME\t3600\twww.test\tnew.test\nAAAA\t3600\tbad.test\t192.0.2.22"));
+    dns_b->setPlainText(QStringLiteral("名前\tPTR\tType\n20.2.0.192.in-addr.arpa.\tnew.test\tPTR\nserver.test\tdata\tTXT"));
+    a_name->setValue(3);a_ip->setValue(4);a_type->setValue(1);b_ip->setValue(1);b_name->setValue(2);b_type->setValue(3);
+    dns_view->setCurrentIndex(0);dns_run->click();
+    REQUIRE(dns_copy->isEnabled()&&dns_out->toPlainText().contains(QStringLiteral("正逆一致\tnew.test\t192.0.2.20"))&&!dns_out->toPlainText().contains("www.test"));
+    dns_view->setCurrentIndex(1);REQUIRE(dns_out->toPlainText().contains(QStringLiteral("A/AAAAとIPの種類が不一致"))&&!dns_out->toPlainText().contains("www.test"));
+    dns_view->setCurrentIndex(2);REQUIRE(dns_out->toPlainText().contains(QStringLiteral("対象外レコード種別"))&&dns_out->toPlainText().contains("www.test"));
+    a_name->setValue(4);REQUIRE(!dns_copy->isEnabled());dns_run->click();REQUIRE(!dns_copy->isEnabled());dns_a->clear();dns_b->clear();
     nav_search->setText(QStringLiteral("バックアップ計測一覧"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==36);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==36);

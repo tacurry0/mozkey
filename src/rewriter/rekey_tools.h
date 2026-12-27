@@ -79,6 +79,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {0,"文書の用語統一 表記ゆれ 一括置換 略称 説明文 校正 用語 glossary terminology replace document"},
   {3,"表の列プロファイル 列点検 分布 欠損 空白 重複 一意キー 候補 先頭ゼロ 型 csv tsv profiling column profile quality"},
   {2,"保存先容量推移 容量増減 日次 増加率 容量上限 到達目安 storage growth runway trend"},
+  {4,"dns正逆引き照合 dns a aaaa ptr 正引き 逆引き 名前解決 fqdn ホスト名 ip 台帳 reverse forward audit"},
 };
 // Explicit pin preferences only. The page ids are stable; appending
 // a tool never changes the meaning of existing pins. No use/visit history.
@@ -8343,6 +8344,173 @@ inline std::optional<Parsed> Parse(std::string_view token) {
   return std::nullopt;
 }
 }  // namespace address_extract
+
+// Offline comparison of two explicitly supplied DNS exports. These are
+// observations only; no resolver access, CNAME inference, or configuration.
+inline std::string_view DnsTrim(std::string_view s){
+  while(!s.empty()&&(s.front()==' '||s.front()=='\t'))s.remove_prefix(1);
+  while(!s.empty()&&(s.back()==' '||s.back()=='\t'))s.remove_suffix(1);
+  return s;
+}
+inline std::optional<std::string> DnsHostKey(std::string_view raw){
+  auto s=DnsTrim(raw);
+  if(s.ends_with("."))s.remove_suffix(1);
+  if(s.empty()||s.size()>253)return std::nullopt;
+  std::string out;size_t count=0;
+  for(char c:s){
+    if(c=='.'){
+      if(!count||out.back()=='-')return std::nullopt;
+      count=0;out+=c;continue;
+    }
+    if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
+    if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='-')||
+       (!count&&c=='-')||++count>63)return std::nullopt;
+    out+=c;
+  }
+  if(!count||out.back()=='-')return std::nullopt;
+  return out;
+}
+inline std::optional<std::string> DnsIpKey(std::string_view raw){
+  const auto s=DnsTrim(raw);
+  if(s.empty()||s.find_first_of("%/[]")!=s.npos)return std::nullopt;
+  if(auto ip=address_extract::IPv4(s))return address_extract::IPv4Text(*ip);
+  return address_extract::IPv6(s);
+}
+inline std::optional<std::string> DnsReverseKey(std::string_view raw){
+  if(auto ip=DnsIpKey(raw))return ip;
+  const auto owner=DnsHostKey(raw);
+  if(!owner)return std::nullopt;
+  auto stem=std::string_view(*owner);
+  const bool v4=stem.ends_with(".in-addr.arpa"),v6=stem.ends_with(".ip6.arpa");
+  if(!v4&&!v6)return std::nullopt;
+  stem.remove_suffix(v4?std::string_view(".in-addr.arpa").size():std::string_view(".ip6.arpa").size());
+  std::vector<std::string_view> parts;
+  while(true){const auto pos=stem.find('.');parts.push_back(stem.substr(0,pos));if(pos==stem.npos)break;stem.remove_prefix(pos+1);}
+  std::string text;
+  if(v4){
+    if(parts.size()!=4)return std::nullopt;
+    for(auto it=parts.rbegin();it!=parts.rend();++it){
+      if(!text.empty())text+='.';
+      text+=*it;
+    }
+  }else{
+    if(parts.size()!=32)return std::nullopt;
+    for(size_t i=0;i<32;++i){
+      const auto part=parts[31-i];
+      if(part.size()!=1||address_extract::Hex(part[0])<0)return std::nullopt;
+      if(i&&i%4==0)text+=':';
+      text+=part;
+    }
+  }
+  return DnsIpKey(text);
+}
+struct DnsAuditOptions {
+  bool csv_forward=false,csv_reverse=false,header=true;
+  // 1-based explicit export columns; 0 means no optional type filter.
+  size_t forward_name=1,forward_ip=2,forward_type=0;
+  size_t reverse_ip=1,reverse_name=2,reverse_type=0;
+};
+struct DnsAuditResult {
+  std::string pairs,details,issues,error;
+  size_t error_row=0,forward_rows=0,reverse_rows=0,matched=0,forward_only=0,reverse_only=0,
+      invalid_forward=0,invalid_reverse=0,duplicate_pairs=0,multi_forward_ips=0,
+      multi_ptr_names=0,skipped_forward=0,skipped_reverse=0;
+  bool formula_like=false;
+};
+inline DnsAuditResult AuditDnsPairs(std::string_view forward,std::string_view reverse,
+                                   const DnsAuditOptions& o={}){
+  DnsAuditResult r;
+  auto fail=[](std::string why,size_t row=0){DnsAuditResult f;f.error=std::move(why);f.error_row=row;return f;};
+  const auto a=ParseTable(forward,o.csv_forward?',':'\t'),b=ParseTable(reverse,o.csv_reverse?',':'\t');
+  if(!a.error.empty())return fail("A:"+a.error);
+  if(!b.error.empty())return fail("PTR:"+b.error);
+  const size_t first=o.header?1:0;
+  struct Row {std::string name,ip,raw_name,raw_ip,raw_type,issue;size_t side,row;bool excluded=false;};
+  struct Pair {std::array<std::vector<size_t>,2> refs;};
+  std::vector<Row> records;
+  std::map<std::pair<std::string,std::string>,Pair> pairs;
+  std::map<std::string,std::set<std::string>> forward_ips,ptr_names;
+  const ParsedTable* tables[]={&a,&b};
+  for(size_t side=0;side<2;++side){
+    const auto& t=*tables[side];
+    const size_t width=t.rows.front().size();
+    const size_t nc=side?o.reverse_name:o.forward_name,ic=side?o.reverse_ip:o.forward_ip,tc=side?o.reverse_type:o.forward_type;
+    const std::string prefix=side?"PTR:":"A:";
+    if(!nc||!ic||nc>width||ic>width||tc>width||nc==ic||tc==nc||tc==ic)return fail(prefix+"columns");
+    for(size_t i=0;i<t.rows.size();++i)if(t.rows[i].size()!=width)return fail(prefix+"columns",i+1);
+    for(size_t i=first;i<t.rows.size();++i){
+      const auto& cells=t.rows[i];
+      Row row{{},{},cells[nc-1],cells[ic-1],tc?cells[tc-1]:std::string(),{},side,i+1,false};
+      std::string type(DnsTrim(row.raw_type));
+      for(char& ch:type)if(ch>='a'&&ch<='z')ch=static_cast<char>(ch-'a'+'A');
+      if(tc&&!type.empty()&&(side?type!="PTR":type!="A"&&type!="AAAA")){
+        row.issue="対象外レコード種別";row.excluded=true;
+        if(side)++r.skipped_reverse;else ++r.skipped_forward;
+        records.push_back(std::move(row));continue;
+      }
+      auto add_issue=[&](std::string_view text){if(!row.issue.empty())row.issue+=" / ";row.issue+=text;};
+      if(tc&&type.empty())add_issue("種別空欄");
+      const auto name=DnsHostKey(row.raw_name);
+      const auto ip=side?DnsReverseKey(row.raw_ip):DnsIpKey(row.raw_ip);
+      if(name)row.name=*name;else add_issue("名前不正・空欄");
+      if(ip)row.ip=*ip;else add_issue("IP・逆引き名不正");
+      if(!side&&tc&&ip&&((type=="A"&&ip->find(':')!=ip->npos)||(type=="AAAA"&&ip->find(':')==ip->npos)))
+        add_issue("A/AAAAとIPの種類が不一致");
+      if(row.issue.empty()&&name&&ip){
+        auto& found=pairs[{*name,*ip}];found.refs[side].push_back(records.size());
+        if(side)ptr_names[*ip].insert(*name);else forward_ips[*name].insert(*ip);
+      }else if(side)++r.invalid_reverse;else ++r.invalid_forward;
+      records.push_back(std::move(row));
+    }
+  }
+  r.forward_rows=a.rows.size()-first;r.reverse_rows=b.rows.size()-first;
+  for(const auto& [_,items]:forward_ips)r.multi_forward_ips+=items.size()>1;
+  for(const auto& [_,items]:ptr_names)r.multi_ptr_names+=items.size()>1;
+  auto append=[&](std::string& dest,const TableRow& row){
+    if(!dest.empty())dest+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)dest+='\t';
+      const auto& v=row[i];const auto pos=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=pos!=v.npos&&std::string_view("=+-@").find(v[pos])!=v.npos;
+      const bool quote=v.find_first_of("\t\r\n\"")!=v.npos;
+      if(quote)dest+='"';
+      for(char c:v){if(c=='"')dest+='"';dest+=c;if(dest.size()>1048576)return false;}
+      if(quote)dest+='"';
+      if(dest.size()>1048576)return false;
+    }
+    return true;
+  };
+  const TableRow pair_header={"判定","正規化名","正規化IP","正引き件数","PTR件数","正引き元行","PTR元行","重複","複数IP・PTR名"};
+  const TableRow row_header={"入力区分","元行","元の名前","元IP・逆引き名","正規化名","正規化IP","判定","重複","元の種別"};
+  if(!append(r.pairs,pair_header)||!append(r.details,row_header)||!append(r.issues,row_header))return fail("limit");
+  std::map<std::pair<std::string,std::string>,std::pair<std::string,std::string>> labels;
+  auto ids=[&](const std::vector<size_t>& indexes){std::string x;for(size_t i:indexes){if(!x.empty())x+=',';x+=std::to_string(records[i].row);}return x;};
+  for(const auto& [key,rec]:pairs){
+    const auto& [name,ip]=key;
+    const size_t f=rec.refs[0].size(),p=rec.refs[1].size();
+    std::string status;
+    if(f&&p){status="正逆一致";++r.matched;}
+    else if(f){status=ptr_names.contains(ip)?"PTR名不一致":"PTR未収録";++r.forward_only;}
+    else {status=forward_ips.contains(name)?"正引きIP不一致":"正引き未収録";++r.reverse_only;}
+    std::string dup=f>1&&p>1?"両方重複":f>1?"正引き重複":p>1?"PTR重複":"";
+    if(!dup.empty())++r.duplicate_pairs;
+    std::string multi;
+    if(auto it=forward_ips.find(name);it!=forward_ips.end()&&it->second.size()>1)multi="複数IP";
+    if(auto it=ptr_names.find(ip);it!=ptr_names.end()&&it->second.size()>1){if(!multi.empty())multi+=" / ";multi+="複数PTR名";}
+    if(!append(r.pairs,{status,name,ip,std::to_string(f),std::to_string(p),ids(rec.refs[0]),ids(rec.refs[1]),dup,multi}))return fail("limit");
+    labels.emplace(key,std::pair{status,dup});
+  }
+  for(const auto& row:records){
+    const auto found=labels.find({row.name,row.ip});
+    const bool valid=row.issue.empty()&&found!=labels.end();
+    const std::string status=valid?found->second.first:row.issue;
+    const std::string dup=valid?found->second.second:"";
+    TableRow cells={row.side?"PTR":"A/AAAA",std::to_string(row.row),row.raw_name,row.raw_ip,row.name,row.ip,status,dup,row.raw_type};
+    if(!append(r.details,cells))return fail("limit");
+    if(!row.excluded&&(status!="正逆一致"||!dup.empty())&&!append(r.issues,cells))return fail("limit");
+  }
+  return r;
+}
 // Explicit schema inspection of a pasted ledger. Results preserve every
 // original field, including IDs and whitespace. No source writes, network,
 // guessed headings or inference that an address/device is actually online.
