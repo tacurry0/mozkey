@@ -239,6 +239,29 @@ TEST(RekeyMixedRomajiTest, ProductiveWorkFormsKeepModalityAndPolarity) {
   EXPECT_FALSE(Find("ほぞんしておきmす","hozonnshiteokimasu"));
   EXPECT_TRUE(Surface("ほぞんしておき").empty());
 }
+TEST(RekeyMixedRomajiTest, DictionaryUniqueWorkActionsUseCompletePhysicalGrammar) {
+  EXPECT_EQ(Surface("ちゅうしゅつしておきます"),"抽出しておきます");
+  EXPECT_EQ(Surface("にんしょうしていませんでした"),"認証していませんでした");
+  auto p=Find("けいさつしてくdさい","keisatsushitekudsai");
+  EXPECT_FALSE(p);
+  auto q=Find("ちゅうしゅつしてくdさい","chuushutsushitekudsai");
+  ASSERT_TRUE(q);EXPECT_EQ(q->surface,"抽出してください");
+  auto r=FindGrammarTailAtBoundary("よんでからしゅうけいしておきmす","yonndekarashuukeishiteokimsu",View("よんで").size(),false,true);
+  ASSERT_TRUE(r);EXPECT_EQ(r->surface,"から集計しておきます");
+  EXPECT_TRUE(Surface("へんこうしておきます").empty());
+  EXPECT_TRUE(Surface("ふくげんしてください").empty());
+}
+TEST(RekeyMixedRomajiTest, WorkActionsPreserveExplicitAbilityAndPlan) {
+  EXPECT_EQ(Surface("にんしょうできませんでした"),"認証できませんでした");
+  EXPECT_EQ(Surface("とうろくされていません"),"登録されていません");
+  EXPECT_EQ(Surface("こうしんするよていはありません"),"更新する予定はありません");
+  auto p=Find("しゅうけいできmす","shuukeidekimsu");
+  ASSERT_TRUE(p);EXPECT_EQ(p->surface,"集計できます");
+  auto r=FindGrammarTailAtBoundary("よんでからほぞんするよていdす","yonndekarahozonnsuruyoteidsu",View("よんで").size(),false,true);
+  ASSERT_TRUE(r);EXPECT_EQ(r->surface,"から保存する予定です");
+  EXPECT_FALSE(Find("しゅうけいできmす","shuukeidekimasu"));
+  EXPECT_TRUE(Surface("しゅうけいでき").empty());
+}
 TEST(RekeyMixedRomajiTest, NativeTeTemporalSequenceRequiresBothActions) {
   const auto p=FindGrammarTailAtBoundary("しりょうをよんでからごかくにんくdさい","shiryouwoyonndekaragokakuninnkudsai",View("しりょうをよんで").size(),false,true);
   ASSERT_TRUE(p);EXPECT_EQ(p->surface,"からご確認ください");

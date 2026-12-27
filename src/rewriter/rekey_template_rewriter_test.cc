@@ -1457,6 +1457,12 @@ TEST(RekeyTableToolsTest, UniqueTransposeAndRejectInvalidData) {
   EXPECT_EQ(TransformTable("a,b\na,b\nA,b", TableMode::kUniqueCsv).text, "a,b\nA,b");
   EXPECT_EQ(TransformTable("a\tb\na\tb\nc\tb", TableMode::kUniqueTsv).removed, 1);
   EXPECT_EQ(TransformTable("a,b\nc,d", TableMode::kTransposeCsv).text, "a,c\nb,d");
+  const auto md=TransformTable("項目\t状態\n001\tA|B\n002\t<test>",TableMode::kMarkdownTsv);
+  EXPECT_TRUE(md.error.empty());
+  EXPECT_EQ(md.text,"| 項目 | 状態 |\n| --- | --- |\n| 001 | A&#124;B |\n| 002 | &#60;test&#62; |");
+  EXPECT_EQ(TransformTable("項目\t状態\n001\t",TableMode::kRecordsTsv).text,"【1】\n・項目：001\n・状態：");
+  EXPECT_EQ(TransformTable("A\tA\n1\t2",TableMode::kMarkdownTsv).error,"headers");
+
   EXPECT_EQ(TransformTable("a\tb\nc\td", TableMode::kTransposeTsv).text, "a\tc\nb\td");
   EXPECT_EQ(TransformTable("a,b\nc", TableMode::kTransposeCsv).error, "rectangle");
   EXPECT_EQ(TransformTable("a,\"b", TableMode::kCsvToTsv).error, "quote");
@@ -1689,6 +1695,16 @@ TEST(RekeyToolsTest, ColumnNormalizePreservesAndFlagsCollisions) {
   EXPECT_NE(r.text.find(" ＰＣ００１　\t0001\tpc001\t表記統合・要確認"),std::string::npos);
   EXPECT_NE(r.text.find("東京アＡ\t0004\t東京アa"),std::string::npos);
   o.normalize_mask=0;EXPECT_EQ(TransformColumns("A\nX",o).error,"normalize");
+}
+
+TEST(RekeyToolsTest, ColumnFillDownPreservesOriginalAndExplicitBoundaries) {
+  using namespace rekey_tools;
+  ColumnTransformOptions o;o.mode=ColumnTransformMode::kFillDown;o.columns="2";o.fill_groups="1";
+  const auto r=TransformColumns("区分\t部署\tID\nA\t001\t1\nA\t\t2\nB\t\t3\nB\t002\t4\nB\t\t5\n\t\t6\nB\t\t7",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.filled,2);EXPECT_EQ(r.fill_held,3);
+  EXPECT_NE(r.text.find("A\t\t2\t001\t2\t上の値・候補"),std::string::npos);
+  EXPECT_NE(r.text.find("B\t\t7\t\t\t補完元なし"),std::string::npos);
+  o.fill_groups="2";EXPECT_EQ(TransformColumns("A\tB\nX\tY",o).error,"fill_groups");
 }
 
 TEST(RekeyToolsTest, ColumnTransformKeepsOriginalFieldsAndExactDelimiters) {
@@ -2467,6 +2483,17 @@ TEST(RekeyToolsTest, LatestRowsReconstructPastObservedRowsWithoutFutureLeakage) 
   EXPECT_NE(r.asof_audit.find("基準値以前の最大値が同順位"),std::string::npos);
 }
 
+TEST(RekeyToolsTest, LatestRowsCompareTwoObservationCutoffs) {
+  using namespace rekey_tools;
+  LatestRowsOptions o;o.asof_from="2026/12/10";o.cutoff="2026/12/20";
+  const auto r=SelectLatestRows("ID\t日付\t状態\n001\t2026/12/01\t未\n001\t2026/12/20\t済\n001\t2026/12/25\t未来\n1\t2026/12/01\t済\n002\t2026/12/15\t済\n003\tbad\t不明\n003\t2026/12/19\t済",o);
+  ASSERT_TRUE(r.error.empty()&&r.asof_compare_error.empty());
+  EXPECT_EQ(r.asof_compare_changed,1);EXPECT_EQ(r.asof_compare_same_row,1);EXPECT_EQ(r.asof_compare_unobserved,1);EXPECT_EQ(r.asof_compare_held,1);EXPECT_EQ(r.asof_compare_change_cells,1);
+  EXPECT_NE(r.asof_compare_changes.find("未\t済"),std::string::npos);
+  EXPECT_EQ(r.asof_compare_changes.find("未来"),std::string::npos);
+  o.asof_from="2026/12/21";EXPECT_EQ(SelectLatestRows("ID\t日付\n001\t2026/12/19",o).asof_compare_error,"order");
+}
+
 TEST(RekeyToolsTest, StorageTrendKeepsChronologyAndForecastConditional) {
   using namespace rekey_tools;
   const auto r=AnalyzeStorageTrend("ID\t時刻\t使用\t上限\n001\tunix:172800\t11TB\t20TB\n001\tunix:0\t10TB\t20TB\n002\tunix:0\t1TiB\t1TiB\n003\tunix:0\t0B\t1TB\n003\tunix:0\t1GB\t1TB",{});
@@ -2557,6 +2584,18 @@ TEST(RekeyToolsTest, EventPairPreservesRowsAndWithholdsAmbiguity) {
   EXPECT_EQ(PairEvents("ID\t時刻\tイベント\n001\t2026-12-25 10:00:00\t開始\n001\tunix:0\t終了",o).held_groups,1);
   o.zone=1;o.event_column=2;EXPECT_EQ(PairEvents(input,o).error,"columns");
 }
+TEST(RekeyToolsTest, IntervalEventsPairOnlyUniqueExplicitExecutionIds) {
+  using namespace rekey_tools;
+  const auto r=IntervalEventBatch("001\t終了\tunixms:3000\n001\t開始\tunixms:1000\n1\t開始\tunixms:2000\n1\t終了\tunixms:4000\n002\t開始\tunixms:3000\n003\t開始\tunixms:3000\n003\t開始\tunixms:4000\n003\t終了\tunixms:5000",0,"unixms:0","unixms:5000");
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.valid,2);EXPECT_EQ(r.event_missing_pairs,1);EXPECT_EQ(r.event_duplicate_groups,1);
+  EXPECT_EQ(r.total_ms,"4000");EXPECT_EQ(r.union_ms,"3000");EXPECT_EQ(r.uncovered_ms,"2000");
+  EXPECT_NE(r.text.find("001\t採用\t2\t1"),std::string::npos);
+  EXPECT_NE(r.event_audit.find("保留・開始または終了重複"),std::string::npos);
+  const auto no=IntervalEventBatch("X\t開始\tunixms:1000",0,"unixms:0","unixms:5000");
+  EXPECT_TRUE(no.error.empty());EXPECT_EQ(no.valid,0);EXPECT_TRUE(no.coverage.empty());
+}
+
 TEST(RekeyToolsTest, IntervalWindowShowsEvidenceNotOutages) {
   using namespace rekey_tools;
   auto r=IntervalBatch("unixms:0\tunixms:4\n"

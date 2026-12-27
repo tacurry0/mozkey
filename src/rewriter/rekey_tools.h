@@ -31,7 +31,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {1,"クリップボード 履歴 コピー clipboard"},
   {1,"入力統計 入力数 学習 stats"},
   {2,"計算 変換 電卓 日付 容量 時間 calculator"},
-  {3,"表データ csv tsv 転置 重複 変換 table"},
+  {3,"表データ csv tsv 転置 重複 変換 markdown マークダウン 項目別テキスト 報告 共有 table"},
   {3,"リスト照合 一覧 突合 差分 list"},
   {3,"台帳差分 比較 差分 資産 複合キー セル変更 列別集計 行別集計 diff"},
   {0,"補正ルール 誤字 辞書 キー 読み typo"},
@@ -48,7 +48,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {2,"期間集計 作業時間 開始 終了 ログ 所要時間 バックアップ 重複 空白 同時実行 coverage gap duration interval"},
   {2,"ログ分類 エラー 警告 重大 メッセージ 分類 集計 log severity error warn"},
   {2,"ログ時系列 時間差 複数 統合 突合 timeline merge utc jst log"},
-  {3,"列加工 csv tsv 文字連結 分割 置換 区切り文字 表記統一 全角 半角 大文字 小文字 空白 正規化 columns transform concatenate normalize"},
+  {3,"列加工 csv tsv 文字連結 分割 置換 区切り文字 表記統一 全角 半角 大文字 小文字 空白 正規化 空欄補完 上の値 結合セル fill down columns transform concatenate normalize"},
   {3,"縦持ち変換 逆ピボット csv tsv 横持ち 集計 unpivot melt normalize"},
   {3,"表の縦結合 csv tsv 追記 列名 統合 append stack union"},
   {4,"ログ伏字 アドレス伏字 ip ipv4 ipv6 mac ホスト名 文字列 匿名化 マスク redact mask"},
@@ -2845,12 +2845,13 @@ inline std::optional<std::string> FillManualTemplate(
 // Explicit local table conversion. No implicit clipboard read, network or saved history.
 // Keep each field verbatim: leading zeros, trailing spaces and empty columns matter.
 enum class TableMode { kCsvToTsv, kTsvToCsv, kUniqueCsv, kUniqueTsv,
-                       kTransposeCsv, kTransposeTsv };
+                       kTransposeCsv, kTransposeTsv, kMarkdownCsv, kMarkdownTsv, kRecordsCsv, kRecordsTsv };
 struct TableResult {
   std::string text;
   size_t rows = 0;
   size_t cols = 0;
   size_t removed = 0;
+  size_t multiline_cells=0,escaped_cells=0;
   bool formula_like = false;
   std::string error;
 };
@@ -3059,7 +3060,60 @@ inline std::optional<std::string> PhrasesToTsv(std::span<const PhraseTableEntry>
   return out;
 }
 
+// Convert copied spreadsheet data to human-readable sharing text.
+// Header is explicit, not guessed, and no links, rich HTML, or sending
+// action are constructed from pasted cells.
+inline TableResult TableSharingText(std::string_view input,bool csv,bool markdown){
+  TableResult r;
+  constexpr size_t kLimit=524288;
+  auto fail=[](std::string why){TableResult out;out.error=std::move(why);return out;};
+  const auto p=ParseTable(input,csv?',':'\t');if(!p.error.empty())return fail(p.error);
+  const auto& table=p.rows;
+  if(table.size()<2)return fail("header_rows");
+  size_t width=table.front().size();
+  std::set<std::string> seen;
+  for(const auto& row:table)if(row.size()!=width)return fail("rectangle");
+  for(const auto& name:table.front()){
+    if(name.find_first_not_of(" \t\r\n")==name.npos||(!markdown&&name.find_first_of("\t\r\n")!=name.npos)||!seen.insert(name).second)return fail("headers");
+  }
+  r.rows=table.size()-1;r.cols=width;
+  auto append=[&](std::string_view v){if(v.size()>kLimit-r.text.size())return false;r.text+=v;return true;};
+  auto cell=[&](std::string_view v){
+    bool escaped=false,multi=false;
+    for(size_t i=0;i<v.size();++i){
+      const unsigned char c=static_cast<unsigned char>(v[i]);
+      if(c=='\r'||c=='\n'){
+        if(c=='\r'&&i+1<v.size()&&v[i+1]=='\n')++i;
+        multi=true;escaped=true;
+        if(!append(markdown?"<br>":"\n    "))return false;
+      }else if(markdown&&(std::string_view("&<>|\\`*_~[]!").find(static_cast<char>(c))!=std::string_view::npos||c=='\t'||(c==' '&&(i==0||i+1==v.size())))){
+        escaped=true;const auto entity="&#"+std::to_string(c)+";";if(!append(entity))return false;
+      }else if(!append(v.substr(i,1)))return false;
+    }
+    r.multiline_cells+=multi;r.escaped_cells+=escaped;return true;
+  };
+  if(markdown){
+    for(size_t i=0;i<table.size();++i){
+      if(i&&!append("\n"))return fail("limit");
+      if(!append("|"))return fail("limit");
+      for(const auto& v:table[i])if(!append(" ")||!cell(v)||!append(" |"))return fail("limit");
+      if(i==0){if(!append("\n|"))return fail("limit");for(size_t j=0;j<width;++j)if(!append(" --- |"))return fail("limit");}
+    }
+  }else{
+    for(size_t i=1;i<table.size();++i){
+      if(i>1&&!append("\n\n"))return fail("limit");
+      if(!append("【"+std::to_string(i)+"】"))return fail("limit");
+      for(size_t j=0;j<width;++j){
+        if(!append("\n・")||!append(table.front()[j])||!append("：")||!cell(table[i][j]))return fail("limit");
+      }
+    }
+  }
+  return r;
+}
+
 inline TableResult TransformTable(std::string_view input, TableMode mode) {
+  if(mode==TableMode::kMarkdownCsv||mode==TableMode::kMarkdownTsv||mode==TableMode::kRecordsCsv||mode==TableMode::kRecordsTsv)
+    return TableSharingText(input,mode==TableMode::kMarkdownCsv||mode==TableMode::kRecordsCsv,mode==TableMode::kMarkdownCsv||mode==TableMode::kMarkdownTsv);
   TableResult result;
   auto fail = [&](std::string why) { result.error = std::move(why); return result; };
   constexpr size_t kMaxCols = 256, kMaxOutput = 524288;
@@ -3777,17 +3831,19 @@ inline std::optional<std::vector<size_t>> LookupColumns(
 }
 // Derive new columns without modifying a single original cell. No regex,
 // number coercion, or implicit trimming; blank components are not skipped.
-enum class ColumnTransformMode { kJoin, kSplit, kReplace, kNormalize };
+enum class ColumnTransformMode { kJoin, kSplit, kReplace, kNormalize, kFillDown };
 struct ColumnTransformOptions {
   bool csv=false,header=true;
   ColumnTransformMode mode=ColumnTransformMode::kJoin;
   std::string columns="1,2",separator="-",replacement="",heading="加工";
   size_t parts=2;
   unsigned normalize_mask=3; // 1: outer spaces/tabs; 2: full-width ASCII; 4: ASCII lowercase.
+  std::string fill_groups; // exact contiguous boundary columns; empty = explicit whole block
 };
 struct ColumnTransformResult {
   std::string text,error;
   size_t rows=0,cols=0,padded=0,changed=0,error_row=0,collision_groups=0,collision_cells=0,blanked=0;
+  size_t filled=0,fill_held=0,fill_barriers=0;
   bool formula_like=false;
 };
 // No general Unicode compatibility folding; preserve kana, kanji, emoji,
@@ -3831,7 +3887,7 @@ inline ColumnTransformResult TransformColumns(std::string_view input,
     if(table[i].size()!=width)return fail("rectangle",i+1);
   const auto cols=LookupColumns(o.columns,width,16);
   if(!cols)return fail("columns");
-  if(static_cast<int>(o.mode)<0||static_cast<int>(o.mode)>3)return fail("option");
+  if(static_cast<int>(o.mode)<0||static_cast<int>(o.mode)>4)return fail("option");
   if(o.mode==ColumnTransformMode::kNormalize&&(o.normalize_mask==0||o.normalize_mask>7))return fail("normalize");
   if(o.heading.empty()||o.heading.size()>128||o.separator.size()>128||
      o.replacement.size()>128||o.heading.find('\0')!=std::string::npos||
@@ -3840,8 +3896,16 @@ inline ColumnTransformResult TransformColumns(std::string_view input,
   if((o.mode==ColumnTransformMode::kSplit||o.mode==ColumnTransformMode::kReplace)&&o.separator.empty())return fail("separator");
   if(o.mode==ColumnTransformMode::kSplit&&(cols->size()!=1||o.parts<2||o.parts>16))
     return fail("parts");
+  std::vector<size_t> groups;
+  if(o.mode==ColumnTransformMode::kFillDown&&!o.fill_groups.empty()){
+    auto parsed_groups=LookupColumns(o.fill_groups,width,16);
+    if(!parsed_groups)return fail("fill_groups");
+    groups=*parsed_groups;
+    for(size_t c:groups)if(std::find(cols->begin(),cols->end(),c)!=cols->end())return fail("fill_groups");
+  }
   const size_t extra=o.mode==ColumnTransformMode::kJoin?1:
-    o.mode==ColumnTransformMode::kSplit?o.parts:o.mode==ColumnTransformMode::kNormalize?cols->size()*2:cols->size();
+    o.mode==ColumnTransformMode::kSplit?o.parts:o.mode==ColumnTransformMode::kNormalize?cols->size()*2:
+    o.mode==ColumnTransformMode::kFillDown?cols->size()*3:cols->size();
   if(width+extra>kMaxCols)return fail("width");
   ColumnTransformResult r;r.cols=width+extra;
   // Detect only collisions from distinct original, nonblank values within
@@ -3872,7 +3936,9 @@ inline ColumnTransformResult TransformColumns(std::string_view input,
   };
   if(o.header){
     TableRow h=table.front();
-    if(o.mode==ColumnTransformMode::kNormalize){
+    if(o.mode==ColumnTransformMode::kFillDown){
+      for(size_t col:*cols){const auto name=o.heading+" 列"+std::to_string(col+1);h.push_back(name);h.push_back(name+" 元行");h.push_back(name+" 判定");}
+    }else if(o.mode==ColumnTransformMode::kNormalize){
       for(size_t col:*cols){const auto name=o.heading+" 列"+std::to_string(col+1);h.push_back(name);h.push_back(name+" 照合注意");}
     }else for(size_t j=0;j<extra;++j){
       std::string name=o.heading;
@@ -3881,9 +3947,38 @@ inline ColumnTransformResult TransformColumns(std::string_view input,
     }
     if(!append(h))return fail("limit");
   }
+  // Every copied value refers to the original nonempty source row, never
+  // an earlier filled row. Reset on group changes, incomplete groups, and
+  // all-blank separators. A space-only selected cell is not an empty cell.
+  struct FillWitness {std::string value;size_t row=0;};
+  std::vector<FillWitness> fill(cols->size());
+  TableRow last_group;bool group_active=false;
+  auto blank=[](std::string_view value){return NormalizeColumnCell(value,1).empty();};
   for(size_t i=first;i<table.size();++i){
     TableRow row=table[i];
-    if(o.mode==ColumnTransformMode::kJoin){
+    if(o.mode==ColumnTransformMode::kFillDown){
+      const bool separator=std::all_of(row.begin(),row.end(),[&](const auto& s){return blank(s);});
+      TableRow key;bool incomplete=false;
+      for(size_t c:groups){key.push_back(row[c]);incomplete|=blank(row[c]);}
+      const bool barrier=separator||incomplete;
+      if(barrier||!group_active||key!=last_group)std::fill(fill.begin(),fill.end(),FillWitness{});
+      if(barrier){++r.fill_barriers;group_active=false;last_group.clear();}
+      else{group_active=true;last_group=std::move(key);}
+      for(size_t j=0;j<cols->size();++j){
+        const std::string value=row[(*cols)[j]];
+        if(!value.empty()){
+          // Explicit whitespace-only cells are neither overwritten nor used
+          // as fill witnesses, and intentionally break that column's chain.
+          if(blank(value))fill[j]={};
+          else if(!barrier)fill[j]={value,i+1};
+          row.push_back(value);row.push_back(std::to_string(i+1));row.push_back(blank(value)?"空白文字・保持":"元値");
+        }else if(!barrier&&fill[j].row){
+          row.push_back(fill[j].value);row.push_back(std::to_string(fill[j].row));row.push_back("上の値・候補");++r.filled;
+        }else{
+          row.push_back("");row.push_back("");row.push_back(separator?"区切り":incomplete?"区分不明":"補完元なし");++r.fill_held;
+        }
+      }
+    }else if(o.mode==ColumnTransformMode::kJoin){
       std::string joined;
       for(size_t j=0;j<cols->size();++j){
         if(j)joined+=o.separator;
@@ -6270,11 +6365,13 @@ inline PivotDetail ExtractPivotDetail(const TablePivotResult& source,size_t row,
 // durations. No clock/timezone inference or double count of overlap in union.
 struct IntervalBatchResult {
   std::string text,error,total_ms,union_ms;
-  std::string coverage,window_ms,covered_ms,uncovered_ms,overlap_ms,longest_gap_ms;
+  std::string coverage,window_ms,covered_ms,uncovered_ms,overlap_ms,longest_gap_ms,event_audit;
   std::string window_clock,covered_clock,uncovered_clock,overlap_clock,longest_gap_clock;
   size_t valid=0,invalid=0,escaped=0;
   size_t in_window=0,outside=0,clipped=0,zero=0,peak=0,gaps=0;
   bool window_enabled=false;
+  bool event_mode=false;
+  size_t event_rows=0,event_groups=0,event_missing_key=0,event_invalid_rows=0,event_missing_pairs=0,event_duplicate_groups=0,event_reversed_groups=0,event_invalid_groups=0;
 };
 inline std::optional<int64_t> IntervalEndpoint(std::string_view raw,int zone) {
   while(!raw.empty()&&(raw.front()==' '||raw.front()=='\r'))raw.remove_prefix(1);
@@ -6304,15 +6401,17 @@ struct LatestRowsOptions {
   int mode=0;  // calendar date, explicit/JST timestamp, exact decimal maximum
   std::string history_cols;  // optional 1-based columns, exact observation changes
   std::string cutoff;  // optional explicit reference value, same comparison mode
+  std::string asof_from;  // optional earlier reference for observed snapshot comparison
 };
 struct LatestRowsResult {
-  std::string text,audit,error,history,history_error,history_keys,history_transitions,history_keys_error,history_transitions_error,cutoff_audit,cutoff_error,asof_text,asof_audit,asof_error,asof_audit_error;
+  std::string text,audit,error,history,history_error,history_keys,history_transitions,history_keys_error,history_transitions_error,cutoff_audit,cutoff_error,asof_text,asof_audit,asof_error,asof_audit_error,asof_compare_keys,asof_compare_changes,asof_compare_error,asof_compare_keys_error,asof_compare_changes_error;
   size_t input_rows=0,groups=0,selected=0,older=0,missing_key=0,
       invalid_groups=0,tied_groups=0,held=0,error_row=0,
       history_changes=0,history_pairs=0,history_held_groups=0,history_held_rows=0,
       history_changed_groups=0,history_unchanged_groups=0,history_single_groups=0,history_transition_types=0,
       cutoff_before=0,cutoff_equal=0,cutoff_after=0,cutoff_held_rows=0,cutoff_missing_key_rows=0,
-      asof_selected=0,asof_no_prior_groups=0,asof_invalid_groups=0,asof_tied_groups=0,asof_future_rows=0,asof_held_rows=0;
+      asof_selected=0,asof_no_prior_groups=0,asof_invalid_groups=0,asof_tied_groups=0,asof_future_rows=0,asof_held_rows=0,
+      asof_compare_changed=0,asof_compare_same=0,asof_compare_same_row=0,asof_compare_unobserved=0,asof_compare_held=0,asof_compare_change_cells=0;
   bool formula_like=false;
 };
 inline std::optional<int64_t> LatestCalendarDate(std::string_view s) {
@@ -6682,6 +6781,74 @@ inline LatestRowsResult SelectLatestRows(std::string_view input,const LatestRows
       }
     }
   }
+  // Compare two explicit historical observation cutoffs independently.
+  // Missing/ambiguous evidence is not an addition, deletion, or unchanged
+  // device. Do not infer a state or order from a key or from future rows.
+  if(!o.asof_from.empty()){
+    std::optional<int64_t> a_time,b_time;
+    std::optional<ExactDecimalSortKey> a_num,b_num;
+    if(o.mode==0){a_time=LatestCalendarDate(o.asof_from);b_time=LatestCalendarDate(o.cutoff);}
+    else if(o.mode==1){a_time=IntervalEndpoint(o.asof_from,1);b_time=IntervalEndpoint(o.cutoff,1);}
+    else {
+      a_num=DecimalSortKey(o.asof_from);b_num=DecimalSortKey(o.cutoff);
+      if(a_num&&a_num->blank)a_num.reset();if(b_num&&b_num->blank)b_num.reset();
+    }
+    const bool valid=o.mode==2?a_num.has_value()&&b_num.has_value():a_time.has_value()&&b_time.has_value();
+    if(!valid)r.asof_compare_error="reference";
+    else if(o.mode==2?CompareDecimalSortKey(*a_num,*b_num)>0:*a_time>*b_time)r.asof_compare_error="order";
+    else {
+      struct Pick {std::optional<size_t> index;const char* status="以前の記録なし";bool held=false;};
+      auto pick=[&](const std::vector<size_t>& rows,bool earlier){
+        Pick p;
+        if(std::any_of(rows.begin(),rows.end(),[&](size_t i){return !known(i);})){
+          p.status="比較値不明";p.held=true;return p;
+        }
+        for(size_t i:rows){
+          const int c=o.mode==2?CompareDecimalSortKey(*numbers[i],earlier?*a_num:*b_num):
+              (*times[i]<(earlier?*a_time:*b_time)?-1:*times[i]>(earlier?*a_time:*b_time)?1:0);
+          if(c<=0&&(!p.index||cmp(i,*p.index)>0))p.index=i;
+        }
+        if(!p.index)return p;
+        size_t ties=0;for(size_t i:rows)if(cmp(i,*p.index)==0)++ties;
+        if(ties>1){p.index.reset();p.status="同順位";p.held=true;}
+        else p.status="採用";
+        return p;
+      };
+      auto compare_append=[&](std::string& dst,std::string& error,const TableRow& row){
+        if(error.empty()&&!append(dst,row)){dst.clear();error="limit";}
+      };
+      TableRow key_heading={"比較判定"};
+      for(size_t c:*cols)key_heading.push_back(o.header?table[0][c]:"列"+std::to_string(c+1));
+      key_heading.insert(key_heading.end(),{"A基準値","B基準値","A判定","B判定","A原表行","B原表行","A観測値","B観測値","変更列数"});
+      auto change_heading=key_heading;
+      change_heading.insert(change_heading.end(),{"変更列番号","変更列名","A値","B値"});
+      compare_append(r.asof_compare_keys,r.asof_compare_keys_error,key_heading);
+      compare_append(r.asof_compare_changes,r.asof_compare_changes_error,change_heading);
+      for(const auto& [key,rows]:groups){
+        const auto a=pick(rows,true),b=pick(rows,false);
+        std::vector<size_t> diffs;
+        std::string label;
+        if(a.held||b.held){label="保留";++r.asof_compare_held;}
+        else if(!a.index||!b.index){label="観測不足";++r.asof_compare_unobserved;}
+        else if(*a.index==*b.index){label="同じ観測行";++r.asof_compare_same_row;}
+        else {
+          for(size_t c=0;c<width;++c)if(c!=o.order_col-1&&std::find(cols->begin(),cols->end(),c)==cols->end()&&table[*a.index][c]!=table[*b.index][c])diffs.push_back(c);
+          if(diffs.empty()){label="観測値同一";++r.asof_compare_same;}
+          else {label="観測値変更";++r.asof_compare_changed;r.asof_compare_change_cells+=diffs.size();}
+        }
+        TableRow row={label};row.insert(row.end(),key.begin(),key.end());
+        row.insert(row.end(),{o.asof_from,o.cutoff,a.status,b.status,
+          a.index?std::to_string(*a.index+1):"",b.index?std::to_string(*b.index+1):"",
+          a.index?table[*a.index][o.order_col-1]:"",b.index?table[*b.index][o.order_col-1]:"",
+          a.index&&b.index?std::to_string(diffs.size()):""});
+        compare_append(r.asof_compare_keys,r.asof_compare_keys_error,row);
+        for(size_t c:diffs){
+          TableRow change=row;change.insert(change.end(),{std::to_string(c+1),o.header?table[0][c]:"列"+std::to_string(c+1),table[*a.index][c],table[*b.index][c]});
+          compare_append(r.asof_compare_changes,r.asof_compare_changes_error,change);
+        }
+      }
+    }
+  }
   // Optional observed change history is independent of selecting the
   // latest row. Any unknown order value or any tie (including an older
   // tie) makes the sequence ambiguous; do not bridge across that group.
@@ -6883,6 +7050,91 @@ inline IntervalBatchResult IntervalBatch(std::string_view text,int zone,
     r.overlap_clock=IntervalClock(overlap);r.longest_gap_clock=IntervalClock(longest_gap);
   }
   r.text=std::move(output);return r;
+}
+
+// Explicit execution identifiers, not guessed pairing by timestamp or
+// task name. Exactly one start and end with a confirmed order per ID.
+// Any malformed event with that ID holds the whole group.
+inline IntervalBatchResult IntervalEventBatch(std::string_view text,int zone,
+    std::string_view window_start={},std::string_view window_end={}) {
+  IntervalBatchResult r;r.event_mode=true;
+  auto fail=[&](std::string reason){IntervalBatchResult out;out.event_mode=true;out.error=std::move(reason);return out;};
+  if(zone<0||zone>2||text.size()>262144)return fail("limit");
+  if(!window_start.empty()||!window_end.empty()){
+    auto a=IntervalEndpoint(window_start,zone),b=IntervalEndpoint(window_end,zone);
+    if(!a||!b||*a>=*b)return fail("window");
+  }
+  const auto parsed=ParseTable(text,'\t');
+  if(!parsed.error.empty()||parsed.rows.empty()||parsed.rows.size()>1000)return fail("limit");
+  const auto& table=parsed.rows;
+  struct Event{std::string id,kind,raw,status;std::optional<int64_t> stamp;bool start=false,end=false,good=false;};
+  std::vector<Event> events(table.size());
+  std::map<std::string,std::vector<size_t>> groups;
+  auto trim=[](std::string_view value){return value.find_first_not_of(" \t\r\n")!=std::string_view::npos;};
+  auto single=[](std::string_view s){return s.size()<=256&&std::none_of(s.begin(),s.end(),[](unsigned char c){return c<32||c==127;});};
+  for(size_t i=0;i<table.size();++i){
+    const auto& row=table[i];auto& e=events[i];++r.event_rows;
+    e.id=row.empty()?"":row[0];e.kind=row.size()>1?row[1]:"";e.raw=row.size()>2?row[2]:"";
+    if(!trim(e.id)||!single(e.id)){e.status="実行ID空欄・不正";++r.event_missing_key;continue;}
+    groups[e.id].push_back(i);
+    e.start=e.kind=="開始"||e.kind=="START"||e.kind=="start";
+    e.end=e.kind=="終了"||e.kind=="END"||e.kind=="end";
+    if(row.size()==3&&single(e.raw))e.stamp=IntervalEndpoint(e.raw,zone);
+    e.good=row.size()==3&&(e.start||e.end)&&e.stamp.has_value();
+    if(!e.good)++r.event_invalid_rows;
+  }
+  r.event_groups=groups.size();
+  std::string pairs,summary="実行ID\t判定\t開始原表行\t終了原表行\t開始時刻原文\t終了時刻原文\t所要時間(ms)\t所要時間(H:MM:SS)";
+  auto field=[&](std::string value){
+    const auto pos=value.find_first_not_of(" \t\r\n");
+    if(pos!=std::string::npos&&std::string_view("=+-@").find(value[pos])!=std::string_view::npos){value.insert(value.begin(),'\'');++r.escaped;}
+    if(value.find_first_of("\t\r\n\"")==std::string::npos)return value;
+    std::string out="\"";for(char c:value){if(c=='\"')out+='\"';out+=c;}out+='\"';return out;
+  };
+  auto append=[&](std::string& dst,const TableRow& row){
+    dst+='\n';for(size_t j=0;j<row.size();++j){if(j)dst+='\t';dst+=field(row[j]);}
+    return dst.size()<=524288;
+  };
+  for(const auto& [key,ids]:groups){
+    std::vector<size_t> starts,ends;bool invalid=false;
+    for(size_t i:ids){const auto& e=events[i];if(!e.good){invalid=true;continue;}if(e.start)starts.push_back(i);else ends.push_back(i);}
+    std::string label;
+    if(invalid){label="保留・記録不正";++r.event_invalid_groups;}
+    else if(starts.size()>1||ends.size()>1){label="保留・開始または終了重複";++r.event_duplicate_groups;}
+    else if(starts.empty()||ends.empty()){label="保留・開始または終了なし";++r.event_missing_pairs;}
+    else if(*events[ends[0]].stamp<*events[starts[0]].stamp){label="保留・逆順";++r.event_reversed_groups;}
+    else label="採用";
+    for(size_t i:ids)events[i].status=label;
+    std::string ai,bi,at,bt,millis,clock;
+    if(starts.size()==1){ai=std::to_string(starts[0]+1);at=events[starts[0]].raw;}
+    if(ends.size()==1){bi=std::to_string(ends[0]+1);bt=events[ends[0]].raw;}
+    if(label=="採用"){
+      const int64_t elapsed=*events[ends[0]].stamp-*events[starts[0]].stamp;
+      millis=TimestampDeltaMillis(elapsed);clock=IntervalClock(elapsed);
+      if(!pairs.empty())pairs+='\n';
+      // Internal pair label is not the user's ID. It is used only by the
+      // existing interval aggregate, and is never an inferred event.
+      pairs+=at+"\t"+bt+"\t"+std::to_string(r.valid+1);++r.valid;
+    }else ++r.invalid;
+    if(!append(summary,{key,label,ai,bi,at,bt,millis,clock}))return fail("limit");
+  }
+  r.event_audit="原表行\t実行ID\t種別原文\t時刻原文\t原表列数\t判定";
+  for(size_t i=0;i<events.size();++i){
+    const auto& e=events[i];
+    if(!append(r.event_audit,{std::to_string(i+1),e.id,e.kind,e.raw,std::to_string(table[i].size()),e.status}))return fail("limit");
+  }
+  // No verified pair means no duration/coverage claim, even if a window
+  // is supplied. The original events and unresolved groups remain visible.
+  if(!pairs.empty()){
+    auto aggregate=IntervalBatch(pairs,zone,window_start,window_end);
+    if(!aggregate.error.empty()||aggregate.valid!=r.valid||aggregate.invalid)return fail("limit");
+    r.total_ms=std::move(aggregate.total_ms);r.union_ms=std::move(aggregate.union_ms);
+    r.coverage=std::move(aggregate.coverage);r.window_ms=std::move(aggregate.window_ms);
+    r.covered_ms=std::move(aggregate.covered_ms);r.uncovered_ms=std::move(aggregate.uncovered_ms);r.overlap_ms=std::move(aggregate.overlap_ms);r.longest_gap_ms=std::move(aggregate.longest_gap_ms);
+    r.window_clock=std::move(aggregate.window_clock);r.covered_clock=std::move(aggregate.covered_clock);r.uncovered_clock=std::move(aggregate.uncovered_clock);r.overlap_clock=std::move(aggregate.overlap_clock);r.longest_gap_clock=std::move(aggregate.longest_gap_clock);
+    r.window_enabled=aggregate.window_enabled;r.in_window=aggregate.in_window;r.outside=aggregate.outside;r.clipped=aggregate.clipped;r.zero=aggregate.zero;r.peak=aggregate.peak;r.gaps=aggregate.gaps;
+  }
+  r.text=std::move(summary);return r;
 }
 
 // Classify only an explicit leading level token (optionally following a
