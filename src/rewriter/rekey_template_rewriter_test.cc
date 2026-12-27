@@ -1858,7 +1858,7 @@ TEST(RekeyToolsTest, CompositeKeyAuditReturnsExactWholeRowsAndGroups) {
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
   std::vector<int> expected_ids;
-  for(int id=0;id<52;++id)expected_ids.push_back(id);
+  for(int id=0;id<53;++id)expected_ids.push_back(id);
   EXPECT_EQ(FindToolNavigation(-1,""),expected_ids);
   EXPECT_EQ(FindToolNavigation(2,"復元時刻の照合 restore point"),(std::vector<int>{49}));
   EXPECT_EQ(FindToolNavigation(0,"文書の用語統一 terminology"),(std::vector<int>{50}));
@@ -2394,6 +2394,27 @@ TEST(RekeyToolsTest, IPInventoryKeepsRowsAndTiedPrefixes) {
   EXPECT_EQ(FindToolNavigation(4,"ip台帳分類 inventory"),(std::vector<int>{37}));
 }
 
+TEST(RekeyToolsTest, StorageTrendKeepsChronologyAndForecastConditional) {
+  using namespace rekey_tools;
+  const auto r=AnalyzeStorageTrend("ID\t時刻\t使用\t上限\n001\tunix:172800\t11TB\t20TB\n001\tunix:0\t10TB\t20TB\n002\tunix:0\t1TiB\t1TiB\n003\tunix:0\t0B\t1TB\n003\tunix:0\t1GB\t1TB",{});
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.rows,5);EXPECT_EQ(r.groups,3);EXPECT_EQ(r.intervals,1);EXPECT_EQ(r.forecasts,1);EXPECT_EQ(r.reached,1);EXPECT_EQ(r.held,1);EXPECT_EQ(r.tied,1);
+  const auto summary=ParseTable(r.summary,'\t');ASSERT_EQ(summary.rows.size(),4);
+  EXPECT_EQ(summary.rows[1][0],"001");EXPECT_EQ(summary.rows[1][3],"2");EXPECT_EQ(summary.rows[1][8],"1000");EXPECT_EQ(summary.rows[1][9],"2");EXPECT_EQ(summary.rows[1][10],"500");EXPECT_EQ(summary.rows[1][12],"18");
+  EXPECT_EQ(summary.rows[2][12],"0");EXPECT_TRUE(summary.rows[3][12].empty());
+  const auto audit=ParseTable(r.audit,'\t');ASSERT_EQ(audit.rows.size(),6);EXPECT_EQ(audit.rows[1][2],"3");EXPECT_EQ(audit.rows[2][7],"001");
+  EXPECT_EQ(FindToolNavigation(2,"保存先容量推移 storage runway"),(std::vector<int>{52}));
+  StorageTrendOptions o;o.limit=0;EXPECT_EQ(AnalyzeStorageTrend("ID\t時刻\t使用\nA\tunix:0\t1TB",o).forecasts,0);
+}
+TEST(RekeyToolsTest, StorageTrendBaselineIsFirstSuppliedObservationNotLatestInterval) {
+  using namespace rekey_tools;
+  const auto r=AnalyzeStorageTrend("ID\t時刻\t使用\t上限\n001\t2026-12-18T09:00:00+09:00\t12.3TB\t14TB\n001\t2026-12-10T09:00:00+09:00\t800GB\t14TB\n001\t2026-12-16T09:00:00+09:00\t12.2TB\t14TB\n002\tunix:0\t0B\t1TB\n002\tunix:86400\t1GB\t1TB\n003\tunix:0\t1TB\t2TB\n003\tunix:0\t2TB\t2TB",{});
+  ASSERT_TRUE(r.error.empty());const auto summary=ParseTable(r.summary,'\t');const auto report=ParseTable(r.baseline_report,'\t');
+  ASSERT_EQ(summary.rows.size(),4);ASSERT_EQ(report.rows.size(),4);
+  EXPECT_EQ(summary.rows[1][8],"100");EXPECT_EQ(summary.rows[1][10],"50");EXPECT_EQ(summary.rows[1][11],"1437.5");EXPECT_EQ(summary.rows[1][12],"34");
+  EXPECT_EQ(report.rows[1][3],"3");EXPECT_EQ(report.rows[1][4],"2026-12-10T09:00:00+09:00");EXPECT_EQ(report.rows[1][5],"800");EXPECT_EQ(report.rows[1][9],"11500");EXPECT_EQ(report.rows[1][10],"11.5");EXPECT_EQ(report.rows[1][12],"8");
+  EXPECT_EQ(report.rows[2][9],"1");EXPECT_TRUE(report.rows[2][13].empty());EXPECT_TRUE(report.rows[3][9].empty());
+  EXPECT_EQ(ParseTable(r.audit,'\t').rows.size(),8);
+}
 TEST(RekeyToolsTest, BackupDestinationGrowthSeparateFromCompression) {
   using namespace rekey_tools;
   BackupBatchOptions o;o.source=o.stored=o.transferred=o.files=o.elapsed=0;o.storage_before=2;o.storage_after=3;

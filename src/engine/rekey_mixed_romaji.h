@@ -467,9 +467,37 @@ inline constexpr Phrase kNativeNegativeEndings[]={
     {"ないかもしれません","ないかもしれません"},
     {"ないとおもいます","ないと思います"},{"なかったとおもいます","なかったと思います"},
 };
+// Complete negative, negative-change and connective clauses after a
+// separately dictionary-witnessed mizen stem. Both the negative construction
+// and its reporting/action clause must already exist in the physical keys.
+// Reuse the same explicit ending grammar as te/de and polite continuations;
+// the repair cannot invent negation, tense, a factual outcome or a request.
+inline constexpr View kNativeNegativeReportHeads[]={
+    "ない","なかった","なくなる","なくなった","なくなっている","なくなっていない",
+};
+inline constexpr View kNativeNegativeContinuationHeads[]={
+    "ないので","なかったので","ないため","なかったため",
+    "ないが","なかったが","ないものの","なかったものの",
+};
 inline std::string NativeNegativeTail(View key){
   for(const auto& e:kNativeNegativeEndings)if(e.reading==key)return std::string(e.surface);
-  return {};
+  std::optional<std::string> found;
+  bool ambiguous=false;
+  auto offer=[&](const auto& heads,const auto& endings){
+    for(const auto head:heads){
+      if(!key.starts_with(head))continue;
+      const View tail=key.substr(head.size());
+      for(const auto& e:endings){
+        if(e.reading!=tail)continue;
+        std::string value(head);value+=e.surface;
+        if(found&&*found!=value){ambiguous=true;return;}
+        found=std::move(value);
+      }
+    }
+  };
+  offer(kNativeNegativeReportHeads,kNativeTeReportEndings);
+  offer(kNativeNegativeContinuationHeads,kNativePoliteContinuationEndings);
+  return !ambiguous&&found?std::move(*found):std::string{};
 }
 // Shared judgement and reporting clauses only after an independently
 // confirmed complete native dictionary-form or completed past verb.
@@ -523,9 +551,46 @@ inline constexpr Phrase kNativeTerminalEndings[]={
     {"ようにしておきます","ようにしておきます"},{"ようにしております","ようにしております"},
     {"までおまちください","までお待ちください"},{"までおまちいただけますか","までお待ちいただけますか"},
 };
+// Independently confirmed dictionary or past form + a fully typed
+// causal, conditional, or temporal connector + a fully typed action.
+// Reuse the established explicit action grammar. "前に" only follows
+// a dictionary form here and "後で/後に" only an actual completed past.
+// No insertion of time, causality, tense, request, or lexical verb.
+inline constexpr Phrase kNativeVerbContinuationHeads[]={
+    {"ので","ので"},{"から","から"},{"ため","ため"},
+    {"が","が"},{"けれども","けれども"},
+    {"ばあいは","場合は"},{"ばあいには","場合には"},
+    {"ときは","時は"},
+};
+inline constexpr Phrase kNativeDictionaryContinuationHeads[]={
+    {"まえに","前に"},
+};
+inline constexpr Phrase kNativePastContinuationHeads[]={
+    {"あとで","後で"},{"あとに","後に"},
+};
+inline std::string NativeVerbContinuationTail(View key,bool past){
+  std::optional<std::string> found;bool ambiguous=false;
+  auto offer=[&](const auto& heads){
+    for(const auto& h:heads){
+      if(!key.starts_with(h.reading))continue;
+      const View tail=key.substr(h.reading.size());
+      for(const auto& e:kNativePoliteContinuationEndings){
+        if(e.reading!=tail)continue;
+        std::string value(h.surface);value+=e.surface;
+        if(found&&*found!=value){ambiguous=true;return;}
+        found=std::move(value);
+      }
+    }
+  };
+  offer(kNativeVerbContinuationHeads);
+  if(past)offer(kNativePastContinuationHeads);
+  else offer(kNativeDictionaryContinuationHeads);
+  return !ambiguous&&found?std::move(*found):std::string{};
+}
 inline std::string NativeTerminalTail(View key){
   for(const auto& e:kNativeTerminalEndings)if(e.reading==key)return std::string(e.surface);
-  return NativeVerbJudgementTail(key);
+  auto judgment=NativeVerbJudgementTail(key);
+  return judgment.empty()?NativeVerbContinuationTail(key,false):judgment;
 }
 // Post-past clauses require a separately witnessed ta/da auxiliary and
 // the exact independent lexical stem. Never manufacture a past tense.
@@ -545,7 +610,8 @@ inline constexpr Phrase kNativePastEndings[]={
 };
 inline std::string NativePastTail(View key){
   for(const auto& e:kNativePastEndings)if(e.reading==key)return std::string(e.surface);
-  return NativeVerbJudgementTail(key);
+  auto judgment=NativeVerbJudgementTail(key);
+  return judgment.empty()?NativeVerbContinuationTail(key,true):judgment;
 }
 // Conditional requests require a real dictionary conjugation and the
 // explicit native ba marker; no condition is invented from free text.
@@ -662,13 +728,55 @@ inline constexpr Phrase kNativeAdjectiveKuEndings[]={
     {"てもかまいません","ても構いません"},
     {"てもだいじょうぶです","ても大丈夫です"},
 };
+// Causal, contrastive and conditional business clauses after native
+// nominal, terminal adjective, or independently confirmed -ku forms.
+// Each family retains its own inflection witness. Both the connector and
+// action must be present in physical input; do not infer a cause or fact.
+inline constexpr Phrase kNativeNominalContinuationHeads[]={
+    {"ですので","ですので"},{"ですから","ですから"},{"ですが","ですが"},
+    {"でしたので","でしたので"},{"でしたが","でしたが"},
+    {"ではないので","ではないので"},{"ではなかったので","ではなかったので"},
+    {"ではありませんので","ではありませんので"},{"ではありませんでしたので","ではありませんでしたので"},
+    {"なら","なら"},{"のばあいは","の場合は"},
+};
+inline constexpr Phrase kNativeAdjectiveContinuationHeads[]={
+    {"ので","ので"},{"から","から"},{"が","が"},{"けれども","けれども"},
+    {"ときは","時は"},{"ばあいは","場合は"},
+    {"ですので","ですので"},{"ですから","ですから"},{"ですが","ですが"},
+};
+inline constexpr Phrase kNativeAdjectiveKuContinuationHeads[]={
+    {"ないので","ないので"},{"なかったので","なかったので"},
+    {"ないから","ないから"},{"なかったから","なかったから"},
+    {"なったので","なったので"},{"なっているので","なっているので"},
+    {"ありませんので","ありませんので"},{"ありませんでしたので","ありませんでしたので"},
+    {"なりましたので","なりましたので"},
+    {"ないばあいは","ない場合は"},{"なったばあいは","なった場合は"},
+};
+template <size_t N>
+inline std::string NativePredicateContinuationTail(View key,const Phrase (&heads)[N]){
+  std::optional<std::string> found;
+  for(const auto& h:heads){
+    if(!key.starts_with(h.reading))continue;
+    const View tail=key.substr(h.reading.size());
+    for(const auto& e:kNativePoliteContinuationEndings){
+      if(e.reading!=tail)continue;
+      std::string value(h.surface);value+=e.surface;
+      if(found&&*found!=value)return {};
+      found=std::move(value);
+    }
+  }
+  return found?std::move(*found):std::string{};
+}
 inline std::string NativePredicateSurface(View key,NativePredicateTail type){
   if(type==NativePredicateTail::kNominal){
     for(const auto& e:kNativeNominalEndings)if(e.reading==key)return std::string(e.surface);
+    return NativePredicateContinuationTail(key,kNativeNominalContinuationHeads);
   }else if(type==NativePredicateTail::kAdjective){
     for(const auto& e:kNativeAdjectiveEndings)if(e.reading==key)return std::string(e.surface);
+    return NativePredicateContinuationTail(key,kNativeAdjectiveContinuationHeads);
   }else if(type==NativePredicateTail::kAdjectiveKu){
     for(const auto& e:kNativeAdjectiveKuEndings)if(e.reading==key)return std::string(e.surface);
+    return NativePredicateContinuationTail(key,kNativeAdjectiveKuContinuationHeads);
   }
   return {};
 }

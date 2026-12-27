@@ -263,11 +263,11 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 52);
+    REQUIRE(tabs && tabs->count() == 53);
     auto* category=w->findChild<QComboBox*>("rekeyToolCategory");
     auto* nav_search=w->findChild<QLineEdit*>("rekeyToolSearch");
     auto* nav_choose=w->findChild<QComboBox*>("rekeyToolSelect");
-    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==53);
+    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==54);
     auto* tool_pin=w->findChild<QPushButton*>("rekeyToolPin");
     REQUIRE(tool_pin&&tool_pin->text()==QStringLiteral("☆"));
     tool_pin->click();REQUIRE(tool_pin->text()==QStringLiteral("★"));
@@ -275,7 +275,7 @@ int main(int argc, char** argv) {
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==0);
     tool_pin->click();REQUIRE(nav_choose->count()==1&&!nav_choose->isEnabled());
     category->setCurrentIndex(category->findData(-1));
-    REQUIRE(nav_choose->count()==53);
+    REQUIRE(nav_choose->count()==54);
 
     category->setCurrentIndex(category->findData(4));
     REQUIRE(nav_choose->count()==9&&tabs->currentIndex()==0);  // Eight network tools plus placeholder.
@@ -286,7 +286,7 @@ int main(int argc, char** argv) {
     nav_search->setText("notfound");
     REQUIRE(!nav_choose->isEnabled()&&tabs->currentIndex()==17);
     nav_search->clear();category->setCurrentIndex(0);
-    REQUIRE(nav_choose->count()==53&&nav_choose->currentData().toInt()==17);
+    REQUIRE(nav_choose->count()==54&&nav_choose->currentData().toInt()==17);
     nav_search->setText(QStringLiteral("差し込み文"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==48&&tabs->currentIndex()==17);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==48);
@@ -570,6 +570,25 @@ int main(int argc, char** argv) {
     REQUIRE(sched_copy->isEnabled()&&sched_out->toPlainText().contains(QStringLiteral("該当予定なし")));
     sched_b->setPlainText(QStringLiteral("ID\t時刻\n001\tunix:0\n001\tunix:0"));sched_run->click();
     REQUIRE(sched_out->toPlainText().contains(QStringLiteral("複数の照合候補")));
+    nav_search->setText(QStringLiteral("保存先容量推移"));
+    REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==52);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==52);
+    auto* tsrc=w->findChild<QPlainTextEdit*>("rekeyStorageTrendSource");
+    auto* tout=w->findChild<QPlainTextEdit*>("rekeyStorageTrendOutput");
+    auto* trun=w->findChild<QPushButton*>("rekeyStorageTrendRun");
+    auto* tcopy=w->findChild<QPushButton*>("rekeyStorageTrendCopy");
+    auto* tv=w->findChild<QComboBox*>("rekeyStorageTrendView");
+    auto* tlimit=w->findChild<QSpinBox*>("rekeyStorageTrendLimit");
+    REQUIRE(tsrc&&tout&&trun&&tcopy&&tv&&tlimit);
+    tsrc->setPlainText(QStringLiteral("ID\t時刻\t使用\t上限\n001\tunix:172800\t11TB\t20TB\n001\tunix:0\t10TB\t20TB"));
+    trun->click();REQUIRE(tcopy->isEnabled()&&tout->toPlainText().contains("1000\t2\t500\t500\t18")&&tout->toPlainText().contains("001"));
+    tv->setCurrentIndex(1);REQUIRE(tout->toPlainText().contains("2\t観測値\t3\t2\t1000\t500"));
+    tv->setCurrentIndex(2);REQUIRE(tout->toPlainText().contains(QStringLiteral("入力内の初回基準"))&&tout->toPlainText().contains("1000\t1\t0.909495\t2"));
+    tsrc->setPlainText(QStringLiteral("ID\t時刻\t使用\t上限\n001\t2026-12-18T09:00:00+09:00\t12.3TB\t14TB\n001\t2026-12-10T09:00:00+09:00\t800GB\t14TB\n001\t2026-12-16T09:00:00+09:00\t12.2TB\t14TB"));
+    REQUIRE(!tcopy->isEnabled());trun->click();REQUIRE(tcopy->isEnabled()&&tout->toPlainText().contains("11500\t11.5")&&tout->toPlainText().contains("2026-12-10T09:00:00+09:00"));
+    tv->setCurrentIndex(0);REQUIRE(tout->toPlainText().contains("100\t2\t50\t1437.5\t34"));
+    tlimit->setValue(0);REQUIRE(!tcopy->isEnabled()&&tout->toPlainText().isEmpty());
+    trun->click();REQUIRE(tcopy->isEnabled());tsrc->clear();REQUIRE(!tcopy->isEnabled());
     nav_search->setText(QStringLiteral("バックアップ計測一覧"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==36);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==36);

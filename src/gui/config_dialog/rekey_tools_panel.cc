@@ -901,6 +901,7 @@ class Tools final : public QDialog {
     BuildRecoveryPoints(page(QStringLiteral("復元時刻の照合")));
     BuildTerminology(page(QStringLiteral("文書の用語統一")));
     BuildColumnProfile(page(QStringLiteral("表の列プロファイル")));
+    BuildStorageTrend(page(QStringLiteral("保存先容量推移")));
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -2206,6 +2207,43 @@ class Tools final : public QDialog {
     auto clear=[=]{*result={};output->clear();status->clear();};for(auto* edit:{ranges,source})connect(edit,&QPlainTextEdit::textChanged,this,clear);
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});connect(ipcol,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
     v->addWidget(Hint(QStringLiteral("CIDRはネットワークアドレスのみ。IPv4とIPv6を区別し、重複した最長CIDRを勝手に選びません。最長同率候補件数は同じ台帳行を複数CIDRで数えることがあります。これは範囲分類だけで実際の経路・制御・通信可否は判定しません。元表の保存・通信・設定変更なし。")));v->addStretch();
+  }
+
+  void BuildStorageTrend(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("NAS・バックアップ保存先などの観測時刻と実使用容量を貼り付け、対象別の増減推移と上限までの参考日数を計算します。")));
+    auto* format=new QComboBox;format->setObjectName("rekeyStorageTrendFormat");format->addItems({QStringLiteral("TSV（Excel貼り付け）"),QStringLiteral("CSV")});v->addWidget(format);
+    auto* header=new QCheckBox(QStringLiteral("先頭レコードは見出し"));header->setObjectName("rekeyStorageTrendHeader");header->setChecked(true);v->addWidget(header);
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyStorageTrendSource");source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);source->setMinimumHeight(110);source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setPlaceholderText(QStringLiteral("保存先\t観測時刻\t使用容量\t上限\nNAS-A\t2026-12-20 09:00:00\t10TB\t20TB\nNAS-A\t2026-12-22 09:00:00\t11TB\t20TB"));v->addWidget(source,1);
+    auto* form=new QFormLayout;
+    auto make=[&](const char* name,const QString& title,int index,bool optional=false){auto* q=new QSpinBox;q->setObjectName(name);q->setRange(optional?0:1,256);if(optional)q->setSpecialValueText(QStringLiteral("指定なし"));q->setValue(index);form->addRow(title,q);return q;};
+    auto* target=make("rekeyStorageTrendTarget",QStringLiteral("対象IDの列"),1);
+    auto* time=make("rekeyStorageTrendTime",QStringLiteral("観測時刻の列"),2);
+    auto* used=make("rekeyStorageTrendUsed",QStringLiteral("実使用容量の列"),3);
+    auto* limit=make("rekeyStorageTrendLimit",QStringLiteral("上限・警戒値の列"),4,true);
+    auto* zone=new QComboBox;zone->setObjectName("rekeyStorageTrendZone");zone->addItems({QStringLiteral("時差の明記必須"),QStringLiteral("時差なしはJST"),QStringLiteral("時差なしはUTC")});zone->setCurrentIndex(1);form->addRow(QStringLiteral("時差の扱い"),zone);v->addLayout(form);
+    auto* view=new QComboBox;view->setObjectName("rekeyStorageTrendView");view->addItems({QStringLiteral("対象ごとの推移と条件付き目安"),QStringLiteral("元の全行・直前観測との比較"),QStringLiteral("入力内の初回からの増減（報告用）")});v->addWidget(view);
+    auto* status=Hint(QString());status->setObjectName("rekeyStorageTrendStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyStorageTrendOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
+    auto result=std::make_shared<rekey_tools::StorageTrendResult>();
+    auto show=[=]{const auto& s=view->currentIndex()==0?result->summary:view->currentIndex()==1?result->audit:result->baseline_report;output->setPlainText(QString::fromUtf8(s.data(),s.size()));};
+    auto* run=Action(v,QStringLiteral("容量推移を計算"),[=]{
+      output->clear();rekey_tools::StorageTrendOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();o.target=target->value();o.time=time->value();o.used=used->value();o.limit=limit->value();o.zone=zone->currentIndex();
+      *result=rekey_tools::AnalyzeStorageTrend(source->toPlainText().toUtf8().toStdString(),o);
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!result->error.empty()){status->setText(QStringLiteral("入力形式・列指定・件数上限を確認してください。元レコード：%1").arg(n(result->error_row)));return;}
+      show();
+      QString msg=QStringLiteral("観測 %1行 / 対象 %2件 / 比較区間 %3件 / 条件付き目安 %4件 / 上限到達済 %5件\n推移保留 %6件（重複 %7件） / 時刻・容量不明 %8行 / 対象空欄 %9行")
+        .arg(n(result->rows)).arg(n(result->groups)).arg(n(result->intervals)).arg(n(result->forecasts)).arg(n(result->reached)).arg(n(result->held)).arg(n(result->tied)).arg(n(result->invalid)).arg(n(result->missing_key));
+      if(result->formula_like)msg+=QStringLiteral("\nExcelの貼り付け先は文字列形式にしてください。");status->setText(msg);
+    });run->setObjectName("rekeyStorageTrendRun");v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示中の表をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyStorageTrendCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    connect(source,&QPlainTextEdit::textChanged,this,clear);connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    for(auto* q:{target,time,used,limit})connect(q,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    for(auto* q:{format,zone})connect(q,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    v->addWidget(Hint(QStringLiteral("TB/GBは10進、TiB/GiBは2進としてGBに換算。対象IDは完全一致、時刻順に比較します。同時刻重複や時刻・容量の不明な記録がある対象は推移を保留。上限は最新観測に入力した値のみ使用し、未指定なら推移だけ表示。報告用は入力内の最初と最新の実使用容量を比較します。初回がバックアップ前とは自動判定せず、他の使用容量変動を除外しません。到達目安は直近の正の純増ペースが今後も続くと仮定した日数で、削除・世代管理・圧縮・保持期間や実際の容量不足時刻を保証しません。元表の保存・通信・実機取得・容量変更なし。")));v->addStretch();
   }
 
   void BuildBackupBatch(QVBoxLayout* v) {
