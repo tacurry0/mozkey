@@ -1180,6 +1180,24 @@ TEST_F(EngineConverterTest, RekeyContextUniqueWorkNounKeepsNativeWitness) {
       [](const Segment& seg,const Segment* prior){return seg.key()=="で"&&prior&&prior->candidate(0).value=="読ん";});
   EXPECT_EQ(converter.GetRekeyReversibleLivePreview(reading,raw),"資料を読んでから集計しておきます");
 }
+TEST_F(EngineConverterTest, RekeyContextAdviceKeepsNativeWitnessAndPolarity) {
+  auto backend=std::make_shared<MockConverter>();
+  EngineConverter converter(backend,request_,config_);
+  const std::string reading="しりょうをよんでからさいきどうしないほうがよいdす",raw="shiryouwoyonndekarasaikidoushinaihougayoidsu";
+  composer_->SetPreeditTextForTestOnly(reading);
+  Segments segments;
+  AddSegmentWithSingleCandidate(&segments,"しりょうを","資料を");
+  AddSegmentWithSingleCandidate(&segments,"よん","読ん");
+  AddSegmentWithSingleCandidate(&segments,"で","で");
+  AddSegmentWithSingleCandidate(&segments,"からさいきどうしないほうがよいdす","からさいきどうしないほうがよいdす");
+  EXPECT_CALL(*backend,StartConversion(_,_)).WillOnce(DoAll(SetArgPointee<1>(segments),Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  EXPECT_CALL(*backend,ConfirmRekeyNativeTe(_,_)).WillRepeatedly(Return(false));
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+  EXPECT_CALL(*backend,ConfirmRekeyNativeTe(_,_)).WillRepeatedly(
+      [](const Segment& seg,const Segment* prior){return seg.key()=="で"&&prior&&prior->candidate(0).value=="読ん";});
+  EXPECT_EQ(converter.GetRekeyReversibleLivePreview(reading,raw),"資料を読んでから再起動しないほうがよいです");
+}
 TEST_F(EngineConverterTest, RekeyContextAbilityAndPlanningKeepNativeWitness) {
   auto backend=std::make_shared<MockConverter>();
   EngineConverter converter(backend,request_,config_);

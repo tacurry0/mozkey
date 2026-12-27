@@ -2696,7 +2696,7 @@ class Tools final : public QDialog {
   }
 
   void BuildTableStack(QVBoxLayout* v) {
-    v->addWidget(Hint(QStringLiteral("2つの端末一覧や月次レポートを列名で合わせ、Aの下にBを追加します。列順が違っても完全一致した見出しで対応します。")));
+    v->addWidget(Hint(QStringLiteral("2～8つの端末一覧や月次レポートを列名で合わせ、入力順に縦結合します。完全一致した見出しで対応し、各表の元行を残します。")));
     auto* input_a=new QPlainTextEdit;input_a->setObjectName("rekeyStackA");
     auto* input_b=new QPlainTextEdit;input_b->setObjectName("rekeyStackB");
     for(auto* item:{input_a,input_b}){
@@ -2708,13 +2708,53 @@ class Tools final : public QDialog {
     auto* bar=new QHBoxLayout;
     auto* format_a=new QComboBox;format_a->setObjectName("rekeyStackFormatA");format_a->addItems({QStringLiteral("A: TSV"),QStringLiteral("A: CSV")});
     auto* format_b=new QComboBox;format_b->setObjectName("rekeyStackFormatB");format_b->addItems({QStringLiteral("B: TSV"),QStringLiteral("B: CSV")});
-    auto* unite=new QCheckBox(QStringLiteral("片側にしかない列も残す"));unite->setObjectName("rekeyStackUnion");
+    auto* unite=new QCheckBox(QStringLiteral("一部の表にしかない列も残す"));unite->setObjectName("rekeyStackUnion");
     bar->addWidget(format_a);bar->addWidget(format_b);bar->addWidget(unite);v->addLayout(bar);
     v->addWidget(input_a,1);v->addWidget(input_b,1);
-    auto* status=Hint(QString());status->setObjectName("rekeyStackStatus");
+    struct ExtraStackInput {QWidget* box;QPlainTextEdit* text;QComboBox* format;};
+    auto extras=std::make_shared<std::vector<ExtraStackInput>>();
+    auto* extra_layout=new QVBoxLayout;v->addLayout(extra_layout);
+    auto* extra_bar=new QHBoxLayout;v->addLayout(extra_bar);
+    auto* add_extra=new QPushButton(QStringLiteral("表を追加（最大8表）"));add_extra->setObjectName("rekeyStackAdd");extra_bar->addWidget(add_extra);
+    auto* remove_extra=new QPushButton(QStringLiteral("最後の表を除く"));remove_extra->setObjectName("rekeyStackRemove");remove_extra->setEnabled(false);extra_bar->addWidget(remove_extra);
+    auto* coverage=new QCheckBox(QStringLiteral("キーごとの表別出現数を照合"));coverage->setObjectName("rekeyStackCoverage");v->addWidget(coverage);
+    auto* coverage_keys=new QPlainTextEdit;coverage_keys->setObjectName("rekeyStackCoverageKeys");coverage_keys->setPlaceholderText(QStringLiteral("照合する列名を1行ずつ（端末名、KB番号など）"));coverage_keys->setMaximumHeight(65);coverage_keys->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);coverage_keys->hide();v->addWidget(coverage_keys);
+    auto* status=Hint(QString());status->setObjectName("rekeyStackStatus");status->setTextFormat(Qt::PlainText);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyStackOutput");output->setReadOnly(true);output->setMinimumHeight(100);output->setLineWrapMode(QPlainTextEdit::NoWrap);
     auto* run=Action(v,QStringLiteral("列名で縦結合する"),[=]{
       output->clear();
+      if(!extras->empty()||coverage->isChecked()){
+        std::vector<QByteArray> bytes;bytes.reserve(8);
+        std::vector<bool> csv;csv.reserve(8);
+        bytes.push_back(input_a->toPlainText().toUtf8());csv.push_back(format_a->currentIndex()==1);
+        bytes.push_back(input_b->toPlainText().toUtf8());csv.push_back(format_b->currentIndex()==1);
+        for(const auto& extra:*extras){bytes.push_back(extra.text->toPlainText().toUtf8());csv.push_back(extra.format->currentIndex()==1);}
+        std::vector<rekey_tools::ManyStackInput> inputs;
+        for(size_t i=0;i<bytes.size();++i)inputs.push_back({std::string_view(bytes[i].constData(),bytes[i].size()),csv[i]});
+        if(coverage->isChecked()){
+          rekey_tools::TableRow keys;
+          for(const auto& key:coverage_keys->toPlainText().split('\n'))keys.push_back(key.toUtf8().toStdString());
+          const auto r=rekey_tools::CoverManyTables(inputs,keys);
+          if(!r.error.empty()){status->setText(QStringLiteral("照合列・表 %1・%2 レコードの入力を確認（%3）").arg(r.error_source?QString(QChar::fromLatin1('A'+r.error_source-1)):QStringLiteral("全体")).arg(qulonglong(r.error_row)).arg(QString::fromStdString(r.error)));return;}
+          output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+          QString msg=QStringLiteral("キー %1 / 全表 %2 / 一部 %3 / 重複キー %4 / 空欄キー行 %5").arg(qulonglong(r.keys)).arg(qulonglong(r.all)).arg(qulonglong(r.partial)).arg(qulonglong(r.duplicates)).arg(qulonglong(r.blank));
+          if(r.formula_like)msg+=QStringLiteral("\n式に見える項目があります。貼り付け先を文字列に設定してください。");
+          status->setText(msg);return;
+        }
+        const auto r=rekey_tools::StackManyTables(inputs,unite->isChecked());
+        QString msg;
+        if(r.error.empty()){
+          output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+          msg=QStringLiteral("%1表 / 合計 %2行 / 列が存在しない補足空欄 %3セル").arg(qulonglong(r.sources.size())).arg(qulonglong(r.rows)).arg(qulonglong(r.missing_cells));
+        }else if(r.error=="schema")msg=QStringLiteral("列名集合が異なります。一部の表にしかない列も残す場合だけ明示選択してください。");
+        else{status->setText(QStringLiteral("表 %1 の %2レコード：入力形式・見出し・列数・制限を確認（%3）").arg(r.error_source?QString(QChar::fromLatin1('A'+r.error_source-1)):QStringLiteral("全体")).arg(qulonglong(r.error_row)).arg(QString::fromStdString(r.error)));return;}
+        for(size_t i=0;i<r.sources.size();++i){
+          const auto& source=r.sources[i];QStringList missing;for(const auto& name:source.absent_columns)missing.append(QString::fromStdString(name));
+          msg+=QStringLiteral("\n表 %1：%2行 / 存在しない列：%3").arg(QChar::fromLatin1('A'+i)).arg(qulonglong(source.rows)).arg(missing.isEmpty()?QStringLiteral("なし"):missing.join(QStringLiteral(" / ")));
+        }
+        if(r.formula_like)msg+=QStringLiteral("\n式に見える項目があります。貼り付け先を文字列に設定してください。");
+        status->setText(msg);return;
+      }
       rekey_tools::TableStackOptions o;o.csv_a=format_a->currentIndex()==1;o.csv_b=format_b->currentIndex()==1;o.allow_union=unite->isChecked();
       auto r=rekey_tools::StackTables(input_a->toPlainText().toUtf8().toStdString(),input_b->toPlainText().toUtf8().toStdString(),o);
       auto n=[](size_t x){return static_cast<qulonglong>(x);};
@@ -2742,9 +2782,26 @@ class Tools final : public QDialog {
     copy->setEnabled(false);copy->setObjectName("rekeyStackCopy");
     connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
     auto clear=[=]{output->clear();status->clear();};
+    connect(coverage,&QCheckBox::toggled,this,[=](bool checked){coverage_keys->setVisible(checked);unite->setEnabled(!checked);run->setText(checked?QStringLiteral("キーの表別出現数を照合"):QStringLiteral("列名で縦結合する"));copy->setText(checked?QStringLiteral("照合結果をTSVでコピー"):QStringLiteral("結合結果をTSVでコピー"));clear();});
+    connect(coverage_keys,&QPlainTextEdit::textChanged,this,clear);
     for(auto* item:{input_a,input_b})connect(item,&QPlainTextEdit::textChanged,this,clear);
     for(auto* format:{format_a,format_b})connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
     connect(unite,&QCheckBox::toggled,this,[=](bool){clear();});
+    connect(add_extra,&QPushButton::clicked,this,[=]{
+      if(extras->size()>=6)return;
+      const QString name=QString(QChar::fromLatin1('C'+extras->size()));
+      auto* box=new QWidget;auto* layout=new QVBoxLayout(box);layout->setContentsMargins(0,0,0,0);
+      auto* format=new QComboBox;format->setObjectName(QStringLiteral("rekeyStackFormat")+name);format->addItems({name+QStringLiteral(": TSV"),name+QStringLiteral(": CSV")});layout->addWidget(format);
+      auto* source=new QPlainTextEdit;source->setObjectName(QStringLiteral("rekeyStack")+name);source->setPlaceholderText(QStringLiteral("表 %1（先頭行は列名）").arg(name));source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);source->setMinimumHeight(90);source->setLineWrapMode(QPlainTextEdit::NoWrap);layout->addWidget(source);
+      extra_layout->addWidget(box);extras->push_back({box,source,format});
+      connect(source,&QPlainTextEdit::textChanged,this,clear);connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+      add_extra->setEnabled(extras->size()<6);remove_extra->setEnabled(true);clear();
+    });
+    connect(remove_extra,&QPushButton::clicked,this,[=]{
+      if(extras->empty())return;
+      auto item=extras->back();extras->pop_back();extra_layout->removeWidget(item.box);item.box->hide();item.box->deleteLater();
+      add_extra->setEnabled(true);remove_extra->setEnabled(!extras->empty());clear();
+    });
     v->addWidget(status);v->addWidget(Hint(QStringLiteral("列名は大小文字や空白を含め完全一致。重複行・先頭ゼロ・元セルを保持し、入力元・元レコード番号を追加します。列が存在しない場合の補足空欄と元の空欄は入力元・列一覧から区別できます。保存・通信・元表の変更なし。")));
   }
 

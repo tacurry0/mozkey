@@ -251,6 +251,15 @@ TEST(RekeyMixedRomajiTest, DictionaryUniqueWorkActionsUseCompletePhysicalGrammar
   EXPECT_TRUE(Surface("へんこうしておきます").empty());
   EXPECT_TRUE(Surface("ふくげんしてください").empty());
 }
+TEST(RekeyMixedRomajiTest, WorkActionsPreserveAdviceAndProhibition) {
+  EXPECT_EQ(Surface("さいきどうしてはいけません"),"再起動してはいけません");
+  EXPECT_EQ(Surface("ほぞんしなくてももんだいありません"),"保存しなくても問題ありません");
+  EXPECT_EQ(Surface("かくにんしてからほうこくします"),"確認してから報告します");
+  auto p=Find("しゅうけいしたほうがよいdす","shuukeishitahougayoidsu");
+  ASSERT_TRUE(p);EXPECT_EQ(p->surface,"集計したほうがよいです");
+  EXPECT_FALSE(Find("しゅうけいしたほうがよいdす","shuukeishitahougayoidesu"));
+  EXPECT_TRUE(Surface("さいきどうしてはいけ").empty());
+}
 TEST(RekeyMixedRomajiTest, WorkActionsPreserveExplicitAbilityAndPlan) {
   EXPECT_EQ(Surface("にんしょうできませんでした"),"認証できませんでした");
   EXPECT_EQ(Surface("とうろくされていません"),"登録されていません");

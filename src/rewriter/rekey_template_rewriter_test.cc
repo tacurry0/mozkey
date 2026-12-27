@@ -1707,6 +1707,27 @@ TEST(RekeyToolsTest, ColumnFillDownPreservesOriginalAndExplicitBoundaries) {
   o.fill_groups="2";EXPECT_EQ(TransformColumns("A\tB\nX\tY",o).error,"fill_groups");
 }
 
+TEST(RekeyToolsTest, MultiSourceKeyCoveragePreservesBlankAndDuplicateRows) {
+  using namespace rekey_tools;
+  std::array<ManyStackInput,3> input={{{"PC\tKB\n001\tX\n001\tX\n\tX",false},{"KB,PC\nX,001\nY,001",true},{"PC\tKB\n001\tX",false}}};
+  auto r=CoverManyTables(input,{"PC","KB"});ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.keys,2);EXPECT_EQ(r.all,1);EXPECT_EQ(r.partial,1);EXPECT_EQ(r.duplicates,1);EXPECT_EQ(r.blank,1);
+  auto p=ParseTable(r.text,'\t');EXPECT_EQ(p.rows[1],TableRow({"001","X","全表・重複","2","2,3","1","2","1","2"}));
+  EXPECT_EQ(p.rows[2],TableRow({"","X","キー空欄","1","4","","","",""}));
+  EXPECT_EQ(CoverManyTables(input,{"missing"}).error,"missing_key");
+}
+TEST(RekeyToolsTest, ManyStackRetainsExactSourceRowAndMissingColumns) {
+  using namespace rekey_tools;
+  const std::array<ManyStackInput,3> inputs={{{"ID\t部署\n001\tA",false},{"部署,ID\nB,002",true},{"ID\t状態\n003\t",false}}};
+  auto strict=StackManyTables(inputs,false);
+  EXPECT_EQ(strict.error,"schema");EXPECT_TRUE(strict.text.empty());
+  const auto r=StackManyTables(inputs,true);
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.rows,3);EXPECT_EQ(r.missing_cells,3);
+  EXPECT_TRUE(r.text.ends_with("C\t2\t003\t\t"));
+  EXPECT_EQ(r.sources[2].absent_columns,TableRow{"部署"});
+}
+
 TEST(RekeyToolsTest, ColumnTransformKeepsOriginalFieldsAndExactDelimiters) {
   using namespace rekey_tools;
   ColumnTransformOptions o;

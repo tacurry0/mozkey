@@ -50,7 +50,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {2,"ログ時系列 時間差 複数 統合 突合 timeline merge utc jst log"},
   {3,"列加工 csv tsv 文字連結 分割 置換 区切り文字 表記統一 全角 半角 大文字 小文字 空白 正規化 空欄補完 上の値 結合セル fill down columns transform concatenate normalize"},
   {3,"縦持ち変換 逆ピボット csv tsv 横持ち 集計 unpivot melt normalize"},
-  {3,"表の縦結合 csv tsv 追記 列名 統合 append stack union"},
+  {3,"表の縦結合 csv tsv 追記 列名 統合 複数表 一括 append stack union"},
   {4,"ログ伏字 アドレス伏字 ip ipv4 ipv6 mac ホスト名 文字列 匿名化 マスク redact mask"},
   {2,"営業日 期日 一括期日 台帳日付 平日 日付 休日 振替出勤 business days deadline calendar"},
   {3,"パス一覧 ファイル フォルダ 共有 unc 拡張子 相対パス 容量 集計 バイト windows path files directory capacity"},
@@ -4777,6 +4777,167 @@ inline TableStackResult StackTables(std::string_view a,std::string_view b,
       }
       if(!append(out))return fail("limit",side,i+1);
     }
+  }
+  return r;
+}
+
+// Independent pasted tables, with explicit source boundaries and format.
+// No delimiter guessing, source file access, collapsing duplicate records,
+// or reusing an already-stacked table's provenance as source data.
+struct ManyStackInput {std::string_view text;bool csv=false;};
+struct ManyStackSource {
+  size_t rows=0,missing_cells=0;
+  TableRow absent_columns;
+};
+struct ManyStackResult {
+  std::string text,error;
+  size_t error_source=0,error_row=0,rows=0,cols=0,missing_cells=0;
+  std::vector<ManyStackSource> sources;
+  bool formula_like=false;
+};
+inline ManyStackResult StackManyTables(std::span<const ManyStackInput> input,bool allow_union){
+  constexpr size_t kMaxOutput=524288,kMaxCells=131072,kMaxCols=256,kMaxInput=1048576;
+  auto fail=[](std::string error,size_t source=0,size_t row=0){
+    ManyStackResult r;r.error=std::move(error);r.error_source=source;r.error_row=row;return r;
+  };
+  if(input.size()<2||input.size()>8)return fail("count");
+  size_t bytes=0;
+  std::vector<ParsedTable> parsed;
+  TableRow columns;
+  ManyStackResult r;r.sources.resize(input.size());
+  for(size_t s=0;s<input.size();++s){
+    if(input[s].text.size()>kMaxInput-bytes)return fail("limit",s+1);
+    bytes+=input[s].text.size();
+    auto p=ParseTable(input[s].text,input[s].csv?',':'\t');
+    if(!p.error.empty())return fail(p.error,s+1);
+    const auto& header=p.rows.front();
+    std::set<std::string> seen;
+    for(const auto& h:header){
+      if(h.find_first_not_of(" \t\r\n")==h.npos||!seen.insert(h).second)return fail("header",s+1,1);
+      if(std::find(columns.begin(),columns.end(),h)==columns.end())columns.push_back(h);
+    }
+    for(size_t i=1;i<p.rows.size();++i)if(p.rows[i].size()!=header.size())return fail("rectangle",s+1,i+1);
+    r.sources[s].rows=p.rows.size()-1;r.rows+=r.sources[s].rows;
+    parsed.push_back(std::move(p));
+  }
+  if(!r.rows)return fail("empty");
+  r.cols=columns.size()+2;
+  if(r.cols>kMaxCols||(r.rows+1)>kMaxCells/r.cols)return fail("limit");
+  bool schema_diff=false;
+  std::vector<std::vector<size_t>> mappings;
+  for(size_t s=0;s<parsed.size();++s){
+    const auto& header=parsed[s].rows.front();std::vector<size_t> map;
+    for(const auto& name:columns){
+      auto it=std::find(header.begin(),header.end(),name);
+      if(it==header.end()){r.sources[s].absent_columns.push_back(name);schema_diff=true;}
+      map.push_back(it-header.begin());
+    }
+    r.sources[s].missing_cells=r.sources[s].absent_columns.size()*r.sources[s].rows;
+    r.missing_cells+=r.sources[s].missing_cells;
+    mappings.push_back(std::move(map));
+  }
+  if(schema_diff&&!allow_union){r.error="schema";return r;}
+  auto unique_heading=[&](std::string base){
+    std::string heading=base;
+    for(size_t i=2;std::find(columns.begin(),columns.end(),heading)!=columns.end();++i)heading=base+"_"+std::to_string(i);
+    return heading;
+  };
+  TableRow heading={unique_heading("入力元"),unique_heading("元レコード")};
+  heading.insert(heading.end(),columns.begin(),columns.end());
+  auto append=[&](const TableRow& row){
+    if(!r.text.empty())r.text+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)r.text+='\t';const auto& value=row[j];const auto q=value.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=value.npos&&std::string_view("=+-@").find(value[q])!=std::string_view::npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      if(quote)r.text+='"';
+      for(char c:value){if(c=='"')r.text+='"';r.text+=c;if(r.text.size()>kMaxOutput)return false;}
+      if(quote)r.text+='"';
+      if(r.text.size()>kMaxOutput)return false;
+    }return true;
+  };
+  if(!append(heading))return fail("limit");
+  for(size_t s=0;s<parsed.size();++s){
+    const auto& rows=parsed[s].rows;
+    for(size_t i=1;i<rows.size();++i){
+      TableRow out={std::string(1,static_cast<char>('A'+s)),std::to_string(i+1)};
+      for(size_t c:mappings[s])out.push_back(c==rows.front().size()?"":rows[i][c]);
+      if(!append(out))return fail("limit",s+1,i+1);
+    }
+  }
+  return r;
+}
+
+// Exact presence/count matrix across independent pasted exports. Blank
+// keys never match and remain separately traceable by source and row.
+// Column order and schema beyond the explicit key do not affect identity.
+struct ManyCoverageResult{
+  std::string text,error;
+  size_t error_source=0,error_row=0,keys=0,all=0,partial=0,duplicates=0,blank=0;
+  bool formula_like=false;
+};
+inline ManyCoverageResult CoverManyTables(std::span<const ManyStackInput> inputs,const TableRow& keys){
+  constexpr size_t kMaxInput=1048576,kMaxOutput=524288,kMaxRows=16384;
+  auto fail=[](std::string error,size_t s=0,size_t row=0){
+    ManyCoverageResult r;r.error=std::move(error);r.error_source=s;r.error_row=row;return r;
+  };
+  if(inputs.size()<2||inputs.size()>8)return fail("count");
+  std::set<std::string> keyset;
+  if(keys.empty()||keys.size()>8)return fail("keys");
+  for(auto& k:keys)if(k.find_first_not_of(" \t\r\n")==k.npos||!keyset.insert(k).second)return fail("keys");
+  struct Item {TableRow key;std::array<std::vector<size_t>,8> rows;bool blank=false;};
+  std::vector<Item> items;std::map<TableRow,size_t> index;
+  size_t bytes=0,rows=0;
+  for(size_t s=0;s<inputs.size();++s){
+    if(inputs[s].text.size()>kMaxInput-bytes)return fail("limit",s+1);
+    bytes+=inputs[s].text.size();
+    auto p=ParseTable(inputs[s].text,inputs[s].csv?',':'\t');
+    if(!p.error.empty())return fail(p.error,s+1);
+    const auto& header=p.rows.front();
+    std::map<std::string,size_t> headings;
+    for(size_t j=0;j<header.size();++j)if(header[j].find_first_not_of(" \t\r\n")==header[j].npos||!headings.emplace(header[j],j).second)return fail("header",s+1,1);
+    std::vector<size_t> columns;
+    for(auto& k:keys){auto found=headings.find(k);if(found==headings.end())return fail("missing_key",s+1,1);columns.push_back(found->second);}
+    for(size_t j=1;j<p.rows.size();++j){
+      if(p.rows[j].size()!=header.size())return fail("rectangle",s+1,j+1);
+      if(++rows>kMaxRows)return fail("limit",s+1,j+1);
+      TableRow key;bool blank=false;
+      for(size_t c:columns){const auto& v=p.rows[j][c];key.push_back(v);blank|=v.find_first_not_of(" \t\r\n")==v.npos;}
+      size_t pos=items.size();
+      if(!blank){auto [it,fresh]=index.emplace(key,pos);pos=it->second;}
+      if(pos==items.size()){Item item;item.key=std::move(key);item.blank=blank;items.push_back(std::move(item));}
+      items[pos].rows[s].push_back(j+1);
+    }
+  }
+  if(!rows)return fail("empty");
+  ManyCoverageResult r;r.keys=index.size();
+  std::set<std::string> used=keyset;
+  auto heading=[&](std::string base){std::string h=base;for(size_t i=2;!used.insert(h).second;++i)h=base+"_"+std::to_string(i);return h;};
+  TableRow header=keys;header.push_back(heading("照合状態"));
+  for(size_t s=0;s<inputs.size();++s){std::string name="表";name+=static_cast<char>('A'+s);header.push_back(heading(name+"件数"));header.push_back(heading(name+"元レコード"));}
+  auto append=[&](const TableRow& row){
+    if(!r.text.empty())r.text+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)r.text+='\t';const auto& v=row[j];const auto q=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=v.npos&&std::string_view("=+-@").find(v[q])!=std::string_view::npos;
+      bool quote=v.find_first_of("\t\r\n\"")!=v.npos;if(quote)r.text+='"';
+      for(char ch:v){if(ch=='"')r.text+='"';r.text+=ch;if(r.text.size()>kMaxOutput)return false;}
+      if(quote)r.text+='"';
+    }return r.text.size()<=kMaxOutput;
+  };
+  if(!append(header))return fail("limit");
+  for(const auto& item:items){
+    TableRow out=item.key;size_t present=0;bool dup=false;
+    for(size_t s=0;s<inputs.size();++s){present+=!item.rows[s].empty();dup|=item.rows[s].size()>1;}
+    if(item.blank){++r.blank;out.push_back("キー空欄");}
+    else{if(present==inputs.size()){++r.all;out.push_back("全表");}else{++r.partial;out.push_back("一部");}
+      if(dup){++r.duplicates;out.back()+="・重複";}}
+    for(size_t s=0;s<inputs.size();++s){
+      const auto& list=item.rows[s];
+      out.push_back(item.blank&&list.empty()?"":std::to_string(list.size()));
+      std::string refs;for(auto j:list){if(!refs.empty())refs+=",";refs+=std::to_string(j);}out.push_back(std::move(refs));
+    }
+    if(!append(out))return fail("limit");
   }
   return r;
 }

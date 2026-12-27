@@ -102,3 +102,89 @@ level	ごほぞんいただけないでしょか	-	3	0	0	-	preview=0
 object	しりょうをかくにんしていただけますでしょか	確認していただけますでしょうか	4	0	0	-	top=確認して	preview=1
 object	せっていをれんらくしておいてくたさい	連絡しておいてください	4	0	0	-	top=連絡	preview=1
 scope	しりょうをかくにんしていただけますでしょか	-	4	0	0	-	top=確認書	preview=0
+# 0.8.0 complete advice and follow-up suffixes (real OSS stem ranker).
+advice_direct	かくにんしないほううがよいです	確認しない方がよいです	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしないほううがよいです	確認しない方がよいです	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないほうがよいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないほうがよいです	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないほううがよいです	-	2	0	0	-	preview=0
+advice_direct	かくにんしないほううがいいです	確認しない方がいいです	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしないほううがいいです	確認しない方がいいです	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないほうがいいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないほうがいいです	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないほううがいいです	-	2	0	0	-	preview=0
+advice_direct	かくにんしたほううがいいです	確認した方がいいです	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしたほううがいいです	確認した方がいいです	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたほうがいいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたほうがいいです	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたほううがいいです	-	2	0	0	-	preview=0
+advice_direct	かくにんしたほうがよいでしょか	確認した方がよいでしょうか	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしたほうがよいでしょか	確認した方がよいでしょうか	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたほうがよいでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたほうがよいでしょうか	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたほうがよいでしょか	-	2	0	0	-	preview=0
+advice_direct	かくにんしないほうがよいでしょか	確認しない方がよいでしょうか	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしないほうがよいでしょか	確認しない方がよいでしょうか	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないほうがよいでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないほうがよいでしょうか	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないほうがよいでしょか	-	2	0	0	-	preview=0
+advice_direct	かくにんしてももんだいありりません	確認しても問題ありません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしてももんだいありりません	確認しても問題ありません	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてももんだいありません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてももんだいありません	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてももんだいありりません	-	2	0	0	-	preview=0
+advice_direct	かくにんしてももんだいないでしょか	確認しても問題ないでしょうか	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしてももんだいないでしょか	確認しても問題ないでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてももんだいないでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてももんだいないでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてももんだいないでしょか	-	2	0	0	-	preview=0
+advice_direct	かくにんしなくてももんだいありりません	確認しなくても問題ありません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしなくてももんだいありりません	確認しなくても問題ありません	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしなくてももんだいありません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしなくてももんだいありません	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしなくてももんだいありりません	-	2	0	0	-	preview=0
+advice_direct	かくにんしなくてももんだいないでしょか	確認しなくても問題ないでしょうか	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしなくてももんだいないでしょか	確認しなくても問題ないでしょうか	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしなくてももんだいないでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしなくてももんだいないでしょうか	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしなくてももんだいないでしょか	-	2	0	0	-	preview=0
+advice_direct	かくにんしないといけけません	確認しないといけません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしないといけけません	確認しないといけません	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないといけません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないといけません	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないといけけません	-	2	0	0	-	preview=0
+advice_direct	かくにんしなくてはいけけません	確認しなくてはいけません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしなくてはいけけません	確認しなくてはいけません	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしなくてはいけません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしなくてはいけません	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしなくてはいけけません	-	2	0	0	-	preview=0
+advice_direct	かくにんしておくひつようがありります	確認しておく必要があります	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしておくひつようがありります	確認しておく必要があります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしておくひつようがあります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしておくひつようがあります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしておくひつようがありります	-	2	0	0	-	preview=0
+advice_direct	かくにんしておくひつようはありりません	確認しておく必要はありません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしておくひつようはありりません	確認しておく必要はありません	4	0	0	-	top=確認して	preview=1
+protect	かくにんしておくひつようはありません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしておくひつようはありません	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしておくひつようはありりません	-	2	0	0	-	preview=0
+advice_direct	かくにんしてかられんらくくします	確認してから連絡します	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしてかられんらくくします	確認してから連絡します	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてかられんらくします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてかられんらくします	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてかられんらくくします	-	2	0	0	-	preview=0
+advice_direct	かくにんしてからほうこくくします	確認してから報告します	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしてからほうこくくします	確認してから報告します	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからほうこくします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからほうこくします	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてからほうこくくします	-	2	0	0	-	preview=0
+advice_direct	かくにんしたあとでかくにんんします	確認した後で確認します	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしたあとでかくにんんします	確認した後で確認します	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたあとでかくにんします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたあとでかくにんします	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたあとでかくにんんします	-	2	0	0	-	preview=0
+advice_direct	かくにんしてからはんだんんします	確認してから判断します	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしてからはんだんんします	確認してから判断します	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからはんだんします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからはんだんします	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてからはんだんんします	-	2	0	0	-	preview=0
