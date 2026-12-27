@@ -1009,7 +1009,25 @@ TEST_F(RekeyCorrectionTest, BareVowelInBusinessStemIsExplicitOnly) {
   EXPECT_FALSE(Run(std::string("しりょうを")+key));
   segments_.Clear();
   Add(stem,stem);
+  // Standalone missing-work-stem repair is now explicitly selectable at
+  // maximum strength. Keep the original top and all live/privacy guards.
+  config_.set_rekey_correction_level(3);
   EXPECT_FALSE(Run(stem));
+  config_.set_rekey_correction_level(4);
+  options_.request_type=RequestType::SUGGESTION;
+  EXPECT_FALSE(Run(stem));
+  options_.request_type=RequestType::CONVERSION;
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run(stem));
+  context_.set_is_private_input(false);
+  ASSERT_TRUE(Run(stem));
+  const auto& standalone=segments_.conversion_segment(0);
+  ASSERT_EQ(standalone.candidates_size(),2);
+  EXPECT_EQ(standalone.candidate(0).value,stem);
+  EXPECT_EQ(standalone.candidate(1).value,"確認");
+  EXPECT_TRUE(standalone.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(standalone.candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(standalone.candidate(1).attributes&converter::Attribute::NO_LEARNING);
 }
 
 TEST_F(RekeyCorrectionTest, ShortPoliteEndingIsNotACompletionOrGeneralEdit) {
