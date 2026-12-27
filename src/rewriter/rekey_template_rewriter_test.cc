@@ -2047,7 +2047,7 @@ TEST(RekeyToolsTest, CompositeKeyAuditReturnsExactWholeRowsAndGroups) {
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
   std::vector<int> expected_ids;
-  for(int id=0;id<53;++id)expected_ids.push_back(id);
+  for(int id=0;id<54;++id)expected_ids.push_back(id);
   EXPECT_EQ(FindToolNavigation(-1,""),expected_ids);
   EXPECT_EQ(FindToolNavigation(2,"復元時刻の照合 restore point"),(std::vector<int>{49}));
   EXPECT_EQ(FindToolNavigation(0,"文書の用語統一 terminology"),(std::vector<int>{50}));
@@ -2064,7 +2064,9 @@ TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   EXPECT_EQ(FindToolNavigation(4,"CIDR SPLIT"),(std::vector<int>{17}));
   EXPECT_EQ(FindToolNavigation(3,"CSV　ピボット"),(std::vector<int>{18,23}));
   EXPECT_EQ(FindToolNavigation(4,"CSV"),(std::vector<int>{}));
-  EXPECT_EQ(FindToolNavigation(-1,"台帳 照合"),(std::vector<int>{16}));
+  EXPECT_EQ(FindToolNavigation(-1,"台帳 照合"),(std::vector<int>{16,53}));
+  EXPECT_EQ(FindToolNavigation(4,"dns 正引き 逆引き"),(std::vector<int>{53}));
+  EXPECT_EQ(FindToolNavigation(3,"台帳 照合"),(std::vector<int>{16}));
   EXPECT_TRUE(FindToolNavigation(99,"").empty());
 }
 
