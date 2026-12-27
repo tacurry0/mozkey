@@ -1558,6 +1558,29 @@ TEST(RekeyDateReviewTest, CalendarBoundaryStatusAndExactRowAudit) {
   EXPECT_EQ(current.stale,1);EXPECT_NE(current.action.find("2026/12/25\t100"),std::string::npos);
 }
 
+TEST(RekeyLatestRowsTest, ObservedTransitionsCountEventsAndDistinctKeys) {
+  using namespace rekey_tools;
+  LatestRowsOptions o;o.history_cols="3";
+  auto r=SelectLatestRows("ID\t時\t状態\n001\t2026/12/4\t済\n001\t2026/12/1\t未\n001\t2026/12/2\t済\n001\t2026/12/3\t未\n1\t2026/12/1\t未\n1\t2026/12/2\t済\n002\t2026/12/1\t済",o);
+  EXPECT_TRUE(r.history_error.empty());EXPECT_EQ(r.history_changes,4);EXPECT_EQ(r.history_changed_groups,2);EXPECT_EQ(r.history_single_groups,1);
+  EXPECT_NE(r.history_transitions.find("3\t状態\t未\t済\t3\t2"),std::string::npos);
+  EXPECT_NE(r.history_keys.find("観測1件・比較なし\t002"),std::string::npos);
+}
+
+TEST(RekeyLatestRowsTest, OptionalObservedChangeHistoryKeepsAmbiguousGroupsSeparate) {
+  using namespace rekey_tools;
+  LatestRowsOptions o;o.history_cols="3";
+  const auto r=SelectLatestRows("ID\t時\t状態\n001\t2026/12/3\t済\n001\t2026/12/1\t未\n001\t2026/12/2\t済\n002\t2026/12/3\t済\n002\t2026/12/1\t未\n002\t2026-12-01\t別",o);
+  EXPECT_TRUE(r.error.empty());EXPECT_TRUE(r.history_error.empty());
+  EXPECT_EQ(r.selected,2);EXPECT_EQ(r.history_changes,1);EXPECT_EQ(r.history_pairs,2);
+  EXPECT_EQ(r.history_held_groups,1);EXPECT_EQ(r.history_held_rows,3);
+  EXPECT_NE(r.history.find("変更\t001\t3\t4\t2026/12/1\t2026/12/2\t3\t状態\t未\t済"),std::string::npos);
+  EXPECT_NE(r.history.find("保留・同順位\t002"),std::string::npos);
+  o.history_cols="2";
+  const auto bad=SelectLatestRows("ID\t時\t状態\n001\t2026/12/3\t済",o);
+  EXPECT_EQ(bad.history_error,"columns");EXPECT_EQ(bad.selected,1);
+}
+
 TEST(RekeyLatestRowsTest, WithholdsUncertainGroupsAndPreservesOriginalCells) {
   using namespace rekey_tools;
   LatestRowsOptions o;
@@ -2380,6 +2403,16 @@ TEST(RekeyToolsTest, RowExplodePreservesOriginalAndCountsRepeatedValues) {
   EXPECT_TRUE(lines.error.empty());EXPECT_EQ(lines.output_rows,4);EXPECT_EQ(lines.blank_items,1);
   o.newlines=false;o.delimiter="";EXPECT_EQ(ExplodeRows("ID\t値\n01\tA",o).error,"separator");
   EXPECT_EQ(FindToolNavigation(3,"複数値の行展開 explode"),(std::vector<int>{38}));
+}
+
+TEST(RekeyToolsTest, IPInventoryAuditsCanonicalRepeatedObservations) {
+  using namespace rekey_tools;
+  auto r=network_match::ClassifyInventory("192.0.2.0/24\tA\n2001:db8::/32\tV6",
+      "ID\tIP\n001\t192.0.2.80\n1\t192.0.2.80\n002\t2001:0DB8::1\n002\t2001:db8::1",2,false,true,1);
+  EXPECT_TRUE(r.error.empty());EXPECT_EQ(r.distinct_ips,2);EXPECT_EQ(r.duplicate_ip_groups,2);EXPECT_EQ(r.duplicate_ip_rows,4);EXPECT_EQ(r.multiple_key_groups,1);
+  EXPECT_NE(r.summary.find("192.0.2.0/24\tA\t2\t0\t1\t1\t0"),std::string::npos);
+  EXPECT_NE(r.duplicate_ips.find("複数キーの記録"),std::string::npos);
+  EXPECT_NE(r.duplicate_ips.find("同一キーの複数記録"),std::string::npos);
 }
 
 TEST(RekeyToolsTest, IPInventoryKeepsRowsAndTiedPrefixes) {

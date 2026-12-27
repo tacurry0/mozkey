@@ -273,12 +273,13 @@ inline constexpr Phrase kProductiveEndings[]={
     {"していきたいとおもいます","していきたいと思います"},
     {"していただいております","していただいております"},
 };
+inline std::string ProductiveComposedTail(View key);
 inline std::string ProductiveTail(View key) {
   for(const auto& e:kEndings)
     if(e.reading==key)return std::string(e.surface);
   for(const auto& e:kProductiveEndings)
     if(e.reading==key)return std::string(e.surface);
-  return {};
+  return ProductiveComposedTail(key);
 }
 inline std::string HonorificTail(View key) {
   for(const auto& e:kHonorificEndings)
@@ -355,6 +356,33 @@ inline constexpr Phrase kNativeTeEndings[]={
 // verb. Both parts must be present in the typed reading. The fixed explicit
 // mapping never invents polarity, an auxiliary, an aspect or a reported fact.
 // These are input-repair alternatives, not text generation or completion.
+// Explicit recipient/benefactive auxiliaries keep the original politeness,
+// tense, polarity and ability. These combine only with an already witnessed
+// native te/de lexical stem and fully typed report, connective and action.
+inline constexpr View kNativeTeRecipientHeads[]={
+    "いただく","いただいた","いただかない","いただかなかった",
+    "いただける","いただけない","いただけた","いただけなかった",
+    "いただいている","いただいていない","いただいていた","いただいていなかった",
+    "もらう","もらった","もらわない","もらわなかった",
+    "もらえる","もらえない","もらえた","もらえなかった",
+    "もらっている","もらっていない","もらっていた","もらっていなかった",
+};
+// The polite recipient variants are explicit, never promoted from plain
+// speech. Separate conditionals already contain their own connector.
+inline constexpr View kNativeTePoliteRecipientHeads[]={
+    "いただきます","いただきました","いただきません","いただきませんでした",
+    "いただけます","いただけました","いただけません","いただけませんでした",
+    "いただいています","いただいていました","いただいていません","いただいていませんでした",
+    "もらいます","もらいました","もらいません","もらいませんでした",
+    "もらえます","もらえました","もらえません","もらえませんでした",
+    "もらっています","もらっていました","もらっていません","もらっていませんでした",
+};
+inline constexpr View kNativeTeRecipientConditionalHeads[]={
+    "いただければ","いただけなければ","いただいたら","いただかなかったら",
+    "いただけたら","いただけなかったら","いただけましたら","いただけませんでしたら",
+    "もらえれば","もらえなければ","もらったら","もらわなかったら",
+    "もらえたら","もらえなかったら","もらえましたら","もらえませんでしたら",
+};
 inline constexpr View kNativeTeReportHeads[]={
     "いる","いない","いた","いなかった","おる","ある","あった",
     "おく","おいた","おいている","しまう","しまった","しまっている","みた",
@@ -385,16 +413,21 @@ inline std::string NativeTeContinuationTail(View key);
 inline std::string NativeTeTail(View key){
   for(const auto& e:kNativeTeEndings)if(e.reading==key)return std::string(e.surface);
   std::optional<std::string> found;
-  for(const auto head:kNativeTeReportHeads){
-    if(!key.starts_with(head))continue;
-    const View tail=key.substr(head.size());
-    for(const auto& e:kNativeTeReportEndings){
-      if(e.reading!=tail)continue;
-      std::string value(head);value+=e.surface;
-      if(found&&*found!=value)return {};
-      found=std::move(value);
+  auto offer=[&](const auto& heads){
+    for(const auto head:heads){
+      if(!key.starts_with(head))continue;
+      const View tail=key.substr(head.size());
+      for(const auto& e:kNativeTeReportEndings){
+        if(e.reading!=tail)continue;
+        std::string value(head);value+=e.surface;
+        if(found&&*found!=value)return false;
+        found=std::move(value);
+      }
     }
-  }
+    return true;
+  };
+  if(!offer(kNativeTeReportHeads))return {};
+  if((key.starts_with("いただ")||key.starts_with("もら"))&&(!offer(kNativeTeRecipientHeads)||!offer(kNativeTePoliteRecipientHeads)))return {};
   const auto continuation=NativeTeContinuationTail(key);
   if(!continuation.empty()){
     if(found&&*found!=continuation)return {};
@@ -495,6 +528,60 @@ inline constexpr Phrase kNativeTeContinuationHeads[]={
     {"いたら","いたら"},{"いなかったら","いなかったら"},{"いなければ","いなければ"},
     {"いるなら","いるなら"},{"いないなら","いないなら"},{"おいたら","おいたら"},{"しまったら","しまったら"},
 };
+inline constexpr Phrase kNativeTeRecipientConnectors[]={
+    {"ので","ので"},{"ため","ため"},{"が","が"},{"けれども","けれども"},
+    {"ばあいは","場合は"},{"ばあいには","場合には"},{"ときは","時は"},
+    {"なら","なら"},{"のであれば","のであれば"},
+};
+// No proposal, inferred event or recipient is inserted. The complete
+// auxiliary + connective + action must be present in the physical reading.
+inline constexpr Phrase kNativeTePoliteRecipientConnectors[]={
+    {"ので","ので"},{"が","が"},{"けれども","けれども"},
+    {"ばあいは","場合は"},{"ばあいには","場合には"},{"ため","ため"},
+};
+inline std::string NativeTeRecipientContinuation(View key){
+  if(!key.starts_with("いただ")&&!key.starts_with("もら"))return {};
+  std::optional<std::string> found;
+  auto offer=[&](const auto& heads,const auto& connectors){
+    for(View aux:heads){
+      if(!key.starts_with(aux))continue;
+      const auto rest=key.substr(aux.size());
+      for(const auto& connector:connectors){
+        if(!rest.starts_with(connector.reading))continue;
+        const auto action=rest.substr(connector.reading.size());
+        for(const auto& ending:kNativePoliteContinuationEndings){
+          if(action!=ending.reading)continue;
+          std::string value(aux);value+=connector.surface;value+=ending.surface;
+          if(found&&*found!=value)return false;
+          found=std::move(value);
+        }
+      }
+    }
+    return true;
+  };
+  if(!offer(kNativeTeRecipientHeads,kNativeTeRecipientConnectors)||
+     !offer(kNativeTePoliteRecipientHeads,kNativeTePoliteRecipientConnectors))return {};
+  // Conditional auxiliaries only accept complete explicit action/request
+  // text, including established conditional requests, without adding words.
+  for(View aux:kNativeTeRecipientConditionalHeads){
+    if(!key.starts_with(aux))continue;
+    const auto action=key.substr(aux.size());
+    for(const auto& ending:kNativePoliteContinuationEndings){
+      if(action!=ending.reading)continue;
+      std::string value(aux);value+=ending.surface;
+      if(found&&*found!=value)return {};
+      found=std::move(value);
+    }
+  }
+  const auto evidence=NativeEvidenceActionTail(key,kNativeTeRecipientHeads);
+  const auto polite_evidence=NativeEvidenceActionTail(key,kNativeTePoliteRecipientHeads);
+  for(const auto& item:{evidence,polite_evidence}){
+    if(item.empty())continue;
+    if(found&&*found!=item)return {};
+    found=item;
+  }
+  return found?std::move(*found):std::string{};
+}
 inline std::string NativeTeContinuationTail(View key){
   std::optional<std::string> found;
   for(const auto& h:kNativeTeContinuationHeads){
@@ -506,6 +593,11 @@ inline std::string NativeTeContinuationTail(View key){
       if(found&&*found!=value)return {};
       found=std::move(value);
     }
+  }
+  const auto recipient=NativeTeRecipientContinuation(key);
+  if(!recipient.empty()){
+    if(found&&*found!=recipient)return {};
+    return recipient;
   }
   return found?std::move(*found):NativeEvidenceActionTail(key,kEvidenceTePrefixes);
 }
@@ -717,6 +809,31 @@ inline std::string NativeConditionalTail(View key){
 }
 // Independently witnessed native nominal or terminal i-adjective predicates.
 enum class NativePredicateTail { kNone,kNominal,kAdjective,kAdjectiveKu };
+// Reuse the explicit native auxiliary grammar after a dictionary-verified
+// verbal noun only. The typed suru/dekiru form remains literal; no lexical
+// action, subject, honorific prefix, tense or polarity is inferred. The
+// separately confirmed honorific route still uses HonorificTail, not this.
+inline std::string ProductiveComposedTail(View key){
+  if(!key.starts_with("し")&&!key.starts_with("す")&&!key.starts_with("させて")&&!key.starts_with("でき"))return {};
+  struct Prefix {View reading;std::string (*tail)(View);};
+  constexpr Prefix prefixes[]={
+    {"し",NativePoliteTail},{"し",NativeNegativeTail},
+    {"して",NativeTeTail},{"させて",NativeTeTail},
+    {"する",NativeTerminalTail},{"した",NativePastTail},{"すれば",NativeConditionalTail},
+    {"でき",NativePoliteTail},{"でき",NativeNegativeTail},
+    {"できる",NativeTerminalTail},{"できた",NativePastTail},{"できれば",NativeConditionalTail},
+  };
+  std::optional<std::string> found;
+  for(const auto& p:prefixes){
+    if(!key.starts_with(p.reading))continue;
+    auto tail=p.tail(key.substr(p.reading.size()));
+    if(tail.empty())continue;
+    std::string value(p.reading);value+=tail;
+    if(found&&*found!=value)return {};
+    found=std::move(value);
+  }
+  return found?std::move(*found):std::string{};
+}
 inline constexpr Phrase kNativeNominalEndings[]={
     {"です","です"},
     {"ですか","ですか"},
@@ -815,6 +932,18 @@ inline constexpr Phrase kNativeAdjectiveKuEndings[]={
 // Each family retains its own inflection witness. Both the connector and
 // action must be present in physical input; do not infer a cause or fact.
 inline constexpr Phrase kNativeNominalContinuationHeads[]={
+    // The topical or relational particle and following action are both typed.
+    // The existing independent nominal witness remains mandatory.
+    {"について","について"},{"については","については"},
+    {"にかんして","に関して"},{"にかんしては","に関しては"},
+    {"のけんで","の件で"},{"のけんについて","の件について"},
+    {"にたいして","に対して"},{"にたいしては","に対しては"},
+    {"にもとづいて","に基づいて"},{"にもとづき","に基づき"},
+    {"にともない","に伴い"},{"にともなって","に伴って"},
+    {"にあわせて","に合わせて"},{"とあわせて","と合わせて"},
+    {"のかくにんご","の確認後"},{"のへんこうご","の変更後"},
+    {"のまえに","の前に"},{"のあとで","の後で"},
+
     {"ですので","ですので"},{"ですから","ですから"},{"ですが","ですが"},
     {"でしたので","でしたので"},{"でしたが","でしたが"},
     {"ではないので","ではないので"},{"ではなかったので","ではなかったので"},

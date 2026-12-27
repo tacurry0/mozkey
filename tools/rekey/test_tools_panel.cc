@@ -446,6 +446,21 @@ int main(int argc, char** argv) {
     REQUIRE(latest_output->toPlainText().contains(QStringLiteral("同一キーに比較値不明")));
     latest_input->setPlainText(QStringLiteral("ID\t日付\n001\t2026/12/1"));
     REQUIRE(latest_output->toPlainText().isEmpty()&&!latest_copy->isEnabled());
+    auto* history_cols=w->findChild<QLineEdit*>("rekeyLatestHistoryCols");
+    REQUIRE(history_cols);
+    latest_input->setPlainText(QStringLiteral("ID\t日付\t状態\n001\t2026/12/25\t済\n001\t2026/12/1\t未\n002\t2026/12/25\t済\n002\t2026/12/1\t未\n002\t2026-12-01\t不明"));
+    history_cols->setText("3");latest_run->click();latest_view->setCurrentIndex(2);
+    REQUIRE(latest_output->toPlainText().contains(QStringLiteral("変更\t001\t3\t2\t2026/12/1\t2026/12/25\t3\t状態\t未\t済"))&&latest_output->toPlainText().contains(QStringLiteral("保留・同順位\t002"))&&latest_copy->isEnabled());
+    latest_view->setCurrentIndex(3);
+    REQUIRE(latest_output->toPlainText().contains(QStringLiteral("変更あり\t001"))&&latest_output->toPlainText().contains(QStringLiteral("保留・同順位\t002")));
+    latest_view->setCurrentIndex(4);
+    REQUIRE(latest_output->toPlainText().contains(QStringLiteral("3\t状態\t未\t済\t1\t1"))&&!latest_output->toPlainText().contains(QStringLiteral("不明")));
+    latest_view->setCurrentIndex(2);
+    history_cols->setText("2");REQUIRE(latest_output->toPlainText().isEmpty()&&!latest_copy->isEnabled());
+    latest_run->click();REQUIRE(latest_output->toPlainText().isEmpty());
+    latest_view->setCurrentIndex(0);REQUIRE(latest_output->toPlainText().contains(QStringLiteral("001\t2026/12/25\t済")));
+    history_cols->clear();
+
     nav_search->setText(QStringLiteral("日付点検"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==31);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==31);
@@ -621,6 +636,12 @@ int main(int argc, char** argv) {
     ip_src->setPlainText(QStringLiteral("ID\tIP\n001\t192.0.2.1\n002\t192.0.2.80"));ip_run->click();
     REQUIRE(ip_copy->isEnabled()&&ip_out->toPlainText().contains(QStringLiteral("最長同率・要確認"))&&ip_out->toPlainText().contains("001"));
     ip_view->setCurrentIndex(1);REQUIRE(ip_out->toPlainText().contains("192.0.2.0/26\tB\t0\t1"));
+    auto* ip_key=w->findChild<QSpinBox*>("rekeyIPInventoryKeyColumn");REQUIRE(ip_key);
+    ip_key->setValue(1);ip_src->setPlainText(QStringLiteral("ID\tIP\n001\t192.0.2.80\n1\t192.0.2.80"));ip_run->click();ip_view->setCurrentIndex(2);
+    REQUIRE(ip_out->toPlainText().contains(QStringLiteral("複数キーの記録"))&&ip_out->toPlainText().contains("001")&&ip_copy->isEnabled());
+    ip_view->setCurrentIndex(1);REQUIRE(ip_out->toPlainText().contains("192.0.2.0/24\tA\t2\t0\t1\t1\t0"));
+    ip_key->setValue(2);REQUIRE(ip_out->toPlainText().isEmpty()&&!ip_copy->isEnabled());
+    ip_run->click();REQUIRE(ip_out->toPlainText().isEmpty());ip_key->setValue(0);
     ip_src->clear();REQUIRE(!ip_copy->isEnabled()&&ip_out->toPlainText().isEmpty());
     nav_search->setText(QStringLiteral("複数値の行展開"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==38);

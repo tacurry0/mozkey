@@ -56,7 +56,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"パス一覧 ファイル フォルダ 共有 unc 拡張子 相対パス 容量 集計 バイト windows path files directory capacity"},
   {3,"json 表変換 api レスポンス 配列 オブジェクト tsv json table records"},
   {3,"相対パス照合 復元 サンプル 共有 名称 差分 容量 バイト sha256 hash bytes path compare restore relative"},
-  {3,"最新行抽出 端末 台帳 最終更新 最終接続 重複 最新 日時 最大 latest dedup"},
+  {3,"最新行抽出 端末 台帳 最終更新 最終接続 重複 最新 日時 最大 変更履歴 時系列 観測値 latest dedup history"},
   {3,"日付点検 台帳 最終接続 更新日 未更新 経過日数 期限 超過 期日 date age expiry overdue stale"},
   {3,"台帳検査 列間検査 列間比較 必須 空欄 重複 複合キー 形式 ip mac 日付 sha256 許可値 選択肢 表記ゆれ csv tsv validation audit"},
   {2,"開始終了照合 開始 終了 ログ イベント 時刻 所要時間 バックアップ ジョブ 対応 event pairing start end duration"},
@@ -6302,11 +6302,14 @@ struct LatestRowsOptions {
   std::string keys="1";
   size_t order_col=2;
   int mode=0;  // calendar date, explicit/JST timestamp, exact decimal maximum
+  std::string history_cols;  // optional 1-based columns, exact observation changes
 };
 struct LatestRowsResult {
-  std::string text,audit,error;
+  std::string text,audit,error,history,history_error,history_keys,history_transitions,history_keys_error,history_transitions_error;
   size_t input_rows=0,groups=0,selected=0,older=0,missing_key=0,
-      invalid_groups=0,tied_groups=0,held=0,error_row=0;
+      invalid_groups=0,tied_groups=0,held=0,error_row=0,
+      history_changes=0,history_pairs=0,history_held_groups=0,history_held_rows=0,
+      history_changed_groups=0,history_unchanged_groups=0,history_single_groups=0,history_transition_types=0;
   bool formula_like=false;
 };
 inline std::optional<int64_t> LatestCalendarDate(std::string_view s) {
@@ -6591,6 +6594,90 @@ inline LatestRowsResult SelectLatestRows(std::string_view input,const LatestRows
     TableRow audit={std::to_string(i+1),labels[static_cast<int>(states[i])]};
     audit.insert(audit.end(),table[i].begin(),table[i].end());
     if(!append(r.audit,audit))return fail("limit");
+  }
+  // Optional observed change history is independent of selecting the
+  // latest row. Any unknown order value or any tie (including an older
+  // tie) makes the sequence ambiguous; do not bridge across that group.
+  // A blank observed value is still a value, not an invented missing row.
+  if(!o.history_cols.empty()){
+    const auto history_cols=LookupColumns(o.history_cols,width,32);
+    if(!history_cols||std::any_of(history_cols->begin(),history_cols->end(),[&](size_t c){
+      return c==o.order_col-1||std::find(cols->begin(),cols->end(),c)!=cols->end();
+    })){r.history_error="columns";return r;}
+    TableRow head={"判定"};
+    for(size_t c:*cols)head.push_back(o.header?table[0][c]:"列"+std::to_string(c+1));
+    head.insert(head.end(),{"前の原表行","後の原表行","前の比較値","後の比較値","変更列番号","変更列名","変更前","変更後"});
+    // A detailed output limit must not prevent an independently complete
+    // aggregate. Each view has its own cap and never emits partial output.
+    auto history_append=[&](std::string& dst,std::string& error,const TableRow& row){
+      if(error.empty()&&!append(dst,row)){dst.clear();error="limit";}
+    };
+    TableRow key_head={"判定"};for(size_t c:*cols)key_head.push_back(o.header?table[0][c]:"列"+std::to_string(c+1));
+    key_head.insert(key_head.end(),{"観測行数","最初の原表行","最後の原表行","最初の比較値","最後の比較値","比較組数","変更件数","変更列数"});
+    for(size_t c:*history_cols)key_head.push_back("最新・"+std::to_string(c+1)+"列 "+(o.header?table[0][c]:""));
+    history_append(r.history,r.history_error,head);history_append(r.history_keys,r.history_keys_error,key_head);
+    // Exact decoded values (including blanks and leading zeros) as keys.
+    // Repeated A->B in one device counts as two events, one distinct key.
+    using Transition=std::tuple<size_t,std::string,std::string>;
+    std::map<Transition,std::pair<size_t,size_t>> transitions;
+    for(const auto& [key,rows]:groups){
+      const bool invalid=std::any_of(rows.begin(),rows.end(),[&](size_t i){return !known(i);});
+      std::vector<size_t> sorted=rows;bool tied=false;
+      if(!invalid){
+        std::stable_sort(sorted.begin(),sorted.end(),[&](size_t a,size_t b){return cmp(a,b)<0;});
+        for(size_t i=1;i<sorted.size();++i)if(cmp(sorted[i-1],sorted[i])==0){tied=true;break;}
+      }
+      if(invalid||tied){
+        ++r.history_held_groups;r.history_held_rows+=rows.size();
+        TableRow summary={invalid?"保留・比較値不明":"保留・同順位"};
+        summary.insert(summary.end(),key.begin(),key.end());summary.push_back(std::to_string(rows.size()));
+        summary.resize(key_head.size());history_append(r.history_keys,r.history_keys_error,summary);
+        for(size_t i:rows){
+          TableRow row={invalid?"保留・比較値不明":"保留・同順位"};
+          row.insert(row.end(),key.begin(),key.end());
+          row.insert(row.end(),{std::to_string(i+1),"",table[i][o.order_col-1],"","","","",""});
+          history_append(r.history,r.history_error,row);
+        }
+        continue;
+      }
+      size_t changes=0;
+      std::set<size_t> changed_cols;
+      std::set<Transition> group_transitions;
+      for(size_t i=1;i<sorted.size();++i){
+        const size_t a=sorted[i-1],b=sorted[i];++r.history_pairs;
+        for(size_t c:*history_cols){
+          if(table[a][c]==table[b][c])continue;
+          TableRow row={"変更"};row.insert(row.end(),key.begin(),key.end());
+          row.insert(row.end(),{std::to_string(a+1),std::to_string(b+1),table[a][o.order_col-1],table[b][o.order_col-1],std::to_string(c+1),o.header?table[0][c]:"列"+std::to_string(c+1),table[a][c],table[b][c]});
+          history_append(r.history,r.history_error,row);
+          ++r.history_changes;++changes;changed_cols.insert(c);
+          Transition transition={c,table[a][c],table[b][c]};
+          ++transitions[transition].first;group_transitions.insert(std::move(transition));
+        }
+      }
+      for(const auto& t:group_transitions)++transitions[t].second;
+      if(changes)++r.history_changed_groups;
+      else if(sorted.size()>1)++r.history_unchanged_groups;
+      else ++r.history_single_groups;
+      const size_t a=sorted.front(),b=sorted.back();
+      TableRow summary={changes?"変更あり":sorted.size()>1?"観測値同一":"観測1件・比較なし"};
+      summary.insert(summary.end(),key.begin(),key.end());
+      summary.insert(summary.end(),{std::to_string(sorted.size()),std::to_string(a+1),std::to_string(b+1),
+          table[a][o.order_col-1],table[b][o.order_col-1],std::to_string(sorted.size()-1),std::to_string(changes),std::to_string(changed_cols.size())});
+      for(size_t c:*history_cols)summary.push_back(table[b][c]);
+      history_append(r.history_keys,r.history_keys_error,summary);
+    }
+    r.history_transition_types=transitions.size();
+    TableRow transit_head={"変更列番号","変更列名","変更前","変更後","変化件数","該当キー数"};
+    history_append(r.history_transitions,r.history_transitions_error,transit_head);
+    std::vector<std::pair<Transition,std::pair<size_t,size_t>>> ranked(transitions.begin(),transitions.end());
+    std::sort(ranked.begin(),ranked.end(),[](const auto& a,const auto& b){
+      return a.second.first!=b.second.first?a.second.first>b.second.first:a.first<b.first;
+    });
+    for(const auto& [t,n]:ranked){
+      const auto& [c,old_value,new_value]=t;
+      history_append(r.history_transitions,r.history_transitions_error,{std::to_string(c+1),o.header?table[0][c]:"列"+std::to_string(c+1),old_value,new_value,std::to_string(n.first),std::to_string(n.second)});
+    }
   }
   return r;
 }

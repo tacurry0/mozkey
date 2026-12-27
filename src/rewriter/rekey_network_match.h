@@ -5,6 +5,8 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -184,11 +186,12 @@ inline Result Match(View networks,View addresses){
 // or other original cells. This is prefix arithmetic, not route/firewall
 // evaluation; a tied longest prefix is never given an invented winner.
 struct InventoryResult {
-  std::string table,summary,error;
-  size_t rows=0,unique=0,ambiguous=0,outside=0,blank=0,invalid=0,error_row=0;
+  std::string table,summary,error,duplicate_ips,duplicate_error;
+  size_t rows=0,unique=0,ambiguous=0,outside=0,blank=0,invalid=0,error_row=0,
+      distinct_ips=0,duplicate_ip_groups=0,duplicate_ip_rows=0,multiple_key_groups=0,unknown_key_groups=0;
   bool formula_like=false;
 };
-inline InventoryResult ClassifyInventory(View networks,View input,size_t ip_column,bool csv=false,bool header=true){
+inline InventoryResult ClassifyInventory(View networks,View input,size_t ip_column,bool csv=false,bool header=true,size_t device_key_column=0){
   InventoryResult r;
   auto fail=[&](std::string e,size_t row=0){r={};r.error=std::move(e);r.error_row=row;return r;};
   std::vector<std::pair<size_t,View>> net_lines;
@@ -208,7 +211,7 @@ inline InventoryResult ClassifyInventory(View networks,View input,size_t ip_colu
   if(rows.size()<=first)return fail("empty");
   const size_t width=rows.front().size();
   if(width+8>256||rows.size()>2048)return fail("limit");
-  if(!ip_column||ip_column>width)return fail("columns");
+  if(!ip_column||ip_column>width||device_key_column>width||device_key_column==ip_column)return fail("columns");
   for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
   auto append=[&](std::string& target,const TableRow& row){
     if(!target.empty())target+='\n';
@@ -225,15 +228,18 @@ inline InventoryResult ClassifyInventory(View networks,View input,size_t ip_colu
   TableRow heads={"原表レコード","判定","正規化IP","一致件数","最長候補数","最長CIDR","分類","参照行"};
   if(header)heads.insert(heads.end(),rows[0].begin(),rows[0].end());
   else for(size_t j=0;j<width;++j)heads.push_back("第"+std::to_string(j+1)+"列");
-  if(!append(r.table,heads)||!append(r.summary,{"参照行","CIDR","分類","一意分類件数","最長同率候補件数"}))return fail("limit");
+  if(!append(r.table,heads)||!append(r.summary,{"参照行","CIDR","分類","一意分類件数","最長同率候補件数","一意分類IP種類数","一意分類重複行数","最長同率IP種類数"}))return fail("limit");
   std::vector<size_t> unique(rules.size()),ties(rules.size());
+  std::vector<std::set<std::string>> unique_ips(rules.size()),tie_ips(rules.size());
+  std::map<std::string,std::vector<size_t>> ip_rows;
+  std::vector<std::string> classification(rows.size());
   r.rows=rows.size()-first;
   for(size_t i=first;i<rows.size();++i){
     const auto& raw=rows[i];TableRow out(8);out[0]=std::to_string(i+1);
     const auto value=Trim(raw[ip_column-1]);
     if(value.empty()){out[1]="空欄";++r.blank;}
     else if(auto ip=ParseIP(value);ip&&!Control(value)){
-      out[2]=Text(*ip);size_t all=0;std::vector<size_t> best;unsigned longest=0;
+      out[2]=Text(*ip);ip_rows[out[2]].push_back(i);size_t all=0;std::vector<size_t> best;unsigned longest=0;
       for(size_t j=0;j<rules.size();++j){
         const auto& n=rules[j];
         if(!Contains(n.ip,n.prefix,*ip))continue;
@@ -245,18 +251,49 @@ inline InventoryResult ClassifyInventory(View networks,View input,size_t ip_colu
       if(best.empty()){out[1]="該当なし";++r.outside;}
       else if(best.size()==1){
         const auto& n=rules[best[0]];out[1]="一意";out[5]=n.canonical;out[6]=n.label;out[7]=std::to_string(n.line);
-        ++r.unique;++unique[best[0]];
+        ++r.unique;++unique[best[0]];unique_ips[best[0]].insert(out[2]);
       }else{
         out[1]="最長同率・要確認";out[5]=rules[best[0]].canonical;++r.ambiguous;
-        for(auto j:best){++ties[j];if(!out[7].empty())out[7]+=",";out[7]+=std::to_string(rules[j].line);}
+        for(auto j:best){++ties[j];tie_ips[j].insert(out[2]);if(!out[7].empty())out[7]+=",";out[7]+=std::to_string(rules[j].line);}
       }
     }else{out[1]="IP形式不正";++r.invalid;}
-    out.insert(out.end(),raw.begin(),raw.end());
+    classification[i]=out[1];out.insert(out.end(),raw.begin(),raw.end());
     if(!append(r.table,out))return fail("limit");
   }
   for(size_t j=0;j<rules.size();++j){
     const auto& n=rules[j];
-    if(!append(r.summary,{std::to_string(n.line),n.canonical,n.label,std::to_string(unique[j]),std::to_string(ties[j])}))return fail("limit");
+    if(!append(r.summary,{std::to_string(n.line),n.canonical,n.label,std::to_string(unique[j]),std::to_string(ties[j]),
+        std::to_string(unique_ips[j].size()),std::to_string(unique[j]-unique_ips[j].size()),std::to_string(tie_ips[j].size())}))return fail("limit");
+  }
+  // Repeated canonical address rows are evidence of repeated inventory
+  // observations, not proof that two devices are simultaneously online.
+  // Explicit exact nonblank key values distinguish observations of the same
+  // device from records for multiple keys; no device identity is inferred.
+  r.distinct_ips=ip_rows.size();
+  TableRow dup_head={"正規化IP","記録行数","既知キー種類数","キー空欄行数","確認区分","原表レコード","CIDR判定"};
+  if(header)dup_head.insert(dup_head.end(),rows[0].begin(),rows[0].end());
+  else for(size_t j=0;j<width;++j)dup_head.push_back("第"+std::to_string(j+1)+"列");
+  auto append_duplicate=[&](const TableRow& row){
+    if(r.duplicate_error.empty()&&!append(r.duplicate_ips,row)){r.duplicate_ips.clear();r.duplicate_error="limit";}
+  };
+  append_duplicate(dup_head);
+  for(const auto& [canonical,indices]:ip_rows){
+    if(indices.size()<2)continue;
+    ++r.duplicate_ip_groups;r.duplicate_ip_rows+=indices.size();
+    std::set<std::string> keys;size_t missing=0;
+    if(device_key_column)for(size_t i:indices){
+      const auto& key=rows[i][device_key_column-1];
+      if(key.find_first_not_of(" \t\r\n")==key.npos)++missing;else keys.insert(key);
+    }
+    if(keys.size()>1)++r.multiple_key_groups;
+    if(device_key_column&&missing)++r.unknown_key_groups;
+    std::string label=!device_key_column?"重複記録・キー未指定":keys.size()>1?"複数キーの記録":missing?"キー空欄あり":"同一キーの複数記録";
+    if(keys.size()>1&&missing)label+="・キー空欄あり";
+    for(size_t i:indices){
+      TableRow row={canonical,std::to_string(indices.size()),device_key_column?std::to_string(keys.size()):"",
+          device_key_column?std::to_string(missing):"",label,std::to_string(i+1),classification[i]};
+      row.insert(row.end(),rows[i].begin(),rows[i].end());append_duplicate(row);
+    }
   }
   return r;
 }
