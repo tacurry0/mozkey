@@ -1707,6 +1707,44 @@ TEST(RekeyToolsTest, ColumnFillDownPreservesOriginalAndExplicitBoundaries) {
   o.fill_groups="2";EXPECT_EQ(TransformColumns("A\tB\nX\tY",o).error,"fill_groups");
 }
 
+TEST(RekeyToolsTest, ScheduleJobSummaryReconcilesEveryStatus) {
+  using namespace rekey_tools;
+  ScheduleAuditOptions o;o.cutoff="unix:3600";o.cutoff_zone=0;
+  const auto r=AuditSchedule("ID\t時刻\n001\tunix:0\n001\tunix:3500\n002\tunix:3000\n003\tunix:7200\n004\tbad\n\tunix:0",
+    "ID\t時刻\n001\tunix:3500\n001\tunix:4000\n009\tunix:100",o);
+  ASSERT_TRUE(r.error.empty());const auto t=ParseTable(r.summary,'\t');
+  ASSERT_EQ(r.summary_rows,6);ASSERT_EQ(t.rows.size(),7);
+  EXPECT_EQ(t.rows[1][0],"キー空欄");EXPECT_EQ(t.rows[2][1],"001");
+  EXPECT_EQ(t.rows[2][2],"2");EXPECT_EQ(t.rows[2][3],"2");EXPECT_EQ(t.rows[2][4],"1");EXPECT_EQ(t.rows[2][8],"1");
+}
+TEST(RekeyToolsTest, ScheduleAuditCutoffDoesNotCallFutureOrGraceMissing) {
+  using namespace rekey_tools;
+  ScheduleAuditOptions o;o.cutoff="unix:3600";o.cutoff_zone=0;
+  const auto r=AuditSchedule("ID\t時刻\nA\tunix:0\nB\tunix:3000\nC\tunix:7200\nD\tunix:3500",
+    "ID\t時刻\nA\tunix:4000\nD\tunix:3500",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.plan_unmatched,1);EXPECT_EQ(r.plan_in_grace,1);EXPECT_EQ(r.plan_not_due,1);EXPECT_EQ(r.actual_after_cutoff,1);EXPECT_EQ(r.matched,1);EXPECT_EQ(r.review_rows,1);
+  o.cutoff="unknown";EXPECT_EQ(AuditSchedule("ID\t時刻\nA\tunix:0","ID\t時刻\nA\tunix:0",o).error,"cutoff");
+}
+TEST(RekeyToolsTest, ScheduleReviewQueueDeduplicatesPairedDifferences) {
+  using namespace rekey_tools;
+  const auto r=AuditSchedule("ID\t時刻\n001\tunix:0\n002\tunix:60\n003\tunix:120",
+    "ID\t時刻\n001\tunix:0\n002\tunix:120\n004\tunix:180",ScheduleAuditOptions{});
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.review_rows,3);
+  auto t=ParseTable(r.review,'\t');ASSERT_EQ(t.rows.size(),4);
+  EXPECT_EQ(t.rows[1][0],"照合済み");EXPECT_EQ(t.rows[1][2],"3");EXPECT_EQ(t.rows[1][4],"3");
+  EXPECT_EQ(t.rows[2][1],"該当実績なし");EXPECT_EQ(t.rows[3][1],"該当予定なし");
+}
+TEST(RekeyToolsTest, ScheduleWeekdayAndExplicitExceptionsUseJst) {
+  using namespace rekey_tools;
+  const std::string head="ジョブID\t開始時刻\t終了上限時刻\t間隔（分）\t曜日（JST）\t除外日（JST）";
+  const auto plan=GenerateScheduleGridBatch(head+"\nA\t2026-12-24 15:00:00Z\t2027-01-03 15:00:00Z\t1440\t月,火,水,木,金\t2026-12-30,2027-01-01",0);
+  ASSERT_TRUE(plan.error.empty());EXPECT_EQ(plan.rows,5);
+  EXPECT_EQ(plan.text.find("2026-12-30"),std::string::npos);
+  EXPECT_EQ(plan.text.find("2027-01-01"),std::string::npos);
+  EXPECT_NE(plan.text.find("2027-01-04 00:00:00+09:00"),std::string::npos);
+  EXPECT_EQ(GenerateScheduleGridBatch(head+"\nA\tunix:0\tunix:86400\t1440\t月,月\t",0).error,"weekdays");
+  EXPECT_EQ(GenerateScheduleGridBatch(head+"\nA\tunix:0\tunix:86400\t1440\t毎日\t2026-02-30",0).error,"excluded_dates");
+}
 TEST(RekeyToolsTest, MultiScheduleKeepsJobIdentityAndRejectsDuplicateWindows) {
   using namespace rekey_tools;
   const std::string head="ジョブID\t開始時刻\t終了上限時刻\t間隔（分）";

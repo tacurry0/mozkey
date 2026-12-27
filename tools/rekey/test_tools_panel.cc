@@ -611,6 +611,15 @@ int main(int argc, char** argv) {
     gen_b->setPlainText(QStringLiteral("ジョブID\t時刻\n001\t2026-12-24 00:03:00\n002\t2026-12-24 00:01:00"));direct_grid->click();
     REQUIRE(sched_out->toPlainText().contains(QStringLiteral("予定元ルール"))&&sched_out->toPlainText().contains(QStringLiteral("該当実績なし"))&&gen_a->toPlainText()==saved_gen_a);
     audit_grid_view->setCurrentIndex(2);REQUIRE(sched_out->toPlainText().contains(QStringLiteral("002\t2026-12-24 02:00:00+09:00\t3")));
+    grid_rules->setPlainText(QStringLiteral("ジョブID\t開始時刻\t終了上限時刻\t間隔（分）\t曜日（JST）\t除外日（JST）\n001\t2026-12-24 00:00:00\t2026-12-31 00:00:00\t1440\t月,火,水,木,金\t2026-12-30"));
+    direct_grid->click();REQUIRE(sched_out->toPlainText().contains(QStringLiteral("2026-12-31 00:00:00+09:00"))&&!sched_out->toPlainText().contains(QStringLiteral("2026-12-30"))&&!sched_out->toPlainText().contains(QStringLiteral("2026-12-26"))&&gen_a->toPlainText()==saved_gen_a);
+    audit_grid_view->setCurrentIndex(3);REQUIRE(sched_out->toPlainText().contains(QStringLiteral("該当実績なし"))&&sched_out->toPlainText().contains(QStringLiteral("予定レコード"))&&sched_out->toPlainText().contains(QStringLiteral("001")));
+    auto* audit_cutoff=w->findChild<QLineEdit*>("rekeyScheduleCutoff");REQUIRE(audit_cutoff);
+    audit_cutoff->setText(QStringLiteral("2026-12-24 00:05:00+09:00"));REQUIRE(sched_out->toPlainText().isEmpty());
+    direct_grid->click();audit_grid_view->setCurrentIndex(0);REQUIRE(sched_out->toPlainText().contains(QStringLiteral("未到来"))&&!sched_out->toPlainText().contains(QStringLiteral("該当実績なし")));
+    audit_grid_view->setCurrentIndex(4);
+    REQUIRE(sched_out->toPlainText().contains(QStringLiteral("集計区分"))&&sched_out->toPlainText().contains(QStringLiteral("未到来"))&&sched_out->toPlainText().contains(QStringLiteral("001")));
+    audit_cutoff->clear();REQUIRE(sched_out->toPlainText().isEmpty());
     grid_multi->setChecked(false);REQUIRE(sched_out->toPlainText().isEmpty()&&gen_start->isEnabled());
     gen_b->setPlainText(saved_gen_b);REQUIRE(sched_out->toPlainText().isEmpty());audit_grid_view->setCurrentIndex(0);
     auto* sched_copy=w->findChild<QPushButton*>("rekeyScheduleCopy");auto* sched_view=w->findChild<QComboBox*>("rekeyScheduleView");

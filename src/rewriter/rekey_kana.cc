@@ -851,7 +851,7 @@ std::optional<Suggestion> RepairRepeatedActionAndClosing(View key,View native_to
        !tail.starts_with("する"))return;
     for(int delta:{-1,0,1}){
       const size_t bytes=(tail.size()/kKana+delta)*kKana;
-      if(action.size()<bytes+4*kKana||action.size()>bytes+10*kKana)continue;
+      if(action.size()<bytes+3*kKana||action.size()>bytes+10*kKana)continue;
       const View typed=action.substr(action.size()-bytes);
       if(FormalClosingEdit(typed,tail)!=2)continue;
       const View head=action.substr(0,action.size()-bytes);
@@ -868,6 +868,13 @@ std::optional<Suggestion> RepairRepeatedActionAndClosing(View key,View native_to
         if(!stem||stem->surface.empty()||stem->cost>4200)continue;
         if(!best.empty()&&best!=stem->surface){conflict=true;break;}
         best=stem->surface;
+      }
+      // A single dropped internal kana or Roman consonant has an existing
+      // conservative whole-work-noun witness. Do not search an open edit
+      // space or re-use a protected or ambiguous dictionary reading.
+      if(!conflict&&best.empty()){
+        const auto missing=RepairMissingWorkStem(head,lookup);
+        if(missing.plausible&&!missing.surface.empty())best=missing.surface;
       }
       if(!conflict&&!best.empty())result.Offer(4,best+std::string(ending.surface),false);
     }
@@ -3878,13 +3885,42 @@ std::optional<Suggestion> Suggest(const Input& input,
   const auto consider_expression = [&](View target, View surface) {
     const View prefix = key.starts_with("いつも") ? "いつも" : "";
     const View typed = key.substr(prefix.size());
-    const int cost = edit_cost(typed, target);
+    int cost = edit_cost(typed, target);
     if (cost == 0) return true;
+    // Exact, complete conventional readings may contain two independently
+    // repeated internal kana. Use the same bounded proof as long auxiliary
+    // requests; neither generic two edits nor arbitrary lexical guessing is
+    // eligible for a reversible preview.
+    const bool double_repeat=aggressive&&DoubleRepeatedLongEnding(typed,target);
+    const auto separated_omission=[](View input,View full){
+      if(full.size()<10*kKana||full.size()>18*kKana||
+         input.size()+2*kKana!=full.size()||
+         !input.starts_with(full.substr(0,2*kKana))||
+         !input.ends_with(full.substr(full.size()-2*kKana))||
+         full.starts_with(input))return false;
+      size_t count=0;
+      for(size_t a=2*kKana;a+4*kKana<full.size();a+=kKana){
+        if(full.substr(a-kKana,kKana)==full.substr(a,kKana)||
+           full.substr(a+kKana,kKana)==full.substr(a,kKana))continue;
+        if(input.substr(0,a)!=full.substr(0,a))continue;
+        for(size_t b=a+2*kKana;b+2*kKana<full.size();b+=kKana){
+          if(full.substr(b-kKana,kKana)==full.substr(b,kKana)||
+             full.substr(b+kKana,kKana)==full.substr(b,kKana))continue;
+          if(input.substr(a,b-a-kKana)==full.substr(a+kKana,b-a-kKana)&&
+             input.substr(b-kKana)==full.substr(b+kKana)){
+            if(++count>1)return false;
+          }
+        }
+      }
+      return count==1;
+    };
+    const bool double_omission=aggressive&&separated_omission(typed,target);
+    if(cost==kNoMatch&&(double_repeat||double_omission))cost=4;
     if (cost < kNoMatch) {
       repair.Offer(cost, std::string(prefix).append(surface),
                    aggressive &&
-                       IsReversibleLiveReadingEdit(
-                           typed, target, /*known_expression=*/true));
+                       (double_repeat||double_omission||IsReversibleLiveReadingEdit(
+                           typed, target, /*known_expression=*/true)));
     }
     return false;
   };

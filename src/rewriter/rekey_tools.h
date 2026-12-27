@@ -9340,11 +9340,46 @@ inline RecoveryPointResult CompareRecoveryPoints(std::string_view targets,
 struct ScheduleGridResult {
   std::string text,error;size_t rows=0,rules=0,error_rule=0;bool end_on_grid=false,formula_like=false;
 };
+// Explicit weekdays are always interpreted in Japan time. "月〜金" is
+// intentionally not a synonym for holidays; excluded dates are separate.
+inline std::optional<unsigned> ScheduleWeekdays(std::string_view raw){
+  if(raw=="毎日")return 127u;
+  if(raw.empty())return std::nullopt;
+  constexpr std::array<std::string_view,7> days={"月","火","水","木","金","土","日"};
+  unsigned mask=0;
+  while(true){
+    const auto comma=raw.find(',');const auto token=raw.substr(0,comma);
+    auto it=std::find(days.begin(),days.end(),token);
+    if(it==days.end())return std::nullopt;
+    const unsigned bit=1u<<static_cast<unsigned>(it-days.begin());
+    if(mask&bit)return std::nullopt;
+    mask|=bit;
+    if(comma==raw.npos)break;
+    raw.remove_prefix(comma+1);
+  }
+  return mask;
+}
+inline std::optional<std::set<std::string>> ScheduleExcludedDates(std::string_view raw){
+  std::set<std::string> days;
+  if(raw.empty())return days;
+  while(true){
+    const auto comma=raw.find(',');const auto date=raw.substr(0,comma);
+    if(date.size()!=10||date[4]!='-'||date[7]!='-')return std::nullopt;
+    const std::string stamp=std::string(date)+" 00:00:00+09:00";
+    const auto at=IntervalEndpoint(stamp,0);
+    if(!at||*at>INT64_MAX-9LL*3600000000000LL||
+       FormatTimestamp(*at).jst.substr(0,10)!=date||!days.emplace(date).second||days.size()>366)return std::nullopt;
+    if(comma==raw.npos)break;
+    raw.remove_prefix(comma+1);
+  }
+  return days;
+}
 inline ScheduleGridResult GenerateScheduleGrid(std::string_view start,std::string_view end,
-    int minutes,int zone,std::string_view job){
+    int minutes,int zone,std::string_view job,unsigned weekday_mask=127,
+    const std::set<std::string>& excluded={}){
   ScheduleGridResult r;
   auto fail=[](std::string reason){ScheduleGridResult x;x.error=std::move(reason);return x;};
-  if(zone<0||zone>2||minutes<1||minutes>527040||job.empty()||job.size()>256||
+  if(zone<0||zone>2||minutes<1||minutes>527040||weekday_mask==0||weekday_mask>127||job.empty()||job.size()>256||
      job.find_first_not_of(" \t\r\n")==job.npos||job.find_first_of("\t\r\n")!=job.npos||
      job.find('\0')!=job.npos)return fail("input");
   const auto first=IntervalEndpoint(start,zone),last=IntervalEndpoint(end,zone);
@@ -9353,8 +9388,9 @@ inline ScheduleGridResult GenerateScheduleGrid(std::string_view start,std::strin
   const int64_t span=*last-*first,step=int64_t{minutes}*60000000000LL;
   const int64_t count=span/step+1;
   // Existing schedule audit allows 2048 records including header.
-  if(count>2047)return fail("rows");
-  r.rows=static_cast<size_t>(count);r.rules=1;r.end_on_grid=span%step==0;
+  const bool filtered=weekday_mask!=127||!excluded.empty();
+  if(count>(filtered?100000:2047))return fail("rows");
+  r.rules=1;r.end_on_grid=false;
   const auto pos=job.find_first_not_of(' ');r.formula_like=pos!=job.npos&&std::string_view("=+-@").find(job[pos])!=std::string_view::npos;
   std::string key;
   if(job.find('"')!=job.npos){key+='"';for(char ch:job){if(ch=='"')key+='"';key+=ch;}key+='"';}
@@ -9362,9 +9398,19 @@ inline ScheduleGridResult GenerateScheduleGrid(std::string_view start,std::strin
   r.text="ジョブID\t時刻";
   for(int64_t i=0;i<count;++i){
     const auto at=*first+i*step;
-    r.text+='\n'+key+'\t'+FormatTimestamp(at).jst;
+    constexpr int64_t day_ns=86400000000000LL;
+    const int64_t local=at+9LL*3600000000000LL;
+    int64_t day=local/day_ns;if(local%day_ns<0)--day;
+    const unsigned weekday=static_cast<unsigned>(((day+3)%7+7)%7);
+    if(!(weekday_mask&(1u<<weekday)))continue;
+    const std::string stamp=FormatTimestamp(at).jst;
+    if(excluded.count(stamp.substr(0,10)))continue;
+    if(++r.rows>2047)return fail("rows");
+    r.text+='\n'+key+'\t'+stamp;
+    r.end_on_grid=at==*last;
     if(r.text.size()>262144)return fail("size");
   }
+  if(r.rows==0)return fail("no_occurrence");
   return r;
 }
 // Multiple explicitly supplied time windows, with each planned record
@@ -9376,16 +9422,24 @@ inline ScheduleGridResult GenerateScheduleGridBatch(std::string_view rules,int z
   if(rules.empty()||rules.size()>262144||zone<0||zone>2)return fail("input");
   const auto table=ParseTable(rules,'\t');
   if(!table.error.empty()||table.rows.size()<2||table.rows.size()>33)return fail("rules");
-  if(table.rows[0]!=TableRow({"ジョブID","開始時刻","終了上限時刻","間隔（分）"}))return fail("header",1);
+  const TableRow basic={"ジョブID","開始時刻","終了上限時刻","間隔（分）"};
+  auto week=basic;week.push_back("曜日（JST）");
+  auto exceptions=week;exceptions.push_back("除外日（JST）");
+  if(table.rows[0]!=basic&&table.rows[0]!=week&&table.rows[0]!=exceptions)return fail("header",1);
+  const size_t width=table.rows[0].size();
   std::set<std::pair<std::string,std::string>> seen;
   r.text="ジョブID\t時刻\t予定元ルール";r.end_on_grid=true;
   for(size_t j=1;j<table.rows.size();++j){
     const auto& row=table.rows[j];
-    if(row.size()!=4)return fail("columns",j+1);
+    if(row.size()!=width)return fail("columns",j+1);
     int minutes=0;const auto raw=std::string_view(row[3]);
     if(raw.empty()||raw.size()>6)return fail("interval",j+1);
     for(const char c:raw){if(c<'0'||c>'9')return fail("interval",j+1);minutes=minutes*10+c-'0';}
-    const auto g=GenerateScheduleGrid(row[1],row[2],minutes,zone,row[0]);
+    const auto mask=width>=5?ScheduleWeekdays(row[4]):std::optional<unsigned>(127u);
+    if(!mask)return fail("weekdays",j+1);
+    const auto excluded=width==6?ScheduleExcludedDates(row[5]):std::optional<std::set<std::string>>(std::set<std::string>{});
+    if(!excluded)return fail("excluded_dates",j+1);
+    const auto g=GenerateScheduleGrid(row[1],row[2],minutes,zone,row[0],*mask,*excluded);
     if(!g.error.empty())return fail(g.error,j+1);
     if(g.rows>2047-r.rows)return fail("rows",j+1);
     const auto list=ParseTable(g.text,'\t');
@@ -9408,9 +9462,13 @@ struct ScheduleAuditOptions {
   std::string keys_a="1",keys_b="1";
   size_t time_a=2,time_b=2;
   int zone_a=1,zone_b=1,early_minutes=5,late_minutes=30;
+  std::string cutoff;
+  int cutoff_zone=1;
 };
 struct ScheduleAuditResult {
-  std::string plan,actual,error;
+  std::string plan,actual,review,summary,error;
+  size_t review_rows=0,plan_not_due=0,plan_in_grace=0,actual_after_cutoff=0,summary_rows=0;
+  bool review_limit=false,summary_limit=false;
   size_t plan_rows=0,actual_rows=0,matched=0,early=0,on_time=0,late=0,
       plan_unmatched=0,actual_unmatched=0,plan_held=0,actual_held=0,
       plan_invalid=0,actual_invalid=0,plan_blank=0,actual_blank=0,error_row=0;
@@ -9423,6 +9481,11 @@ inline ScheduleAuditResult AuditSchedule(std::string_view planned,std::string_vi
   if(planned.size()>262144||actual.size()>262144||o.zone_a<0||o.zone_a>2||
      o.zone_b<0||o.zone_b>2||o.early_minutes<0||o.early_minutes>1440||
      o.late_minutes<0||o.late_minutes>1440)return fail("limit");
+  std::optional<int64_t> cutoff;
+  if(!LedgerBlank(o.cutoff)){
+    cutoff=IntervalEndpoint(o.cutoff,o.cutoff_zone);
+    if(o.cutoff_zone<0||o.cutoff_zone>2||!cutoff)return fail("cutoff");
+  }
   const auto a=ParseTable(planned,o.csv_a?',':'\t'),b=ParseTable(actual,o.csv_b?',':'\t');
   if(!a.error.empty())return fail("A:"+a.error);
   if(!b.error.empty())return fail("B:"+b.error);
@@ -9454,6 +9517,12 @@ inline ScheduleAuditResult AuditSchedule(std::string_view planned,std::string_vi
       const auto& row=rows[j];auto& x=info[j];TableRow key;
       bool blank=false;
       for(auto k:keys){if(LedgerBlank(row[k]))blank=true;key.push_back(row[k]);}
+      if(is_actual&&cutoff){
+        const auto observed=IntervalEndpoint(row[t-1],zone);
+        if(observed&&*observed>*cutoff){
+          x.time=observed;x.status="基準時刻後";x.reason="監査対象外";++r.actual_after_cutoff;continue;
+        }
+      }
       if(blank){x.status="キー空欄";++(is_actual?r.actual_blank:r.plan_blank);continue;}
       x.time=IntervalEndpoint(row[t-1],zone);
       auto& g=groups[key];
@@ -9482,7 +9551,15 @@ inline ScheduleAuditResult AuditSchedule(std::string_view planned,std::string_vi
     }
     for(auto i:g.a){
       auto& x=aa[i];
-      if(!x.candidates){x.status="該当実績なし";++r.plan_unmatched;continue;}
+      if(!x.candidates){
+        if(cutoff&&*cutoff<*x.time){x.status="未到来";x.reason="監査基準時刻後の予定";++r.plan_not_due;}
+        else if(cutoff){
+          const auto elapsed=delta(*cutoff,*x.time);
+          if(elapsed&&*elapsed<after){x.status="許容時間内";x.reason="実績確認の猶予中";++r.plan_in_grace;}
+          else{x.status="該当実績なし";++r.plan_unmatched;}
+        }else{x.status="該当実績なし";++r.plan_unmatched;}
+        continue;
+      }
       auto& y=bb[x.other];
       if(x.candidates!=1||y.candidates!=1){x.status="保留";x.reason="複数の照合候補";++r.plan_held;continue;}
       x.delta=delta(*y.time,*x.time);y.delta=x.delta;
@@ -9526,6 +9603,69 @@ inline ScheduleAuditResult AuditSchedule(std::string_view planned,std::string_vi
     }return true;
   };
   if(!output(r.plan,ar,aa,br,o.time_b,false)||!output(r.actual,br,bb,ar,o.time_a,true))return fail("limit");
+  // One concise review queue across both views. Matched rows with a time
+  // difference occur once (from A); never label a tolerated difference an
+  // execution failure. Unpaired, held, invalid and blank rows keep their
+  // own record references and raw timestamps. Full existing views remain.
+  TableRow review_head={"区分","判定","予定レコード","予定時刻原文","実績レコード","実績時刻原文","実績－予定(ms)","補足"};
+  for(size_t i=0;i<ak->size();++i)review_head.push_back("キー"+std::to_string(i+1));
+  if(!append(r.review,review_head))r.review_limit=true;
+  auto review=[&](const auto& rows,const auto& info,const auto& keys,
+                  size_t time,const auto& other_rows,size_t other_time,bool actual_side){
+    for(size_t i=first;i<rows.size();++i){
+      const auto& x=info[i];const bool paired=x.delta.has_value();
+      if(x.status=="時刻一致"||x.status=="未到来"||x.status=="許容時間内"||x.status=="基準時刻後"||(actual_side&&paired))continue;
+      ++r.review_rows;
+      if(r.review_limit)continue;
+      TableRow row={paired?"照合済み":actual_side?"実績B":"予定A",
+        x.status,actual_side?"":std::to_string(i+1),
+        actual_side?"":rows[i][time-1],
+        actual_side?std::to_string(i+1):paired?std::to_string(x.other+1):"",
+        actual_side?rows[i][time-1]:paired?other_rows[x.other][other_time-1]:"",
+        paired?TimestampDeltaMillis(*x.delta):"",
+        paired?"許容範囲内の時刻差":x.reason};
+      for(auto key:keys)row.push_back(rows[i][key]);
+      if(!append(r.review,row)){r.review.clear();r.review_limit=true;}
+    }
+  };
+  review(ar,aa,*ak,o.time_a,br,o.time_b,false);
+  review(br,bb,*bk,o.time_b,ar,o.time_a,true);
+  // Key-level report over already classified rows, not a second matcher.
+  // Matched records count once per pair, from the plan. A/B counts
+  // deliberately include out-of-scope/blank/invalid rows, separately shown.
+  using Counts=std::array<size_t,17>;
+  std::map<TableRow,Counts> by_key;
+  auto summarize=[&](const auto& rows,const auto& info,const auto& keys,bool actual_side){
+    for(size_t i=first;i<rows.size();++i){
+      TableRow key;for(auto k:keys)key.push_back(rows[i][k]);
+      auto& c=by_key[key];const auto& x=info[i];++c[actual_side?1:0];
+      if(x.delta.has_value()){
+        if(!actual_side){++c[2];++c[*x.delta<0?3:*x.delta>0?5:4];}
+      }else if(x.status=="該当実績なし")++c[6];
+      else if(x.status=="該当予定なし")++c[7];
+      else if(x.status=="保留")++c[actual_side?9:8];
+      else if(x.status=="時刻不正")++c[actual_side?11:10];
+      else if(x.status=="キー空欄")++c[actual_side?13:12];
+      else if(x.status=="未到来")++c[14];
+      else if(x.status=="許容時間内")++c[15];
+      else if(x.status=="基準時刻後")++c[16];
+    }
+  };
+  summarize(ar,aa,*ak,false);summarize(br,bb,*bk,true);
+  TableRow heading={"集計区分"};
+  for(size_t i=0;i<ak->size();++i)heading.push_back("キー"+std::to_string(i+1));
+  const TableRow labels={"予定行数","実績行数","一意照合","早い","時刻一致","遅い","実績なし","予定なし","保留A","保留B","時刻不正A","時刻不正B","キー空欄A","キー空欄B","未到来","許容時間内","基準時刻後の実績"};
+  heading.insert(heading.end(),labels.begin(),labels.end());
+  r.summary_rows=by_key.size();
+  if(!append(r.summary,heading))r.summary_limit=true;
+  for(const auto& [key,c]:by_key){
+    if(r.summary_limit)break;
+    const bool blank=std::any_of(key.begin(),key.end(),[](const auto& value){return LedgerBlank(value);});
+    TableRow row={key.empty()?"全体":blank?"キー空欄":"キー別"};
+    row.insert(row.end(),key.begin(),key.end());
+    for(auto count:c)row.push_back(std::to_string(count));
+    if(!append(r.summary,row)){r.summary.clear();r.summary_limit=true;}
+  }
   return r;
 }
 
