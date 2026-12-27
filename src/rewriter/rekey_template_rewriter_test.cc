@@ -2415,6 +2415,17 @@ TEST(RekeyToolsTest, IPInventoryAuditsCanonicalRepeatedObservations) {
   EXPECT_NE(r.duplicate_ips.find("同一キーの複数記録"),std::string::npos);
 }
 
+TEST(RekeyToolsTest, IPInventoryGroupsExactDeviceKeysAndDistinctAddresses) {
+  using namespace rekey_tools;
+  const auto r=network_match::ClassifyInventory("192.0.2.0/24\tA\n2001:db8::/32\tV6",
+      "ID\tIP\n001\t192.0.2.1\n001\t192.0.2.1\n001\t2001:0DB8::1\n001\t2001:db8::1\n001\tbad\n001\t\n1\t192.0.2.1\n002\tbad\n\t192.0.2.2",2,false,true,1);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.known_device_keys,3);EXPECT_EQ(r.multi_address_keys,1);EXPECT_EQ(r.no_valid_address_keys,1);EXPECT_EQ(r.keyless_rows,1);
+  EXPECT_NE(r.device_ips.find("001\t6\t2\t1\t1\t1\t1\t"),std::string::npos);
+  EXPECT_NE(r.device_ips.find("1\t1\t1\t1\t0\t0\t0\t"),std::string::npos);
+  EXPECT_NE(r.device_ips.find("002\t1\t0\t0\t0\t0\t1\t"),std::string::npos);
+  EXPECT_TRUE(network_match::ClassifyInventory("192.0.2.0/24","ID\tIP\n001\t192.0.2.1",2).device_ips.empty());
+}
+
 TEST(RekeyToolsTest, IPInventoryKeepsRowsAndTiedPrefixes) {
   using namespace rekey_tools;
   const auto r=network_match::ClassifyInventory("192.0.2.0/24\tA\n192.0.2.0/26\tB\n192.0.2.0/26\tC\n2001:db8::/32\tD",
@@ -2425,6 +2436,35 @@ TEST(RekeyToolsTest, IPInventoryKeepsRowsAndTiedPrefixes) {
   EXPECT_NE(r.summary.find("192.0.2.0/26\tB\t0\t1"),std::string::npos);
   EXPECT_EQ(network_match::ClassifyInventory("192.0.2.1/24","IP\n192.0.2.1",1).error,"host_bits");
   EXPECT_EQ(FindToolNavigation(4,"ip台帳分類 inventory"),(std::vector<int>{37}));
+}
+
+TEST(RekeyToolsTest, LatestRowsCutoffClassifiesOnlyUnambiguousSelectedRows) {
+  using namespace rekey_tools;
+  LatestRowsOptions o;o.cutoff="2026/12/20";
+  auto r=SelectLatestRows("ID\t日付\n001\t2026/12/01\n001\t2026/12/25\n002\t2026/12/19\n003\t2026/12/20\n004\tbad\n004\t2026/12/21\n005\t2026/12/20\n005\t2026/12/20\n\t2026/12/01",o);
+  ASSERT_TRUE(r.error.empty()&&r.cutoff_error.empty());
+  EXPECT_EQ(r.cutoff_before,1);EXPECT_EQ(r.cutoff_equal,1);EXPECT_EQ(r.cutoff_after,1);
+  EXPECT_EQ(r.cutoff_held_rows,4);EXPECT_EQ(r.cutoff_missing_key_rows,1);
+  EXPECT_EQ(r.cutoff_audit.find("001\t2026/12/01"),std::string::npos);
+  EXPECT_NE(r.cutoff_audit.find("基準値超過"),std::string::npos);
+  o.cutoff="bad";r=SelectLatestRows("ID\t日付\n001\t2026/12/25",o);
+  EXPECT_TRUE(r.error.empty());EXPECT_EQ(r.selected,1);EXPECT_EQ(r.cutoff_error,"cutoff");EXPECT_TRUE(r.cutoff_audit.empty());
+  o.mode=2;o.cutoff="000000000000000001.0";r=SelectLatestRows("ID\t値\n001\t1.0000\n1\t0.999999999999999999",o);
+  EXPECT_EQ(r.cutoff_equal,1);EXPECT_EQ(r.cutoff_before,1);
+}
+
+TEST(RekeyToolsTest, LatestRowsReconstructPastObservedRowsWithoutFutureLeakage) {
+  using namespace rekey_tools;
+  LatestRowsOptions o;o.cutoff="2026/12/20";
+  const auto r=SelectLatestRows("ID\t日付\t状態\n001\t2026/12/01\t未\n001\t2026/12/25\t済\n1\t2026/12/20\t済\n002\t2026/12/21\t未\n003\tbad\t不明\n003\t2026/12/19\t済\n004\t2026/12/20\tA\n004\t2026/12/20\tB",o);
+  ASSERT_TRUE(r.error.empty()&&r.asof_error.empty()&&r.asof_audit_error.empty());
+  EXPECT_EQ(r.asof_selected,2);EXPECT_EQ(r.asof_no_prior_groups,1);EXPECT_EQ(r.asof_invalid_groups,1);EXPECT_EQ(r.asof_tied_groups,1);
+  EXPECT_EQ(r.asof_future_rows,2);EXPECT_EQ(r.asof_held_rows,4);
+  EXPECT_NE(r.asof_text.find("001\t2026/12/01\t未"),std::string::npos);
+  EXPECT_EQ(r.asof_text.find("2026/12/25"),std::string::npos);
+  EXPECT_NE(r.text.find("001\t2026/12/25\t済"),std::string::npos);
+  EXPECT_NE(r.asof_audit.find("基準値より後"),std::string::npos);
+  EXPECT_NE(r.asof_audit.find("基準値以前の最大値が同順位"),std::string::npos);
 }
 
 TEST(RekeyToolsTest, StorageTrendKeepsChronologyAndForecastConditional) {

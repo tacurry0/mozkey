@@ -186,9 +186,10 @@ inline Result Match(View networks,View addresses){
 // or other original cells. This is prefix arithmetic, not route/firewall
 // evaluation; a tied longest prefix is never given an invented winner.
 struct InventoryResult {
-  std::string table,summary,error,duplicate_ips,duplicate_error;
+  std::string table,summary,error,duplicate_ips,duplicate_error,device_ips,device_error;
   size_t rows=0,unique=0,ambiguous=0,outside=0,blank=0,invalid=0,error_row=0,
-      distinct_ips=0,duplicate_ip_groups=0,duplicate_ip_rows=0,multiple_key_groups=0,unknown_key_groups=0;
+      distinct_ips=0,duplicate_ip_groups=0,duplicate_ip_rows=0,multiple_key_groups=0,unknown_key_groups=0,
+      known_device_keys=0,multi_address_keys=0,no_valid_address_keys=0,keyless_rows=0;
   bool formula_like=false;
 };
 inline InventoryResult ClassifyInventory(View networks,View input,size_t ip_column,bool csv=false,bool header=true,size_t device_key_column=0){
@@ -232,14 +233,15 @@ inline InventoryResult ClassifyInventory(View networks,View input,size_t ip_colu
   std::vector<size_t> unique(rules.size()),ties(rules.size());
   std::vector<std::set<std::string>> unique_ips(rules.size()),tie_ips(rules.size());
   std::map<std::string,std::vector<size_t>> ip_rows;
-  std::vector<std::string> classification(rows.size());
+  std::vector<std::string> classification(rows.size()),canonical_by_row(rows.size());
+  std::map<std::string,std::vector<size_t>> device_rows;
   r.rows=rows.size()-first;
   for(size_t i=first;i<rows.size();++i){
     const auto& raw=rows[i];TableRow out(8);out[0]=std::to_string(i+1);
     const auto value=Trim(raw[ip_column-1]);
     if(value.empty()){out[1]="空欄";++r.blank;}
     else if(auto ip=ParseIP(value);ip&&!Control(value)){
-      out[2]=Text(*ip);ip_rows[out[2]].push_back(i);size_t all=0;std::vector<size_t> best;unsigned longest=0;
+      out[2]=Text(*ip);canonical_by_row[i]=out[2];ip_rows[out[2]].push_back(i);size_t all=0;std::vector<size_t> best;unsigned longest=0;
       for(size_t j=0;j<rules.size();++j){
         const auto& n=rules[j];
         if(!Contains(n.ip,n.prefix,*ip))continue;
@@ -257,6 +259,11 @@ inline InventoryResult ClassifyInventory(View networks,View input,size_t ip_colu
         for(auto j:best){++ties[j];tie_ips[j].insert(out[2]);if(!out[7].empty())out[7]+=",";out[7]+=std::to_string(rules[j].line);}
       }
     }else{out[1]="IP形式不正";++r.invalid;}
+    if(device_key_column){
+      const auto& key=raw[device_key_column-1];
+      if(key.find_first_not_of(" \t\r\n")==key.npos)++r.keyless_rows;
+      else device_rows[key].push_back(i);
+    }
     classification[i]=out[1];out.insert(out.end(),raw.begin(),raw.end());
     if(!append(r.table,out))return fail("limit");
   }
@@ -293,6 +300,37 @@ inline InventoryResult ClassifyInventory(View networks,View input,size_t ip_colu
       TableRow row={canonical,std::to_string(indices.size()),device_key_column?std::to_string(keys.size()):"",
           device_key_column?std::to_string(missing):"",label,std::to_string(i+1),classification[i]};
       row.insert(row.end(),rows[i].begin(),rows[i].end());append_duplicate(row);
+    }
+  }
+  // The inverse inventory view groups only the explicit exact device key.
+  // It treats multiple addresses as recorded values, never as proof of a
+  // change over time, concurrent attachment, stale records or a conflict.
+  if(device_key_column){
+    TableRow device_head={"端末キー","記録行数","有効IP種類数","IPv4種類数","IPv6種類数","空欄IP行数","不正IP行数","原表レコード"};
+    if(header)device_head.insert(device_head.end(),rows[0].begin(),rows[0].end());
+    else for(size_t j=0;j<width;++j)device_head.push_back("第"+std::to_string(j+1)+"列");
+    auto append_device=[&](const TableRow& row){
+      if(r.device_error.empty()&&!append(r.device_ips,row)){r.device_ips.clear();r.device_error="limit";}
+    };
+    append_device(device_head);
+    r.known_device_keys=device_rows.size();
+    for(const auto& [key,indices]:device_rows){
+      std::set<std::string> v4,v6;size_t empty=0,invalid=0;
+      for(size_t i:indices){
+        const auto& canonical=canonical_by_row[i];
+        if(canonical.empty()){
+          if(classification[i]=="空欄")++empty;else ++invalid;
+        }else if(canonical.find(':')!=canonical.npos)v6.insert(canonical);
+        else v4.insert(canonical);
+      }
+      const size_t distinct=v4.size()+v6.size();
+      if(distinct>1)++r.multi_address_keys;
+      if(distinct==0)++r.no_valid_address_keys;
+      for(size_t i:indices){
+        TableRow line={key,std::to_string(indices.size()),std::to_string(distinct),
+          std::to_string(v4.size()),std::to_string(v6.size()),std::to_string(empty),std::to_string(invalid),std::to_string(i+1)};
+        line.insert(line.end(),rows[i].begin(),rows[i].end());append_device(line);
+      }
     }
   }
   return r;

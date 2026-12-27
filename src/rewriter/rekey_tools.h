@@ -6303,13 +6303,16 @@ struct LatestRowsOptions {
   size_t order_col=2;
   int mode=0;  // calendar date, explicit/JST timestamp, exact decimal maximum
   std::string history_cols;  // optional 1-based columns, exact observation changes
+  std::string cutoff;  // optional explicit reference value, same comparison mode
 };
 struct LatestRowsResult {
-  std::string text,audit,error,history,history_error,history_keys,history_transitions,history_keys_error,history_transitions_error;
+  std::string text,audit,error,history,history_error,history_keys,history_transitions,history_keys_error,history_transitions_error,cutoff_audit,cutoff_error,asof_text,asof_audit,asof_error,asof_audit_error;
   size_t input_rows=0,groups=0,selected=0,older=0,missing_key=0,
       invalid_groups=0,tied_groups=0,held=0,error_row=0,
       history_changes=0,history_pairs=0,history_held_groups=0,history_held_rows=0,
-      history_changed_groups=0,history_unchanged_groups=0,history_single_groups=0,history_transition_types=0;
+      history_changed_groups=0,history_unchanged_groups=0,history_single_groups=0,history_transition_types=0,
+      cutoff_before=0,cutoff_equal=0,cutoff_after=0,cutoff_held_rows=0,cutoff_missing_key_rows=0,
+      asof_selected=0,asof_no_prior_groups=0,asof_invalid_groups=0,asof_tied_groups=0,asof_future_rows=0,asof_held_rows=0;
   bool formula_like=false;
 };
 inline std::optional<int64_t> LatestCalendarDate(std::string_view s) {
@@ -6594,6 +6597,90 @@ inline LatestRowsResult SelectLatestRows(std::string_view input,const LatestRows
     TableRow audit={std::to_string(i+1),labels[static_cast<int>(states[i])]};
     audit.insert(audit.end(),table[i].begin(),table[i].end());
     if(!append(r.audit,audit))return fail("limit");
+  }
+  // Compare only the independently selected latest row to an explicit
+  // reference value of the same type. Historical older rows do not become
+  // stale-device findings. Preserve all uncertain/keyless rows separately.
+  if(!o.cutoff.empty()){
+    std::optional<int64_t> time;
+    std::optional<ExactDecimalSortKey> number;
+    if(o.mode==0)time=LatestCalendarDate(o.cutoff);
+    else if(o.mode==1)time=IntervalEndpoint(o.cutoff,1);
+    else {number=DecimalSortKey(o.cutoff);if(number&&number->blank)number.reset();}
+    if(o.mode==2?!number.has_value():!time.has_value()){r.cutoff_error="cutoff";r.asof_error="cutoff";r.asof_audit_error="cutoff";}
+    else{
+      TableRow cutoff_head={"原表の行","基準値判定","基準値"};
+      if(o.header)cutoff_head.insert(cutoff_head.end(),table[0].begin(),table[0].end());
+      else for(size_t j=0;j<width;++j)cutoff_head.push_back("列"+std::to_string(j+1));
+      if(width>253)r.cutoff_error="limit";
+      auto cutoff_append=[&](const TableRow& row){
+        if(r.cutoff_error.empty()&&!append(r.cutoff_audit,row)){r.cutoff_audit.clear();r.cutoff_error="limit";}
+      };
+      cutoff_append(cutoff_head);
+      for(size_t i=first;i<table.size();++i){
+        std::string label;
+        switch(states[i]){
+          case State::kOlder:continue;
+          case State::kMissingKey:label="キー空欄";++r.cutoff_missing_key_rows;break;
+          case State::kInvalid:case State::kGroupUnknown:case State::kTie:
+            label="保留（最新行不明）";++r.cutoff_held_rows;break;
+          case State::kSelected:{
+            const int c=o.mode==2?CompareDecimalSortKey(*numbers[i],*number):*times[i]<*time?-1:*times[i]>*time?1:0;
+            if(c<0){label="基準値未満";++r.cutoff_before;}
+            else if(c>0){label="基準値超過";++r.cutoff_after;}
+            else {label="基準値一致";++r.cutoff_equal;}
+            break;
+          }
+        }
+        TableRow row={std::to_string(i+1),label,o.cutoff};
+        row.insert(row.end(),table[i].begin(),table[i].end());cutoff_append(row);
+      }
+      // Independent retrospective selection: latest observation at or before
+      // the explicit reference. A future observation is not a historical value.
+      // Unknown order values hold the key because their side is unknown.
+      enum class AsOf {kMissing,kUnknown,kGroupUnknown,kFuture,kTie,kOlder,kSelected};
+      std::vector<AsOf> asof(table.size(),AsOf::kMissing);
+      auto against=[&](size_t i){
+        return o.mode==2?CompareDecimalSortKey(*numbers[i],*number):*times[i]<*time?-1:*times[i]>*time?1:0;
+      };
+      for(const auto& [key,rows]:groups){
+        bool invalid=std::any_of(rows.begin(),rows.end(),[&](size_t i){return !known(i);});
+        if(invalid){
+          ++r.asof_invalid_groups;r.asof_held_rows+=rows.size();
+          for(size_t i:rows)asof[i]=known(i)?AsOf::kGroupUnknown:AsOf::kUnknown;
+          continue;
+        }
+        std::optional<size_t> best;
+        for(size_t i:rows){
+          if(against(i)>0){asof[i]=AsOf::kFuture;++r.asof_future_rows;continue;}
+          asof[i]=AsOf::kOlder;
+          if(!best||cmp(i,*best)>0)best=i;
+        }
+        if(!best){++r.asof_no_prior_groups;continue;}
+        size_t ties=0;for(size_t i:rows)if(asof[i]==AsOf::kOlder&&cmp(i,*best)==0)++ties;
+        if(ties>1){
+          ++r.asof_tied_groups;
+          for(size_t i:rows)if(asof[i]!=AsOf::kFuture){asof[i]=AsOf::kTie;++r.asof_held_rows;}
+          continue;
+        }
+        asof[*best]=AsOf::kSelected;++r.asof_selected;
+      }
+      auto asof_append=[&](std::string& dst,std::string& err,const TableRow& row){
+        if(err.empty()&&!append(dst,row)){dst.clear();err="limit";}
+      };
+      TableRow asof_head={"原表の行","時点判定","基準値"};
+      if(o.header)asof_head.insert(asof_head.end(),table[0].begin(),table[0].end());
+      else for(size_t j=0;j<width;++j)asof_head.push_back("列"+std::to_string(j+1));
+      if(width>253)r.asof_audit_error="limit";
+      asof_append(r.asof_audit,r.asof_audit_error,asof_head);
+      if(r.asof_selected&&o.header)asof_append(r.asof_text,r.asof_error,table[0]);
+      const char* asof_labels[]={"キー空欄","比較値不明・不正","同一キーに比較値不明","基準値より後","基準値以前の最大値が同順位","基準値以前の旧観測","時点の採用行"};
+      for(size_t i=first;i<table.size();++i){
+        if(asof[i]==AsOf::kSelected)asof_append(r.asof_text,r.asof_error,table[i]);
+        TableRow row={std::to_string(i+1),asof_labels[static_cast<int>(asof[i])],o.cutoff};
+        row.insert(row.end(),table[i].begin(),table[i].end());asof_append(r.asof_audit,r.asof_audit_error,row);
+      }
+    }
   }
   // Optional observed change history is independent of selecting the
   // latest row. Any unknown order value or any tie (including an older

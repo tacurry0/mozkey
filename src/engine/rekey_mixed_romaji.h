@@ -48,6 +48,23 @@ inline constexpr Phrase kEndings[]={
     {"いたしました","いたしました"},{"しています","しています"},{"しておりません","しておりません"},
     {"しませんでした","しませんでした"},{"しないでください","しないでください"},
     {"をおねがいします","をお願いします"},{"をおねがいいたします","をお願いいたします"},
+    {"してもよろしいでしょうか","してもよろしいでしょうか"},
+    {"してもだいじょうぶでしょうか","しても大丈夫でしょうか"},
+    {"していただきたいです","していただきたいです"},
+    {"していただけるとたすかります","していただけると助かります"},
+    {"してもらえますか","してもらえますか"},
+    {"していただけませんか","していただけませんか"},
+    {"しておきます","しておきます"},
+    {"しておきました","しておきました"},
+    {"していません","していません"},
+    {"していませんでした","していませんでした"},
+    {"しません","しません"},
+    {"しているところです","しているところです"},
+    {"するひつようがあります","する必要があります"},
+    {"するひつようはありません","する必要はありません"},
+    {"したいとおもいます","したいと思います"},
+    {"させていただきます","させていただきます"},
+    {"させていただきました","させていただきました"},
 };
 inline std::string Surface(View key) {
   for(const auto& p:kGreetings) if(p.reading==key)return std::string(p.surface);
@@ -473,6 +490,27 @@ inline constexpr Phrase kNativePoliteContinuationEndings[]={
     {"おてすうをおかけします","お手数をおかけします"},
     {"ごめいわくをおかけします","ご迷惑をおかけします"},
 };
+// Reuse the established exact action vocabulary and explicit endings for
+// a fully typed second clause, after the preceding native witness. No
+// arbitrary verb/noun or honorific is generated; a conflicting reading
+// is withheld. Existing special request/report endings retain priority
+// only when their surface agrees with the productive action grammar.
+inline std::string NativeContinuationAction(View key){
+  std::optional<std::string> found;
+  auto offer=[&](std::string v){
+    if(found&&*found!=v)return false;
+    found=std::move(v);return true;
+  };
+  for(const auto& item:kNativePoliteContinuationEndings)
+    if(item.reading==key&&!offer(std::string(item.surface)))return {};
+  for(const auto& head:kActions){
+    if(!key.starts_with(head.reading))continue;
+    const auto tail=key.substr(head.reading.size());
+    for(const auto& ending:kEndings)
+      if(ending.reading==tail&&!offer(std::string(head.surface)+std::string(ending.surface)))return {};
+  }
+  return found?std::move(*found):std::string{};
+}
 // A verified proposition can continue with an explicit evidence/reporting
 // clause, then an explicit action. The whole connector and action must be
 // physically present. No new assertion of fact or lexical stem is generated.
@@ -503,12 +541,11 @@ inline std::string NativeEvidenceActionTail(View key,const View (&prefixes)[N]){
     for(const auto& bridge:kNativeEvidenceBridges){
       if(!remainder.starts_with(bridge.reading))continue;
       auto action=remainder.substr(bridge.reading.size());
-      for(const auto& end:kNativePoliteContinuationEndings){
-        if(action!=end.reading)continue;
-        std::string value(proposition);value+=bridge.surface;value+=end.surface;
-        if(found&&*found!=value)return {};
-        found=std::move(value);
-      }
+      auto ending=NativeContinuationAction(action);
+      if(ending.empty())continue;
+      std::string value(proposition);value+=bridge.surface;value+=ending;
+      if(found&&*found!=value)return {};
+      found=std::move(value);
     }
   }
   return found?std::move(*found):std::string{};
@@ -518,6 +555,13 @@ inline std::string NativeEvidenceActionTail(View key,const View (&prefixes)[N]){
 // independent dictionary witness as NativeTeTail; preserve negation,
 // preparation, completion and tense rather than inventing the report.
 inline constexpr Phrase kNativeTeContinuationHeads[]={
+    // The preceding te/de form is native-witnessed. Temporal sequence and
+    // ensuing action must both be typed; never add a task or time relation.
+    {"から","から"},{"からすぐに","からすぐに"},{"からしばらくして","からしばらくして"},
+    {"からのちほど","から後ほど"},{"からもういちど","からもう一度"},{"からさいど","から再度"},
+    {"おいてから","おいてから"},{"みてから","みてから"},{"しまってから","しまってから"},
+    {"いただいてから","いただいてから"},{"もらってから","もらってから"},
+    {"すぐに","すぐに"},{"そのあとで","その後で"},
     {"いるので","いるので"},{"いないので","いないので"},{"いたので","いたので"},{"いなかったので","いなかったので"},
     {"いますので","いますので"},{"いませんので","いませんので"},{"いましたので","いましたので"},{"いませんでしたので","いませんでしたので"},
     {"おりますので","おりますので"},{"おりませんので","おりませんので"},{"おりましたので","おりましたので"},{"おりませんでしたので","おりませんでしたので"},
@@ -549,12 +593,11 @@ inline std::string NativeTeRecipientContinuation(View key){
       for(const auto& connector:connectors){
         if(!rest.starts_with(connector.reading))continue;
         const auto action=rest.substr(connector.reading.size());
-        for(const auto& ending:kNativePoliteContinuationEndings){
-          if(action!=ending.reading)continue;
-          std::string value(aux);value+=connector.surface;value+=ending.surface;
-          if(found&&*found!=value)return false;
-          found=std::move(value);
-        }
+        const auto ending=NativeContinuationAction(action);
+        if(ending.empty())continue;
+        std::string value(aux);value+=connector.surface;value+=ending;
+        if(found&&*found!=value)return false;
+        found=std::move(value);
       }
     }
     return true;
@@ -566,12 +609,11 @@ inline std::string NativeTeRecipientContinuation(View key){
   for(View aux:kNativeTeRecipientConditionalHeads){
     if(!key.starts_with(aux))continue;
     const auto action=key.substr(aux.size());
-    for(const auto& ending:kNativePoliteContinuationEndings){
-      if(action!=ending.reading)continue;
-      std::string value(aux);value+=ending.surface;
-      if(found&&*found!=value)return {};
-      found=std::move(value);
-    }
+    const auto ending=NativeContinuationAction(action);
+    if(ending.empty())continue;
+    std::string value(aux);value+=ending;
+    if(found&&*found!=value)return {};
+    found=std::move(value);
   }
   const auto evidence=NativeEvidenceActionTail(key,kNativeTeRecipientHeads);
   const auto polite_evidence=NativeEvidenceActionTail(key,kNativeTePoliteRecipientHeads);
@@ -587,12 +629,11 @@ inline std::string NativeTeContinuationTail(View key){
   for(const auto& h:kNativeTeContinuationHeads){
     if(!key.starts_with(h.reading))continue;
     const View tail=key.substr(h.reading.size());
-    for(const auto& e:kNativePoliteContinuationEndings){
-      if(tail!=e.reading)continue;
-      std::string value(h.surface);value+=e.surface;
-      if(found&&*found!=value)return {};
-      found=std::move(value);
-    }
+    const auto ending=NativeContinuationAction(tail);
+    if(ending.empty())continue;
+    std::string value(h.surface);value+=ending;
+    if(found&&*found!=value)return {};
+    found=std::move(value);
   }
   const auto recipient=NativeTeRecipientContinuation(key);
   if(!recipient.empty()){
@@ -607,12 +648,11 @@ inline std::string NativePoliteTail(View key){
   for(const auto head:kNativePoliteContinuationHeads){
     if(!key.starts_with(head))continue;
     const View tail=key.substr(head.size());
-    for(const auto& e:kNativePoliteContinuationEndings){
-      if(e.reading!=tail)continue;
-      std::string value(head);value+=e.surface;
-      if(found&&*found!=value)return {};
-      found=std::move(value);
-    }
+    const auto ending=NativeContinuationAction(tail);
+    if(ending.empty())continue;
+    std::string value(head);value+=ending;
+    if(found&&*found!=value)return {};
+    found=std::move(value);
   }
   return found?std::move(*found):std::string{};
 }
@@ -664,7 +704,14 @@ inline std::string NativeNegativeTail(View key){
     }
   };
   offer(kNativeNegativeReportHeads,kNativeTeReportEndings);
-  offer(kNativeNegativeContinuationHeads,kNativePoliteContinuationEndings);
+  for(View head:kNativeNegativeContinuationHeads){
+    if(!key.starts_with(head))continue;
+    const auto ending=NativeContinuationAction(key.substr(head.size()));
+    if(ending.empty())continue;
+    std::string value(head);value+=ending;
+    if(found&&*found!=value){ambiguous=true;break;}
+    found=std::move(value);
+  }
   if(ambiguous)return {};
   return found?std::move(*found):NativeEvidenceActionTail(key,kEvidenceNegativePrefixes);
 }
@@ -743,12 +790,11 @@ inline std::string NativeVerbContinuationTail(View key,bool past){
     for(const auto& h:heads){
       if(!key.starts_with(h.reading))continue;
       const View tail=key.substr(h.reading.size());
-      for(const auto& e:kNativePoliteContinuationEndings){
-        if(e.reading!=tail)continue;
-        std::string value(h.surface);value+=e.surface;
-        if(found&&*found!=value){ambiguous=true;return;}
-        found=std::move(value);
-      }
+      const auto ending=NativeContinuationAction(tail);
+      if(ending.empty())continue;
+      std::string value(h.surface);value+=ending;
+      if(found&&*found!=value){ambiguous=true;return;}
+      found=std::move(value);
     }
   };
   offer(kNativeVerbContinuationHeads);
@@ -804,8 +850,7 @@ inline constexpr Phrase kNativeConditionalEndings[]={
 };
 inline std::string NativeConditionalTail(View key){
   for(const auto& e:kNativeConditionalEndings)if(e.reading==key)return std::string(e.surface);
-  for(const auto& e:kNativePoliteContinuationEndings)if(e.reading==key)return std::string(e.surface);
-  return {};
+  return NativeContinuationAction(key);
 }
 // Independently witnessed native nominal or terminal i-adjective predicates.
 enum class NativePredicateTail { kNone,kNominal,kAdjective,kAdjectiveKu };
@@ -973,12 +1018,11 @@ inline std::string NativePredicateContinuationTail(View key,const Phrase (&heads
   for(const auto& h:heads){
     if(!key.starts_with(h.reading))continue;
     const View tail=key.substr(h.reading.size());
-    for(const auto& e:kNativePoliteContinuationEndings){
-      if(e.reading!=tail)continue;
-      std::string value(h.surface);value+=e.surface;
-      if(found&&*found!=value)return {};
-      found=std::move(value);
-    }
+    const auto ending=NativeContinuationAction(tail);
+    if(ending.empty())continue;
+    std::string value(h.surface);value+=ending;
+    if(found&&*found!=value)return {};
+    found=std::move(value);
   }
   return found?std::move(*found):std::string{};
 }

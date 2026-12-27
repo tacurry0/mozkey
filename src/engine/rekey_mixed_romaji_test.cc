@@ -218,6 +218,35 @@ TEST(RekeyMixedRomajiTest, NativeTeCompositionalReportRequiresPhysicalTailAndKee
   EXPECT_FALSE(FindGrammarTailAtBoundary("おくっておいたかどうかおしえてくdさい","okutteoitakadoukaoshietekudasai",View("おくって").size(),false,true));
   EXPECT_FALSE(Find("おいたかどうかおしえてくdさい","oitakadoukaoshietekudsai",false,false,true));
 }
+TEST(RekeyMixedRomajiTest, ContextualKnownActionReusesExplicitLexemeAndRegister) {
+  const auto p=FindGrammarTailAtBoundary("しりょうをよんでからきょうゆうしてくdさい","shiryouwoyonndekarakyousyuushitekudsai",View("しりょうをよんで").size(),false,true);
+  // Exact physical kyouyuu is required; kyousyu is not an omitted vowel.
+  EXPECT_FALSE(p);
+  const auto q=FindGrammarTailAtBoundary("しりょうをよんでからきょうゆうしてくdさい","shiryouwoyonndekarakyouyuushitekudsai",View("しりょうをよんで").size(),false,true);
+  ASSERT_TRUE(q);EXPECT_EQ(q->surface,"から共有してください");
+  EXPECT_EQ(NativeContinuationAction("さいきどうしないでください"),"再起動しないでください");
+  EXPECT_TRUE(NativeContinuationAction("しらないどうさしてください").empty());
+  EXPECT_TRUE(NativeContinuationAction("さいきどう").empty());
+}
+TEST(RekeyMixedRomajiTest, ProductiveWorkFormsKeepModalityAndPolarity) {
+  EXPECT_EQ(Surface("きょうゆうしてもよろしいでしょうか"),"共有してもよろしいでしょうか");
+  EXPECT_EQ(Surface("さいきどうしていませんでした"),"再起動していませんでした");
+  EXPECT_EQ(Surface("せっていするひつようはありません"),"設定する必要はありません");
+  auto p=Find("ほぞんしておきmす","hozonnshiteokimsu");
+  ASSERT_TRUE(p);EXPECT_EQ(p->surface,"保存しておきます");
+  auto q=FindGrammarTailAtBoundary("よんでからほうこくさせていただきmす","yonndekarahoukokusaseteitadakimsu",View("よんで").size(),false,true);
+  ASSERT_TRUE(q);EXPECT_EQ(q->surface,"から報告させていただきます");
+  EXPECT_FALSE(Find("ほぞんしておきmす","hozonnshiteokimasu"));
+  EXPECT_TRUE(Surface("ほぞんしておき").empty());
+}
+TEST(RekeyMixedRomajiTest, NativeTeTemporalSequenceRequiresBothActions) {
+  const auto p=FindGrammarTailAtBoundary("しりょうをよんでからごかくにんくdさい","shiryouwoyonndekaragokakuninnkudsai",View("しりょうをよんで").size(),false,true);
+  ASSERT_TRUE(p);EXPECT_EQ(p->surface,"からご確認ください");
+  const auto q=FindGrammarTailAtBoundary("かくにんしてからごれんらくいたしmす","kakuninnshitekaragorennrakuitashimsu",View("かくにん").size());
+  ASSERT_TRUE(q);EXPECT_EQ(q->surface,"してからご連絡いたします");
+  EXPECT_FALSE(FindGrammarTailAtBoundary("しりょうをよんでからごかくにんくdさい","shiryouwoyonndekaragokakuninnkudasai",View("しりょうをよんで").size(),false,true));
+  EXPECT_FALSE(Find("からごかくにんくdさい","karagokakuninnkudsai",false,false,true));
+}
 TEST(RekeyMixedRomajiTest, NativeTeAspectContinuationRequiresExactTypedAction) {
   auto a=FindGrammarTailAtBoundary("しりょうをおくっていましたのでごかくにんくdさい","shiryouwookutteimashitanodegokakuninnkudsai",View("しりょうをおくって").size(),false,true);
   ASSERT_TRUE(a);EXPECT_EQ(a->surface,"いましたのでご確認ください");

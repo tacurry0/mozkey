@@ -460,6 +460,15 @@ int main(int argc, char** argv) {
     latest_run->click();REQUIRE(latest_output->toPlainText().isEmpty());
     latest_view->setCurrentIndex(0);REQUIRE(latest_output->toPlainText().contains(QStringLiteral("001\t2026/12/25\t済")));
     history_cols->clear();
+    auto* latest_cutoff=w->findChild<QLineEdit*>("rekeyLatestCutoff");REQUIRE(latest_cutoff);
+    latest_input->setPlainText(QStringLiteral("ID\t日付\n001\t2026/12/1\n001\t2026/12/25\n002\t2026/12/19\n003\t不明"));
+    latest_cutoff->setText("2026/12/20");latest_run->click();latest_view->setCurrentIndex(5);
+    REQUIRE(latest_copy->isEnabled()&&latest_output->toPlainText().contains(QStringLiteral("基準値超過\t2026/12/20\t001\t2026/12/25"))&&latest_output->toPlainText().contains(QStringLiteral("基準値未満\t2026/12/20\t002"))&&!latest_output->toPlainText().contains("001\t2026/12/1\n"));
+    latest_view->setCurrentIndex(6);REQUIRE(latest_copy->isEnabled()&&latest_output->toPlainText().contains(QStringLiteral("001\t2026/12/1"))&&!latest_output->toPlainText().contains(QStringLiteral("2026/12/25")));
+    latest_view->setCurrentIndex(7);REQUIRE(latest_copy->isEnabled()&&latest_output->toPlainText().contains(QStringLiteral("基準値より後"))&&latest_output->toPlainText().contains(QStringLiteral("時点の採用行")));
+    latest_cutoff->setText("bad");REQUIRE(latest_output->toPlainText().isEmpty()&&!latest_copy->isEnabled());latest_run->click();REQUIRE(latest_output->toPlainText().isEmpty());
+    latest_view->setCurrentIndex(0);REQUIRE(latest_output->toPlainText().contains("001\t2026/12/25"));
+    latest_cutoff->clear();
 
     nav_search->setText(QStringLiteral("日付点検"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==31);
@@ -640,6 +649,8 @@ int main(int argc, char** argv) {
     ip_key->setValue(1);ip_src->setPlainText(QStringLiteral("ID\tIP\n001\t192.0.2.80\n1\t192.0.2.80"));ip_run->click();ip_view->setCurrentIndex(2);
     REQUIRE(ip_out->toPlainText().contains(QStringLiteral("複数キーの記録"))&&ip_out->toPlainText().contains("001")&&ip_copy->isEnabled());
     ip_view->setCurrentIndex(1);REQUIRE(ip_out->toPlainText().contains("192.0.2.0/24\tA\t2\t0\t1\t1\t0"));
+    ip_src->setPlainText(QStringLiteral("ID\tIP\n001\t192.0.2.80\n001\t192.0.2.81\n1\t192.0.2.80"));ip_run->click();ip_view->setCurrentIndex(3);
+    REQUIRE(ip_out->toPlainText().contains(QStringLiteral("端末キー"))&&ip_out->toPlainText().contains("001\t2\t2\t2\t0")&&ip_copy->isEnabled());
     ip_key->setValue(2);REQUIRE(ip_out->toPlainText().isEmpty()&&!ip_copy->isEnabled());
     ip_run->click();REQUIRE(ip_out->toPlainText().isEmpty());ip_key->setValue(0);
     ip_src->clear();REQUIRE(!ip_copy->isEnabled()&&ip_out->toPlainText().isEmpty());

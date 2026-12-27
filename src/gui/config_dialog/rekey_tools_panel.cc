@@ -1627,20 +1627,24 @@ class Tools final : public QDialog {
     changes->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
     changes->setPlaceholderText(QStringLiteral("例 3,4（空欄なら抽出のみ）"));
     form->addRow(QStringLiteral("変更履歴を調べる列"),changes);
+    auto* cutoff=new QLineEdit;cutoff->setObjectName("rekeyLatestCutoff");
+    cutoff->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    cutoff->setPlaceholderText(QStringLiteral("任意・比較方法と同じ形式"));
+    form->addRow(QStringLiteral("比較・過去時点の基準値"),cutoff);
     v->addLayout(form);
     auto* status=Hint(QString());status->setObjectName("rekeyLatestStatus");
     auto* view=new QComboBox;view->setObjectName("rekeyLatestView");
-    view->addItems({QStringLiteral("抽出された最新行"),QStringLiteral("全行の監査結果"),QStringLiteral("時系列の変更履歴"),QStringLiteral("キー別の変更集計"),QStringLiteral("変更内容別の集計")});v->addWidget(view);
+    view->addItems({QStringLiteral("抽出された最新行"),QStringLiteral("全行の監査結果"),QStringLiteral("時系列の変更履歴"),QStringLiteral("キー別の変更集計"),QStringLiteral("変更内容別の集計"),QStringLiteral("最新行の基準値判定"),QStringLiteral("基準値時点の採用行"),QStringLiteral("基準値時点の全行監査")});v->addWidget(view);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyLatestOutput");output->setReadOnly(true);
     output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(110);
     auto result=std::make_shared<rekey_tools::LatestRowsResult>();
     auto show=[=]{
-      const auto& text=view->currentIndex()==0?result->text:view->currentIndex()==1?result->audit:view->currentIndex()==2?result->history:view->currentIndex()==3?result->history_keys:result->history_transitions;
+      const auto& text=view->currentIndex()==0?result->text:view->currentIndex()==1?result->audit:view->currentIndex()==2?result->history:view->currentIndex()==3?result->history_keys:view->currentIndex()==4?result->history_transitions:view->currentIndex()==5?result->cutoff_audit:view->currentIndex()==6?result->asof_text:result->asof_audit;
       output->setPlainText(QString::fromUtf8(text.data(),text.size()));
     };
     auto* run=Action(v,QStringLiteral("最新行を抽出する"),[=]{
       rekey_tools::LatestRowsOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();
-      o.keys=keys->text().toUtf8().toStdString();o.order_col=static_cast<size_t>(order->value());o.mode=mode->currentIndex();o.history_cols=changes->text().toUtf8().toStdString();
+      o.keys=keys->text().toUtf8().toStdString();o.order_col=static_cast<size_t>(order->value());o.mode=mode->currentIndex();o.history_cols=changes->text().toUtf8().toStdString();o.cutoff=cutoff->text().toUtf8().toStdString();
       *result=rekey_tools::SelectLatestRows(input->toPlainText().toUtf8().toStdString(),o);
       const auto n=[](size_t x){return static_cast<qulonglong>(x);};
       if(!result->error.empty()){
@@ -1662,6 +1666,15 @@ class Tools final : public QDialog {
             if(!result->history_transitions_error.empty())summary+=QStringLiteral("\n変更内容別集計は容量上限のため出力なし。");
           }
         }
+        if(!o.cutoff.empty()){
+          if(result->cutoff_error=="cutoff")summary+=QStringLiteral("\n基準値の形式が比較方法と一致しません。");
+          else {
+            summary+=QStringLiteral("\n最新行の基準値：未満 %1 / 一致 %2 / 超過 %3 / 保留 %4行 / キー空欄 %5行").arg(n(result->cutoff_before)).arg(n(result->cutoff_equal)).arg(n(result->cutoff_after)).arg(n(result->cutoff_held_rows)).arg(n(result->cutoff_missing_key_rows));
+            if(!result->cutoff_error.empty())summary+=QStringLiteral("\n基準値判定一覧は容量上限のため出力なし。件数は全記録分です。");
+            summary+=QStringLiteral("\n基準時点：採用 %1キー / 以前の記録なし %2キー / 比較値不明 %3キー / 同順位 %4キー / 基準より後 %5行").arg(n(result->asof_selected)).arg(n(result->asof_no_prior_groups)).arg(n(result->asof_invalid_groups)).arg(n(result->asof_tied_groups)).arg(n(result->asof_future_rows));
+            if(!result->asof_error.empty()||!result->asof_audit_error.empty())summary+=QStringLiteral("\n基準時点の一部一覧は容量上限のため出力なし。");
+          }
+        }
         if(!result->selected)summary+=QStringLiteral("\n採用行がありません。監査結果を確認してください。");
         if(result->formula_like)summary+=QStringLiteral("\nExcelでは貼り付け先を文字列に設定してください。");
         status->setText(summary);
@@ -1676,10 +1689,11 @@ class Tools final : public QDialog {
     connect(input,&QPlainTextEdit::textChanged,this,clear);
     connect(keys,&QLineEdit::textChanged,this,[=](const QString&){clear();});
     connect(changes,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    connect(cutoff,&QLineEdit::textChanged,this,[=](const QString&){clear();});
     connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
     for(auto* box:{format,mode})connect(box,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
     connect(order,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
-    v->addWidget(status);v->addWidget(Hint(QStringLiteral("キーは元の文字列で完全一致。日付と日時は別方式です。同順位や不明のあるグループは全行保留し、空欄キーも別記。変更履歴は指定列の観測値を古い順に比較し、比較値不明・過去の同順位があるキーも全行保留します。値の空欄は原文のままです。キー別集計は観測期間と最新値、変更内容別集計は変化件数と該当キー数を区別します。1件しかないキーは未比較、保留も別表示。観測されなかった時期の変化は推定しません。元データの変更・保存・通信は行いません。")));v->addStretch();
+    v->addWidget(status);v->addWidget(Hint(QStringLiteral("キーは元の文字列で完全一致。日付と日時は別方式です。同順位や不明のあるグループは全行保留し、空欄キーも別記。変更履歴は指定列の観測値を古い順に比較し、比較値不明・過去の同順位があるキーも全行保留します。値の空欄は原文のままです。キー別集計は観測期間と最新値、変更内容別集計は変化件数と該当キー数を区別します。1件しかないキーは未比較、保留も別表示。観測されなかった時期の変化は推定しません。基準値判定は現在の最新行との比較。基準時点の採用行は基準値以前の最後の観測だけを選び、未来の行を除外します。不明値・時点内最大値の同順位は保留。観測がなければ実際の状態は不明です。元データの変更・保存・通信は行いません。")));v->addStretch();
   }
   void BuildDateReview(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral("端末の最終接続日・更新日などから基準日までの経過日数を計算し、100日以上などの一覧を抽出できます。期日モードでは期限超過・本日期限・期限間近を分けます。")));
@@ -2389,7 +2403,7 @@ class Tools final : public QDialog {
   }
 
   void BuildIPInventory(QVBoxLayout* v) {
-    v->addWidget(Hint(QStringLiteral("IP台帳の指定列をCIDR分類表で一括分類。端末名やIDなど元の列を残し、同じ最長プレフィックスに複数の候補があれば要確認として出します。IPの種類数・重複記録も確認でき、任意の端末キーは完全一致で集計します。重複は台帳上の記録であり、IP競合・同時接続・空きIP数の証明ではありません。")));
+    v->addWidget(Hint(QStringLiteral("IP台帳の指定列をCIDR分類表で一括分類。端末名やIDなど元の列を残し、同じ最長プレフィックスに複数の候補があれば要確認として出します。IPの種類数・重複記録も確認でき、任意の端末キーは完全一致で集計します。重複や端末別の複数IPは台帳上の記録であり、IP競合・IP変更の時期・同時接続・空きIP数の証明ではありません。")));
     auto* ranges=new QPlainTextEdit;ranges->setObjectName("rekeyIPInventoryRanges");ranges->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
     ranges->setPlaceholderText(QStringLiteral("CIDR<TAB>分類名（1行ずつ）\n192.0.2.0/24\t例A\n192.0.2.0/26\t例B\n2001:db8::/32\t例C"));ranges->setMinimumHeight(85);v->addWidget(ranges,1);
     auto* format=new QComboBox;format->setObjectName("rekeyIPInventoryFormat");format->addItems({QStringLiteral("TSV"),QStringLiteral("CSV")});v->addWidget(format);
@@ -2399,18 +2413,21 @@ class Tools final : public QDialog {
     auto* form=new QFormLayout;auto* ipcol=new QSpinBox;ipcol->setObjectName("rekeyIPInventoryColumn");ipcol->setRange(1,248);ipcol->setValue(2);form->addRow(QStringLiteral("台帳のIP列番号"),ipcol);
     auto* keycol=new QSpinBox;keycol->setObjectName("rekeyIPInventoryKeyColumn");keycol->setRange(0,248);keycol->setSpecialValueText(QStringLiteral("未指定"));keycol->setValue(0);
     form->addRow(QStringLiteral("端末キー列（任意）"),keycol);v->addLayout(form);
-    auto* view=new QComboBox;view->setObjectName("rekeyIPInventoryView");view->addItems({QStringLiteral("台帳分類一覧"),QStringLiteral("CIDR別件数・IP種類数"),QStringLiteral("重複IP・端末キー確認")});v->addWidget(view);
+    auto* view=new QComboBox;view->setObjectName("rekeyIPInventoryView");view->addItems({QStringLiteral("台帳分類一覧"),QStringLiteral("CIDR別件数・IP種類数"),QStringLiteral("重複IP・端末キー確認"),QStringLiteral("端末キー別IP記録")});v->addWidget(view);
     auto* status=Hint(QString());status->setTextFormat(Qt::PlainText);v->addWidget(status);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyIPInventoryOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(110);
     auto result=std::make_shared<rekey_tools::network_match::InventoryResult>();
-    auto show=[=]{output->clear();if(!result->error.empty())return;const auto& data=view->currentIndex()==0?result->table:view->currentIndex()==1?result->summary:result->duplicate_ips;output->setPlainText(QString::fromUtf8(data.data(),data.size()));};
+    auto show=[=]{output->clear();if(!result->error.empty())return;const auto& data=view->currentIndex()==0?result->table:view->currentIndex()==1?result->summary:view->currentIndex()==2?result->duplicate_ips:result->device_ips;output->setPlainText(QString::fromUtf8(data.data(),data.size()));};
     auto* run=Action(v,QStringLiteral("IP台帳を分類"),[=]{
       *result=rekey_tools::network_match::ClassifyInventory(ranges->toPlainText().toUtf8().toStdString(),source->toPlainText().toUtf8().toStdString(),ipcol->value(),format->currentIndex()==1,header->isChecked(),keycol->value());
       const auto& t=*result;auto n=[](size_t x){return static_cast<qulonglong>(x);};
       if(!t.error.empty())status->setText(QStringLiteral("分類を停止：CIDR・ホスト部・台帳列・形式を確認（%1 / %2行）").arg(QString::fromStdString(t.error)).arg(n(t.error_row)));
       else {QString msg=QStringLiteral("%1行 / 一意 %2 / 最長同率 %3 / 該当なし %4 / 空欄 %5 / 不正 %6").arg(n(t.rows)).arg(n(t.unique)).arg(n(t.ambiguous)).arg(n(t.outside)).arg(n(t.blank)).arg(n(t.invalid));msg+=QStringLiteral("\nIP種類 %1 / 重複IP %2種類・%3行").arg(n(t.distinct_ips)).arg(n(t.duplicate_ip_groups)).arg(n(t.duplicate_ip_rows));
       if(keycol->value())msg+=QStringLiteral(" / 複数キー %1種類 / キー空欄あり %2種類").arg(n(t.multiple_key_groups)).arg(n(t.unknown_key_groups));
+      if(keycol->value())msg+=QStringLiteral("\n既知キー %1種類 / 複数IP記録 %2種類 / 有効IPなし %3種類 / キー空欄 %4行").arg(n(t.known_device_keys)).arg(n(t.multi_address_keys)).arg(n(t.no_valid_address_keys)).arg(n(t.keyless_rows));
+      else msg+=QStringLiteral("\n端末キー別IP記録を使うには端末キー列を指定してください。");
       if(!t.duplicate_error.empty())msg+=QStringLiteral("\n重複IP一覧は容量上限のため出力なし。分類と集計は全記録分です。");
+      if(!t.device_error.empty())msg+=QStringLiteral("\n端末キー別一覧は容量上限のため出力なし。件数は全記録分です。");
       if(t.formula_like)msg+=QStringLiteral("\n表計算の貼り付け先は文字列形式にしてください。");status->setText(msg);}
       show();
     });run->setObjectName("rekeyIPInventoryRun");v->addWidget(output,1);
