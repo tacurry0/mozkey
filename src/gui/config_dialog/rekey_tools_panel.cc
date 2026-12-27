@@ -41,6 +41,7 @@
 #include <QMap>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
@@ -902,6 +903,7 @@ class Tools final : public QDialog {
     BuildTerminology(page(QStringLiteral("文書の用語統一")));
     BuildColumnProfile(page(QStringLiteral("表の列プロファイル")));
     BuildStorageTrend(page(QStringLiteral("保存先容量推移")));
+    BuildWorkTray(layout, toolbar, tabs);
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
       if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
@@ -976,6 +978,197 @@ class Tools final : public QDialog {
   }
 
  private:
+  // Explicit in-dialog, in-memory handoff between existing business tools.
+  // Never reads/writes the OS clipboard, config draft, files or network.
+  void BuildWorkTray(QVBoxLayout* layout,QHBoxLayout* toolbar,QTabWidget* tabs) {
+    auto* toggle=new QPushButton(QStringLiteral("作業トレイ"));
+    toggle->setObjectName("rekeyWorkTrayToggle");toggle->setCheckable(true);
+    toggle->setAutoDefault(false);toggle->setToolTip(QStringLiteral("機能間で表や文章を受け渡す一時領域"));
+    toolbar->addWidget(toggle);
+    auto* tray=new QWidget;tray->setObjectName("rekeyWorkTray");
+    auto* box=new QVBoxLayout(tray);box->setContentsMargins(0,0,0,0);box->setSpacing(4);
+    auto* title=Hint(QStringLiteral("作業トレイ：このウィンドウ内だけで使用（保存・履歴・クリップボードへの送信なし）"));
+    box->addWidget(title);
+    auto* slots_row=new QHBoxLayout;
+    auto* slot=new QComboBox;slot->setObjectName("rekeyWorkTraySlot");
+    slot->setAccessibleName(QStringLiteral("独立した一時トレイ A・B・C"));
+    slot->addItems({QStringLiteral("トレイ A"),QStringLiteral("トレイ B"),QStringLiteral("トレイ C")});
+    slots_row->addWidget(slot);
+    auto* origin=Hint(QStringLiteral("保持中：なし"));origin->setObjectName("rekeyWorkTrayOrigin");
+    origin->setTextFormat(Qt::PlainText);slots_row->addWidget(origin,1);box->addLayout(slots_row);
+    auto* from_row=new QHBoxLayout;
+    auto* from=new QComboBox;from->setObjectName("rekeyWorkTraySource");
+    from->setAccessibleName(QStringLiteral("取り込み元の欄"));from->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);from->setMinimumContentsLength(12);
+    from_row->addWidget(from,1);
+    auto* capture=new QPushButton(QStringLiteral("取り込む（置換）"));capture->setObjectName("rekeyWorkTrayCapture");capture->setAutoDefault(false);from_row->addWidget(capture);
+    auto* update_fields=new QPushButton(QStringLiteral("欄更新"));update_fields->setObjectName("rekeyWorkTrayRefresh");update_fields->setAutoDefault(false);from_row->addWidget(update_fields);box->addLayout(from_row);
+    auto* buffer=new QPlainTextEdit;buffer->setObjectName("rekeyWorkTrayBuffer");
+    buffer->setAccessibleName(QStringLiteral("機能間の一時作業テキスト"));
+    buffer->setPlaceholderText(QStringLiteral("ここで確認・編集してから、別の機能の入力欄へ渡せます。"));
+    buffer->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);buffer->setLineWrapMode(QPlainTextEdit::NoWrap);
+    buffer->setMinimumHeight(64);buffer->setMaximumHeight(112);box->addWidget(buffer);
+    auto* to_row=new QHBoxLayout;
+    auto* to=new QComboBox;to->setObjectName("rekeyWorkTrayTarget");
+    to->setAccessibleName(QStringLiteral("受け渡し先の入力欄"));to->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);to->setMinimumContentsLength(12);to_row->addWidget(to,1);
+    auto* insert=new QPushButton(QStringLiteral("挿入"));insert->setObjectName("rekeyWorkTrayInsert");insert->setAutoDefault(false);to_row->addWidget(insert);
+    auto* replace=new QPushButton(QStringLiteral("全置換"));replace->setObjectName("rekeyWorkTrayReplace");replace->setAutoDefault(false);to_row->addWidget(replace);
+    auto* clear=new QPushButton(QStringLiteral("このトレイ消去"));clear->setObjectName("rekeyWorkTrayClear");clear->setAutoDefault(false);to_row->addWidget(clear);box->addLayout(to_row);
+    auto* status=Hint(QString());status->setObjectName("rekeyWorkTrayStatus");box->addWidget(status);
+    layout->insertWidget(layout->indexOf(tabs),tray);tray->hide();
+    constexpr qsizetype kMaxBytes=2*1024*1024;
+    struct TrayRecord {QString text,source;bool edited=false;};
+    struct TrayState {std::array<TrayRecord,3> records{};int current=0;bool restoring=false;};
+    auto tray_state=std::make_shared<TrayState>();
+    const auto clear_all=[=]{
+      tray_state->restoring=true;tray_state->records={};tray_state->current=0;
+      {const QSignalBlocker block(slot);slot->setCurrentIndex(0);}
+      buffer->clear();tray_state->restoring=false;
+    };
+    const auto update_origins=[=]{
+      const QSignalBlocker block(slot);
+      for(int i=0;i<3;++i){
+        const auto& r=tray_state->records[i];
+        slot->setItemText(i,QStringLiteral("トレイ %1%2").arg(QChar('A'+i)).arg(r.text.isEmpty()?QString():QStringLiteral(" ●")));
+      }
+      const auto& r=tray_state->records[tray_state->current];
+      QString display=r.text.isEmpty()?QStringLiteral("なし"):
+        r.source.isEmpty()?QStringLiteral("手入力"):r.source+(r.edited?QStringLiteral("（編集済み）"):QString());
+      origin->setText(QStringLiteral("保持中：")+display);
+    };
+    const auto allowed=[this,tabs]{
+      int tab=tabs->currentIndex();
+      // Exclude settings/dictionary, clipboard/history/statistics, and saved
+      // terminology presets. Accept named text controls from the current
+      // ordinary work-tool page only.
+      return !Private()&&tab>=4&&tab!=8&&tab!=50&&tab<tabs->count();
+    };
+    const auto candidates=[=](bool destinations){
+      QList<QPlainTextEdit*> fields;
+      if(!allowed())return fields;
+      auto* page=tabs->currentWidget();if(!page)return fields;
+      QMap<QString,int> counts;
+      for(auto* field:page->findChildren<QPlainTextEdit*>())
+        if(!field->objectName().isEmpty())++counts[field->objectName()];
+      for(auto* field:page->findChildren<QPlainTextEdit*>()){
+        if(field->objectName().isEmpty()||counts.value(field->objectName())!=1||
+           !field->isEnabled()||!field->isVisibleTo(page)||
+           (destinations&&field->isReadOnly()))continue;
+        fields.append(field);
+      }
+      return fields;
+    };
+    const auto resolve=[=](QComboBox* choice,bool destinations)->QPlainTextEdit*{
+      if(!allowed()||choice->currentIndex()<=0)return nullptr;
+      const QString id=choice->currentData().toString();
+      for(auto* f:candidates(destinations))if(f->objectName()==id)return f;
+      return nullptr;
+    };
+    const auto state=[=,this]{
+      if(Private()){
+        if(!tray_state->restoring)clear_all();
+        update_origins();
+        capture->setEnabled(false);insert->setEnabled(false);replace->setEnabled(false);clear->setEnabled(false);
+        slot->setEnabled(false);update_fields->setEnabled(false);
+        buffer->setEnabled(false);status->setText(QStringLiteral("プライベート入力中は使用できません。"));return;
+      }
+      slot->setEnabled(true);update_fields->setEnabled(allowed());buffer->setEnabled(true);update_origins();
+      const auto text=buffer->toPlainText();
+      const bool ready=!text.isEmpty()&&text.toUtf8().size()<=kMaxBytes;
+      capture->setEnabled(resolve(from,false)!=nullptr);
+      insert->setEnabled(ready&&resolve(to,true)!=nullptr);
+      replace->setEnabled(ready&&resolve(to,true)!=nullptr);
+      clear->setEnabled(!text.isEmpty());
+    };
+    const auto refresh=[=]{
+      const auto populate=[=](QComboBox* dropdown,bool destinations){
+        const QSignalBlocker block(dropdown);
+        const QString old=dropdown->currentData().toString();dropdown->clear();
+        dropdown->addItem(destinations?QStringLiteral("受け渡し先を選択"):QStringLiteral("取り込み元を選択"),QString());
+        int ni=0,no=0;
+        for(auto* field:candidates(destinations)){
+          QString name=field->isReadOnly()?QStringLiteral("結果 %1").arg(++no):QStringLiteral("入力 %1").arg(++ni);
+          const auto label=field->accessibleName().simplified();
+          const auto example=field->placeholderText().section(QChar('\n'),0,0).simplified();
+          if(!label.isEmpty())name+=QStringLiteral("：")+label.left(32);
+          else if(!example.isEmpty())name+=QStringLiteral("：")+example.left(32);
+          dropdown->addItem(name,field->objectName());
+        }
+        dropdown->setCurrentIndex(qMax(0,dropdown->findData(old)));dropdown->setEnabled(dropdown->count()>1);
+      };
+      populate(from,false);populate(to,true);state();
+    };
+    connect(toggle,&QPushButton::toggled,this,[=,this](bool open){
+      if(open&&Private()){toggle->setChecked(false);return;}
+      tray->setVisible(open);if(open){refresh();status->setText(QStringLiteral("表示中：%1").arg(tabs->tabText(tabs->currentIndex())));}
+    });
+    connect(tabs,&QTabWidget::currentChanged,this,[=,this](int){
+      // No implicit transfer when changing pages. Drop obsolete choices.
+      from->setCurrentIndex(0);to->setCurrentIndex(0);
+      if(tray->isVisible()){refresh();status->setText(QStringLiteral("表示中：%1").arg(tabs->tabText(tabs->currentIndex())));}
+      else if(Private())state();
+    });
+    connect(from,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){state();});
+    connect(to,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){state();});
+    connect(update_fields,&QPushButton::clicked,this,[=]{refresh();});
+    connect(slot,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=,this](int index){
+      if(tray_state->restoring||index<0||index>=3||index==tray_state->current)return;
+      if(Private()){state();return;}
+      if(buffer->toPlainText().toUtf8().size()>kMaxBytes){
+        const QSignalBlocker block(slot);slot->setCurrentIndex(tray_state->current);
+        status->setText(QStringLiteral("2 MiBを超えた入力を短くするか消去してから切り替えてください。"));return;
+      }
+      tray_state->current=index;tray_state->restoring=true;
+      buffer->setPlainText(tray_state->records[index].text);
+      tray_state->restoring=false;state();
+    });
+    connect(buffer,&QPlainTextEdit::textChanged,this,[=,this]{
+      if(tray_state->restoring)return;
+      if(Private()){state();return;}
+      auto& r=tray_state->records[tray_state->current];
+      const QString text=buffer->toPlainText();
+      if(text.isEmpty())r={};
+      else if(text!=r.text){r.text=text;r.edited=!r.source.isEmpty();}
+      state();
+    });
+    connect(capture,&QPushButton::clicked,this,[=]{
+      auto* field=resolve(from,false);if(!field)return;
+      const QString text=field->toPlainText();
+      if(text.isEmpty()){status->setText(QStringLiteral("取り込み元が空欄です。"));return;}
+      if(text.toUtf8().size()>kMaxBytes){status->setText(QStringLiteral("2 MiBを超えるため取り込みません。"));return;}
+      // Empty or rejected source never erases the buffer or its origin.
+      // Record only the chosen control, never infer the source file or date.
+      auto& r=tray_state->records[tray_state->current];
+      r={text,tabs->tabText(tabs->currentIndex())+QStringLiteral(" › ")+from->currentText(),false};
+      tray_state->restoring=true;buffer->setPlainText(text);tray_state->restoring=false;
+      state();status->setText(QStringLiteral("取り込みました（%1文字）。").arg(text.size()));
+    });
+    const auto transfer=[=](bool whole){
+      auto* field=resolve(to,true);if(!field)return;
+      const QString text=buffer->toPlainText();
+      if(text.isEmpty()||text.toUtf8().size()>kMaxBytes)return;
+      const QString old=field->toPlainText();
+      if(whole&&old==text){status->setText(QStringLiteral("受け渡し先と同じ内容です。"));return;}
+      auto cursor=field->textCursor();
+      // Preserve the selected input's normal Qt Undo path; insert never
+      // overwrites a selection (insert at its end). Explicit whole replace
+      // replaces only the named field, never runs or saves a tool.
+      if(!whole)cursor.setPosition(cursor.selectionEnd());
+      cursor.beginEditBlock();if(whole)cursor.select(QTextCursor::Document);
+      cursor.insertText(text);cursor.endEditBlock();field->setTextCursor(cursor);
+      status->setText(QStringLiteral("入力欄に反映しました。必要に応じて対象機能を実行してください。"));
+    };
+    connect(insert,&QPushButton::clicked,this,[=]{transfer(false);});
+    connect(replace,&QPushButton::clicked,this,[=]{transfer(true);});
+    connect(clear,&QPushButton::clicked,this,[=]{buffer->clear();status->setText(QStringLiteral("選択中のトレイを消去しました。"));});
+    if(auto* mode=edit_->window()->findChild<QCheckBox*>("incognitoModeCheckBox")){
+      connect(mode,&QCheckBox::toggled,this,[=,this](bool){
+        if(Private()){clear_all();toggle->setChecked(false);}
+        toggle->setEnabled(!Private());refresh();
+      });
+    }
+    if(Private())toggle->setEnabled(false);
+  }
+
   bool Private() const {
     auto* box = edit_->window()->findChild<QCheckBox*>("incognitoModeCheckBox");
     const auto allowed = edit_->property("rekeyPrivacyProbe").value<RekeyPrivacyProbe>();
@@ -3411,11 +3604,14 @@ class Tools final : public QDialog {
     v->addLayout(inputs,1);
     auto* headers=new QCheckBox(QStringLiteral("両方の1行目は列名（列名で対応付ける）"));
     headers->setObjectName("rekeyKeyedHeaders");
+    auto* drift=new QCheckBox(QStringLiteral("列の追加・削除を許可（共通列のみ比較）"));
+    drift->setObjectName("rekeyKeyedHeaderDrift");drift->setEnabled(false);
     auto* ignore_case=new QCheckBox(QStringLiteral("IDの英字の大文字・小文字を区別しない"));
     ignore_case->setObjectName("rekeyKeyedCase");
     auto* trim=new QCheckBox(QStringLiteral("IDの前後にある半角スペースを無視"));
     trim->setObjectName("rekeyKeyedTrim");
-    v->addWidget(headers);v->addWidget(ignore_case);v->addWidget(trim);
+    v->addWidget(headers);v->addWidget(drift);v->addWidget(ignore_case);v->addWidget(trim);
+    connect(headers,&QCheckBox::toggled,this,[drift](bool on){drift->setEnabled(on);if(!on)drift->setChecked(false);});
     auto* number_form=new QFormLayout;
     auto* numeric_columns=new QLineEdit;numeric_columns->setObjectName("rekeyKeyedNumericColumns");
     numeric_columns->setMaxLength(64);numeric_columns->setPlaceholderText(QStringLiteral("任意：例 3,5"));
@@ -3433,7 +3629,7 @@ class Tools final : public QDialog {
     status->setTextFormat(Qt::PlainText);
     auto* category=new QComboBox;category->setObjectName("rekeyKeyedCategory");
     category->setAccessibleName(QStringLiteral("表示する台帳差分"));
-    for(const char* label: {"変更項目（旧値 / 新値）","Aだけの行","Bだけの行","重複キー（要確認）","空白キー（要確認）","列別の変更集計","照合済み行の変更集計","数値差分（照合済み）","数値差分の列別集計","変更行の新旧横並び","照合済み全行の新旧横並び","片側・重複・空白キーの全元行","状態推移の件数（旧値→新値）","状態推移のID別明細"})
+    for(const char* label: {"変更項目（旧値 / 新値）","Aだけの行","Bだけの行","重複キー（要確認）","空白キー（要確認）","列別の変更集計","照合済み行の変更集計","数値差分（照合済み）","数値差分の列別集計","変更行の新旧横並び","照合済み全行の新旧横並び","片側・重複・空白キーの全元行","状態推移の件数（旧値→新値）","状態推移のID別明細","列の対応・追加削除"})
       category->addItem(Str(label));
     auto* output=new QPlainTextEdit;
     output->setObjectName("rekeyKeyedOutput");
@@ -3445,11 +3641,11 @@ class Tools final : public QDialog {
       const auto& value=result->outputs[category->currentIndex()];
       output->setPlainText(QString::fromUtf8(value.data(),value.size()));
     };
-    auto compare=[a,b,headers,ignore_case,trim,numeric_columns,numeric_tolerance,transition_columns,transition_group,status,result,show] {
+    auto compare=[a,b,headers,drift,ignore_case,trim,numeric_columns,numeric_tolerance,transition_columns,transition_group,status,result,show] {
       const auto x=a.text->toPlainText().toUtf8(), y=b.text->toPlainText().toUtf8();
       rekey_tools::KeyedTableOptions o;
       o.csv_a=a.format->currentIndex()==1;o.csv_b=b.format->currentIndex()==1;
-      o.headers=headers->isChecked();o.ignore_ascii_case=ignore_case->isChecked();o.trim_ascii_spaces=trim->isChecked();
+      o.headers=headers->isChecked();o.allow_header_drift=drift->isChecked();o.ignore_ascii_case=ignore_case->isChecked();o.trim_ascii_spaces=trim->isChecked();
       o.keys_a=a.key->text().toUtf8().toStdString();o.keys_b=b.key->text().toUtf8().toStdString();
       o.numeric_columns_a=numeric_columns->text().toUtf8().toStdString();
       o.numeric_tolerance=numeric_tolerance->text().toUtf8().toStdString();
@@ -3468,6 +3664,8 @@ class Tools final : public QDialog {
         else if(e=="headers_missing")msg=QStringLiteral("列名ありの場合、A・B両方の列名が必要です。");
         else if(e=="headers_duplicate")msg=QStringLiteral("列名に空欄または重複があります。必要な列を確認したコピーを作り、A・Bそれぞれ一意な列名にして貼り付けてください。列順が違う場合は列名設定を解除しないでください。");
         else if(e=="headers_mismatch")msg=QStringLiteral("ID以外の列名が一致しません。列の対応を推定せず停止しました。");
+        else if(e=="header_drift_requires_headers")msg=QStringLiteral("列の追加・削除を許可するには両方の列名が必要です。");
+        else if(e=="no_common_columns")msg=QStringLiteral("キー以外に正確に一致する列名がありません。値の比較は停止しました。");
         else if(e=="keys")msg=QStringLiteral("A・Bで対応するキー列を1～8個、同じ個数・順番で重複なく指定してください。");
         else if(e=="key_column")msg=QStringLiteral("キー列（例 1,3）が表の列数を超えています。");
         else if(e=="numeric_columns")msg=QStringLiteral("数値差分にはAの非キー列を1～8個、重複なく指定してください。");
@@ -3491,6 +3689,7 @@ class Tools final : public QDialog {
           .arg(n(result->rows[0])).arg(n(result->rows[1])).arg(n(result->usable[0])).arg(n(result->usable[1]))
           .arg(n(result->matched())).arg(n(result->changed_keys)).arg(n(result->counts[0])).arg(n(result->unchanged))
           .arg(n(result->counts[1])).arg(n(result->counts[2])).arg(n(result->counts[3])).arg(n(result->counts[4]));
+      if(result->schema_partial)msg+=QStringLiteral("\n共通列 %1 / Aのみの列 %2 / Bのみの列 %3（変更判定は共通列だけ）").arg(n(result->common_columns)).arg(n(result->only_a_columns)).arg(n(result->only_b_columns));
       if(!o.transition_columns_a.empty())msg+=QStringLiteral("\n状態推移：照合済み %1件 / 指定列の値が変化 %2件").arg(n(result->transition_keys)).arg(n(result->transition_changed));
       if(!result->rows[0] || !result->rows[1])
         msg.prepend(QStringLiteral("注意：片側にデータ行がありません。貼り付け・列名設定を確認してください。\n"));
@@ -3517,8 +3716,9 @@ class Tools final : public QDialog {
       connect(side.format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[clear](int){clear();});
       connect(side.key,&QLineEdit::textChanged,this,[clear](const QString&){clear();});
     }
-    for(auto* option:{headers,ignore_case,trim})connect(option,&QCheckBox::toggled,this,[clear](bool){clear();});
+    for(auto* option:{headers,drift,ignore_case,trim})connect(option,&QCheckBox::toggled,this,[clear](bool){clear();});
     for(auto* field:{numeric_columns,numeric_tolerance,transition_columns,transition_group})connect(field,&QLineEdit::textChanged,this,[clear](const QString&){clear();});
+    v->addWidget(Hint(QStringLiteral("列の追加・削除を許可した場合でも列名の完全一致だけで対応付けます。片側のみの列は比較対象外で、全行の横並びと未照合の全元行に側別の列として保持します。空欄と列そのものの欠落は別扱い。「列の対応・追加削除」で対応表を確認できます。")));
     v->addWidget(Hint(QStringLiteral("新旧横並びは一意に照合できた行の元行番号・変更列数と、全列のA/B値を並べます。変更行だけ、または照合済み全行を選択できます。各結果の上限は独立しています。「片側・重複・空白キーの全元行」は両側の未照合レコードを全列付きでまとめ、元行番号と照合できない理由を表示します。Bの列は確定した対応に合わせます。")));
     v->addWidget(Hint(QStringLiteral("状態推移は一意に照合できたIDの指定列だけ、旧値→新値を件数集計。分類列を指定するとA/Bの部署なども別々に残します。値は完全一致で比較し、空欄・先頭ゼロも区別。片側・重複・空白キーは推移に含めず未照合一覧へ。ID別明細で根拠を追跡できます。")));
     v->addWidget(Hint(QStringLiteral("数値差分は明示した同じ単位の列だけで、B-Aを小数6桁まで正確に算出。空欄・不正値・片側のみ・重複キーは合計に含めません。文字列差分と数値一致は別判定です。")));

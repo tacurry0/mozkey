@@ -7008,15 +7008,20 @@ struct KeyedTableOptions {
   std::string numeric_columns_a = {}, numeric_tolerance = "0";
   // Explicit categorical columns plus optional before/after group column.
   std::string transition_columns_a = {}, transition_group_a = {};
+  // Explicit opt-in: exact named common columns only; retain both side-only
+  // columns in full rows. Missing column is not the same as an empty cell.
+  bool allow_header_drift = false;
 };
 struct KeyedTableResult {
-  std::array<std::string, 14> outputs;  // Existing twelve plus categorical transition summary and per-ID evidence.
-  std::array<bool,9> summary_limited{};
+  std::array<std::string, 15> outputs;  // Existing fourteen plus schema correspondence audit.
+  std::array<bool,10> summary_limited{};
   std::array<size_t, 5> counts{};
   std::array<size_t, 2> rows{}, blank{}, duplicate_rows{}, usable{};
   std::array<std::string, 2> key_labels;
   size_t changed_keys = 0, unchanged = 0;
   size_t transition_keys = 0, transition_changed = 0;
+  size_t common_columns=0, only_a_columns=0, only_b_columns=0;
+  bool schema_partial=false;
   size_t matched() const { return changed_keys + unchanged; }
   bool formula_like = false;
   std::string error;
@@ -7050,7 +7055,8 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
     ka=*x;kb=*y;
   }
   if (ka.front()>=wa || kb.front()>=wb) return fail("key_column");
-  if (wa!=wb) return fail("columns");
+  if(o.allow_header_drift&&!o.headers)return fail("header_drift_requires_headers");
+  if (wa!=wb && !o.allow_header_drift) return fail("columns");
 
   const size_t offset = o.headers ? 1 : 0;
   if (o.headers && (left.rows.empty() || right.rows.empty())) return fail("headers_missing");
@@ -7078,18 +7084,28 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
     return std::find(keys.begin(),keys.end(),c)!=keys.end();
   };
   std::vector<std::pair<size_t,size_t>> pairs;
-  std::vector<size_t> others;
+  std::vector<size_t> others,only_a,only_b;
   for (size_t j=0;j<wb;++j) if (!contains(kb,j)) others.push_back(j);
   for (size_t i=0;i<wa;++i) {
     if (contains(ka,i)) continue;
     if (o.headers) {
       auto it=std::find_if(others.begin(),others.end(),[&](size_t j){return ha[i]==hb[j];});
-      if (it==others.end()) return fail("headers_mismatch");
+      if (it==others.end()){
+        if(!o.allow_header_drift)return fail("headers_mismatch");
+        only_a.push_back(i);continue;
+      }
       pairs.emplace_back(i,*it);
     } else {
       pairs.emplace_back(i,others[pairs.size()]);
     }
   }
+  for(size_t j:others)
+    if(std::none_of(pairs.begin(),pairs.end(),[&](const auto& pair){return pair.second==j;}))
+      only_b.push_back(j);
+  result.common_columns=pairs.size();result.only_a_columns=only_a.size();result.only_b_columns=only_b.size();
+  result.schema_partial=!only_a.empty()||!only_b.empty();
+  if(result.schema_partial&&!o.allow_header_drift)return fail("headers_mismatch");
+  if(result.schema_partial&&pairs.empty())return fail("no_common_columns");
   std::vector<size_t> numeric_pairs;
   struct NumericColumn {
     size_t comparable=0, equal=0, within=0, up=0, down=0, missing=0, invalid=0;
@@ -7162,7 +7178,7 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   // Own output encoding: quote fields exactly, warn about formula-like values
   // and bound the aggregate output before returning anything for copy.
   size_t total=0;
-  std::array<size_t,9> summary_bytes{};
+  std::array<size_t,10> summary_bytes{};
   auto append_encoded_row=[&](size_t index,const TableRow& row) {
     auto& out=result.outputs[index];
     size_t& used=index<5?total:summary_bytes[index-5];
@@ -7207,6 +7223,15 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
       result.outputs[index].clear();
     }
   };
+  // A schema audit is an independent result, including explicit key
+  // correspondence even when key headings differ.
+  summary(14,{"区分","A列番号","A列名","B列番号","B列名","比較対象"});
+  for(size_t i=0;i<ka.size();++i)
+    summary(14,{"キー",std::to_string(ka[i]+1),ha[ka[i]],std::to_string(kb[i]+1),hb[kb[i]],"キー照合"});
+  for(const auto& [x,y]:pairs)
+    summary(14,{"共通列",std::to_string(x+1),ha[x],std::to_string(y+1),hb[y],"値の比較"});
+  for(size_t x:only_a)summary(14,{"Aのみ",std::to_string(x+1),ha[x],"","","比較対象外"});
+  for(size_t y:only_b)summary(14,{"Bのみ","","",std::to_string(y+1),hb[y],"比較対象外"});
   TableRow row_header=output_headers[0];
   row_header.resize(ka.size()+kb.size());
   row_header.insert(row_header.end(),{"A元行","B元行","比較列数","変更列数","空欄から入力","入力から空欄","その他変更","結果"});
@@ -7231,6 +7256,8 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
     paired_header.push_back("A:"+ha[x]);
     paired_header.push_back("B:"+hb[y]);
   }
+  for(size_t x:only_a)paired_header.push_back("Aのみ:"+ha[x]);
+  for(size_t y:only_b)paired_header.push_back("Bのみ:"+hb[y]);
   std::vector<std::array<size_t,3>> by_column(pairs.size());
   auto index=[&](const ParsedTable& t, const std::vector<size_t>& ki, Index& indexes,size_t side) {
     for(size_t row=offset;row<t.rows.size();++row) {
@@ -7253,13 +7280,15 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
   // verified correspondence; original values and logical row numbers
   // are retained. Even a unique row opposite duplicates is unresolved.
   TableRow unresolved_header={"側","元行","判定","A件数","B件数"};
-  std::vector<size_t> aligned_b(wa);
+  std::vector<size_t> aligned_b(wa,wb);  // wb means this column does not exist in B.
   for(size_t j=0;j<ka.size();++j)aligned_b[ka[j]]=kb[j];
   for(const auto& [x,y]:pairs)aligned_b[x]=y;
   for(size_t x=0;x<wa;++x){
+    if(aligned_b[x]==wb){unresolved_header.push_back("Aのみ:"+ha[x]);continue;}
     const auto& y=hb[aligned_b[x]];
     unresolved_header.push_back(ha[x]==y?ha[x]:"A:"+ha[x]+" / B:"+y);
   }
+  for(size_t y:only_b)unresolved_header.push_back("Bのみ:"+hb[y]);
   bool unresolved_started=false;
   auto unresolved=[&](const ParsedTable& t,const std::vector<size_t>& ki,bool is_a){
     for(size_t i=offset;i<t.rows.size();++i){
@@ -7269,7 +7298,11 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
       const std::string reason=k.empty()?"空白キー":na>1||nb>1?"重複キー":is_a?"Aのみ":"Bのみ";
       if(!unresolved_started){summary(11,unresolved_header);unresolved_started=true;}
       TableRow out={is_a?"A":"B",std::to_string(i+1),reason,k.empty()?"":std::to_string(na),k.empty()?"":std::to_string(nb)};
-      for(size_t x=0;x<wa;++x)out.push_back(row[is_a?x:aligned_b[x]]);
+      for(size_t x=0;x<wa;++x){
+        if(is_a)out.push_back(row[x]);
+        else out.push_back(aligned_b[x]==wb?std::string{}:row[aligned_b[x]]);
+      }
+      for(size_t y:only_b)out.push_back(is_a?std::string{}:row[y]);
       summary(11,out);
       if(result.summary_limited[6])break;
     }
@@ -7373,21 +7406,24 @@ inline KeyedTableResult CompareKeyedTables(std::string_view a, std::string_view 
         if(result.matched()==1)summary(6,row_header);
         auto row=raw_key(l,ka);const auto rk=raw_key(r,kb);
         row.insert(row.end(),rk.begin(),rk.end());
+        const std::string row_status=result.schema_partial?(changed?"共通列変更あり":"共通列変更なし"):(changed?"変更あり":"変更なし");
         row.insert(row.end(),{std::to_string(li.at(k).front()+1),std::to_string(ri.at(k).front()+1),
             std::to_string(pairs.size()),std::to_string(row_changes[0]+row_changes[1]+row_changes[2]),
             std::to_string(row_changes[0]),std::to_string(row_changes[1]),std::to_string(row_changes[2]),
-            changed?"変更あり":"変更なし"});
+            row_status});
         summary(6,row);
         TableRow paired={std::to_string(li.at(k).front()+1),
                          std::to_string(ri.at(k).front()+1),
                          std::to_string(row_changes[0]+row_changes[1]+row_changes[2]),
-                         changed?"変更あり":"変更なし"};
+                         row_status};
         for(size_t j=0;j<ka.size();++j){
           paired.push_back(l[ka[j]]);paired.push_back(r[kb[j]]);
         }
         for(const auto& [x,y]:pairs){
           paired.push_back(l[x]);paired.push_back(r[y]);
         }
+        for(size_t x:only_a)paired.push_back(l[x]);
+        for(size_t y:only_b)paired.push_back(r[y]);
         if(changed){
           if(result.changed_keys==1)summary(9,paired_header);
           summary(9,paired);

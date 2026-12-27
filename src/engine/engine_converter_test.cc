@@ -1640,6 +1640,35 @@ TEST_F(EngineConverterTest, RekeyNativeVerbContinuationRawNeedsDictionaryFormWit
   EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(0).value,"資料を");
   EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(1).value,"資料を送る前にご確認ください");
 }
+TEST_F(EngineConverterTest, RekeyEvidenceActionRequiresExactPastWitness) {
+  auto backend=std::make_shared<MockConverter>();
+  EngineConverter converter(backend,request_,config_);
+  const std::string reading="しりょうをおくったことがわかったためごかくにんくdさい";
+  const std::string raw="shiryouwookuttakotogawakattatamegokakuninnkudsai";
+  composer_->SetPreeditTextForTestOnly(reading);
+  Segments segments;
+  AddSegmentWithSingleCandidate(&segments,"しりょうを","資料を");
+  AddSegmentWithSingleCandidate(&segments,"おくっ","送っ");
+  AddSegmentWithSingleCandidate(&segments,"た","た");
+  AddSegmentWithSingleCandidate(&segments,"ことがわかったため","ことが分かったため");
+  AddSegmentWithSingleCandidate(&segments,"ごかくにんくdさい","ご確認くdさい");
+  EXPECT_CALL(*backend,StartConversion(_,_))
+      .WillOnce(DoAll(SetArgPointee<1>(segments),Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  EXPECT_CALL(*backend,ConfirmRekeyNativePast(_,_)).WillOnce(Return(false));
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+  EXPECT_CALL(*backend,ConfirmRekeyNativePast(_,_)).WillRepeatedly(
+      [](const Segment& marker,const Segment* stem){return stem&&marker.key()=="た"&&stem->key()=="おくっ"&&stem->candidate(0).value=="送っ";});
+  EXPECT_EQ(converter.GetRekeyReversibleLivePreview(reading,raw),"資料を送ったことが分かったためご確認ください");
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,"shiryouwookuttakotogawakattatamegokakuninnkudasai").empty());
+  auto bad=segments;bad.mutable_conversion_segment(1)->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
+  SetSegments(bad,&converter);
+  EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading,raw).empty());
+  SetSegments(segments,&converter);
+  ASSERT_TRUE(converter.OfferRekeyMixedReadingCandidate(reading,raw));
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(0).value,"資料を");
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(1).value,"資料を送ったことが分かったためご確認ください");
+}
 TEST_F(EngineConverterTest, RekeyNativePastContinuationRawRequiresExactMarkerWitness) {
   auto backend=std::make_shared<MockConverter>();
   EngineConverter converter(backend,request_,config_);

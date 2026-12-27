@@ -440,6 +440,46 @@ inline constexpr Phrase kNativePoliteContinuationEndings[]={
     {"おてすうをおかけします","お手数をおかけします"},
     {"ごめいわくをおかけします","ご迷惑をおかけします"},
 };
+// A verified proposition can continue with an explicit evidence/reporting
+// clause, then an explicit action. The whole connector and action must be
+// physically present. No new assertion of fact or lexical stem is generated.
+inline constexpr Phrase kNativeEvidenceBridges[]={
+    {"ことをかくにんしたので","ことを確認したので"},
+    {"ことをかくにんしましたので","ことを確認しましたので"},
+    {"ことがわかったため","ことが分かったため"},
+    {"ことがわかりましたので","ことが分かりましたので"},
+    {"ときいているので","と聞いているので"},
+    {"とにんしきしているので","と認識しているので"},
+    {"とはんだんしたため","と判断したため"},
+    {"とおもいますので","と思いますので"},
+    {"というれんらくがあったので","という連絡があったので"},
+    {"かどうかわからないので","かどうか分からないので"},
+    {"かどうかわかりませんので","かどうか分かりませんので"},
+};
+inline constexpr View kEvidenceTerminalPrefixes[]={""};
+inline constexpr View kEvidenceTePrefixes[]={"いる","いない","いた","いなかった"};
+inline constexpr View kEvidenceNegativePrefixes[]={"ない","なかった"};
+inline constexpr View kEvidenceNominalPrefixes[]={"である","ではない","だった","ではなかった"};
+inline constexpr View kEvidenceAdjectiveKuPrefixes[]={"ない","なかった","なった"};
+template<size_t N>
+inline std::string NativeEvidenceActionTail(View key,const View (&prefixes)[N]){
+  std::optional<std::string> found;
+  for(View proposition:prefixes){
+    if(!key.starts_with(proposition))continue;
+    auto remainder=key.substr(proposition.size());
+    for(const auto& bridge:kNativeEvidenceBridges){
+      if(!remainder.starts_with(bridge.reading))continue;
+      auto action=remainder.substr(bridge.reading.size());
+      for(const auto& end:kNativePoliteContinuationEndings){
+        if(action!=end.reading)continue;
+        std::string value(proposition);value+=bridge.surface;value+=end.surface;
+        if(found&&*found!=value)return {};
+        found=std::move(value);
+      }
+    }
+  }
+  return found?std::move(*found):std::string{};
+}
 // Aspect + an explicitly typed causal/contrastive/conditional connector
 // + an explicitly typed request or response. The te/de stem has the same
 // independent dictionary witness as NativeTeTail; preserve negation,
@@ -467,7 +507,7 @@ inline std::string NativeTeContinuationTail(View key){
       found=std::move(value);
     }
   }
-  return found?std::move(*found):std::string{};
+  return found?std::move(*found):NativeEvidenceActionTail(key,kEvidenceTePrefixes);
 }
 inline std::string NativePoliteTail(View key){
   for(const auto& e:kNativePoliteEndings)if(e.reading==key)return std::string(e.surface);
@@ -533,7 +573,8 @@ inline std::string NativeNegativeTail(View key){
   };
   offer(kNativeNegativeReportHeads,kNativeTeReportEndings);
   offer(kNativeNegativeContinuationHeads,kNativePoliteContinuationEndings);
-  return !ambiguous&&found?std::move(*found):std::string{};
+  if(ambiguous)return {};
+  return found?std::move(*found):NativeEvidenceActionTail(key,kEvidenceNegativePrefixes);
 }
 // Shared judgement and reporting clauses only after an independently
 // confirmed complete native dictionary-form or completed past verb.
@@ -626,7 +667,9 @@ inline std::string NativeVerbContinuationTail(View key,bool past){
 inline std::string NativeTerminalTail(View key){
   for(const auto& e:kNativeTerminalEndings)if(e.reading==key)return std::string(e.surface);
   auto judgment=NativeVerbJudgementTail(key);
-  return judgment.empty()?NativeVerbContinuationTail(key,false):judgment;
+  if(!judgment.empty())return judgment;
+  auto continuation=NativeVerbContinuationTail(key,false);
+  return continuation.empty()?NativeEvidenceActionTail(key,kEvidenceTerminalPrefixes):continuation;
 }
 // Post-past clauses require a separately witnessed ta/da auxiliary and
 // the exact independent lexical stem. Never manufacture a past tense.
@@ -647,7 +690,9 @@ inline constexpr Phrase kNativePastEndings[]={
 inline std::string NativePastTail(View key){
   for(const auto& e:kNativePastEndings)if(e.reading==key)return std::string(e.surface);
   auto judgment=NativeVerbJudgementTail(key);
-  return judgment.empty()?NativeVerbContinuationTail(key,true):judgment;
+  if(!judgment.empty())return judgment;
+  auto continuation=NativeVerbContinuationTail(key,true);
+  return continuation.empty()?NativeEvidenceActionTail(key,kEvidenceTerminalPrefixes):continuation;
 }
 // Conditional requests require a real dictionary conjugation and the
 // explicit native ba marker; no condition is invented from free text.
@@ -667,6 +712,7 @@ inline constexpr Phrase kNativeConditionalEndings[]={
 };
 inline std::string NativeConditionalTail(View key){
   for(const auto& e:kNativeConditionalEndings)if(e.reading==key)return std::string(e.surface);
+  for(const auto& e:kNativePoliteContinuationEndings)if(e.reading==key)return std::string(e.surface);
   return {};
 }
 // Independently witnessed native nominal or terminal i-adjective predicates.
@@ -810,13 +856,16 @@ inline std::string NativePredicateContinuationTail(View key,const Phrase (&heads
 inline std::string NativePredicateSurface(View key,NativePredicateTail type){
   if(type==NativePredicateTail::kNominal){
     for(const auto& e:kNativeNominalEndings)if(e.reading==key)return std::string(e.surface);
-    return NativePredicateContinuationTail(key,kNativeNominalContinuationHeads);
+    auto continuation=NativePredicateContinuationTail(key,kNativeNominalContinuationHeads);
+    return continuation.empty()?NativeEvidenceActionTail(key,kEvidenceNominalPrefixes):continuation;
   }else if(type==NativePredicateTail::kAdjective){
     for(const auto& e:kNativeAdjectiveEndings)if(e.reading==key)return std::string(e.surface);
-    return NativePredicateContinuationTail(key,kNativeAdjectiveContinuationHeads);
+    auto continuation=NativePredicateContinuationTail(key,kNativeAdjectiveContinuationHeads);
+    return continuation.empty()?NativeEvidenceActionTail(key,kEvidenceTerminalPrefixes):continuation;
   }else if(type==NativePredicateTail::kAdjectiveKu){
     for(const auto& e:kNativeAdjectiveKuEndings)if(e.reading==key)return std::string(e.surface);
-    return NativePredicateContinuationTail(key,kNativeAdjectiveKuContinuationHeads);
+    auto continuation=NativePredicateContinuationTail(key,kNativeAdjectiveKuContinuationHeads);
+    return continuation.empty()?NativeEvidenceActionTail(key,kEvidenceAdjectiveKuPrefixes):continuation;
   }
   return {};
 }

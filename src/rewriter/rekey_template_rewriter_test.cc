@@ -2783,6 +2783,34 @@ TEST(RekeyKeyedTableDiffTest, CategoricalTransitionDirectionOnlyUniqueKeys) {
   EXPECT_EQ(CompareKeyedTables(a,b,o).error,"transition_group");
 }
 
+TEST(RekeyTemplateRewriterTest, KeyedSchemaDriftIsExplicitAndDoesNotInventValues) {
+  using rekey_tools::CompareKeyedTables;
+  using rekey_tools::KeyedTableOptions;
+  const std::string a="ID\t状態\t旧備考\n001\t未適用\t旧A\n002\t適用\t\n0007\t適用\t旧のみ";
+  const std::string b="新備考\tID\t状態\t部署\n新A\t001\t適用\t情シス\n\t002\t適用\t運用\n新のみ\t7\t適用\t情シス";
+  KeyedTableOptions o;o.key_b=1;
+  EXPECT_EQ(CompareKeyedTables(a,b,o).error,"columns");
+  o.allow_header_drift=true;
+  const auto r=CompareKeyedTables(a,b,o);
+  ASSERT_TRUE(r.error.empty());
+  EXPECT_TRUE(r.schema_partial);
+  EXPECT_EQ(r.common_columns,1);
+  EXPECT_EQ(r.only_a_columns,1);
+  EXPECT_EQ(r.only_b_columns,2);
+  EXPECT_EQ(r.changed_keys,1);
+  EXPECT_EQ(r.unchanged,1);
+  EXPECT_NE(r.outputs[14].find("Aのみ\t3\t旧備考"),std::string::npos);
+  EXPECT_NE(r.outputs[14].find("Bのみ\t\t\t1\t新備考"),std::string::npos);
+  EXPECT_NE(r.outputs[10].find("Aのみ:旧備考\tBのみ:新備考\tBのみ:部署"),std::string::npos);
+  EXPECT_NE(r.outputs[10].find("共通列変更なし"),std::string::npos);
+  EXPECT_NE(r.outputs[11].find("0007\t適用\t旧のみ"),std::string::npos);
+  EXPECT_NE(r.outputs[11].find("7\t適用\t\t新のみ\t情シス"),std::string::npos);
+  o.numeric_columns_a="3";EXPECT_EQ(CompareKeyedTables(a,b,o).error,"numeric_columns");
+  o.numeric_columns_a.clear();o.headers=false;EXPECT_EQ(CompareKeyedTables(a,b,o).error,"header_drift_requires_headers");
+  o.headers=true;o.key_b=0;
+  EXPECT_EQ(CompareKeyedTables("ID\t旧\n1\tx","ID\t新\n1\ty",o).error,"no_common_columns");
+}
+
 TEST(RekeyKeyedTableDiffTest, ReorderedHeadersPreserveIdsAndRejectDuplicateJoins) {
   using rekey_tools::CompareKeyedTables;
   using rekey_tools::KeyedTableOptions;
