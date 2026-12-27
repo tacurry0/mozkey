@@ -1707,6 +1707,47 @@ TEST(RekeyToolsTest, ColumnFillDownPreservesOriginalAndExplicitBoundaries) {
   o.fill_groups="2";EXPECT_EQ(TransformColumns("A\tB\nX\tY",o).error,"fill_groups");
 }
 
+TEST(RekeyToolsTest, MultiScheduleKeepsJobIdentityAndRejectsDuplicateWindows) {
+  using namespace rekey_tools;
+  const std::string head="ジョブID\t開始時刻\t終了上限時刻\t間隔（分）";
+  const auto a=GenerateScheduleGridBatch(head+"\n001\tunix:0\tunix:3600\t60\n002\tunix:0\tunix:3600\t60",0);
+  ASSERT_TRUE(a.error.empty());EXPECT_EQ(a.rows,4);EXPECT_EQ(a.rules,2);
+  auto t=ParseTable(a.text,'\t');EXPECT_EQ(t.rows[1][0],"001");EXPECT_EQ(t.rows[3].back(),"3");
+  auto o=ScheduleAuditOptions{};auto b=AuditGeneratedSchedule(a,"ジョブID\t時刻\n001\tunix:0\n002\tunix:0",o);
+  ASSERT_TRUE(b.error.empty());EXPECT_EQ(b.matched,2);EXPECT_EQ(b.plan_unmatched,2);
+  o.keys_b="";EXPECT_EQ(AuditGeneratedSchedule(a,"ジョブID\t時刻\n001\tunix:0",o).error,"requires_job_key");
+  auto duplicate=GenerateScheduleGridBatch(head+"\n001\tunix:0\tunix:3600\t60\n001\tunix:3600\tunix:7200\t60",0);
+  EXPECT_EQ(duplicate.error,"duplicate");EXPECT_EQ(duplicate.error_rule,3);
+}
+TEST(RekeyToolsTest, DirectGeneratedScheduleRespectsActualSchemaAndKeepsPlan) {
+  using namespace rekey_tools;
+  auto g=GenerateScheduleGrid("2026-12-24 00:00:00","2026-12-24 03:00:00",60,1,"001");
+  ASSERT_TRUE(g.error.empty());const auto snapshot=g.text;
+  ScheduleAuditOptions o;o.csv_b=true;o.time_b=1;o.keys_b="2";
+  auto r=AuditGeneratedSchedule(g,"時刻,ID\n2026-12-24 00:03:00,001\n2026-12-24 01:02:00,001",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.matched,2);EXPECT_EQ(r.plan_unmatched,2);EXPECT_EQ(g.text,snapshot);
+  o.header=false;o.csv_b=false;o.time_b=1;o.keys_b="";
+  r=AuditGeneratedSchedule(g,"2026-12-24 00:00:00",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.matched,1);EXPECT_EQ(r.plan_unmatched,3);
+}
+TEST(RekeyToolsTest, ScheduleGridExplicitBoundariesAndActualMatching) {
+  using namespace rekey_tools;
+  auto g=GenerateScheduleGrid("2026-12-24 00:00:00","2026-12-24 03:30:00",60,1,"001");
+  ASSERT_TRUE(g.error.empty());EXPECT_EQ(g.rows,4);EXPECT_FALSE(g.end_on_grid);
+  EXPECT_TRUE(g.text.ends_with("001\t2026-12-24 03:00:00+09:00"));
+  ScheduleAuditOptions o;auto r=AuditSchedule(g.text,"ジョブID\t時刻\n001\t2026-12-24 00:03:00+09:00",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.matched,1);EXPECT_EQ(r.plan_unmatched,3);
+  EXPECT_FALSE(GenerateScheduleGrid("unix:0","unix:999999",1,1,"001").error.empty());
+}
+TEST(RekeyToolsTest, MultiSourceIssueQueueKeepsReferencesAndScope) {
+  using namespace rekey_tools;
+  std::array<ManyStackInput,3> a={{{"ID\t値\n001\t1\n002\t2\n002\t3\n\t5\n003\t4\n004\t5",false},{"ID,値\n001,1.01\n003,9\n004,bad",true},{"ID\t値\n001\t1\n003\t4\n004\t5",false}}};
+  const auto r=CoverManyTables(a,{"ID"},{"値"},{"値"},"0.02");
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.issues,4);
+  auto t=ParseTable(r.issue_text,'\t');ASSERT_TRUE(t.error.empty());ASSERT_EQ(t.rows.size(),5);
+  EXPECT_EQ(t.rows[1][0],"002");EXPECT_EQ(t.rows[1][t.rows[1].size()-3],"表B・表C");EXPECT_EQ(t.rows[1][t.rows[1].size()-2],"表A");
+  EXPECT_EQ(t.rows[2].back(),"表A");EXPECT_EQ(t.rows[3][t.rows[3].size()-4],"差分");EXPECT_EQ(t.rows[4][t.rows[4].size()-4],"保留：数値不正");
+}
 TEST(RekeyToolsTest, MultiSourceCoverageSummaryAndPatternsNeverCountBlankKeys) {
   using namespace rekey_tools;
   std::array<ManyStackInput,3> a={{{"ID\t状態\n001\tA\n001\tB\n002\tX\n\tY",false},{"ID,状態\n001,A\n003,X",true},{"ID\t状態\n002\tX\n003\tX",false}}};

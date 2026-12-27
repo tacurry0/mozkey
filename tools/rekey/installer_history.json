@@ -918,6 +918,20 @@
     "product": "{CC00B6C6-E7AC-4A50-8326-8D427D318683}",
     "upgrade": "{C4E6D9B2-7A13-4F85-9D20-8B6A3C7E14F5}"
   },
+  "Previous0805": {
+    "repository": "tacurry0/mozkey",
+    "commit": "e2c30736aea74949e3f81fedb320d910199df620",
+    "run": 52113608650,
+    "artifact": 17980511939,
+    "archive_sha256": "edeee9eac0dd298b40c20a6b87de7ac029cc9e1d343c9525c211993ecd34af28",
+    "archive_bytes": 118852859,
+    "sha256": "65aa0f7d8829cdb76daa8659275758cc82c6edb1349fa67bac40225b460614e5",
+    "bytes": 118775808,
+    "name": "Rekey",
+    "version": "102.8.5",
+    "product": "{BC713EAF-9848-43ED-A58B-A14E4DA5EE38}",
+    "upgrade": "{C4E6D9B2-7A13-4F85-9D20-8B6A3C7E14F5}"
+  },
   "Peer": {
     "repository": "tacurry0/mozkey",
     "commit": "06eeacc1e766495368376093da4101a65296e517",

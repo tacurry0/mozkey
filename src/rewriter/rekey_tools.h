@@ -4872,8 +4872,9 @@ inline ManyStackResult StackManyTables(std::span<const ManyStackInput> input,boo
 // keys never match and remain separately traceable by source and row.
 // Column order and schema beyond the explicit key do not affect identity.
 struct ManyCoverageResult{
-  std::string text,error,summary_text,pattern_text;
-  size_t error_source=0,error_row=0,keys=0,all=0,partial=0,duplicates=0,blank=0;
+  std::string text,error,summary_text,pattern_text,issue_text;
+  size_t error_source=0,error_row=0,keys=0,all=0,partial=0,duplicates=0,blank=0,issues=0;
+  bool issue_limit=false;
   size_t value_equal=0,value_changed=0,value_held=0,value_within=0;
   bool formula_like=false;
 };
@@ -4932,31 +4933,39 @@ inline ManyCoverageResult CoverManyTables(std::span<const ManyStackInput> inputs
   auto heading=[&](std::string base){std::string h=base;for(size_t i=2;!used.insert(h).second;++i)h=base+"_"+std::to_string(i);return h;};
   TableRow header=keys;header.push_back(heading("照合状態"));
   for(size_t s=0;s<inputs.size();++s){std::string name="表";name+=static_cast<char>('A'+s);header.push_back(heading(name+"件数"));header.push_back(heading(name+"元レコード"));}
-  auto append=[&](const TableRow& row){
-    if(!r.text.empty())r.text+='\n';
+  auto append=[&](std::string& target,const TableRow& row){
+    if(!target.empty())target+='\n';
     for(size_t j=0;j<row.size();++j){
-      if(j)r.text+='\t';const auto& v=row[j];const auto q=v.find_first_not_of(" \t\r\n");
+      if(j)target+='\t';const auto& v=row[j];const auto q=v.find_first_not_of(" \t\r\n");
       r.formula_like|=q!=v.npos&&std::string_view("=+-@").find(v[q])!=std::string_view::npos;
-      bool quote=v.find_first_of("\t\r\n\"")!=v.npos;if(quote)r.text+='"';
-      for(char ch:v){if(ch=='"')r.text+='"';r.text+=ch;if(r.text.size()>kMaxOutput)return false;}
-      if(quote)r.text+='"';
-    }return r.text.size()<=kMaxOutput;
+      bool quote=v.find_first_of("\t\r\n\"")!=v.npos;if(quote)target+='"';
+      for(char ch:v){if(ch=='"')target+='"';target+=ch;if(target.size()>kMaxOutput)return false;}
+      if(quote)target+='"';
+    }return target.size()<=kMaxOutput;
   };
   if(!values.empty()){
     header.push_back(heading("値照合"));header.push_back(heading("差分列"));
     for(size_t s=0;s<inputs.size();++s){std::string name="表";name+=static_cast<char>('A'+s);for(const auto& v:values)header.push_back(heading(name+"："+v));}
     for(const auto& v:numeric){header.push_back(heading(v+"：最小"));header.push_back(heading(v+"：最大"));header.push_back(heading(v+"：最大差"));}
   }
-  if(!append(header))return fail("limit");
+  if(!append(r.text,header))return fail("limit");
+  TableRow issue_header=header;
+  issue_header.push_back(heading("要確認理由"));
+  issue_header.push_back(heading("未出現表"));
+  issue_header.push_back(heading("重複表"));
+  issue_header.push_back(heading("空欄キーの表"));
+  if(!append(r.issue_text,issue_header)){r.issue_limit=true;r.issue_text.clear();}
+  const unsigned full=(1u<<inputs.size())-1;
+  auto sources=[&](unsigned mask){std::string out;for(size_t s=0;s<inputs.size();++s)if(mask&(1u<<s)){if(!out.empty())out+="・";out+="表";out+=static_cast<char>('A'+s);}return out.empty()?std::string("なし"):out;};
   for(const auto& item:items){
-    TableRow out=item.key;size_t present=0;bool dup=false;unsigned mask=0;
+    TableRow out=item.key;size_t present=0;bool dup=false;unsigned mask=0,duplicate_mask=0,blank_mask=0;
     for(size_t s=0;s<inputs.size();++s){
       const auto count=item.rows[s].size();auto& a=summary[s];a.records+=count;
-      if(item.blank){a.blank+=count;continue;}
+      if(item.blank){a.blank+=count;if(count)blank_mask|=1u<<s;continue;}
       if(count){
         ++present;mask|=1u<<s;++a.present;
         if(count==1)++a.unique;
-        else{dup=true;++a.duplicate_keys;a.duplicate_records+=count;}
+        else{dup=true;duplicate_mask|=1u<<s;++a.duplicate_keys;a.duplicate_records+=count;}
       }
     }
     if(!item.blank){++patterns[mask];if(dup)++pattern_duplicates[mask];}
@@ -4968,6 +4977,7 @@ inline ManyCoverageResult CoverManyTables(std::span<const ManyStackInput> inputs
       out.push_back(item.blank&&list.empty()?"":std::to_string(list.size()));
       std::string refs;for(auto j:list){if(!refs.empty())refs+=",";refs+=std::to_string(j);}out.push_back(std::move(refs));
     }
+    std::string value_issue;
     if(!values.empty()){
       std::string status,diff;
       std::map<std::string,ManyNumericRange> ranges;
@@ -4998,12 +5008,29 @@ inline ManyCoverageResult CoverManyTables(std::span<const ManyStackInput> inputs
           else{status="一致";++r.value_equal;}
         }
       }
+      if(!item.blank&&!dup&&present==inputs.size()&&status!="一致"&&status!="許容範囲内")value_issue=status;
       out.push_back(std::move(status));out.push_back(std::move(diff));
       for(size_t s=0;s<inputs.size();++s)for(size_t col=0;col<values.size();++col)
         out.push_back(item.rows[s].size()==1?item.first_values[s][col]:"");
       for(const auto& v:numeric){const auto it=ranges.find(v);if(it==ranges.end())out.insert(out.end(),3,"");else{out.push_back(it->second.low);out.push_back(it->second.high);out.push_back(it->second.span);}}
     }
-    if(!append(out))return fail("limit");
+    if(!append(r.text,out))return fail("limit");
+    // The action list is a lossless subset of the detail (same columns
+    // and record references), not a guessed merged inventory.
+    std::string reason;
+    if(item.blank)reason="キー空欄";
+    else{
+      if(mask!=full)reason="未出現";
+      if(dup){if(!reason.empty())reason+="・";reason+="重複";}
+      if(!value_issue.empty())reason=value_issue;
+    }
+    if(!reason.empty()){
+      ++r.issues;out.push_back(reason);
+      out.push_back(item.blank?"":sources(full^mask));
+      out.push_back(item.blank?"":sources(duplicate_mask));
+      out.push_back(item.blank?sources(blank_mask):"");
+      if(!r.issue_limit&&!append(r.issue_text,out)){r.issue_limit=true;r.issue_text.clear();}
+    }
   }
   // Aggregate distinct nonblank keys. Blank keys have no identity, and
   // duplicate records are not silently reduced to one row.
@@ -5014,8 +5041,6 @@ inline ManyCoverageResult CoverManyTables(std::span<const ManyStackInput> inputs
       r.summary_text+='\t'+std::to_string(n);
   }
   r.pattern_text="出現する表\t未出現の表\tキー数\t重複を含むキー数";
-  const unsigned full=(1u<<inputs.size())-1;
-  auto sources=[&](unsigned mask){std::string out;for(size_t s=0;s<inputs.size();++s)if(mask&(1u<<s)){if(!out.empty())out+="・";out+="表";out+=static_cast<char>('A'+s);}return out.empty()?std::string("なし"):out;};
   for(unsigned mask=1;mask<=full;++mask)if(patterns[mask]){
     r.pattern_text+='\n'+sources(mask)+'\t'+sources(full^mask)+'\t'+std::to_string(patterns[mask])+'\t'+std::to_string(pattern_duplicates[mask]);
   }
@@ -9309,6 +9334,75 @@ inline RecoveryPointResult CompareRecoveryPoints(std::string_view targets,
   return r;
 }
 
+// Generate a planned schedule only from an explicitly supplied range,
+// job key and fixed interval. The output is a new TSV; it is not evidence
+// of real executions, and no scheduling service or input table is changed.
+struct ScheduleGridResult {
+  std::string text,error;size_t rows=0,rules=0,error_rule=0;bool end_on_grid=false,formula_like=false;
+};
+inline ScheduleGridResult GenerateScheduleGrid(std::string_view start,std::string_view end,
+    int minutes,int zone,std::string_view job){
+  ScheduleGridResult r;
+  auto fail=[](std::string reason){ScheduleGridResult x;x.error=std::move(reason);return x;};
+  if(zone<0||zone>2||minutes<1||minutes>527040||job.empty()||job.size()>256||
+     job.find_first_not_of(" \t\r\n")==job.npos||job.find_first_of("\t\r\n")!=job.npos||
+     job.find('\0')!=job.npos)return fail("input");
+  const auto first=IntervalEndpoint(start,zone),last=IntervalEndpoint(end,zone);
+  if(!first||!last||*last<*first||*last>INT64_MAX-9LL*3600000000000LL||
+     (*first<0&&*last>INT64_MAX+*first))return fail("time");
+  const int64_t span=*last-*first,step=int64_t{minutes}*60000000000LL;
+  const int64_t count=span/step+1;
+  // Existing schedule audit allows 2048 records including header.
+  if(count>2047)return fail("rows");
+  r.rows=static_cast<size_t>(count);r.rules=1;r.end_on_grid=span%step==0;
+  const auto pos=job.find_first_not_of(' ');r.formula_like=pos!=job.npos&&std::string_view("=+-@").find(job[pos])!=std::string_view::npos;
+  std::string key;
+  if(job.find('"')!=job.npos){key+='"';for(char ch:job){if(ch=='"')key+='"';key+=ch;}key+='"';}
+  else key=job;
+  r.text="ジョブID\t時刻";
+  for(int64_t i=0;i<count;++i){
+    const auto at=*first+i*step;
+    r.text+='\n'+key+'\t'+FormatTimestamp(at).jst;
+    if(r.text.size()>262144)return fail("size");
+  }
+  return r;
+}
+// Multiple explicitly supplied time windows, with each planned record
+// traceable to its rule. Equal timestamps for different job IDs are fine;
+// overlapping schedules for the same exact ID are ambiguous and rejected.
+inline ScheduleGridResult GenerateScheduleGridBatch(std::string_view rules,int zone){
+  ScheduleGridResult r;
+  auto fail=[](std::string reason,size_t row=0){ScheduleGridResult x;x.error=std::move(reason);x.error_rule=row;return x;};
+  if(rules.empty()||rules.size()>262144||zone<0||zone>2)return fail("input");
+  const auto table=ParseTable(rules,'\t');
+  if(!table.error.empty()||table.rows.size()<2||table.rows.size()>33)return fail("rules");
+  if(table.rows[0]!=TableRow({"ジョブID","開始時刻","終了上限時刻","間隔（分）"}))return fail("header",1);
+  std::set<std::pair<std::string,std::string>> seen;
+  r.text="ジョブID\t時刻\t予定元ルール";r.end_on_grid=true;
+  for(size_t j=1;j<table.rows.size();++j){
+    const auto& row=table.rows[j];
+    if(row.size()!=4)return fail("columns",j+1);
+    int minutes=0;const auto raw=std::string_view(row[3]);
+    if(raw.empty()||raw.size()>6)return fail("interval",j+1);
+    for(const char c:raw){if(c<'0'||c>'9')return fail("interval",j+1);minutes=minutes*10+c-'0';}
+    const auto g=GenerateScheduleGrid(row[1],row[2],minutes,zone,row[0]);
+    if(!g.error.empty())return fail(g.error,j+1);
+    if(g.rows>2047-r.rows)return fail("rows",j+1);
+    const auto list=ParseTable(g.text,'\t');
+    if(!list.error.empty()||list.rows.size()!=g.rows+1)return fail("generated",j+1);
+    for(size_t i=1;i<list.rows.size();++i){
+      const auto& item=list.rows[i];
+      if(item.size()!=2||!seen.emplace(item[0],item[1]).second)return fail("duplicate",j+1);
+      std::string key;
+      if(item[0].find('"')!=item[0].npos){key+='"';for(char ch:item[0]){if(ch=='"')key+='"';key+=ch;}key+='"';}
+      else key=item[0];
+      r.text+='\n'+key+'\t'+item[1]+'\t'+std::to_string(j+1);
+      if(r.text.size()>262144)return fail("size",j+1);
+    }
+    ++r.rules;r.rows+=g.rows;r.end_on_grid&=g.end_on_grid;r.formula_like|=g.formula_like;
+  }
+  return r;
+}
 struct ScheduleAuditOptions {
   bool csv_a=false,csv_b=false,header=true;
   std::string keys_a="1",keys_b="1";
@@ -9433,6 +9527,26 @@ inline ScheduleAuditResult AuditSchedule(std::string_view planned,std::string_vi
   };
   if(!output(r.plan,ar,aa,br,o.time_b,false)||!output(r.actual,br,bb,ar,o.time_a,true))return fail("limit");
   return r;
+}
+
+// Directly audit an explicit generated schedule against the supplied actual
+// records. The generated table is immutable, with known schema. Respect
+// the actual input's chosen key/time/format/zone and header option.
+inline ScheduleAuditResult AuditGeneratedSchedule(const ScheduleGridResult& generated,
+    std::string_view actual,ScheduleAuditOptions options){
+  if(!generated.error.empty()||generated.text.empty()||!generated.rows){
+    ScheduleAuditResult r;r.error="generated";return r;
+  }
+  options.csv_a=false;options.zone_a=0;options.time_a=2;
+  if(generated.rules>1&&LedgerBlank(options.keys_b)){ScheduleAuditResult r;r.error="requires_job_key";return r;}
+  options.keys_a=LedgerBlank(options.keys_b)?"":"1";
+  std::string_view planned=generated.text;
+  if(!options.header){
+    const auto at=planned.find('\n');
+    if(at==planned.npos){ScheduleAuditResult r;r.error="generated";return r;}
+    planned.remove_prefix(at+1);
+  }
+  return AuditSchedule(planned,actual,options);
 }
 
 // Batch report calculations from user supplied measurements only. Keep source

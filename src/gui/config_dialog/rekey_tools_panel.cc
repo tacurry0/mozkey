@@ -2021,13 +2021,54 @@ class Tools final : public QDialog {
     auto* form=new QFormLayout;auto* early=new QSpinBox;early->setObjectName("rekeyScheduleEarly");early->setRange(0,1440);early->setValue(5);
     auto* late=new QSpinBox;late->setObjectName("rekeyScheduleLate");late->setRange(0,1440);late->setValue(30);
     form->addRow(QStringLiteral("予定より前の許容分"),early);form->addRow(QStringLiteral("予定より後の許容分"),late);v->addLayout(form);
-    auto* view=new QComboBox;view->setObjectName("rekeyScheduleView");view->addItems({QStringLiteral("予定表の照合結果"),QStringLiteral("実績表の照合結果")});v->addWidget(view);
+    auto* generator=new QCheckBox(QStringLiteral("定期間隔の予定表を作成"));generator->setObjectName("rekeyScheduleGridToggle");v->addWidget(generator);
+    auto* grid_box=new QWidget;grid_box->setObjectName("rekeyScheduleGridBox");grid_box->hide();auto* grid_form=new QFormLayout(grid_box);
+    auto field=[&](const char* id,const QString& title,const QString& example){auto* q=new QLineEdit;q->setObjectName(id);q->setPlaceholderText(example);q->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);grid_form->addRow(title,q);return q;};
+    auto* start=field("rekeyScheduleGridStart",QStringLiteral("開始時刻"),QStringLiteral("2026-12-24 00:00:00"));
+    auto* end=field("rekeyScheduleGridEnd",QStringLiteral("終了上限時刻"),QStringLiteral("2026-12-24 23:00:00"));
+    auto* job=field("rekeyScheduleGridJob",QStringLiteral("ジョブID"),QStringLiteral("Snapshot"));
+    auto* interval=new QSpinBox;interval->setObjectName("rekeyScheduleGridMinutes");interval->setRange(1,527040);interval->setValue(60);grid_form->addRow(QStringLiteral("間隔（分）"),interval);
+    auto* multi=new QCheckBox(QStringLiteral("複数ジョブ・期間を表で指定"));multi->setObjectName("rekeyScheduleGridMulti");grid_form->addRow(multi);
+    auto* multi_rules=new QPlainTextEdit;multi_rules->setObjectName("rekeyScheduleGridRules");multi_rules->setMinimumHeight(100);multi_rules->setLineWrapMode(QPlainTextEdit::NoWrap);multi_rules->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    multi_rules->setPlaceholderText(QStringLiteral("ジョブID\t開始時刻\t終了上限時刻\t間隔（分）\n001\t2026-12-24 00:00:00\t2026-12-24 23:00:00\t60\n002\t2026-12-24 02:00:00\t2026-12-24 22:00:00\t120"));
+    grid_form->addRow(multi_rules);multi_rules->hide();
+    connect(multi,&QCheckBox::toggled,this,[=](bool checked){multi_rules->setVisible(checked);for(auto* q:{start,end,job})q->setEnabled(!checked);interval->setEnabled(!checked);});
+    auto* generate=new QPushButton(QStringLiteral("予定表を生成（コピー用）"));generate->setObjectName("rekeyScheduleGridRun");grid_form->addRow(generate);
+    auto* direct=new QPushButton(QStringLiteral("生成予定と実績Bを直接照合"));direct->setObjectName("rekeyScheduleGridAudit");grid_form->addRow(direct);v->addWidget(grid_box);
+    connect(generator,&QCheckBox::toggled,grid_box,&QWidget::setVisible);
+    auto* view=new QComboBox;view->setObjectName("rekeyScheduleView");view->addItems({QStringLiteral("予定表の照合結果"),QStringLiteral("実績表の照合結果"),QStringLiteral("生成した予定表")});v->addWidget(view);
     auto* status=Hint(QString());status->setObjectName("rekeyScheduleStatus");status->setTextFormat(Qt::PlainText);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyScheduleOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
     auto result=std::make_shared<rekey_tools::ScheduleAuditResult>();
-    auto show=[=]{const auto& t=view->currentIndex()==0?result->plan:result->actual;output->setPlainText(QString::fromUtf8(t.data(),t.size()));};
+    auto generated=std::make_shared<rekey_tools::ScheduleGridResult>();
+    auto generate_plan=[=]{return multi->isChecked()?rekey_tools::GenerateScheduleGridBatch(multi_rules->toPlainText().toUtf8().toStdString(),a.zone->currentIndex()):rekey_tools::GenerateScheduleGrid(start->text().toUtf8().toStdString(),end->text().toUtf8().toStdString(),interval->value(),a.zone->currentIndex(),job->text().toUtf8().toStdString());};
+    auto show=[=]{const auto& t=view->currentIndex()==0?result->plan:view->currentIndex()==1?result->actual:generated->text;output->setPlainText(QString::fromUtf8(t.data(),t.size()));};
+    connect(generate,&QPushButton::clicked,this,[=]{
+      *result={};*generated=generate_plan();
+      view->setCurrentIndex(2);show();
+      if(!generated->error.empty()){status->setText(QStringLiteral("開始・終了・間隔・ジョブID・同一予定の重複を確認（%1 / ルール %2行）").arg(QString::fromStdString(generated->error)).arg(qulonglong(generated->error_rule)));return;}
+      QString msg=QStringLiteral("予定 %1件（%2ルール）を生成。時差は予定表Aの設定、出力はJST明記。実績ではありません。必要ならコピーしてAへ貼り付けてください。").arg(qulonglong(generated->rows)).arg(qulonglong(generated->rules));
+      if(!generated->end_on_grid)msg+=QStringLiteral("\n終了上限は間隔の途中です。上限を超える予定は生成していません。");
+      if(generated->formula_like)msg+=QStringLiteral("\nExcelの貼り付け先は文字列形式にしてください。");status->setText(msg);
+    });
+    connect(direct,&QPushButton::clicked,this,[=]{
+      *result={};*generated=generate_plan();
+      if(!generated->error.empty()){view->setCurrentIndex(2);show();status->setText(QStringLiteral("予定生成を停止：開始・終了・間隔・ジョブID・重複を確認（%1 / ルール %2行）").arg(QString::fromStdString(generated->error)).arg(qulonglong(generated->error_rule)));return;}
+      rekey_tools::ScheduleAuditOptions o;
+      o.csv_b=b.format->currentIndex()==1;o.header=header->isChecked();o.zone_b=b.zone->currentIndex();o.keys_b=b.keys->text().toUtf8().toStdString();o.time_b=b.time->value();o.early_minutes=early->value();o.late_minutes=late->value();
+      *result=rekey_tools::AuditGeneratedSchedule(*generated,b.text->toPlainText().toUtf8().toStdString(),o);
+      view->setCurrentIndex(0);show();const auto& r=*result;
+      if(!r.error.empty()){status->setText(QStringLiteral("予定表は生成済み。実績Bの列・形式・上限を確認（%1）").arg(QString::fromStdString(r.error)));return;}
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      QString msg=QStringLiteral("生成予定 %1件 / 実績B %2件 / 一意照合 %3件（早い %4 / 一致 %5 / 遅い %6）\n実績記録なし %7 / 予定なし %8 / 保留 A %9・B %10 / 実績時刻不正 %11・キー空欄 %12\n入力資料内の照合です。実際の取得成功・復元可否は別途確認してください。")
+        .arg(n(r.plan_rows)).arg(n(r.actual_rows)).arg(n(r.matched)).arg(n(r.early)).arg(n(r.on_time)).arg(n(r.late)).arg(n(r.plan_unmatched)).arg(n(r.actual_unmatched)).arg(n(r.plan_held)).arg(n(r.actual_held)).arg(n(r.actual_invalid)).arg(n(r.actual_blank));
+      if(!generated->end_on_grid)msg+=QStringLiteral("\n終了上限は間隔の途中です。上限を超える予定は生成していません。");
+      if(r.formula_like||generated->formula_like)msg+=QStringLiteral("\nExcelの貼り付け先は文字列形式にしてください。");
+      status->setText(msg);
+    });
     auto* run=Action(v,QStringLiteral("予定と実績を照合する"),[=]{
       rekey_tools::ScheduleAuditOptions o;o.csv_a=a.format->currentIndex()==1;o.csv_b=b.format->currentIndex()==1;o.header=header->isChecked();o.zone_a=a.zone->currentIndex();o.zone_b=b.zone->currentIndex();o.keys_a=a.keys->text().toUtf8().toStdString();o.keys_b=b.keys->text().toUtf8().toStdString();o.time_a=a.time->value();o.time_b=b.time->value();o.early_minutes=early->value();o.late_minutes=late->value();
+      *generated={};if(view->currentIndex()==2)view->setCurrentIndex(0);
       *result=rekey_tools::AuditSchedule(a.text->toPlainText().toUtf8().toStdString(),b.text->toPlainText().toUtf8().toStdString(),o);
       auto n=[](size_t x){return static_cast<qulonglong>(x);};const auto& r=*result;
       if(!r.error.empty())status->setText(QStringLiteral("表の形式・列番号・入力上限を確認してください。問題レコード：%1").arg(n(r.error_row)));
@@ -2039,7 +2080,10 @@ class Tools final : public QDialog {
     });run->setObjectName("rekeyScheduleRun");v->addWidget(status);v->addWidget(output,1);
     auto* copy=Action(v,QStringLiteral("表示内容をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyScheduleCopy");copy->setEnabled(false);
     connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
-    auto clear=[=]{*result={};output->clear();status->clear();};
+    auto clear=[=]{*result={};*generated={};output->clear();status->clear();};
+    for(auto* q:{start,end,job})connect(q,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    connect(interval,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    connect(multi,&QCheckBox::toggled,this,[=](bool){clear();});connect(multi_rules,&QPlainTextEdit::textChanged,this,clear);
     for(auto side:{a,b}){connect(side.text,&QPlainTextEdit::textChanged,this,clear);connect(side.keys,&QLineEdit::textChanged,this,[=](const QString&){clear();});for(auto* q:{side.format,side.zone})connect(q,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});connect(side.time,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});}
     for(auto* q:{early,late})connect(q,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
     v->addWidget(Hint(QStringLiteral("指定した時間幅の内側で両方が一意に対応する場合だけ照合します。時刻不正の同一キー・候補重複は保留。予定なし／実績なしは入力資料内の判定で、実行失敗や成功は断定しません。元の行と時刻は保持。保存・通信・設定変更なし。")));v->addStretch();
@@ -2722,7 +2766,7 @@ class Tools final : public QDialog {
     auto* coverage_values=new QPlainTextEdit;coverage_values->setObjectName("rekeyStackCoverageValues");coverage_values->setPlaceholderText(QStringLiteral("比較する値の列名（任意、1行ずつ。空欄なら出現数のみ）"));coverage_values->setMaximumHeight(65);coverage_values->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);coverage_values->hide();v->addWidget(coverage_values);
     auto* numeric_fields=new QPlainTextEdit;numeric_fields->setObjectName("rekeyStackNumericFields");numeric_fields->setPlaceholderText(QStringLiteral("数値として比較する列名（任意、上記比較列のうち1行ずつ）"));numeric_fields->setMaximumHeight(55);numeric_fields->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);numeric_fields->hide();v->addWidget(numeric_fields);
     auto* numeric_tolerance=new QLineEdit("0");numeric_tolerance->setObjectName("rekeyStackNumericTolerance");numeric_tolerance->setPlaceholderText(QStringLiteral("最大値−最小値の許容差（同じ単位、初期値0）"));numeric_tolerance->setToolTip(QStringLiteral("全表の最大値−最小値で比較。単位換算は行いません。"));numeric_tolerance->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);numeric_tolerance->hide();v->addWidget(numeric_tolerance);
-    auto* coverage_view=new QComboBox;coverage_view->setObjectName("rekeyStackCoverageView");coverage_view->addItems({QStringLiteral("キー別の照合明細"),QStringLiteral("表別の出現・欠落集計"),QStringLiteral("共通・片側の出現パターン")});coverage_view->hide();v->addWidget(coverage_view);
+    auto* coverage_view=new QComboBox;coverage_view->setObjectName("rekeyStackCoverageView");coverage_view->addItems({QStringLiteral("キー別の照合明細"),QStringLiteral("表別の出現・欠落集計"),QStringLiteral("共通・片側の出現パターン"),QStringLiteral("差分・要確認のみ")});coverage_view->hide();v->addWidget(coverage_view);
     auto* status=Hint(QString());status->setObjectName("rekeyStackStatus");status->setTextFormat(Qt::PlainText);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyStackOutput");output->setReadOnly(true);output->setMinimumHeight(100);output->setLineWrapMode(QPlainTextEdit::NoWrap);
     auto* run=Action(v,QStringLiteral("列名で縦結合する"),[=]{
@@ -2744,11 +2788,13 @@ class Tools final : public QDialog {
           if(!numeric_fields->toPlainText().isEmpty())for(const auto& key:numeric_fields->toPlainText().split('\n'))numeric.push_back(key.toUtf8().toStdString());
           const auto r=rekey_tools::CoverManyTables(inputs,keys,values,numeric,numeric_tolerance->text().toUtf8().toStdString());
           if(!r.error.empty()){status->setText(QStringLiteral("照合列・表 %1・%2 レコードの入力を確認（%3）").arg(r.error_source?QString(QChar::fromLatin1('A'+r.error_source-1)):QStringLiteral("全体")).arg(qulonglong(r.error_row)).arg(QString::fromStdString(r.error)));return;}
-          const auto& shown=coverage_view->currentIndex()==1?r.summary_text:coverage_view->currentIndex()==2?r.pattern_text:r.text;
+          if(coverage_view->currentIndex()==3&&r.issue_limit){status->setText(QStringLiteral("要確認 %1行：結果が大きすぎます。照合対象を絞って再実行してください。").arg(qulonglong(r.issues)));return;}
+          const auto& shown=coverage_view->currentIndex()==1?r.summary_text:coverage_view->currentIndex()==2?r.pattern_text:coverage_view->currentIndex()==3?r.issue_text:r.text;
           output->setPlainText(QString::fromUtf8(shown.data(),shown.size()));
           QString msg=QStringLiteral("キー %1 / 全表 %2 / 一部 %3 / 重複キー %4 / 空欄キー行 %5").arg(qulonglong(r.keys)).arg(qulonglong(r.all)).arg(qulonglong(r.partial)).arg(qulonglong(r.duplicates)).arg(qulonglong(r.blank));
           if(!values.empty())msg+=QStringLiteral("\n値比較：一致 %1 / 差分 %2 / 保留 %3（重複・未出現・空欄・数値不正は判定しない）").arg(qulonglong(r.value_equal)).arg(qulonglong(r.value_changed)).arg(qulonglong(r.value_held));
           if(!numeric.empty())msg+=QStringLiteral("\n許容範囲内 %1（最大値−最小値、単位換算なし）").arg(qulonglong(r.value_within));
+          msg+=QStringLiteral("\n要確認 %1行（未出現・重複・差分・値保留・空欄キー）").arg(qulonglong(r.issues));
           if(r.formula_like)msg+=QStringLiteral("\n式に見える項目があります。貼り付け先を文字列に設定してください。");
           status->setText(msg);return;
         }

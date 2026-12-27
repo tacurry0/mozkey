@@ -580,6 +580,24 @@ constexpr Pair kLongAuxiliaryEndings[] = {
     {"しなおしたところかいぜんしました","し直したところ改善しました"},
     {"しているとちゅうです","している途中です"},
     {"しているところです","しているところです"},
+    // Scheduling, pending decisions and conditional follow-up. Preserve tense and negation.
+    {"することになっています","することになっています"},
+    {"するよていになっています","する予定になっています"},
+    {"するよていでした","する予定でした"},
+    {"するひつようがあるでしょうか","する必要があるでしょうか"},
+    {"するひつようはないでしょうか","する必要はないでしょうか"},
+    {"するかどうかけんとうしています","するかどうか検討しています"},
+    {"するかどうかはきまっていません","するかどうかは決まっていません"},
+    {"するようにおねがいいたします","するようにお願いいたします"},
+    {"するようにしていただけますか","するようにしていただけますか"},
+    {"するようにしています","するようにしています"},
+    {"しないようにしてください","しないようにしてください"},
+    {"しないことになっています","しないことになっています"},
+    {"しなかったためかくにんします","しなかったため確認します"},
+    {"するばあいはれんらくしてください","する場合は連絡してください"},
+    {"しないばあいはれんらくしてください","しない場合は連絡してください"},
+    {"したられんらくしてください","したら連絡してください"},
+    {"したらかくにんしてください","したら確認してください"},
       // Short honorific constructions omit して but require explicit ご.
       {"いただけますか", "いただけますか"},
       {"いただけませんか", "いただけませんか"},
@@ -694,6 +712,58 @@ std::optional<Suggestion> RepairNativeHonorific(View key, View native_top) {
                     repair.ConfidentPreview(),std::move(repair.preview_prefix)};
 }
 
+// Maximum-strength long auxiliary recovery for two independent physical
+// key repeats. Require exactly two internal duplicated kana, a complete
+// long ending, unchanged first and last two kana, and distinct repeat
+// sites. No arbitrary two-edit spelling, deletion, polarity or tense change.
+bool DoubleRepeatedLongEnding(View typed,View target) {
+  if(!IsKana(typed)||!IsKana(target)||target.size()<9*kKana||
+     typed.size()!=target.size()+2*kKana||
+     !typed.starts_with(target.substr(0,2*kKana))||
+     !typed.ends_with(target.substr(target.size()-2*kKana)))return false;
+  size_t i=0,j=0,last=0;int count=0;
+  while(i<typed.size()&&j<target.size()){
+    if(typed.substr(i,kKana)==target.substr(j,kKana)){
+      i+=kKana;j+=kKana;continue;
+    }
+    if(count==2||i<2*kKana||j<2*kKana||j+2*kKana>target.size()||
+       (count&&j<last+2*kKana)||typed.substr(i,kKana)!=typed.substr(i-kKana,kKana)||
+       typed.substr(i,kKana)!=target.substr(j-kKana,kKana))return false;
+    ++count;last=j;i+=kKana;
+  }
+  return count==2&&i==typed.size()&&j==target.size();
+}
+
+// A second, independent class of maximum-strength two-slip correction:
+// one internal duplicate plus an explicit, already recognized formal
+// closing typo. Remove exactly one duplicate only before the closing,
+// and never generalize to arbitrary substitutions or incomplete endings.
+bool RepeatedBeforeFormalClosing(View typed,View target) {
+  if(!IsKana(typed)||!IsKana(target)||target.size()<9*kKana||
+     !typed.starts_with(target.substr(0,2*kKana)))return false;
+  constexpr Pair closings[]={
+    {"でしょか","でしょうか"},{"くたさい","ください"},
+    {"くだささい","ください"},{"くだい","ください"},
+    {"ありがとうござます","ありがとうございます"},
+    {"ありがとございます","ありがとうございます"},
+  };
+  for(const auto& [bad,good]:closings){
+    if(!typed.ends_with(bad)||!target.ends_with(good))continue;
+    const View a=typed.substr(0,typed.size()-bad.size());
+    const View b=target.substr(0,target.size()-good.size());
+    if(b.size()<5*kKana||a.size()!=b.size()+kKana)continue;
+    size_t j=0;
+    while(j<b.size()&&a.substr(j,kKana)==b.substr(j,kKana))j+=kKana;
+    // Require two observed kana between the duplicate and the closing.
+    if(j<2*kKana||b.size()<j+2*kKana||
+       a.substr(j,kKana)!=a.substr(j-kKana,kKana)||
+       a.substr(j+kKana)!=b.substr(j))continue;
+    std::string corrected(a.substr(0,j));corrected+=a.substr(j+kKana);corrected+=bad;
+    if(FormalClosingEdit(corrected,target)==2)return true;
+  }
+  return false;
+}
+
 std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
                                                LookupBudget& lookup) {
   // Never rewrite already-complete legitimate endings, even if another
@@ -704,7 +774,7 @@ std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
   auto try_action = [&](View action, bool after_object) -> std::optional<Suggestion> {
     Choice repair;
     for (const auto& [tail, surface] : kLongAuxiliaryEndings) {
-      for (int delta : {-1, 0, 1}) {
+      for (int delta : {-1, 0, 1, 2}) {
         const size_t size = (tail.size()/kKana + delta)*kKana;
         if (action.size() < size + 3*kKana) continue;
         const auto typed = action.substr(action.size()-size);
@@ -714,8 +784,10 @@ std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
         const bool ordinary = typed.ends_with(tail.substr(tail.size()-2*kKana)) &&
                               ordinary_cost <= 2 &&
                               IsReversibleLiveReadingEdit(typed,tail);
-        if (!ordinary && closing_cost == kNoMatch) continue;
-        const int cost = ordinary ? ordinary_cost : closing_cost;
+        const bool repeat_pair=delta==2&&DoubleRepeatedLongEnding(typed,tail);
+        const bool repeat_closing=delta>=0&&RepeatedBeforeFormalClosing(typed,tail);
+        if (!ordinary && closing_cost == kNoMatch && !repeat_pair && !repeat_closing) continue;
+        const int cost = ordinary ? ordinary_cost : repeat_pair||repeat_closing ? 4 : closing_cost;
         const auto head = SplitEndingHead(action.substr(0,action.size()-size));
         const bool honorific = tail.starts_with("いただ") || tail.starts_with("くださ");
         if (honorific && (head.action.prefix != "ご" ||
@@ -755,6 +827,55 @@ std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
       return try_action(key.substr(marker+kKana),true);
   }
   return std::nullopt;
+}
+
+// If both the action noun and a fixed request ending are mistyped,
+// offer an explicit candidate only. The original lexical reading must be
+// unknown, exactly one repeated kana must be removable, and the dictionary
+// must yield a single unambiguous verbal noun. In an object scope require
+// the *raw* native kana witness (not a different native kanji lexical choice).
+std::optional<Suggestion> RepairRepeatedActionAndClosing(View key,View native_top,
+                                                        LookupBudget& lookup) {
+  const bool after_object=!native_top.empty();
+  View action=key;
+  const auto object=key.find("を");
+  if(after_object){
+    if(object==View::npos||object<2*kKana||key.find("を",object+kKana)!=View::npos||
+       !IsKana(native_top))return std::nullopt;
+    action=key.substr(object+kKana);
+  }else if(object!=View::npos)return std::nullopt;
+  Choice result;
+  auto examine=[&](const Pair& ending){
+    const auto tail=ending.key;
+    if(!tail.starts_with("して")&&!tail.starts_with("した")&&!tail.starts_with("しな")&&
+       !tail.starts_with("する"))return;
+    for(int delta:{-1,0,1}){
+      const size_t bytes=(tail.size()/kKana+delta)*kKana;
+      if(action.size()<bytes+4*kKana||action.size()>bytes+10*kKana)continue;
+      const View typed=action.substr(action.size()-bytes);
+      if(FormalClosingEdit(typed,tail)!=2)continue;
+      const View head=action.substr(0,action.size()-bytes);
+      if(head.starts_with("ご")||head.ends_with("を"))continue;
+      if(after_object&&(!native_top.starts_with(head)||!typed.starts_with(native_top.substr(head.size()))))continue;
+      const auto* original=lookup.Get(head);
+      if(!original||original->known)continue;
+      std::string best;
+      bool conflict=false;
+      for(size_t j=kKana;j<head.size();j+=kKana){
+        if(head.substr(j,kKana)!=head.substr(j-kKana,kKana))continue;
+        std::string repaired(head);repaired.erase(j,kKana);
+        const auto* stem=lookup.Get(repaired);
+        if(!stem||stem->surface.empty()||stem->cost>4200)continue;
+        if(!best.empty()&&best!=stem->surface){conflict=true;break;}
+        best=stem->surface;
+      }
+      if(!conflict&&!best.empty())result.Offer(4,best+std::string(ending.surface),false);
+    }
+  };
+  for(const auto& e:kLongAuxiliaryEndings)examine(e);
+  for(const auto& e:kEndings)examine(e);
+  if(result.ambiguous||result.surface.empty())return std::nullopt;
+  return Suggestion{Kind::kReading,std::move(result.surface),after_object,false};
 }
 
 std::optional<Suggestion> RepairObjectTail(View key, View native_top,
@@ -3786,6 +3907,7 @@ std::optional<Suggestion> Suggest(const Input& input,
   if (aggressive) {
     if (auto native = RepairNativeHonorific(key, input.after_object_top)) return native;
     if (auto aux = RepairLongAuxiliary(key, input.after_object_top, lookup)) return aux;
+    if (auto both = RepairRepeatedActionAndClosing(key,input.after_object_top,lookup)) return both;
   }
 
   // A style alternative is not a claim that a well-formed request is wrong.

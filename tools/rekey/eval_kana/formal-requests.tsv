@@ -345,3 +345,336 @@ sequence_object	しりょうをかくにんしているとこころです	確認
 protect	かくにんしているところです	-	4	0	0	-	preview=0
 protect_object	しりょうをかくにんしているところです	-	4	0	0	-	top=確認して	preview=0
 disabled	かくにんしているとこころです	-	2	0	0	-	preview=0
+# 0.8.6 scheduled actions and conditional follow-up (real OSS stem ranker).
+schedule_direct	かくにんすることになってています	確認することになっています	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんすることになってています	確認することになっています	4	0	0	-	top=確認する	preview=1
+protect	かくにんすることになっています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんすることになっています	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんすることになってています	-	2	0	0	-	preview=0
+schedule_direct	かくにんするよてていになっています	確認する予定になっています	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするよてていになっています	確認する予定になっています	4	0	0	-	top=確認する	preview=1
+protect	かくにんするよていになっています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするよていになっています	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするよてていになっています	-	2	0	0	-	preview=0
+schedule_direct	かくにんするよてていでした	確認する予定でした	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするよてていでした	確認する予定でした	4	0	0	-	top=確認する	preview=1
+protect	かくにんするよていでした	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするよていでした	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするよてていでした	-	2	0	0	-	preview=0
+schedule_direct	かくにんするひつようがあるでしょか	確認する必要があるでしょうか	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするひつようがあるでしょか	確認する必要があるでしょうか	4	0	0	-	top=確認する	preview=1
+protect	かくにんするひつようがあるでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするひつようがあるでしょうか	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするひつようがあるでしょか	-	2	0	0	-	preview=0
+schedule_direct	かくにんするひつようはないでしょか	確認する必要はないでしょうか	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするひつようはないでしょか	確認する必要はないでしょうか	4	0	0	-	top=確認する	preview=1
+protect	かくにんするひつようはないでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするひつようはないでしょうか	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするひつようはないでしょか	-	2	0	0	-	preview=0
+schedule_direct	かくにんするかどうかけんととうしています	確認するかどうか検討しています	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするかどうかけんととうしています	確認するかどうか検討しています	4	0	0	-	top=確認する	preview=1
+protect	かくにんするかどうかけんとうしています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするかどうかけんとうしています	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするかどうかけんととうしています	-	2	0	0	-	preview=0
+schedule_direct	かくにんするかどうかはきままっていません	確認するかどうかは決まっていません	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするかどうかはきままっていません	確認するかどうかは決まっていません	4	0	0	-	top=確認する	preview=1
+protect	かくにんするかどうかはきまっていません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするかどうかはきまっていません	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするかどうかはきままっていません	-	2	0	0	-	preview=0
+schedule_direct	かくにんするようにおねがいいたたします	確認するようにお願いいたします	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするようにおねがいいたたします	確認するようにお願いいたします	4	0	0	-	top=確認する	preview=1
+protect	かくにんするようにおねがいいたします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするようにおねがいいたします	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするようにおねがいいたたします	-	2	0	0	-	preview=0
+schedule_direct	かくにんするようにしていただだけますか	確認するようにしていただけますか	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするようにしていただだけますか	確認するようにしていただけますか	4	0	0	-	top=確認する	preview=1
+protect	かくにんするようにしていただけますか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするようにしていただけますか	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするようにしていただだけますか	-	2	0	0	-	preview=0
+schedule_direct	かくにんするようにししています	確認するようにしています	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするようにししています	確認するようにしています	4	0	0	-	top=確認する	preview=1
+protect	かくにんするようにしています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするようにしています	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするようにししています	-	2	0	0	-	preview=0
+schedule_direct	かくにんしないようにしてくたさい	確認しないようにしてください	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんしないようにしてくたさい	確認しないようにしてください	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないようにしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないようにしてください	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないようにしてくたさい	-	2	0	0	-	preview=0
+schedule_direct	かくにんしないことになってています	確認しないことになっています	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんしないことになってています	確認しないことになっています	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないことになっています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないことになっています	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないことになってています	-	2	0	0	-	preview=0
+schedule_direct	かくにんしなかったためかくにんんします	確認しなかったため確認します	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんしなかったためかくにんんします	確認しなかったため確認します	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしなかったためかくにんします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしなかったためかくにんします	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしなかったためかくにんんします	-	2	0	0	-	preview=0
+schedule_direct	かくにんするばあいはれんらくしてくたさい	確認する場合は連絡してください	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするばあいはれんらくしてくたさい	確認する場合は連絡してください	4	0	0	-	top=確認する	preview=1
+protect	かくにんするばあいはれんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするばあいはれんらくしてください	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするばあいはれんらくしてくたさい	-	2	0	0	-	preview=0
+schedule_direct	かくにんしないばあいはれんらくしてくたさい	確認しない場合は連絡してください	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんしないばあいはれんらくしてくたさい	確認しない場合は連絡してください	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないばあいはれんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないばあいはれんらくしてください	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないばあいはれんらくしてくたさい	-	2	0	0	-	preview=0
+schedule_direct	かくにんしたられんらくしてくたさい	確認したら連絡してください	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんしたられんらくしてくたさい	確認したら連絡してください	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたられんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたられんらくしてください	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたられんらくしてくたさい	-	2	0	0	-	preview=0
+schedule_direct	かくにんしたらかくにんしてくたさい	確認したら確認してください	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんしたらかくにんしてくたさい	確認したら確認してください	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたらかくにんしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたらかくにんしてください	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたらかくにんしてくたさい	-	2	0	0	-	preview=0
+# 0.8.8 two independent internal repeated kana (real OSS stem ranker).
+double_repeat_direct	かくにんしていいただけますでししょうか	確認していただけますでしょうか	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしていいただけますでししょうか	確認していただけますでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていただけますでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていただけますでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいただけますでししょうか	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいただけますでしょうか	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしていいただければさいわわいです	確認していただければ幸いです	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしていいただければさいわわいです	確認していただければ幸いです	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていただければさいわいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていただければさいわいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいただければさいわわいです	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいただければさいわいです	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしていいただけるとたすかかります	確認していただけると助かります	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしていいただけるとたすかかります	確認していただけると助かります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていただけるとたすかります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていただけるとたすかります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいただけるとたすかかります	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいただけるとたすかります	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしておおいていただけますでししょうか	確認しておいていただけますでしょうか	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしておおいていただけますでししょうか	確認しておいていただけますでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしておいていただけますでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしておいていただけますでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしておおいていただけますでししょうか	-	2	0	0	-	preview=0
+triple_group	かくにんしておおおいていただけますでしょうか	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしてもももんだいありりません	確認しても問題ありません	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしてもももんだいありりません	確認しても問題ありません	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてももんだいありません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてももんだいありません	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてもももんだいありりません	-	2	0	0	-	preview=0
+triple_group	かくにんしてももももんだいありません	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしておおくひつようがああります	確認しておく必要があります	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしておおくひつようがああります	確認しておく必要があります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしておくひつようがあります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしておくひつようがあります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしておおくひつようがああります	-	2	0	0	-	preview=0
+triple_group	かくにんしておおおくひつようがあります	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしていいることがわかりりました	確認していることが分かりました	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしていいることがわかりりました	確認していることが分かりました	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていることがわかりました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていることがわかりました	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいることがわかりりました	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいることがわかりました	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしていいないかのうせいがああります	確認していない可能性があります	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしていいないかのうせいがああります	確認していない可能性があります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないかのうせいがあります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないかのうせいがあります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいないかのうせいがああります	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいないかのうせいがあります	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしてかからしばらくまってくください	確認してからしばらく待ってください	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしてかからしばらくまってくください	確認してからしばらく待ってください	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからしばらくまってください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからしばらくまってください	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてかからしばらくまってくください	-	2	0	0	-	preview=0
+triple_group	かくにんしてかかからしばらくまってください	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしたとところせいじょうになりりました	確認したところ正常になりました	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしたとところせいじょうになりりました	確認したところ正常になりました	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたところせいじょうになりました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたところせいじょうになりました	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたとところせいじょうになりりました	-	2	0	0	-	preview=0
+triple_group	かくにんしたととところせいじょうになりました	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんするかかどうかけんとうしてています	確認するかどうか検討しています	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんするかかどうかけんとうしてています	確認するかどうか検討しています	4	0	0	-	top=確認する	preview=1
+protect	かくにんするかどうかけんとうしています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするかどうかけんとうしています	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするかかどうかけんとうしてています	-	2	0	0	-	preview=0
+triple_group	かくにんするかかかどうかけんとうしています	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんするよようにおねがいいたたします	確認するようにお願いいたします	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんするよようにおねがいいたたします	確認するようにお願いいたします	4	0	0	-	top=確認する	preview=1
+protect	かくにんするようにおねがいいたします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするようにおねがいいたします	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするよようにおねがいいたたします	-	2	0	0	-	preview=0
+triple_group	かくにんするよよようにおねがいいたします	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしないいようにしてくください	確認しないようにしてください	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしないいようにしてくください	確認しないようにしてください	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないようにしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないようにしてください	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないいようにしてくください	-	2	0	0	-	preview=0
+triple_group	かくにんしないいいようにしてください	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんするばばあいはれんらくしてくください	確認する場合は連絡してください	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんするばばあいはれんらくしてくください	確認する場合は連絡してください	4	0	0	-	top=確認する	preview=1
+protect	かくにんするばあいはれんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするばあいはれんらくしてください	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするばばあいはれんらくしてくください	-	2	0	0	-	preview=0
+triple_group	かくにんするばばばあいはれんらくしてください	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしないいばあいはれんらくしてくください	確認しない場合は連絡してください	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしないいばあいはれんらくしてくください	確認しない場合は連絡してください	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないばあいはれんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないばあいはれんらくしてください	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないいばあいはれんらくしてくください	-	2	0	0	-	preview=0
+triple_group	かくにんしないいいばあいはれんらくしてください	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしたららかくにんしてくください	確認したら確認してください	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしたららかくにんしてくください	確認したら確認してください	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたらかくにんしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたらかくにんしてください	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたららかくにんしてくください	-	2	0	0	-	preview=0
+triple_group	かくにんしたらららかくにんしてください	-	4	0	0	-	preview=0
+# 0.8.10 internal repeat plus recognized closing typo (real OSS stem ranker).
+repeat_closing_direct	かくにんしていいただけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしていいただけますでしょか	確認していただけますでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていただけますでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていただけますでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいただけますでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいただけますでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんしていいただけますでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしておおいていただけますでしょか	確認しておいていただけますでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしておおいていただけますでしょか	確認しておいていただけますでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしておいていただけますでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしておいていただけますでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしておおいていただけますでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんしておおおいていただけますでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんしておおいていただけますでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしていいただけないでしょか	確認していただけないでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしていいただけないでしょか	確認していただけないでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていただけないでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていただけないでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいただけないでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいただけないでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんしていいただけないでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしてもももんだいないでしょか	確認しても問題ないでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしてもももんだいないでしょか	確認しても問題ないでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてももんだいないでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてももんだいないでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてもももんだいないでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんしてももももんだいないでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんしてもももんだいないでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしないいほうがよいでしょか	確認しない方がよいでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしないいほうがよいでしょか	確認しない方がよいでしょうか	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないほうがよいでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないほうがよいでしょうか	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないいほうがよいでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんしないいいほうがよいでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんしないいほうがよいでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんするひひつようがあるでしょか	確認する必要があるでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんするひひつようがあるでしょか	確認する必要があるでしょうか	4	0	0	-	top=確認する	preview=1
+protect	かくにんするひつようがあるでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするひつようがあるでしょうか	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするひひつようがあるでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんするひひひつようがあるでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんするひひつようがあるでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんするひひつようはないでしょか	確認する必要はないでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんするひひつようはないでしょか	確認する必要はないでしょうか	4	0	0	-	top=確認する	preview=1
+protect	かくにんするひつようはないでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするひつようはないでしょうか	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするひひつようはないでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんするひひひつようはないでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんするひひつようはないでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしてかからしばらくまってくたさい	確認してからしばらく待ってください	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしてかからしばらくまってくたさい	確認してからしばらく待ってください	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからしばらくまってください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからしばらくまってください	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてかからしばらくまってくたさい	-	2	0	0	-	preview=0
+triple_group	かくにんしてかかからしばらくまってくたさい	-	4	0	0	-	preview=0
+incomplete	かくにんしてかからしばらくまってくたさ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしないいようにしてくたさい	確認しないようにしてください	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしないいようにしてくたさい	確認しないようにしてください	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないようにしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないようにしてください	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないいようにしてくたさい	-	2	0	0	-	preview=0
+triple_group	かくにんしないいいようにしてくたさい	-	4	0	0	-	preview=0
+incomplete	かくにんしないいようにしてくたさ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんするばばあいはれんらくしてくだささい	確認する場合は連絡してください	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんするばばあいはれんらくしてくだささい	確認する場合は連絡してください	4	0	0	-	top=確認する	preview=1
+protect	かくにんするばあいはれんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするばあいはれんらくしてください	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするばばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+triple_group	かくにんするばばばあいはれんらくしてくだささい	-	4	0	0	-	preview=0
+incomplete	かくにんするばばあいはれんらくしてくだささ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしないいばあいはれんらくしてくだい	確認しない場合は連絡してください	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしないいばあいはれんらくしてくだい	確認しない場合は連絡してください	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないばあいはれんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないばあいはれんらくしてください	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないいばあいはれんらくしてくだい	-	2	0	0	-	preview=0
+triple_group	かくにんしないいいばあいはれんらくしてくだい	-	4	0	0	-	preview=0
+incomplete	かくにんしないいばあいはれんらくしてくだ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしたらられんらくしてくたさい	確認したら連絡してください	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしたらられんらくしてくたさい	確認したら連絡してください	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたられんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたられんらくしてください	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたらられんらくしてくたさい	-	2	0	0	-	preview=0
+triple_group	かくにんしたららられんらくしてくたさい	-	4	0	0	-	preview=0
+incomplete	かくにんしたらられんらくしてくたさ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしていいただきありがとうござます	確認していただきありがとうございます	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしていいただきありがとうござます	確認していただきありがとうございます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていただきありがとうございます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていただきありがとうございます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいただきありがとうござます	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいただきありがとうござます	-	4	0	0	-	preview=0
+incomplete	かくにんしていいただきありがとうござま	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしてくくださりありがとございます	確認してくださりありがとうございます	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしてくくださりありがとございます	確認してくださりありがとうございます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてくださりありがとうございます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてくださりありがとうございます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてくくださりありがとございます	-	2	0	0	-	preview=0
+triple_group	かくにんしてくくくださりありがとございます	-	4	0	0	-	preview=0
+incomplete	かくにんしてくくださりありがとございま	-	4	0	0	-	preview=0
+# 0.8.12 repeated action and closing explicit candidate (real OSS stem ranker).
+lexical_closing_direct	かくくにんしてくたさい	確認してください	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしてくたさい	確認してください	4	0	0	-	top=かくくにんして	preview=0
+protect	かくにんしてください	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしてくたさい	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしてくたさい	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしておいてくたさい	確認しておいてください	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしておいてくたさい	確認しておいてください	4	0	0	-	top=かくくにんして	preview=0
+protect	かくにんしておいてください	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしておいてくたさい	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしておいてくたさい	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしていただけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしていただけますでしょか	確認していただけますでしょうか	4	0	0	-	top=かくくにんして	preview=0
+protect	かくにんしていただけますでしょうか	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしていただけますでしょか	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしていただけますでしょか	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしていただけないでしょか	確認していただけないでしょうか	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしていただけないでしょか	確認していただけないでしょうか	4	0	0	-	top=かくくにんして	preview=0
+protect	かくにんしていただけないでしょうか	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしていただけないでしょか	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしていただけないでしょか	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしてもよろしいでしょか	確認してもよろしいでしょうか	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしてもよろしいでしょか	確認してもよろしいでしょうか	4	0	0	-	top=かくくにんして	preview=0
+protect	かくにんしてもよろしいでしょうか	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしてもよろしいでしょか	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしてもよろしいでしょか	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしないようにしてくたさい	確認しないようにしてください	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしないようにしてくたさい	確認しないようにしてください	4	0	0	-	top=かくくにんしな	preview=0
+protect	かくにんしないようにしてください	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしないようにしてくたさい	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしないようにしてくたさい	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんするばあいはれんらくしてくだささい	確認する場合は連絡してください	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんするばあいはれんらくしてくだささい	確認する場合は連絡してください	4	0	0	-	top=かくくにんする	preview=0
+protect	かくにんするばあいはれんらくしてください	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんするばあいはれんらくしてくだささい	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしたらかくにんしてくだい	確認したら確認してください	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしたらかくにんしてくだい	確認したら確認してください	4	0	0	-	top=かくくにんした	preview=0
+protect	かくにんしたらかくにんしてください	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしたらかくにんしてくだい	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしたらかくにんしてくだい	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんするひつようがあるでしょか	確認する必要があるでしょうか	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんするひつようがあるでしょか	確認する必要があるでしょうか	4	0	0	-	top=かくくにんする	preview=0
+protect	かくにんするひつようがあるでしょうか	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんするひつようがあるでしょか	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんするひつようがあるでしょか	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしていただきありがとうござます	確認していただきありがとうございます	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしていただきありがとうござます	確認していただきありがとうございます	4	0	0	-	top=かくくにんして	preview=0
+protect	かくにんしていただきありがとうございます	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしていただきありがとうござます	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしていただきありがとうござます	-	2	0	0	-	preview=0
