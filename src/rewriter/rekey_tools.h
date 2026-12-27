@@ -8448,7 +8448,7 @@ struct RecoveryPointOptions {
   std::array<int,2> clock_roles={0,0};
 };
 struct RecoveryPointResult {
-  std::string text,audit,error,report;
+  std::string text,audit,error,report,coverage,gaps;
   std::array<size_t,2> valid{},invalid{},duplicates{},within{},older{},missing{},ties{};
   size_t targets=0,invalid_targets=0,error_row=0;
   bool formula_like=false;
@@ -8461,8 +8461,8 @@ inline RecoveryPointResult CompareRecoveryPoints(std::string_view targets,
      [](int m){return m<0||m>527040;})||std::any_of(o.clock_roles.begin(),o.clock_roles.end(),
      [](int v){return v<0||v>=static_cast<int>(kRecoveryClockRoles.size());}))return fail("limits");
   const std::array<std::string,2> label={RecoveryClockLabel(0,o.clock_roles[0]),RecoveryClockLabel(1,o.clock_roles[1])};
-  if(targets.empty()||targets.size()>262144||a.size()>262144||b.size()>262144)return fail("size");
-  const auto query=ParseTable(targets,'\t');
+  if((targets.empty()&&a.empty()&&b.empty())||targets.size()>262144||a.size()>262144||b.size()>262144)return fail("size");
+  const auto query=targets.empty()?ParsedTable{}:ParseTable(targets,'\t');
   if(!query.error.empty()||query.rows.size()>512)return fail("targets");
   for(size_t i=0;i<query.rows.size();++i)if(query.rows[i].size()!=1)return fail("target_column",i+1);
   std::array<ParsedTable,2> src;
@@ -8537,6 +8537,47 @@ inline RecoveryPointResult CompareRecoveryPoints(std::string_view targets,
       row.insert(row.end(),found.begin(),found.end());
     }
     if(r.report.size()>1048576||!append(r.text,row))return fail("limit",i+1);
+  }
+  // Describe only the pasted clock observations. The oldest/newest
+  // observed timestamps and gaps are not a guaranteed recovery window.
+  // Invalid rows and duplicate times remain explicit, never invented.
+  if(!append(r.coverage,{"入力元","判定（観測時刻のみ）","有効記録","不正記録","同時刻重複","異なる時刻数","最古時刻(JST)","最新時刻(JST)","観測範囲","最大記録間隔","最大間隔開始(JST)","最大間隔終了(JST)","差の上限(分)","上限超過間隔数","期間上限要確認数"}))return fail("limit");
+  if(!append(r.gaps,{"入力元","判定（観測間隔のみ）","前時刻(JST)","次時刻(JST)","記録間隔","前元行（複数時空欄）","次元行（複数時空欄）","前同時刻数","次同時刻数","差の上限(分)"}))return fail("limit");
+  for(size_t k=0;k<2;++k){
+    const auto& idx=index[k];
+    TableRow summary(15);summary[0]=label[k];summary[2]=std::to_string(r.valid[k]);summary[3]=std::to_string(r.invalid[k]);summary[4]=std::to_string(r.duplicates[k]);summary[5]=std::to_string(idx.size());summary[12]=std::to_string(o.max_age_minutes[k]);
+    if(idx.empty()){summary[1]="有効時刻なし";if(!append(r.coverage,summary))return fail("limit");continue;}
+    summary[1]="貼付有効時刻の範囲（復元可否とは別）";
+    if(r.invalid[k])summary[1]+="・不正原行あり";
+    if(r.duplicates[k])summary[1]+="・同時刻重複あり";
+    summary[6]=FormatTimestamp(idx.begin()->first).jst;summary[7]=FormatTimestamp(idx.rbegin()->first).jst;
+    auto span=[](int64_t from,int64_t to)->std::optional<int64_t>{
+      if(to<from||(from<0&&to>INT64_MAX+from))return std::nullopt;
+      return to-from;
+    };
+    if(auto width=span(idx.begin()->first,idx.rbegin()->first);width)summary[8]=IntervalClock(*width);
+    else summary[8]="期間上限・要確認";
+    size_t over=0,overflow=0;std::optional<int64_t> largest;
+    for(auto it=std::next(idx.begin());it!=idx.end();++it){
+      auto before=std::prev(it);
+      auto delta=span(before->first,it->first);
+      TableRow row(10);row[0]=label[k];row[2]=FormatTimestamp(before->first).jst;row[3]=FormatTimestamp(it->first).jst;
+      row[5]=before->second.size()==1?std::to_string(before->second.front()):"";
+      row[6]=it->second.size()==1?std::to_string(it->second.front()):"";
+      row[7]=std::to_string(before->second.size());row[8]=std::to_string(it->second.size());row[9]=summary[12];
+      if(!delta){row[1]="期間上限・要確認";++overflow;}
+      else{
+        row[4]=IntervalClock(*delta);
+        const bool long_gap=*delta>int64_t{o.max_age_minutes[k]}*60000000000LL;
+        row[1]=long_gap?"指定差上限を超える記録間隔":"指定差上限以内の記録間隔";
+        if(long_gap)++over;
+        if(!largest||*delta>*largest){largest=*delta;summary[9]=row[4];summary[10]=row[2];summary[11]=row[3];}
+      }
+      if(!append(r.gaps,row))return fail("limit");
+    }
+    summary[13]=std::to_string(over);summary[14]=std::to_string(overflow);
+    if(overflow){summary[9]="期間上限・要確認";summary[10].clear();summary[11].clear();}
+    if(!append(r.coverage,summary))return fail("limit");
   }
   if(!append(r.audit,{"入力元","元行","時刻原文","時刻(JST)","状態","同時刻件数"}))return fail("limit");
   for(size_t k=0;k<2;++k){
@@ -8809,9 +8850,10 @@ struct StorageTrendOptions {
   bool csv=false,header=true;
   size_t target=1,time=2,used=3,limit=4; // zero limit column disables forecast
   int zone=1;  // explicitly selected JST when absent; 0 requires zone
+  int horizon_days=30; // explicit conditional capacity planning horizon
 };
 struct StorageTrendResult {
-  std::string summary,audit,baseline_report,error;
+  std::string summary,audit,baseline_report,scenario_report,error;
   size_t rows=0,groups=0,intervals=0,forecasts=0,reached=0,held=0,
       missing_key=0,invalid=0,tied=0,error_row=0;
   bool formula_like=false;
@@ -8826,7 +8868,7 @@ inline StorageTrendResult AnalyzeStorageTrend(std::string_view input,const Stora
   const size_t width=table.front().size();
   if(table.size()>2048||width+8>256)return fail("limit");
   for(size_t i=0;i<table.size();++i)if(table[i].size()!=width)return fail("rectangle",i+1);
-  if(!o.target||!o.time||!o.used||o.zone<0||o.zone>2)return fail("columns");
+  if(!o.target||!o.time||!o.used||o.zone<0||o.zone>2||o.horizon_days<1||o.horizon_days>3650)return fail("columns");
   std::set<size_t> cols;
   for(size_t c:{o.target,o.time,o.used,o.limit})if(c&&(c>width||!cols.insert(c).second))return fail("columns");
   auto append=[&](std::string& out,const TableRow& row){
@@ -8873,6 +8915,26 @@ inline StorageTrendResult AnalyzeStorageTrend(std::string_view input,const Stora
   // does not present the latest-interval rate as total backup growth,
   // or claim the earliest supplied measurement predates the backup.
   if(!append(r.baseline_report,{"対象","初回基準の比較判定","観測件数","初回元レコード","入力内の最初の観測時刻","初回使用(GB)","最新元レコード","最新観測時刻","最新使用(GB)","初回からの純増減(GB)","初回からの純増減(TB)","初回からの純増減(TiB)","経過日","初回比増減(%)"}))return fail("limit");
+  if(!append(r.scenario_report,{"対象","使用する実測ペース","想定日数","判定","最新観測時刻","最新使用(GB)","最新上限(GB)","純増減(GB/日)","条件付き想定増減(GB)","条件付き想定使用(GB)","条件付き上限余裕(GB)","条件付き上限超過(GB)"}))return fail("limit");
+  // Independent scenarios only. Do not aggregate targets or use historical
+  // limits to fill absent current ones. Negative-rate scenarios below
+  // zero are not meaningful and are held instead of clamped.
+  auto scenario=[&](std::string_view key,std::string_view method,std::string_view held,size_t latest,std::optional<double> rate){
+    TableRow row(12);row[0]=key;row[1]=method;row[2]=std::to_string(o.horizon_days);
+    if(!held.empty()){row[3]=held;return append(r.scenario_report,row);}
+    const auto& last=obs[latest];row[4]=table[latest][o.time-1];row[5]=BackupFormat(*last.used/1e9);
+    if(last.limit)row[6]=BackupFormat(*last.limit/1e9);
+    if(!rate){row[3]="観測1件・試算なし";return append(r.scenario_report,row);}
+    const double gain=*rate*o.horizon_days, projected=*last.used/1e9+gain;
+    if(!std::isfinite(*rate)||!std::isfinite(gain)||!std::isfinite(projected)||projected<0||projected>1e15){
+      row[3]="想定値が範囲外・試算保留";return append(r.scenario_report,row);
+    }
+    row[7]=BackupFormat(*rate);row[8]=BackupFormat(gain);row[9]=BackupFormat(projected);
+    row[3]="実測ペース継続の仮定";
+    if(last.limit){const double free=*last.limit/1e9-projected;row[10]=BackupFormat(free);row[11]=BackupFormat(std::max(0.0,-free));if(free<0)row[3]="実測ペース継続の仮定・上限超過";}
+    else row[3]="実測ペース継続の仮定・最新上限なし";
+    return append(r.scenario_report,row);
+  };
   for(auto& [key,indices]:groups){
     TableRow out(21);out[0]=key;out[2]=std::to_string(indices.size());
     TableRow report(14);report[0]=key;report[2]=out[2];
@@ -8886,7 +8948,7 @@ inline StorageTrendResult AnalyzeStorageTrend(std::string_view input,const Stora
     if(bad||tie){
       if(tie)++r.tied;++r.held;out[1]=bad&&tie?"時刻・容量不明と重複・保留":tie?"同時刻重複・保留":"時刻・容量不明・保留";
       for(size_t i:indices)note(obs[i],"対象全体の推移保留");
-      report[1]=out[1];if(!append(r.summary,out)||!append(r.baseline_report,report))return fail("limit");continue;
+      report[1]=out[1];if(!append(r.summary,out)||!append(r.baseline_report,report)||!scenario(key,"直近区間",out[1],0,{})||!scenario(key,"入力全期間",out[1],0,{}))return fail("limit");continue;
     }
     for(size_t k=1;k<indices.size();++k){
       const auto a=indices[k-1],b=indices[k];auto& v=obs[b];
@@ -8926,7 +8988,13 @@ inline StorageTrendResult AnalyzeStorageTrend(std::string_view input,const Stora
         else{out[1]="直近増加継続を仮定した参考値";out[12]=BackupFormat(d);++r.forecasts;}
       }
     }
-    if(!append(r.summary,out)||!append(r.baseline_report,report))return fail("limit");
+    std::optional<double> recent_rate,full_rate;
+    if(indices.size()>=2){
+      const auto& prior=obs[indices[indices.size()-2]];
+      recent_rate=(*last.used-*prior.used)/1e9/elapsed(*prior.at,*last.at);
+      full_rate=(*last.used-*oldest.used)/1e9/elapsed(*oldest.at,*last.at);
+    }
+    if(!append(r.summary,out)||!append(r.baseline_report,report)||!scenario(key,"直近区間","",latest,recent_rate)||!scenario(key,"入力全期間","",latest,full_rate))return fail("limit");
   }
   TableRow h={"原表レコード","確認","直前元レコード","経過日","使用増減(GB)","増減(GB/日)","上限まで(GB)"};
   if(o.header)h.insert(h.end(),table.front().begin(),table.front().end());

@@ -218,6 +218,16 @@ TEST(RekeyMixedRomajiTest, NativeTeCompositionalReportRequiresPhysicalTailAndKee
   EXPECT_FALSE(FindGrammarTailAtBoundary("おくっておいたかどうかおしえてくdさい","okutteoitakadoukaoshietekudasai",View("おくって").size(),false,true));
   EXPECT_FALSE(Find("おいたかどうかおしえてくdさい","oitakadoukaoshietekudsai",false,false,true));
 }
+TEST(RekeyMixedRomajiTest, NativeTeAspectContinuationRequiresExactTypedAction) {
+  auto a=FindGrammarTailAtBoundary("しりょうをおくっていましたのでごかくにんくdさい","shiryouwookutteimashitanodegokakuninnkudsai",View("しりょうをおくって").size(),false,true);
+  ASSERT_TRUE(a);EXPECT_EQ(a->surface,"いましたのでご確認ください");
+  auto b=FindGrammarTailAtBoundary("よんでいなかったばあいはごれんらくいたしmす","yonndeinakattanobaaiha",View("よんで").size(),false,true);
+  EXPECT_FALSE(b);
+  b=FindGrammarTailAtBoundary("よんでいなかったばあいはごれんらくいたしmす","yonndeinakattabaaihagorennrakuitashimsu",View("よんで").size(),false,true);
+  ASSERT_TRUE(b);EXPECT_EQ(b->surface,"いなかった場合はご連絡いたします");
+  EXPECT_FALSE(FindGrammarTailAtBoundary("よんでいなかったばあいはごれんらくいたしmす","yonndeinakattabaaihagorennrakuitashimasu",View("よんで").size(),false,true));
+  EXPECT_FALSE(Find("いなかったばあいはごれんらくいたしmす","inakattabaaihagorennrakuitashimsu",false,false,true));
+}
 TEST(RekeyMixedRomajiTest, NativePoliteOnlyAfterExactShortStem) {
   const auto r=FindGrammarTailAtBoundary("しりょうをおくりmす","shiryouwookurimsu",View("しりょうをおくり").size(),false,false,true);
   ASSERT_TRUE(r);EXPECT_EQ(r->surface,"ます");
@@ -323,6 +333,18 @@ TEST(RekeyMixedRomajiTest, NativePredicateContinuationRequiresExactInflection) {
   EXPECT_FALSE(FindGrammarTailAtBoundary("おそいなったのでごれんらくいたしmす","osoinattanodegorennrakuitashimsu",View("おそい").size(),false,false,false,false,false,false,false,NativePredicateTail::kAdjective));
   EXPECT_FALSE(FindGrammarTailAtBoundary("ひつようですのでごかくにんくdさい","hitsuyoudesunodegokakuninnkudasai",View("ひつよう").size(),false,false,false,false,false,false,false,NativePredicateTail::kNominal));
   EXPECT_FALSE(Find("ですのでごかくにんくdさい","desunodegokakuninnkudsai",false,false,false,false,false,false,false,false,NativePredicateTail::kNominal));
+}
+TEST(RekeyMixedRomajiTest, ConditionActionRequiresTheExactNativeForm) {
+  auto p=FindGrammarTailAtBoundary("しりょうをおくったらごかくにんくdさい","shiryouwookuttraragokakuninnkudsai",View("しりょうをおくった").size(),false,false,false,false,false,true);
+  EXPECT_FALSE(p);
+  p=FindGrammarTailAtBoundary("しりょうをおくったらごかくにんくdさい","shiryouwookuttaragokakuninnkudsai",View("しりょうをおくった").size(),false,false,false,false,false,true);
+  ASSERT_TRUE(p);EXPECT_EQ(p->surface,"らご確認ください");
+  auto n=FindGrammarTailAtBoundary("よまなければごれんらくいたしmす","yomanakerebagorennrakuitashimsu",View("よま").size(),false,false,false,true);
+  ASSERT_TRUE(n);EXPECT_EQ(n->surface,"なければご連絡いたします");
+  auto c=FindGrammarTailAtBoundary("ひつようであればごかくにんくdさい","hitsuyoudearebagokakuninnkudsai",View("ひつよう").size(),false,false,false,false,false,false,false,NativePredicateTail::kNominal);
+  ASSERT_TRUE(c);EXPECT_EQ(c->surface,"であればご確認ください");
+  EXPECT_FALSE(FindGrammarTailAtBoundary("よまなければごれんらくいたしmす","yomanakerebagorennrakuitashimasu",View("よま").size(),false,false,false,true));
+  EXPECT_FALSE(Find("なければごれんらくいたしmす","nakerebagorennrakuitashimsu",false,false,false,false,true));
 }
 TEST(RekeyMixedRomajiTest, NoGuessOnPartialOrProtectedReading) {
   EXPECT_FALSE(Find("yろしく","yoroshiku"));

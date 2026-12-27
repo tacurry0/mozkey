@@ -381,6 +381,7 @@ inline constexpr Phrase kNativeTeReportEndings[]={
     {"のでごかくにんください","のでご確認ください"},
     {"ようにみえます","ように見えます"},
 };
+inline std::string NativeTeContinuationTail(View key);
 inline std::string NativeTeTail(View key){
   for(const auto& e:kNativeTeEndings)if(e.reading==key)return std::string(e.surface);
   std::optional<std::string> found;
@@ -393,6 +394,11 @@ inline std::string NativeTeTail(View key){
       if(found&&*found!=value)return {};
       found=std::move(value);
     }
+  }
+  const auto continuation=NativeTeContinuationTail(key);
+  if(!continuation.empty()){
+    if(found&&*found!=continuation)return {};
+    return continuation;
   }
   return found?std::move(*found):std::string{};
 }
@@ -434,6 +440,35 @@ inline constexpr Phrase kNativePoliteContinuationEndings[]={
     {"おてすうをおかけします","お手数をおかけします"},
     {"ごめいわくをおかけします","ご迷惑をおかけします"},
 };
+// Aspect + an explicitly typed causal/contrastive/conditional connector
+// + an explicitly typed request or response. The te/de stem has the same
+// independent dictionary witness as NativeTeTail; preserve negation,
+// preparation, completion and tense rather than inventing the report.
+inline constexpr Phrase kNativeTeContinuationHeads[]={
+    {"いるので","いるので"},{"いないので","いないので"},{"いたので","いたので"},{"いなかったので","いなかったので"},
+    {"いますので","いますので"},{"いませんので","いませんので"},{"いましたので","いましたので"},{"いませんでしたので","いませんでしたので"},
+    {"おりますので","おりますので"},{"おりませんので","おりませんので"},{"おりましたので","おりましたので"},{"おりませんでしたので","おりませんでしたので"},
+    {"いますが","いますが"},{"いませんが","いませんが"},{"いましたが","いましたが"},{"いませんでしたが","いませんでしたが"},
+    {"おりますが","おりますが"},{"おりませんが","おりませんが"},
+    {"あったので","あったので"},{"おいたので","おいたので"},{"しまったので","しまったので"},{"みたので","みたので"},
+    {"いるばあいは","いる場合は"},{"いないばあいは","いない場合は"},{"いたばあいは","いた場合は"},{"いなかったばあいは","いなかった場合は"},
+    {"いたら","いたら"},{"いなかったら","いなかったら"},{"いなければ","いなければ"},
+    {"いるなら","いるなら"},{"いないなら","いないなら"},{"おいたら","おいたら"},{"しまったら","しまったら"},
+};
+inline std::string NativeTeContinuationTail(View key){
+  std::optional<std::string> found;
+  for(const auto& h:kNativeTeContinuationHeads){
+    if(!key.starts_with(h.reading))continue;
+    const View tail=key.substr(h.reading.size());
+    for(const auto& e:kNativePoliteContinuationEndings){
+      if(tail!=e.reading)continue;
+      std::string value(h.surface);value+=e.surface;
+      if(found&&*found!=value)return {};
+      found=std::move(value);
+    }
+  }
+  return found?std::move(*found):std::string{};
+}
 inline std::string NativePoliteTail(View key){
   for(const auto& e:kNativePoliteEndings)if(e.reading==key)return std::string(e.surface);
   std::optional<std::string> found;
@@ -478,6 +513,7 @@ inline constexpr View kNativeNegativeReportHeads[]={
 inline constexpr View kNativeNegativeContinuationHeads[]={
     "ないので","なかったので","ないため","なかったため",
     "ないが","なかったが","ないものの","なかったものの",
+    "なければ","なかったら","ないなら","なくなったら","なくなれば",
 };
 inline std::string NativeNegativeTail(View key){
   for(const auto& e:kNativeNegativeEndings)if(e.reading==key)return std::string(e.surface);
@@ -563,10 +599,10 @@ inline constexpr Phrase kNativeVerbContinuationHeads[]={
     {"ときは","時は"},
 };
 inline constexpr Phrase kNativeDictionaryContinuationHeads[]={
-    {"まえに","前に"},
+    {"まえに","前に"},{"なら","なら"},{"のであれば","のであれば"},
 };
 inline constexpr Phrase kNativePastContinuationHeads[]={
-    {"あとで","後で"},{"あとに","後に"},
+    {"あとで","後で"},{"あとに","後に"},{"ら","ら"},{"のであれば","のであれば"},
 };
 inline std::string NativeVerbContinuationTail(View key,bool past){
   std::optional<std::string> found;bool ambiguous=false;
@@ -738,11 +774,13 @@ inline constexpr Phrase kNativeNominalContinuationHeads[]={
     {"ではないので","ではないので"},{"ではなかったので","ではなかったので"},
     {"ではありませんので","ではありませんので"},{"ではありませんでしたので","ではありませんでしたので"},
     {"なら","なら"},{"のばあいは","の場合は"},
+    {"でしたら","でしたら"},{"であれば","であれば"},{"でなければ","でなければ"},{"ではなければ","ではなければ"},
 };
 inline constexpr Phrase kNativeAdjectiveContinuationHeads[]={
     {"ので","ので"},{"から","から"},{"が","が"},{"けれども","けれども"},
     {"ときは","時は"},{"ばあいは","場合は"},
     {"ですので","ですので"},{"ですから","ですから"},{"ですが","ですが"},
+    {"なら","なら"},{"のであれば","のであれば"},
 };
 inline constexpr Phrase kNativeAdjectiveKuContinuationHeads[]={
     {"ないので","ないので"},{"なかったので","なかったので"},
@@ -751,6 +789,8 @@ inline constexpr Phrase kNativeAdjectiveKuContinuationHeads[]={
     {"ありませんので","ありませんので"},{"ありませんでしたので","ありませんでしたので"},
     {"なりましたので","なりましたので"},
     {"ないばあいは","ない場合は"},{"なったばあいは","なった場合は"},
+    {"なければ","なければ"},{"なかったら","なかったら"},{"ないなら","ないなら"},
+    {"なれば","なれば"},{"なったら","なったら"},
 };
 template <size_t N>
 inline std::string NativePredicateContinuationTail(View key,const Phrase (&heads)[N]){

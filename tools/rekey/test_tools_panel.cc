@@ -330,7 +330,7 @@ int main(int argc, char** argv) {
     recovery_view->setCurrentIndex(0);REQUIRE(recovery_out->toPlainText().contains(QStringLiteral("以前の記録なし")));
     auto* recovery_role_a=w->findChild<QComboBox*>("rekeyRecoveryRoleA");
     auto* recovery_role_b=w->findChild<QComboBox*>("rekeyRecoveryRoleB");
-    REQUIRE(recovery_role_a&&recovery_role_b&&recovery_view->count()==3);
+    REQUIRE(recovery_role_a&&recovery_role_b&&recovery_view->count()==5);
     recovery_role_a->setCurrentIndex(1);recovery_role_b->setCurrentIndex(3);
     REQUIRE(!recovery_copy->isEnabled()&&recovery_out->toPlainText().isEmpty());
     recovery_targets->setPlainText("2026-12-26T12:35:00+09:00");
@@ -343,6 +343,9 @@ int main(int argc, char** argv) {
     REQUIRE(!recovery_out->toPlainText().contains("19:00:00")&&!recovery_out->toPlainText().contains("13:00:00"));
     recovery_role_b->setCurrentIndex(2);REQUIRE(!recovery_copy->isEnabled()&&recovery_out->toPlainText().isEmpty());
     recovery_run->click();REQUIRE(recovery_out->toPlainText().contains(QStringLiteral("元データのスナップショット"))&&!recovery_out->toPlainText().contains(QStringLiteral("保存先の保護時点")));
+    recovery_targets->clear();recovery_view->setCurrentIndex(3);recovery_run->click();
+    REQUIRE(recovery_copy->isEnabled()&&recovery_out->toPlainText().contains(QStringLiteral("最古時刻"))&&recovery_out->toPlainText().contains("2026-12-26 07:00:00")&&recovery_out->toPlainText().contains("2026-12-26 19:00:00")&&recovery_out->toPlainText().contains("12:00:00"));
+    recovery_view->setCurrentIndex(4);REQUIRE(recovery_out->toPlainText().contains(QStringLiteral("指定差上限以内の記録間隔"))&&recovery_out->toPlainText().contains("1:00:00"));
     nav_search->setText(QStringLiteral("文書の用語統一"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==50);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==50);
@@ -579,7 +582,8 @@ int main(int argc, char** argv) {
     auto* tcopy=w->findChild<QPushButton*>("rekeyStorageTrendCopy");
     auto* tv=w->findChild<QComboBox*>("rekeyStorageTrendView");
     auto* tlimit=w->findChild<QSpinBox*>("rekeyStorageTrendLimit");
-    REQUIRE(tsrc&&tout&&trun&&tcopy&&tv&&tlimit);
+    auto* thorizon=w->findChild<QSpinBox*>("rekeyStorageTrendHorizon");
+    REQUIRE(tsrc&&tout&&trun&&tcopy&&tv&&tlimit&&thorizon);
     tsrc->setPlainText(QStringLiteral("ID\t時刻\t使用\t上限\n001\tunix:172800\t11TB\t20TB\n001\tunix:0\t10TB\t20TB"));
     trun->click();REQUIRE(tcopy->isEnabled()&&tout->toPlainText().contains("1000\t2\t500\t500\t18")&&tout->toPlainText().contains("001"));
     tv->setCurrentIndex(1);REQUIRE(tout->toPlainText().contains("2\t観測値\t3\t2\t1000\t500"));
@@ -587,6 +591,9 @@ int main(int argc, char** argv) {
     tsrc->setPlainText(QStringLiteral("ID\t時刻\t使用\t上限\n001\t2026-12-18T09:00:00+09:00\t12.3TB\t14TB\n001\t2026-12-10T09:00:00+09:00\t800GB\t14TB\n001\t2026-12-16T09:00:00+09:00\t12.2TB\t14TB"));
     REQUIRE(!tcopy->isEnabled());trun->click();REQUIRE(tcopy->isEnabled()&&tout->toPlainText().contains("11500\t11.5")&&tout->toPlainText().contains("2026-12-10T09:00:00+09:00"));
     tv->setCurrentIndex(0);REQUIRE(tout->toPlainText().contains("100\t2\t50\t1437.5\t34"));
+    tv->setCurrentIndex(3);REQUIRE(tout->toPlainText().contains(QStringLiteral("直近区間"))&&tout->toPlainText().contains("50\t1500\t13800\t200\t0")&&tout->toPlainText().contains("1437.5\t43125\t55425\t-41425\t41425"));
+    thorizon->setValue(90);REQUIRE(!tcopy->isEnabled()&&tout->toPlainText().isEmpty());trun->click();
+    REQUIRE(tcopy->isEnabled()&&tout->toPlainText().contains("50\t4500\t16800\t-2800\t2800"));
     tlimit->setValue(0);REQUIRE(!tcopy->isEnabled()&&tout->toPlainText().isEmpty());
     trun->click();REQUIRE(tcopy->isEnabled());tsrc->clear();REQUIRE(!tcopy->isEnabled());
     nav_search->setText(QStringLiteral("バックアップ計測一覧"));

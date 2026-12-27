@@ -2405,6 +2405,14 @@ TEST(RekeyToolsTest, StorageTrendKeepsChronologyAndForecastConditional) {
   EXPECT_EQ(FindToolNavigation(2,"保存先容量推移 storage runway"),(std::vector<int>{52}));
   StorageTrendOptions o;o.limit=0;EXPECT_EQ(AnalyzeStorageTrend("ID\t時刻\t使用\nA\tunix:0\t1TB",o).forecasts,0);
 }
+TEST(RekeyToolsTest, StorageTrendConditionalHorizonShowsDistinctRates) {
+  using namespace rekey_tools;
+  StorageTrendOptions o;o.horizon_days=30;
+  auto r=AnalyzeStorageTrend("ID\ttime\tused\tlimit\n001\tunix:691200\t12.3TB\t14TB\n001\tunix:0\t800GB\t14TB\n001\tunix:518400\t12.2TB\t14TB",o);
+  ASSERT_TRUE(r.error.empty());auto rows=ParseTable(r.scenario_report,'\t').rows;
+  ASSERT_EQ(rows.size(),3);EXPECT_EQ(rows[1][7],"50");EXPECT_EQ(rows[1][9],"13800");EXPECT_EQ(rows[1][10],"200");
+  EXPECT_EQ(rows[2][7],"1437.5");EXPECT_EQ(rows[2][9],"55425");EXPECT_EQ(rows[2][11],"41425");
+}
 TEST(RekeyToolsTest, StorageTrendBaselineIsFirstSuppliedObservationNotLatestInterval) {
   using namespace rekey_tools;
   const auto r=AnalyzeStorageTrend("ID\t時刻\t使用\t上限\n001\t2026-12-18T09:00:00+09:00\t12.3TB\t14TB\n001\t2026-12-10T09:00:00+09:00\t800GB\t14TB\n001\t2026-12-16T09:00:00+09:00\t12.2TB\t14TB\n002\tunix:0\t0B\t1TB\n002\tunix:86400\t1GB\t1TB\n003\tunix:0\t1TB\t2TB\n003\tunix:0\t2TB\t2TB",{});
@@ -2927,6 +2935,18 @@ TEST(RekeyTemplateRewriterTest, RecoveryRecordClocksRemainIndependent) {
   EXPECT_EQ(CompareRecoveryPoints("x","","",options).error,"limits");
 }
 
+TEST(RekeyTemplateRewriterTest, RecoveryCoverageIsObservedClockRangeNotRecoverability) {
+  using namespace rekey_tools;
+  RecoveryPointOptions o;o.clock_roles={1,3};o.max_age_minutes={1440,60};
+  const auto r=CompareRecoveryPoints("","unix:0\nunix:172800","unix:0\nunix:3600\nunix:10800\nunix:0\nbad",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.targets,0);
+  auto c=ParseTable(r.coverage,'\t').rows;auto g=ParseTable(r.gaps,'\t').rows;
+  ASSERT_EQ(c.size(),3);ASSERT_EQ(g.size(),4);
+  EXPECT_EQ(c[1][8],"48:00:00");EXPECT_EQ(c[1][13],"1");
+  EXPECT_EQ(c[2][3],"1");EXPECT_EQ(c[2][4],"1");EXPECT_EQ(c[2][9],"2:00:00");
+  EXPECT_TRUE(g[2][5].empty());EXPECT_EQ(g[2][7],"2");
+  EXPECT_NE(c[2][1].find("復元可否とは別"),std::string::npos);
+}
 TEST(RekeyTemplateRewriterTest, TerminologyPreservesIdentifiersAndConflicts) {
   using namespace rekey_tools;
   const std::string head="元の用語\t統一後\t一致方法\n";

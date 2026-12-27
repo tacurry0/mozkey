@@ -2220,14 +2220,15 @@ class Tools final : public QDialog {
     auto* time=make("rekeyStorageTrendTime",QStringLiteral("観測時刻の列"),2);
     auto* used=make("rekeyStorageTrendUsed",QStringLiteral("実使用容量の列"),3);
     auto* limit=make("rekeyStorageTrendLimit",QStringLiteral("上限・警戒値の列"),4,true);
-    auto* zone=new QComboBox;zone->setObjectName("rekeyStorageTrendZone");zone->addItems({QStringLiteral("時差の明記必須"),QStringLiteral("時差なしはJST"),QStringLiteral("時差なしはUTC")});zone->setCurrentIndex(1);form->addRow(QStringLiteral("時差の扱い"),zone);v->addLayout(form);
-    auto* view=new QComboBox;view->setObjectName("rekeyStorageTrendView");view->addItems({QStringLiteral("対象ごとの推移と条件付き目安"),QStringLiteral("元の全行・直前観測との比較"),QStringLiteral("入力内の初回からの増減（報告用）")});v->addWidget(view);
+    auto* zone=new QComboBox;zone->setObjectName("rekeyStorageTrendZone");zone->addItems({QStringLiteral("時差の明記必須"),QStringLiteral("時差なしはJST"),QStringLiteral("時差なしはUTC")});zone->setCurrentIndex(1);form->addRow(QStringLiteral("時差の扱い"),zone);
+    auto* horizon=new QSpinBox;horizon->setObjectName("rekeyStorageTrendHorizon");horizon->setRange(1,3650);horizon->setValue(30);horizon->setSuffix(QStringLiteral(" 日後"));form->addRow(QStringLiteral("容量計画の試算期間"),horizon);v->addLayout(form);
+    auto* view=new QComboBox;view->setObjectName("rekeyStorageTrendView");view->addItems({QStringLiteral("対象ごとの推移と条件付き目安"),QStringLiteral("元の全行・直前観測との比較"),QStringLiteral("入力内の初回からの増減（報告用）"),QStringLiteral("指定日数後の容量計画（条件付き）")});v->addWidget(view);
     auto* status=Hint(QString());status->setObjectName("rekeyStorageTrendStatus");status->setTextFormat(Qt::PlainText);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyStorageTrendOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
     auto result=std::make_shared<rekey_tools::StorageTrendResult>();
-    auto show=[=]{const auto& s=view->currentIndex()==0?result->summary:view->currentIndex()==1?result->audit:result->baseline_report;output->setPlainText(QString::fromUtf8(s.data(),s.size()));};
+    auto show=[=]{const auto& s=view->currentIndex()==0?result->summary:view->currentIndex()==1?result->audit:view->currentIndex()==2?result->baseline_report:result->scenario_report;output->setPlainText(QString::fromUtf8(s.data(),s.size()));};
     auto* run=Action(v,QStringLiteral("容量推移を計算"),[=]{
-      output->clear();rekey_tools::StorageTrendOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();o.target=target->value();o.time=time->value();o.used=used->value();o.limit=limit->value();o.zone=zone->currentIndex();
+      output->clear();rekey_tools::StorageTrendOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();o.target=target->value();o.time=time->value();o.used=used->value();o.limit=limit->value();o.zone=zone->currentIndex();o.horizon_days=horizon->value();
       *result=rekey_tools::AnalyzeStorageTrend(source->toPlainText().toUtf8().toStdString(),o);
       auto n=[](size_t x){return static_cast<qulonglong>(x);};
       if(!result->error.empty()){status->setText(QStringLiteral("入力形式・列指定・件数上限を確認してください。元レコード：%1").arg(n(result->error_row)));return;}
@@ -2241,9 +2242,9 @@ class Tools final : public QDialog {
     connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
     auto clear=[=]{*result={};output->clear();status->clear();};
     connect(source,&QPlainTextEdit::textChanged,this,clear);connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
-    for(auto* q:{target,time,used,limit})connect(q,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    for(auto* q:{target,time,used,limit,horizon})connect(q,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
     for(auto* q:{format,zone})connect(q,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
-    v->addWidget(Hint(QStringLiteral("TB/GBは10進、TiB/GiBは2進としてGBに換算。対象IDは完全一致、時刻順に比較します。同時刻重複や時刻・容量の不明な記録がある対象は推移を保留。上限は最新観測に入力した値のみ使用し、未指定なら推移だけ表示。報告用は入力内の最初と最新の実使用容量を比較します。初回がバックアップ前とは自動判定せず、他の使用容量変動を除外しません。到達目安は直近の正の純増ペースが今後も続くと仮定した日数で、削除・世代管理・圧縮・保持期間や実際の容量不足時刻を保証しません。元表の保存・通信・実機取得・容量変更なし。")));v->addStretch();
+    v->addWidget(Hint(QStringLiteral("TB/GBは10進、TiB/GiBは2進としてGBに換算。対象IDは完全一致、時刻順に比較します。同時刻重複や時刻・容量の不明な記録がある対象は推移を保留。上限は最新観測に入力した値のみ使用し、未指定なら推移だけ表示。報告用は入力内の最初と最新の実使用容量を比較します。初回がバックアップ前とは自動判定せず、他の使用容量変動を除外しません。到達目安は直近の正の純増ペースが今後も続くと仮定した日数で、削除・世代管理・圧縮・保持期間や実際の容量不足時刻を保証しません。容量計画では直近区間と入力全期間の実測ペースを別々に指定日数後へ延長し、最新上限に対する余裕・超過を比較します。負の想定使用量は保留、上限不明時は空欄。元表の保存・通信・実機取得・容量変更なし。")));v->addStretch();
   }
 
   void BuildBackupBatch(QVBoxLayout* v) {
@@ -2719,11 +2720,11 @@ class Tools final : public QDialog {
     auto* role_a=role_input("rekeyRecoveryRoleA",QStringLiteral("A 時刻の種類"));
     auto* role_b=role_input("rekeyRecoveryRoleB",QStringLiteral("B 時刻の種類"));
     v->addLayout(form);
-    auto* view=new QComboBox;view->setObjectName("rekeyRecoveryView");view->addItems({QStringLiteral("希望時刻と候補記録の比較"),QStringLiteral("全元記録の確認"),QStringLiteral("共有用の候補時刻説明文")});v->addWidget(view);
+    auto* view=new QComboBox;view->setObjectName("rekeyRecoveryView");view->addItems({QStringLiteral("希望時刻と候補記録の比較"),QStringLiteral("全元記録の確認"),QStringLiteral("共有用の候補時刻説明文"),QStringLiteral("観測範囲と最大記録間隔"),QStringLiteral("各記録間隔の一覧")});v->addWidget(view);
     auto* status=Hint(QString());status->setObjectName("rekeyRecoveryStatus");status->setTextFormat(Qt::PlainText);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyRecoveryOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(100);
     auto result=std::make_shared<rekey_tools::RecoveryPointResult>();
-    auto show=[=]{const auto& s=view->currentIndex()==0?result->text:(view->currentIndex()==1?result->audit:result->report);output->setPlainText(QString::fromUtf8(s.data(),s.size()));};
+    auto show=[=]{const auto& s=view->currentIndex()==0?result->text:view->currentIndex()==1?result->audit:view->currentIndex()==2?result->report:view->currentIndex()==3?result->coverage:result->gaps;output->setPlainText(QString::fromUtf8(s.data(),s.size()));};
     auto* run=Action(v,QStringLiteral("各希望時刻の直前記録を照合"),[=]{
       rekey_tools::RecoveryPointOptions o;o.zone=zone->currentIndex();o.max_age_minutes={max_a->value(),max_b->value()};
       o.clock_roles={role_a->currentIndex(),role_b->currentIndex()};
@@ -2744,7 +2745,7 @@ class Tools final : public QDialog {
     for(auto* t:{targets,a,b})connect(t,&QPlainTextEdit::textChanged,this,clear);
     for(auto* t:{max_a,max_b})connect(t,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
     for(auto* t:{zone,role_a,role_b})connect(t,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
-    v->addWidget(Hint(QStringLiteral("A/Bの種類は利用者が明示選択します。バックアップ保存先のスナップショットは保存先の保護時点であり、元データの版の時刻や実際の復元可能時刻とは別です。希望より後の記録は候補にしません。元時刻、差、元行、同時刻重複、不正行を確認できます。記録なしは復元不可と断定しません。実際に現在残っている世代・バックアップの内容・復元検証は別途確認してください。入力の自動保存・通信・復元操作なし。")));
+    v->addWidget(Hint(QStringLiteral("A/Bの種類は利用者が明示選択します。バックアップ保存先のスナップショットは保存先の保護時点であり、元データの版の時刻や実際の復元可能時刻とは別です。希望より後の記録は候補にしません。元時刻、差、元行、同時刻重複、不正行を確認できます。希望時刻が空でも、貼付時刻の最古・最新・最大間隔・指定差上限を超えた区間を確認できます。長い観測間隔は欠落や復元不可を断定するものではありません。記録なしは復元不可と断定しません。実際に現在残っている世代・バックアップの内容・復元検証は別途確認してください。入力の自動保存・通信・復元操作なし。")));
     v->addStretch();
   }
 
