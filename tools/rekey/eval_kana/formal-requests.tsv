@@ -188,3 +188,160 @@ advice_object	しりょうをかくにんしてからはんだんんします	�
 protect	かくにんしてからはんだんします	-	4	0	0	-	preview=0
 protect_object	しりょうをかくにんしてからはんだんします	-	4	0	0	-	top=確認して	preview=0
 disabled	かくにんしてからはんだんんします	-	2	0	0	-	preview=0
+# 0.8.2 observed-state report suffixes (real OSS stem ranker).
+advice_direct	かくにんしていることがわわかりました	確認していることが分かりました	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていることがわわかりました	確認していることが分かりました	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていることがわかりました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていることがわかりました	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていることがわわかりました	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないことがわわかりました	確認していないことが分かりました	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないことがわわかりました	確認していないことが分かりました	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないことがわかりました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないことがわかりました	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないことがわわかりました	-	2	0	0	-	preview=0
+advice_direct	かくにんしているかもししれません	確認しているかもしれません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしているかもししれません	確認しているかもしれません	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているかもしれません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているかもしれません	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているかもししれません	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないかもししれません	確認していないかもしれません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないかもししれません	確認していないかもしれません	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないかもしれません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないかもしれません	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないかもししれません	-	2	0	0	-	preview=0
+advice_direct	かくにんしているかどうかふめめいです	確認しているかどうか不明です	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしているかどうかふめめいです	確認しているかどうか不明です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているかどうかふめいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているかどうかふめいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているかどうかふめめいです	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないかどうかふめめいです	確認していないかどうか不明です	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないかどうかふめめいです	確認していないかどうか不明です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないかどうかふめいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないかどうかふめいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないかどうかふめめいです	-	2	0	0	-	preview=0
+advice_direct	かくにんしているかのううせいがあります	確認している可能性があります	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしているかのううせいがあります	確認している可能性があります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているかのうせいがあります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているかのうせいがあります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているかのううせいがあります	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないかのううせいがあります	確認していない可能性があります	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないかのううせいがあります	確認していない可能性があります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないかのうせいがあります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないかのうせいがあります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないかのううせいがあります	-	2	0	0	-	preview=0
+advice_direct	かくにんしているようにみみえます	確認しているように見えます	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしているようにみみえます	確認しているように見えます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているようにみえます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているようにみえます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているようにみみえます	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないようにみみえます	確認していないように見えます	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないようにみみえます	確認していないように見えます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないようにみえます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないようにみえます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないようにみみえます	-	2	0	0	-	preview=0
+advice_direct	かくにんしているとおももわれます	確認していると思われます	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしているとおももわれます	確認していると思われます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているとおもわれます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているとおもわれます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているとおももわれます	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないとおももわれます	確認していないと思われます	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないとおももわれます	確認していないと思われます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないとおもわれます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないとおもわれます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないとおももわれます	-	2	0	0	-	preview=0
+advice_direct	かくにんしていることがはんめめいしました	確認していることが判明しました	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていることがはんめめいしました	確認していることが判明しました	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていることがはんめいしました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていることがはんめいしました	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていることがはんめめいしました	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないことがはんめめいしました	確認していないことが判明しました	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないことがはんめめいしました	確認していないことが判明しました	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないことがはんめいしました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないことがはんめいしました	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないことがはんめめいしました	-	2	0	0	-	preview=0
+advice_direct	かくにんしているかかくにんんちゅうです	確認しているか確認中です	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしているかかくにんんちゅうです	確認しているか確認中です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているかかくにんちゅうです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているかかくにんちゅうです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているかかくにんんちゅうです	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないかかくにんんちゅうです	確認していないか確認中です	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないかかくにんんちゅうです	確認していないか確認中です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないかかくにんちゅうです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないかかくにんちゅうです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないかかくにんんちゅうです	-	2	0	0	-	preview=0
+# 0.8.4 state continuity and recovery suffixes (real OSS stem ranker).
+sequence_direct	かくにんしたままになってています	確認したままになっています	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしたままになってています	確認したままになっています	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたままになっています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたままになっています	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたままになってています	-	2	0	0	-	preview=0
+sequence_direct	かくにんしないままになってています	確認しないままになっています	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしないままになってています	確認しないままになっています	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないままになっています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないままになっています	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないままになってています	-	2	0	0	-	preview=0
+sequence_direct	かくにんしているじょううたいです	確認している状態です	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしているじょううたいです	確認している状態です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているじょうたいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているじょうたいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているじょううたいです	-	2	0	0	-	preview=0
+sequence_direct	かくにんしていないじょううたいです	確認していない状態です	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしていないじょううたいです	確認していない状態です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないじょうたいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないじょうたいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないじょううたいです	-	2	0	0	-	preview=0
+sequence_direct	かくにんしていたじょううたいです	確認していた状態です	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしていたじょううたいです	確認していた状態です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていたじょうたいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていたじょうたいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていたじょううたいです	-	2	0	0	-	preview=0
+sequence_direct	かくにんしていなかったじょううたいです	確認していなかった状態です	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしていなかったじょううたいです	確認していなかった状態です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていなかったじょうたいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていなかったじょうたいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていなかったじょううたいです	-	2	0	0	-	preview=0
+sequence_direct	かくにんしているあいだはつかかえません	確認している間は使えません	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしているあいだはつかかえません	確認している間は使えません	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているあいだはつかえません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているあいだはつかえません	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているあいだはつかかえません	-	2	0	0	-	preview=0
+sequence_direct	かくにんしているあいだはつかかえます	確認している間は使えます	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしているあいだはつかかえます	確認している間は使えます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているあいだはつかえます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているあいだはつかえます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているあいだはつかかえます	-	2	0	0	-	preview=0
+sequence_direct	かくにんしてからまもなくおわわります	確認してから間もなく終わります	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしてからまもなくおわわります	確認してから間もなく終わります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからまもなくおわります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからまもなくおわります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてからまもなくおわわります	-	2	0	0	-	preview=0
+sequence_direct	かくにんしてからしばらくたちちました	確認してからしばらく経ちました	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしてからしばらくたちちました	確認してからしばらく経ちました	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからしばらくたちました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからしばらくたちました	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてからしばらくたちちました	-	2	0	0	-	preview=0
+sequence_direct	かくにんしてからしばらくまってくたさい	確認してからしばらく待ってください	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしてからしばらくまってくたさい	確認してからしばらく待ってください	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからしばらくまってください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからしばらくまってください	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてからしばらくまってくたさい	-	2	0	0	-	preview=0
+sequence_direct	かくにんしたところせいじょうになりりました	確認したところ正常になりました	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしたところせいじょうになりりました	確認したところ正常になりました	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたところせいじょうになりました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたところせいじょうになりました	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたところせいじょうになりりました	-	2	0	0	-	preview=0
+sequence_direct	かくにんしなおしたところかいぜぜんしました	確認し直したところ改善しました	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしなおしたところかいぜぜんしました	確認し直したところ改善しました	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしなおしたところかいぜんしました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしなおしたところかいぜんしました	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしなおしたところかいぜぜんしました	-	2	0	0	-	preview=0
+sequence_direct	かくにんしているとちゅううです	確認している途中です	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしているとちゅううです	確認している途中です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているとちゅうです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているとちゅうです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているとちゅううです	-	2	0	0	-	preview=0
+sequence_direct	かくにんしているとこころです	確認しているところです	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしているとこころです	確認しているところです	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているところです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているところです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているとこころです	-	2	0	0	-	preview=0

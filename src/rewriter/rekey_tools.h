@@ -4872,11 +4872,15 @@ inline ManyStackResult StackManyTables(std::span<const ManyStackInput> input,boo
 // keys never match and remain separately traceable by source and row.
 // Column order and schema beyond the explicit key do not affect identity.
 struct ManyCoverageResult{
-  std::string text,error;
+  std::string text,error,summary_text,pattern_text;
   size_t error_source=0,error_row=0,keys=0,all=0,partial=0,duplicates=0,blank=0;
+  size_t value_equal=0,value_changed=0,value_held=0,value_within=0;
   bool formula_like=false;
 };
-inline ManyCoverageResult CoverManyTables(std::span<const ManyStackInput> inputs,const TableRow& keys){
+struct ManyNumericRange {std::string low,high,span;bool equal=false,within=false;};
+inline bool ManyNumericToleranceValid(std::string_view tolerance);
+inline std::optional<ManyNumericRange> ManyNumericRangeFor(const TableRow& raw,std::string_view tolerance);
+inline ManyCoverageResult CoverManyTables(std::span<const ManyStackInput> inputs,const TableRow& keys,const TableRow& values={},const TableRow& numeric={},std::string_view tolerance="0"){
   constexpr size_t kMaxInput=1048576,kMaxOutput=524288,kMaxRows=16384;
   auto fail=[](std::string error,size_t s=0,size_t row=0){
     ManyCoverageResult r;r.error=std::move(error);r.error_source=s;r.error_row=row;return r;
@@ -4885,7 +4889,14 @@ inline ManyCoverageResult CoverManyTables(std::span<const ManyStackInput> inputs
   std::set<std::string> keyset;
   if(keys.empty()||keys.size()>8)return fail("keys");
   for(auto& k:keys)if(k.find_first_not_of(" \t\r\n")==k.npos||!keyset.insert(k).second)return fail("keys");
-  struct Item {TableRow key;std::array<std::vector<size_t>,8> rows;bool blank=false;};
+  std::set<std::string> value_set;
+  if(values.size()>8)return fail("value_fields");
+  for(const auto& v:values)if(v.find_first_not_of(" \t\r\n")==v.npos||keyset.count(v)||!value_set.insert(v).second)return fail("value_fields");
+  std::set<std::string> numeric_set;
+  if(numeric.size()>8)return fail("numeric_fields");
+  for(const auto& v:numeric)if(!value_set.count(v)||!numeric_set.insert(v).second)return fail("numeric_fields");
+  if(!numeric.empty()&&!ManyNumericToleranceValid(tolerance))return fail("numeric_tolerance");
+  struct Item {TableRow key;std::array<std::vector<size_t>,8> rows;std::array<TableRow,8> first_values;bool blank=false;};
   std::vector<Item> items;std::map<TableRow,size_t> index;
   size_t bytes=0,rows=0;
   for(size_t s=0;s<inputs.size();++s){
@@ -4898,6 +4909,8 @@ inline ManyCoverageResult CoverManyTables(std::span<const ManyStackInput> inputs
     for(size_t j=0;j<header.size();++j)if(header[j].find_first_not_of(" \t\r\n")==header[j].npos||!headings.emplace(header[j],j).second)return fail("header",s+1,1);
     std::vector<size_t> columns;
     for(auto& k:keys){auto found=headings.find(k);if(found==headings.end())return fail("missing_key",s+1,1);columns.push_back(found->second);}
+    std::vector<size_t> value_cols;
+    for(const auto& v:values){auto found=headings.find(v);if(found==headings.end())return fail("missing_value",s+1,1);value_cols.push_back(found->second);}
     for(size_t j=1;j<p.rows.size();++j){
       if(p.rows[j].size()!=header.size())return fail("rectangle",s+1,j+1);
       if(++rows>kMaxRows)return fail("limit",s+1,j+1);
@@ -4906,11 +4919,15 @@ inline ManyCoverageResult CoverManyTables(std::span<const ManyStackInput> inputs
       size_t pos=items.size();
       if(!blank){auto [it,fresh]=index.emplace(key,pos);pos=it->second;}
       if(pos==items.size()){Item item;item.key=std::move(key);item.blank=blank;items.push_back(std::move(item));}
+      if(items[pos].rows[s].empty())for(size_t c:value_cols)items[pos].first_values[s].push_back(p.rows[j][c]);
       items[pos].rows[s].push_back(j+1);
     }
   }
   if(!rows)return fail("empty");
   ManyCoverageResult r;r.keys=index.size();
+  struct SourceCounts {size_t records=0,present=0,unique=0,duplicate_keys=0,duplicate_records=0,blank=0;};
+  std::array<SourceCounts,8> summary{};
+  std::array<size_t,256> patterns{},pattern_duplicates{};
   std::set<std::string> used=keyset;
   auto heading=[&](std::string base){std::string h=base;for(size_t i=2;!used.insert(h).second;++i)h=base+"_"+std::to_string(i);return h;};
   TableRow header=keys;header.push_back(heading("照合状態"));
@@ -4925,10 +4942,24 @@ inline ManyCoverageResult CoverManyTables(std::span<const ManyStackInput> inputs
       if(quote)r.text+='"';
     }return r.text.size()<=kMaxOutput;
   };
+  if(!values.empty()){
+    header.push_back(heading("値照合"));header.push_back(heading("差分列"));
+    for(size_t s=0;s<inputs.size();++s){std::string name="表";name+=static_cast<char>('A'+s);for(const auto& v:values)header.push_back(heading(name+"："+v));}
+    for(const auto& v:numeric){header.push_back(heading(v+"：最小"));header.push_back(heading(v+"：最大"));header.push_back(heading(v+"：最大差"));}
+  }
   if(!append(header))return fail("limit");
   for(const auto& item:items){
-    TableRow out=item.key;size_t present=0;bool dup=false;
-    for(size_t s=0;s<inputs.size();++s){present+=!item.rows[s].empty();dup|=item.rows[s].size()>1;}
+    TableRow out=item.key;size_t present=0;bool dup=false;unsigned mask=0;
+    for(size_t s=0;s<inputs.size();++s){
+      const auto count=item.rows[s].size();auto& a=summary[s];a.records+=count;
+      if(item.blank){a.blank+=count;continue;}
+      if(count){
+        ++present;mask|=1u<<s;++a.present;
+        if(count==1)++a.unique;
+        else{dup=true;++a.duplicate_keys;a.duplicate_records+=count;}
+      }
+    }
+    if(!item.blank){++patterns[mask];if(dup)++pattern_duplicates[mask];}
     if(item.blank){++r.blank;out.push_back("キー空欄");}
     else{if(present==inputs.size()){++r.all;out.push_back("全表");}else{++r.partial;out.push_back("一部");}
       if(dup){++r.duplicates;out.back()+="・重複";}}
@@ -4937,7 +4968,56 @@ inline ManyCoverageResult CoverManyTables(std::span<const ManyStackInput> inputs
       out.push_back(item.blank&&list.empty()?"":std::to_string(list.size()));
       std::string refs;for(auto j:list){if(!refs.empty())refs+=",";refs+=std::to_string(j);}out.push_back(std::move(refs));
     }
+    if(!values.empty()){
+      std::string status,diff;
+      std::map<std::string,ManyNumericRange> ranges;
+      if(item.blank){status="保留：キー空欄";++r.value_held;}
+      else if(dup){status="保留：重複";++r.value_held;}
+      else if(present!=inputs.size()){status="保留：一部未出現";++r.value_held;}
+      else{
+        bool missing=false;
+        for(size_t s=0;s<inputs.size();++s)
+          for(const auto& v:item.first_values[s])missing|=v.find_first_not_of(" \t\r\n")==v.npos;
+        if(missing){status="保留：値空欄";++r.value_held;}
+        else{
+          bool invalid=false,within=false;
+          for(size_t col=0;col<values.size();++col){
+            const auto& v=item.first_values[0][col];bool changed=false;
+            if(numeric_set.count(values[col])){
+              TableRow raw;for(size_t s=0;s<inputs.size();++s)raw.push_back(item.first_values[s][col]);
+              auto range=ManyNumericRangeFor(raw,tolerance);
+              if(!range){invalid=true;break;}
+              changed=!range->within;within|=!range->equal&&range->within;
+              ranges.emplace(values[col],std::move(*range));
+            }else for(size_t s=1;s<inputs.size();++s)changed|=item.first_values[s][col]!=v;
+            if(changed){if(!diff.empty())diff+=", ";diff+=values[col];}
+          }
+          if(invalid){status="保留：数値不正";diff.clear();ranges.clear();++r.value_held;}
+          else if(!diff.empty()){status="差分";++r.value_changed;}
+          else if(within){status="許容範囲内";++r.value_within;}
+          else{status="一致";++r.value_equal;}
+        }
+      }
+      out.push_back(std::move(status));out.push_back(std::move(diff));
+      for(size_t s=0;s<inputs.size();++s)for(size_t col=0;col<values.size();++col)
+        out.push_back(item.rows[s].size()==1?item.first_values[s][col]:"");
+      for(const auto& v:numeric){const auto it=ranges.find(v);if(it==ranges.end())out.insert(out.end(),3,"");else{out.push_back(it->second.low);out.push_back(it->second.high);out.push_back(it->second.span);}}
+    }
     if(!append(out))return fail("limit");
+  }
+  // Aggregate distinct nonblank keys. Blank keys have no identity, and
+  // duplicate records are not silently reduced to one row.
+  r.summary_text="表\t元レコード数\t出現キー数\t一意キー数\t未出現キー数\t重複キー数\t重複キーの元レコード数\tキー空欄行数";
+  for(size_t s=0;s<inputs.size();++s){
+    const auto& a=summary[s];r.summary_text+="\n表";r.summary_text+=static_cast<char>('A'+s);
+    for(auto n:{a.records,a.present,a.unique,r.keys-a.present,a.duplicate_keys,a.duplicate_records,a.blank})
+      r.summary_text+='\t'+std::to_string(n);
+  }
+  r.pattern_text="出現する表\t未出現の表\tキー数\t重複を含むキー数";
+  const unsigned full=(1u<<inputs.size())-1;
+  auto sources=[&](unsigned mask){std::string out;for(size_t s=0;s<inputs.size();++s)if(mask&(1u<<s)){if(!out.empty())out+="・";out+="表";out+=static_cast<char>('A'+s);}return out.empty()?std::string("なし"):out;};
+  for(unsigned mask=1;mask<=full;++mask)if(patterns[mask]){
+    r.pattern_text+='\n'+sources(mask)+'\t'+sources(full^mask)+'\t'+std::to_string(patterns[mask])+'\t'+std::to_string(pattern_duplicates[mask]);
   }
   return r;
 }
@@ -5840,6 +5920,22 @@ inline std::string GroupFormat(const GroupDecimal& d) {
   if(s.back()=='.')s.pop_back();
   if(d.negative&&s!="0")s.insert(0,1,'-');
   return s;
+}
+// Numeric audit uses the same exact fixed-scale decimal parser as the
+// two-table comparison. No floating-point conversion, no implicit units.
+inline bool ManyNumericToleranceValid(std::string_view tolerance){
+  auto t=GroupDecimalParse(tolerance);return t&&!t->negative;
+}
+inline std::optional<ManyNumericRange> ManyNumericRangeFor(const TableRow& raw,std::string_view tolerance){
+  auto t=GroupDecimalParse(tolerance);if(!t||t->negative||raw.empty())return std::nullopt;
+  auto a=GroupDecimalParse(raw.front());if(!a)return std::nullopt;
+  GroupDecimal low=*a,high=*a;
+  for(const auto& v:raw){auto x=GroupDecimalParse(v);if(!x)return std::nullopt;
+    if(GroupCompare(*x,low)<0)low=*x;if(GroupCompare(*x,high)>0)high=*x;}
+  auto neg=low;neg.negative=neg.digits!="0"&&!neg.negative;
+  auto spread=GroupAdd(high,neg);
+  return ManyNumericRange{GroupFormat(low),GroupFormat(high),GroupFormat(spread),
+    spread.digits=="0",GroupCompare(spread,*t)<=0};
 }
 // Divide the exact scaled integer magnitude by a bounded record count.
 // Round at 6 fractional digits, with ties away from zero; no floating

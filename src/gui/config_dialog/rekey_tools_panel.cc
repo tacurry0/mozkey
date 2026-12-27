@@ -2719,6 +2719,10 @@ class Tools final : public QDialog {
     auto* remove_extra=new QPushButton(QStringLiteral("最後の表を除く"));remove_extra->setObjectName("rekeyStackRemove");remove_extra->setEnabled(false);extra_bar->addWidget(remove_extra);
     auto* coverage=new QCheckBox(QStringLiteral("キーごとの表別出現数を照合"));coverage->setObjectName("rekeyStackCoverage");v->addWidget(coverage);
     auto* coverage_keys=new QPlainTextEdit;coverage_keys->setObjectName("rekeyStackCoverageKeys");coverage_keys->setPlaceholderText(QStringLiteral("照合する列名を1行ずつ（端末名、KB番号など）"));coverage_keys->setMaximumHeight(65);coverage_keys->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);coverage_keys->hide();v->addWidget(coverage_keys);
+    auto* coverage_values=new QPlainTextEdit;coverage_values->setObjectName("rekeyStackCoverageValues");coverage_values->setPlaceholderText(QStringLiteral("比較する値の列名（任意、1行ずつ。空欄なら出現数のみ）"));coverage_values->setMaximumHeight(65);coverage_values->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);coverage_values->hide();v->addWidget(coverage_values);
+    auto* numeric_fields=new QPlainTextEdit;numeric_fields->setObjectName("rekeyStackNumericFields");numeric_fields->setPlaceholderText(QStringLiteral("数値として比較する列名（任意、上記比較列のうち1行ずつ）"));numeric_fields->setMaximumHeight(55);numeric_fields->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);numeric_fields->hide();v->addWidget(numeric_fields);
+    auto* numeric_tolerance=new QLineEdit("0");numeric_tolerance->setObjectName("rekeyStackNumericTolerance");numeric_tolerance->setPlaceholderText(QStringLiteral("最大値−最小値の許容差（同じ単位、初期値0）"));numeric_tolerance->setToolTip(QStringLiteral("全表の最大値−最小値で比較。単位換算は行いません。"));numeric_tolerance->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);numeric_tolerance->hide();v->addWidget(numeric_tolerance);
+    auto* coverage_view=new QComboBox;coverage_view->setObjectName("rekeyStackCoverageView");coverage_view->addItems({QStringLiteral("キー別の照合明細"),QStringLiteral("表別の出現・欠落集計"),QStringLiteral("共通・片側の出現パターン")});coverage_view->hide();v->addWidget(coverage_view);
     auto* status=Hint(QString());status->setObjectName("rekeyStackStatus");status->setTextFormat(Qt::PlainText);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyStackOutput");output->setReadOnly(true);output->setMinimumHeight(100);output->setLineWrapMode(QPlainTextEdit::NoWrap);
     auto* run=Action(v,QStringLiteral("列名で縦結合する"),[=]{
@@ -2734,10 +2738,17 @@ class Tools final : public QDialog {
         if(coverage->isChecked()){
           rekey_tools::TableRow keys;
           for(const auto& key:coverage_keys->toPlainText().split('\n'))keys.push_back(key.toUtf8().toStdString());
-          const auto r=rekey_tools::CoverManyTables(inputs,keys);
+          rekey_tools::TableRow values;
+          if(!coverage_values->toPlainText().isEmpty())for(const auto& key:coverage_values->toPlainText().split('\n'))values.push_back(key.toUtf8().toStdString());
+          rekey_tools::TableRow numeric;
+          if(!numeric_fields->toPlainText().isEmpty())for(const auto& key:numeric_fields->toPlainText().split('\n'))numeric.push_back(key.toUtf8().toStdString());
+          const auto r=rekey_tools::CoverManyTables(inputs,keys,values,numeric,numeric_tolerance->text().toUtf8().toStdString());
           if(!r.error.empty()){status->setText(QStringLiteral("照合列・表 %1・%2 レコードの入力を確認（%3）").arg(r.error_source?QString(QChar::fromLatin1('A'+r.error_source-1)):QStringLiteral("全体")).arg(qulonglong(r.error_row)).arg(QString::fromStdString(r.error)));return;}
-          output->setPlainText(QString::fromUtf8(r.text.data(),r.text.size()));
+          const auto& shown=coverage_view->currentIndex()==1?r.summary_text:coverage_view->currentIndex()==2?r.pattern_text:r.text;
+          output->setPlainText(QString::fromUtf8(shown.data(),shown.size()));
           QString msg=QStringLiteral("キー %1 / 全表 %2 / 一部 %3 / 重複キー %4 / 空欄キー行 %5").arg(qulonglong(r.keys)).arg(qulonglong(r.all)).arg(qulonglong(r.partial)).arg(qulonglong(r.duplicates)).arg(qulonglong(r.blank));
+          if(!values.empty())msg+=QStringLiteral("\n値比較：一致 %1 / 差分 %2 / 保留 %3（重複・未出現・空欄・数値不正は判定しない）").arg(qulonglong(r.value_equal)).arg(qulonglong(r.value_changed)).arg(qulonglong(r.value_held));
+          if(!numeric.empty())msg+=QStringLiteral("\n許容範囲内 %1（最大値−最小値、単位換算なし）").arg(qulonglong(r.value_within));
           if(r.formula_like)msg+=QStringLiteral("\n式に見える項目があります。貼り付け先を文字列に設定してください。");
           status->setText(msg);return;
         }
@@ -2782,8 +2793,12 @@ class Tools final : public QDialog {
     copy->setEnabled(false);copy->setObjectName("rekeyStackCopy");
     connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
     auto clear=[=]{output->clear();status->clear();};
-    connect(coverage,&QCheckBox::toggled,this,[=](bool checked){coverage_keys->setVisible(checked);unite->setEnabled(!checked);run->setText(checked?QStringLiteral("キーの表別出現数を照合"):QStringLiteral("列名で縦結合する"));copy->setText(checked?QStringLiteral("照合結果をTSVでコピー"):QStringLiteral("結合結果をTSVでコピー"));clear();});
+    connect(coverage,&QCheckBox::toggled,this,[=](bool checked){coverage_keys->setVisible(checked);coverage_values->setVisible(checked);numeric_fields->setVisible(checked);numeric_tolerance->setVisible(checked);coverage_view->setVisible(checked);unite->setEnabled(!checked);run->setText(checked?QStringLiteral("キーの表別出現数を照合"):QStringLiteral("列名で縦結合する"));copy->setText(checked?QStringLiteral("照合結果をTSVでコピー"):QStringLiteral("結合結果をTSVでコピー"));clear();});
     connect(coverage_keys,&QPlainTextEdit::textChanged,this,clear);
+    connect(coverage_values,&QPlainTextEdit::textChanged,this,clear);
+    connect(numeric_fields,&QPlainTextEdit::textChanged,this,clear);
+    connect(numeric_tolerance,&QLineEdit::textChanged,this,clear);
+    connect(coverage_view,qOverload<int>(&QComboBox::currentIndexChanged),this,[=](int){clear();});
     for(auto* item:{input_a,input_b})connect(item,&QPlainTextEdit::textChanged,this,clear);
     for(auto* format:{format_a,format_b})connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
     connect(unite,&QCheckBox::toggled,this,[=](bool){clear();});

@@ -1707,6 +1707,36 @@ TEST(RekeyToolsTest, ColumnFillDownPreservesOriginalAndExplicitBoundaries) {
   o.fill_groups="2";EXPECT_EQ(TransformColumns("A\tB\nX\tY",o).error,"fill_groups");
 }
 
+TEST(RekeyToolsTest, MultiSourceCoverageSummaryAndPatternsNeverCountBlankKeys) {
+  using namespace rekey_tools;
+  std::array<ManyStackInput,3> a={{{"ID\t状態\n001\tA\n001\tB\n002\tX\n\tY",false},{"ID,状態\n001,A\n003,X",true},{"ID\t状態\n002\tX\n003\tX",false}}};
+  auto r=CoverManyTables(a,{"ID"});ASSERT_TRUE(r.error.empty());
+  auto s=ParseTable(r.summary_text,'\t'),p=ParseTable(r.pattern_text,'\t');
+  ASSERT_TRUE(s.error.empty()&&p.error.empty());
+  EXPECT_EQ(s.rows[1],TableRow({"表A","4","2","1","1","1","2","1"}));
+  EXPECT_EQ(p.rows[1],TableRow({"表A・表B","表C","1","1"}));
+  EXPECT_EQ(p.rows[2],TableRow({"表A・表C","表B","1","0"}));
+  EXPECT_EQ(p.rows[3],TableRow({"表B・表C","表A","1","0"}));
+}
+TEST(RekeyToolsTest, MultiSourceDecimalRangeDoesNotCoerceUnknown) {
+  using namespace rekey_tools;
+  std::array<ManyStackInput,3> a={{{"ID\t容量\n001\t10.00\n002\t-0.50\n003\t9GB",false},{"ID,容量\n001,10.1\n002,0.50\n003,9",true},{"ID\t容量\n001\t10.05\n002\t-0.25\n003\t9",false}}};
+  auto r=CoverManyTables(a,{"ID"},{"容量"},{"容量"},"0.1");ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.value_within,1);EXPECT_EQ(r.value_changed,1);EXPECT_EQ(r.value_held,1);
+  auto p=ParseTable(r.text,'\t');EXPECT_EQ(p.rows[1][8],"許容範囲内");EXPECT_EQ(p.rows[1].back(),"0.1");
+  EXPECT_EQ(p.rows[2].back(),"1");EXPECT_EQ(p.rows[3][8],"保留：数値不正");EXPECT_EQ(p.rows[3].back(),"");
+  EXPECT_EQ(CoverManyTables(a,{"ID"},{"容量"},{"ID"},"0").error,"numeric_fields");
+}
+TEST(RekeyToolsTest, MultiSourceValueAuditHoldsDuplicatesAndUnknown) {
+  using namespace rekey_tools;
+  std::array<ManyStackInput,3> input={{{"ID\tOS\n001\tA\n002\tB\n003\t\n004\tC\n004\tD",false},{"OS,ID\nA,001\nC,002\nX,003\nC,004",true},{"ID\tOS\n001\tA\n002\tB\n003\tX\n004\tC",false}}};
+  auto r=CoverManyTables(input,{"ID"},{"OS"});ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.value_equal,1);EXPECT_EQ(r.value_changed,1);EXPECT_EQ(r.value_held,2);
+  auto p=ParseTable(r.text,'\t');
+  EXPECT_EQ(p.rows[2][8],"差分");EXPECT_EQ(p.rows[2][9],"OS");
+  EXPECT_EQ(p.rows[4][8],"保留：重複");EXPECT_EQ(p.rows[4][10],"");
+  EXPECT_EQ(CoverManyTables(input,{"ID"},{"missing"}).error,"missing_value");
+}
 TEST(RekeyToolsTest, MultiSourceKeyCoveragePreservesBlankAndDuplicateRows) {
   using namespace rekey_tools;
   std::array<ManyStackInput,3> input={{{"PC\tKB\n001\tX\n001\tX\n\tX",false},{"KB,PC\nX,001\nY,001",true},{"PC\tKB\n001\tX",false}}};
