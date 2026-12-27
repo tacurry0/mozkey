@@ -619,6 +619,10 @@ int main(int argc, char** argv) {
     direct_grid->click();audit_grid_view->setCurrentIndex(0);REQUIRE(sched_out->toPlainText().contains(QStringLiteral("未到来"))&&!sched_out->toPlainText().contains(QStringLiteral("該当実績なし")));
     audit_grid_view->setCurrentIndex(4);
     REQUIRE(sched_out->toPlainText().contains(QStringLiteral("集計区分"))&&sched_out->toPlainText().contains(QStringLiteral("未到来"))&&sched_out->toPlainText().contains(QStringLiteral("001")));
+    audit_grid_view->setCurrentIndex(5);
+    REQUIRE(sched_out->toPlainText().contains(QStringLiteral("連続予定数"))&&sched_out->toPlainText().contains(QStringLiteral("対象原表レコード")));
+    audit_grid_view->setCurrentIndex(6);
+    REQUIRE(sched_out->toPlainText().contains(QStringLiteral("最新実績原文"))&&sched_out->toPlainText().contains(QStringLiteral("次の未到来予定原文")));
     audit_cutoff->clear();REQUIRE(sched_out->toPlainText().isEmpty());
     grid_multi->setChecked(false);REQUIRE(sched_out->toPlainText().isEmpty()&&gen_start->isEnabled());
     gen_b->setPlainText(saved_gen_b);REQUIRE(sched_out->toPlainText().isEmpty());audit_grid_view->setCurrentIndex(0);

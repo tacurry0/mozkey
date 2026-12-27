@@ -1707,6 +1707,26 @@ TEST(RekeyToolsTest, ColumnFillDownPreservesOriginalAndExplicitBoundaries) {
   o.fill_groups="2";EXPECT_EQ(TransformColumns("A\tB\nX\tY",o).error,"fill_groups");
 }
 
+TEST(RekeyToolsTest, ScheduleCheckpointsSeparateObservedAndMatched) {
+  using namespace rekey_tools;
+  ScheduleAuditOptions o;o.cutoff="unix:240";o.cutoff_zone=0;o.early_minutes=0;o.late_minutes=0;
+  const auto r=AuditSchedule("ID\t時刻\n001\tunix:0\n001\tunix:60\n001\tunix:300",
+    "ID\t時刻\n001\tunix:60\n001\tunix:200\n001\tunix:400",o);
+  ASSERT_TRUE(r.error.empty());ASSERT_EQ(r.checkpoint_rows,1);
+  const auto t=ParseTable(r.checkpoints,'\t');ASSERT_EQ(t.rows.size(),2);
+  EXPECT_EQ(t.rows[1][2],"unix:200");EXPECT_EQ(t.rows[1][4],"unix:60");
+  EXPECT_EQ(t.rows[1][8],"unix:0");EXPECT_EQ(t.rows[1][10],"unix:300");
+}
+TEST(RekeyToolsTest, ScheduleGapUsesChronologicalPlanEvidence) {
+  using namespace rekey_tools;
+  ScheduleAuditOptions o;o.cutoff="unix:30000";o.cutoff_zone=0;
+  o.early_minutes=0;o.late_minutes=0;
+  const auto r=AuditSchedule("ID\t時刻\n001\tunix:120\n001\tunix:0\n001\tunix:60\n001\tunix:180\n001\tunix:240",
+    "ID\t時刻\n001\tunix:120",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.gap_rows,2);EXPECT_EQ(r.gap_plans,4);
+  const auto t=ParseTable(r.gaps,'\t');ASSERT_EQ(t.rows.size(),3);
+  EXPECT_EQ(t.rows[1][1],"unix:0");EXPECT_EQ(t.rows[1][2],"unix:60");EXPECT_EQ(t.rows[1][6],"3,4");EXPECT_EQ(t.rows[2][6],"5,6");
+}
 TEST(RekeyToolsTest, ScheduleJobSummaryReconcilesEveryStatus) {
   using namespace rekey_tools;
   ScheduleAuditOptions o;o.cutoff="unix:3600";o.cutoff_zone=0;

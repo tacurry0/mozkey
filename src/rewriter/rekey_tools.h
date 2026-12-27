@@ -9466,9 +9466,9 @@ struct ScheduleAuditOptions {
   int cutoff_zone=1;
 };
 struct ScheduleAuditResult {
-  std::string plan,actual,review,summary,error;
-  size_t review_rows=0,plan_not_due=0,plan_in_grace=0,actual_after_cutoff=0,summary_rows=0;
-  bool review_limit=false,summary_limit=false;
+  std::string plan,actual,review,summary,gaps,checkpoints,error;
+  size_t review_rows=0,plan_not_due=0,plan_in_grace=0,actual_after_cutoff=0,summary_rows=0,gap_rows=0,gap_plans=0,checkpoint_rows=0;
+  bool review_limit=false,summary_limit=false,gap_limit=false,checkpoint_limit=false;
   size_t plan_rows=0,actual_rows=0,matched=0,early=0,on_time=0,late=0,
       plan_unmatched=0,actual_unmatched=0,plan_held=0,actual_held=0,
       plan_invalid=0,actual_invalid=0,plan_blank=0,actual_blank=0,error_row=0;
@@ -9665,6 +9665,86 @@ inline ScheduleAuditResult AuditSchedule(std::string_view planned,std::string_vi
     row.insert(row.end(),key.begin(),key.end());
     for(auto count:c)row.push_back(std::to_string(count));
     if(!append(r.summary,row)){r.summary.clear();r.summary_limit=true;}
+  }
+  // Consecutive recorded plan omissions by exact key, NOT outage duration.
+  // Other classifications and duplicate plan times split the sequence.
+  TableRow gap_head={"区分","開始予定時刻原文","終了予定時刻原文","連続予定数","開始原表レコード","終了原表レコード","対象原表レコード"};
+  for(size_t i=0;i<ak->size();++i)gap_head.push_back("キー"+std::to_string(i+1));
+  if(!append(r.gaps,gap_head))r.gap_limit=true;
+  for(const auto& [key,g]:groups){
+    if(g.invalid||g.a.empty())continue;
+    auto indices=g.a;
+    std::sort(indices.begin(),indices.end(),[&](size_t x,size_t y){return *aa[x].time==*aa[y].time?x<y:*aa[x].time<*aa[y].time;});
+    std::vector<size_t> run;
+    auto flush=[&]{
+      if(run.empty())return;
+      ++r.gap_rows;r.gap_plans+=run.size();
+      if(!r.gap_limit){
+        std::string record_ids;
+        for(auto i:run){if(!record_ids.empty())record_ids+=",";record_ids+=std::to_string(i+1);}
+        TableRow row={key.empty()?"全体":"キー別",ar[run.front()][o.time_a-1],ar[run.back()][o.time_a-1],
+          std::to_string(run.size()),std::to_string(run.front()+1),std::to_string(run.back()+1),std::move(record_ids)};
+        row.insert(row.end(),key.begin(),key.end());
+        if(!append(r.gaps,row)){r.gaps.clear();r.gap_limit=true;}
+      }
+      run.clear();
+    };
+    for(size_t p=0;p<indices.size();){
+      size_t end=p+1;
+      while(end<indices.size()&&aa[indices[end]].time==aa[indices[p]].time)++end;
+      if(end-p!=1){
+        // Same-key same-time plan rows cannot establish consecutive unique
+        // occurrences. Retain all in individual views and split the gap.
+        flush();p=end;continue;
+      }
+      const auto i=indices[p];
+      if(aa[i].status=="該当実績なし")run.push_back(i);else flush();
+      p=end;
+    }
+    flush();
+  }
+  // Per-key operational checkpoints from the already classified rows.
+  // A timestamp is an observation, never confirmation of successful execution.
+  TableRow checkpoint_head={"区分","判断状態","最新実績原文","最新実績レコード","最新照合予定原文","最新照合予定レコード","対応実績原文","対応実績レコード","最古の未照合予定原文","最古の未照合予定レコード","次の未到来予定原文","次の未到来予定レコード","猶予中の予定数"};
+  for(size_t i=0;i<ak->size();++i)checkpoint_head.push_back("キー"+std::to_string(i+1));
+  if(!append(r.checkpoints,checkpoint_head))r.checkpoint_limit=true;
+  for(const auto& [key,g]:groups){
+    ++r.checkpoint_rows;
+    if(r.checkpoint_limit)continue;
+    using Rows=std::vector<size_t>;
+    auto pick=[&](const Rows& ids,const auto& info,auto allowed,bool latest){
+      Rows hits;
+      for(auto i:ids){
+        if(!info[i].time||!allowed(info[i]))continue;
+        if(hits.empty()||(latest?*info[i].time>*info[hits.front()].time:*info[i].time<*info[hits.front()].time))hits={i};
+        else if(info[i].time==info[hits.front()].time)hits.push_back(i);
+      }
+      return hits;
+    };
+    auto refs=[](const Rows& ids){
+      std::string s;
+      for(auto i:ids){if(!s.empty())s+=",";s+=std::to_string(i+1);}
+      return s;
+    };
+    auto value=[](const auto& rows,const Rows& ids,size_t col){
+      return ids.size()==1?rows[ids.front()][col-1]:std::string{};
+    };
+    Rows last,paired,paired_b,missing,future;
+    size_t grace=0;
+    if(!g.invalid){
+      last=pick(g.b,bb,[](const auto& x){return x.status!="基準時刻後";},true);
+      paired=pick(g.a,aa,[](const auto& x){return x.delta.has_value();},true);
+      if(paired.size()==1)paired_b={aa[paired.front()].other};
+      missing=pick(g.a,aa,[](const auto& x){return x.status=="該当実績なし";},false);
+      future=pick(g.a,aa,[](const auto& x){return x.status=="未到来";},false);
+      for(auto i:g.a)if(aa[i].status=="許容時間内")++grace;
+    }
+    const bool duplicate=last.size()>1||paired.size()>1||missing.size()>1||future.size()>1;
+    TableRow row={key.empty()?"全体":"キー別",g.invalid?"保留：時刻不正":duplicate?"同時刻複数：原表確認":"記録の確認用",
+      value(br,last,o.time_b),refs(last),value(ar,paired,o.time_a),refs(paired),value(br,paired_b,o.time_b),refs(paired_b),
+      value(ar,missing,o.time_a),refs(missing),value(ar,future,o.time_a),refs(future),g.invalid?"":std::to_string(grace)};
+    row.insert(row.end(),key.begin(),key.end());
+    if(!append(r.checkpoints,row)){r.checkpoints.clear();r.checkpoint_limit=true;}
   }
   return r;
 }

@@ -2041,13 +2041,13 @@ class Tools final : public QDialog {
     auto* generate=new QPushButton(QStringLiteral("予定表を生成（コピー用）"));generate->setObjectName("rekeyScheduleGridRun");grid_form->addRow(generate);
     auto* direct=new QPushButton(QStringLiteral("生成予定と実績Bを直接照合"));direct->setObjectName("rekeyScheduleGridAudit");grid_form->addRow(direct);v->addWidget(grid_box);
     connect(generator,&QCheckBox::toggled,grid_box,&QWidget::setVisible);
-    auto* view=new QComboBox;view->setObjectName("rekeyScheduleView");view->addItems({QStringLiteral("予定表の照合結果"),QStringLiteral("実績表の照合結果"),QStringLiteral("生成した予定表"),QStringLiteral("要確認一覧（時刻差・未照合・保留）"),QStringLiteral("ジョブ・キー別の集計")});v->addWidget(view);
+    auto* view=new QComboBox;view->setObjectName("rekeyScheduleView");view->addItems({QStringLiteral("予定表の照合結果"),QStringLiteral("実績表の照合結果"),QStringLiteral("生成した予定表"),QStringLiteral("要確認一覧（時刻差・未照合・保留）"),QStringLiteral("ジョブ・キー別の集計"),QStringLiteral("実績記録の欠落区間"),QStringLiteral("ジョブ別の最新実績・次回予定")});v->addWidget(view);
     auto* status=Hint(QString());status->setObjectName("rekeyScheduleStatus");status->setTextFormat(Qt::PlainText);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyScheduleOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
     auto result=std::make_shared<rekey_tools::ScheduleAuditResult>();
     auto generated=std::make_shared<rekey_tools::ScheduleGridResult>();
     auto generate_plan=[=]{return multi->isChecked()?rekey_tools::GenerateScheduleGridBatch(multi_rules->toPlainText().toUtf8().toStdString(),a.zone->currentIndex()):rekey_tools::GenerateScheduleGrid(start->text().toUtf8().toStdString(),end->text().toUtf8().toStdString(),interval->value(),a.zone->currentIndex(),job->text().toUtf8().toStdString());};
-    auto show=[=]{const auto& t=view->currentIndex()==0?result->plan:view->currentIndex()==1?result->actual:view->currentIndex()==2?generated->text:view->currentIndex()==3?result->review:result->summary;output->setPlainText(QString::fromUtf8(t.data(),t.size()));};
+    auto show=[=]{const auto& t=view->currentIndex()==0?result->plan:view->currentIndex()==1?result->actual:view->currentIndex()==2?generated->text:view->currentIndex()==3?result->review:view->currentIndex()==4?result->summary:view->currentIndex()==5?result->gaps:result->checkpoints;output->setPlainText(QString::fromUtf8(t.data(),t.size()));};
     connect(generate,&QPushButton::clicked,this,[=]{
       *result={};*generated=generate_plan();
       view->setCurrentIndex(2);show();
@@ -2073,6 +2073,10 @@ class Tools final : public QDialog {
       if(r.review_limit)msg+=QStringLiteral(" / 一覧の出力上限超過。予定・実績別の結果を利用してください。");
       msg+=QStringLiteral("\nキー別集計：%1組").arg(n(r.summary_rows));
       if(r.summary_limit)msg+=QStringLiteral(" / 集計の出力上限超過。個別結果は保持。");
+      msg+=QStringLiteral("\n記録欠落の連続区間：%1組（%2予定行）。重複時刻等は個別結果を確認。停止時間・障害判定ではありません。").arg(n(r.gap_rows)).arg(n(r.gap_plans));
+      if(r.gap_limit)msg+=QStringLiteral(" / 区間の出力上限超過。個別結果は保持。");
+      msg+=QStringLiteral("\n最新実績・次回予定：%1組（記録の確認用）").arg(n(r.checkpoint_rows));
+      if(r.checkpoint_limit)msg+=QStringLiteral(" / 出力上限超過。個別結果は保持。");
       if(r.formula_like||generated->formula_like)msg+=QStringLiteral("\nExcelの貼り付け先は文字列形式にしてください。");
       status->setText(msg);
     });
@@ -2090,6 +2094,10 @@ class Tools final : public QDialog {
         if(r.review_limit)msg+=QStringLiteral(" / 一覧の出力上限超過。予定・実績別の結果を利用してください。");
       msg+=QStringLiteral("\nキー別集計：%1組").arg(n(r.summary_rows));
       if(r.summary_limit)msg+=QStringLiteral(" / 集計の出力上限超過。個別結果は保持。");
+      msg+=QStringLiteral("\n記録欠落の連続区間：%1組（%2予定行）。重複時刻等は個別結果を確認。停止時間・障害判定ではありません。").arg(n(r.gap_rows)).arg(n(r.gap_plans));
+      if(r.gap_limit)msg+=QStringLiteral(" / 区間の出力上限超過。個別結果は保持。");
+      msg+=QStringLiteral("\n最新実績・次回予定：%1組（記録の確認用）").arg(n(r.checkpoint_rows));
+      if(r.checkpoint_limit)msg+=QStringLiteral(" / 出力上限超過。個別結果は保持。");
         if(r.formula_like)msg+=QStringLiteral("\nExcelの貼り付け先は文字列形式にしてください。");status->setText(msg);
       }show();
     });run->setObjectName("rekeyScheduleRun");v->addWidget(status);v->addWidget(output,1);

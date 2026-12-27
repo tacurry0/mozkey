@@ -389,10 +389,7 @@ std::string RepairStem(View key, bool strong, LookupBudget& lookup) {
 // with its normal verbal-noun/name/cost protections. A single reading is
 // required before consulting it, rather than choosing an arbitrary high
 // frequency word among multiple plausible deletions.
-struct MissingWorkStem { bool plausible=false; std::string surface; };
-MissingWorkStem RepairMissingWorkStem(View key, LookupBudget& lookup) {
-  if (key.size() < 3 * kKana || key.size() > 7 * kKana) return {};
-  constexpr View readings[] = {
+constexpr View kWorkStemReadings[] = {
     "かくにん","けんとう","かいとう","へんしん","れんらく","ほうこく",
     "たいおう","しゅうせい","へんこう","せってい","こうしん","ほぞん",
     "きょうゆう","はいしん","そうふ","ていしゅつ","ちょうせい","かくてい",
@@ -408,6 +405,9 @@ MissingWorkStem RepairMissingWorkStem(View key, LookupBudget& lookup) {
     "しょり","はいふ","こうかい","せっけい","ていせい",
     "しょうりゃく","しんこう","じゅうでん","てんけん","ちゅうし",
   };
+struct MissingWorkStem { bool plausible=false; std::string surface; View reading; };
+MissingWorkStem RepairMissingWorkStem(View key, LookupBudget& lookup) {
+  if (key.size() < 3 * kKana || key.size() > 7 * kKana) return {};
   const auto* original = lookup.Get(key);
   if (!original || original->known) return {};
   View match;
@@ -421,7 +421,7 @@ MissingWorkStem RepairMissingWorkStem(View key, LookupBudget& lookup) {
       "うくすつぬふむゆるぐずづぶぷ",
       "えけせてねへめれげぜでべぺ",
       "おこそとのほもよろごぞどぼぽ"};
-  for (View target : readings) {
+  for (View target : kWorkStemReadings) {
     if ((target.size()!=key.size()+kKana && target.size()!=key.size()) ||
         target.substr(0,kKana)!=key.substr(0,kKana) ||
         target.substr(target.size()-kKana)!=key.substr(key.size()-kKana))
@@ -448,7 +448,7 @@ MissingWorkStem RepairMissingWorkStem(View key, LookupBudget& lookup) {
   if (match.empty())return {};
   const auto* stem=lookup.Get(match);
   return {true,stem && !stem->surface.empty() && stem->cost<=4200
-             ? stem->surface : std::string()};
+             ? stem->surface : std::string(), match};
 }
 
 // A longer sentence can end in a normal object followed by an action whose
@@ -859,30 +859,44 @@ std::optional<Suggestion> RepairRepeatedActionAndClosing(View key,View native_to
       if(after_object&&(!native_top.starts_with(head)||!typed.starts_with(native_top.substr(head.size()))))continue;
       const auto* original=lookup.Get(head);
       if(!original||original->known)continue;
-      std::string best;
-      bool conflict=false;
+      std::string best, best_reading;
+      bool conflict=false, reading_conflict=false;
       for(size_t j=kKana;j<head.size();j+=kKana){
         if(head.substr(j,kKana)!=head.substr(j-kKana,kKana))continue;
         std::string repaired(head);repaired.erase(j,kKana);
         const auto* stem=lookup.Get(repaired);
         if(!stem||stem->surface.empty()||stem->cost>4200)continue;
         if(!best.empty()&&best!=stem->surface){conflict=true;break;}
-        best=stem->surface;
+        if(!best_reading.empty()&&best_reading!=repaired)reading_conflict=true;
+        best=stem->surface;best_reading=repaired;
       }
       // A single dropped internal kana or Roman consonant has an existing
       // conservative whole-work-noun witness. Do not search an open edit
       // space or re-use a protected or ambiguous dictionary reading.
       if(!conflict&&best.empty()){
         const auto missing=RepairMissingWorkStem(head,lookup);
-        if(missing.plausible&&!missing.surface.empty())best=missing.surface;
+        if(missing.plausible&&!missing.surface.empty()){
+          best=missing.surface;best_reading=missing.reading;
+        }
       }
-      if(!conflict&&!best.empty())result.Offer(4,best+std::string(ending.surface),false);
+      if(!conflict&&!best.empty()){
+        // Only the complete direct work request can get this reversible
+        // preview. Both errors independently satisfy the established
+        // live-reading proof, and the noun must come from the bounded
+        // reviewed work-reading table, never an arbitrary lexical guess.
+        bool known=false;
+        for(View reading:kWorkStemReadings)if(reading==best_reading){known=true;break;}
+        const bool preview=!after_object&&!reading_conflict&&known&&
+          IsReversibleLiveReadingEdit(head,best_reading,true)&&
+          IsReversibleLiveReadingEdit(typed,tail,false);
+        result.Offer(4,best+std::string(ending.surface),preview);
+      }
     }
   };
   for(const auto& e:kLongAuxiliaryEndings)examine(e);
   for(const auto& e:kEndings)examine(e);
   if(result.ambiguous||result.surface.empty())return std::nullopt;
-  return Suggestion{Kind::kReading,std::move(result.surface),after_object,false};
+  return Suggestion{Kind::kReading,std::move(result.surface),after_object,!after_object&&result.ConfidentPreview()};
 }
 
 std::optional<Suggestion> RepairObjectTail(View key, View native_top,
@@ -3915,11 +3929,41 @@ std::optional<Suggestion> Suggest(const Input& input,
       return count==1;
     };
     const bool double_omission=aggressive&&separated_omission(typed,target);
-    if(cost==kNoMatch&&(double_repeat||double_omission))cost=4;
+    // Exactly one dropped and one separately repeated internal kana,
+    // with both leading and trailing two-kana anchors unchanged.
+    // Compare fixed views, not arbitrary candidate generation.
+    const auto mixed_edit=[](View input,View full){
+      if(input.size()!=full.size()||full.size()<10*kKana||
+         full.size()>18*kKana||!input.starts_with(full.substr(0,2*kKana))||
+         !input.ends_with(full.substr(full.size()-2*kKana))||input==full)return false;
+      auto distinct=[&](size_t i){
+        const auto c=full.substr(i,kKana);
+        return c!=full.substr(i-kKana,kKana)&&c!=full.substr(i+kKana,kKana);
+      };
+      size_t count=0;
+      for(size_t a=2*kKana;a+5*kKana<full.size();a+=kKana){
+        if(!distinct(a)||input.substr(0,a)!=full.substr(0,a))continue;
+        for(size_t b=a+3*kKana;b+2*kKana<full.size();b+=kKana){
+          if(!distinct(b)||input.substr(b+kKana)!=full.substr(b+kKana))continue;
+          const auto ca=full.substr(a,kKana),cb=full.substr(b,kKana);
+          // drop a, repeat b
+          const bool dr=input.substr(a,b-a-kKana)==full.substr(a+kKana,b-a-kKana)&&
+            input.substr(b-kKana,kKana)==cb&&input.substr(b,kKana)==cb;
+          // repeat a, drop b
+          const bool rd=input.substr(a,kKana)==ca&&input.substr(a+kKana,kKana)==ca&&
+            input.substr(a+2*kKana,b-a-kKana)==full.substr(a+kKana,b-a-kKana);
+          count+=size_t(dr)+size_t(rd);
+          if(count>1)return false;
+        }
+      }
+      return count==1;
+    };
+    const bool mixed=aggressive&&mixed_edit(typed,target);
+    if(cost==kNoMatch&&(double_repeat||double_omission||mixed))cost=4;
     if (cost < kNoMatch) {
       repair.Offer(cost, std::string(prefix).append(surface),
                    aggressive &&
-                       (double_repeat||double_omission||IsReversibleLiveReadingEdit(
+                       (double_repeat||double_omission||mixed||IsReversibleLiveReadingEdit(
                            typed, target, /*known_expression=*/true)));
     }
     return false;
