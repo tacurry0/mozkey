@@ -40,6 +40,9 @@ class LexiconTests(unittest.TestCase):
             "FortiGate", "Windows Server", "Hyper-V", "VMware", "WSUS",
             "Intune", "LAPS", "PowerShell", "GitHub", "ChatGPT", "SNMP",
             "VLAN", "IPsec", "DNS", "DHCP", "NAS", "Synology", "Hyper Backup",
+            "AppLocker", "Microsoft Store", "SKYSEA Client View", "HENNGE One", "Nutanix AHV",
+            "File Station", "Snapshot Replication", "Synology Drive", "Active Backup for Business",
+            "FortiClient", "FortiManager", "FortiAnalyzer", "Robocopy", "Btrfs", "LDAP", "RADIUS",
         ):
             self.assertIn(term, {v for _, v in self.pairs})
         self.assertEqual({d for _, d, _, _ in self.entries}, {

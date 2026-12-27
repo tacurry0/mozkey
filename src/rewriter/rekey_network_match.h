@@ -609,5 +609,129 @@ inline std::string UnionText(const UnionResult& result){
   }
   return output;
 }
+// Offline IPv4 scope reconciliation. "Unrecorded" means absence from the
+// supplied table only, not a live or safe-to-assign IP address.
+struct PoolRange { uint64_t first=0,last=0; };
+inline std::optional<uint64_t> PoolIP(View raw){
+  const auto ip=ParseIP(Trim(raw));if(!ip||ip->bits!=32)return std::nullopt;
+  uint64_t result=0;for(size_t i=0;i<4;++i)result=result*256+ip->bytes[i];return result;
+}
+inline std::string PoolIPText(uint64_t n){
+  return std::to_string((n>>24)&255)+"."+std::to_string((n>>16)&255)+"."+std::to_string((n>>8)&255)+"."+std::to_string(n&255);
+}
+inline std::vector<PoolRange> MergePoolRanges(std::vector<PoolRange> ranges){
+  std::sort(ranges.begin(),ranges.end(),[](const auto& a,const auto& b){return a.first<b.first||(a.first==b.first&&a.last<b.last);});
+  std::vector<PoolRange> result;
+  for(const auto& x:ranges){
+    if(result.empty()||x.first>result.back().last+1)result.push_back(x);
+    else result.back().last=std::max(result.back().last,x.last);
+  }
+  return result;
+}
+inline uint64_t PoolRangeCount(const std::vector<PoolRange>& ranges){
+  uint64_t n=0;for(const auto& r:ranges)n+=r.last-r.first+1;return n;
+}
+struct PoolScope {
+  std::string cidr,label;PoolRange range;
+  std::vector<PoolRange> exclusions,unrecorded;
+  std::set<uint64_t> recorded,excluded_recorded;
+  size_t duplicate_rows=0;
+};
+struct PoolAudit {
+  std::string summary,gaps,audit,error;
+  size_t error_row=0,rows=0,outside=0,invalid=0,blank=0,excluded_rows=0,duplicate_rows=0;
+  uint64_t capacity=0,excluded=0,recorded=0,unrecorded=0;
+  bool formula_like=false;
+  std::vector<PoolScope> scopes;
+};
+inline PoolAudit AuditIPv4Pools(View pool_text,View exclusion_text,View inventory,size_t ip_column,bool csv,bool header){
+  PoolAudit r;
+  auto fail=[](std::string why,size_t row=0){PoolAudit x;x.error=std::move(why);x.error_row=row;return x;};
+  if(pool_text.size()>65536||inventory.size()>262144||exclusion_text.size()>65536)return fail("limit");
+  const auto pools=ParseTable(pool_text,'\t');
+  if(!pools.error.empty()||pools.rows.empty()||pools.rows.size()>256)return fail("pools");
+  for(size_t i=0;i<pools.rows.size();++i){
+    const auto& row=pools.rows[i];
+    if(row.size()!=1&&row.size()!=3&&row.size()!=4)return fail("pool_columns",i+1);
+    const auto net=ParseNetwork(row[0],i+1);
+    if(!net||net->ip.bits!=32||net->prefix>30||net->normalized)return fail("pool_cidr",i+1);
+    const auto ip=PoolIP(Text(net->ip));if(!ip)return fail("pool_cidr",i+1);
+    const uint64_t low=*ip+1,high=*ip+(uint64_t{1}<<(32-net->prefix))-2;
+    uint64_t first=low,last=high;
+    if(row.size()>=3&&(!Trim(row[1]).empty()||!Trim(row[2]).empty())){
+      const auto a=PoolIP(row[1]),b=PoolIP(row[2]);
+      if(!a||!b||*a<low||*b>high||*a>*b)return fail("pool_bounds",i+1);
+      first=*a;last=*b;
+    }
+    for(const auto& scope:r.scopes)if(first<=scope.range.last&&last>=scope.range.first)return fail("pool_overlap",i+1);
+    r.scopes.push_back({net->canonical,row.size()==4?row[3]:"",{first,last},{},{},{},{},0});
+  }
+  std::vector<std::pair<size_t,View>> exclusions;
+  if(!Lines(exclusion_text,2048,&exclusions))return fail("exclusion_limit");
+  auto owner=[&](uint64_t a,uint64_t b)->PoolScope*{
+    for(auto& scope:r.scopes)if(a>=scope.range.first&&b<=scope.range.last)return &scope;return nullptr;
+  };
+  for(const auto& [line,value]:exclusions){
+    const size_t dash=value.find('-');const auto a=PoolIP(value.substr(0,dash));
+    const auto b=dash==value.npos?a:PoolIP(value.substr(dash+1));
+    if(!a||!b||*a>*b)return fail("exclusion_invalid",line);
+    auto* scope=owner(*a,*b);if(!scope)return fail("exclusion_outside",line);
+    scope->exclusions.push_back({*a,*b});
+  }
+  for(auto& s:r.scopes)s.exclusions=MergePoolRanges(std::move(s.exclusions));
+  const auto parsed=inventory.empty()?ParsedTable{}:ParseTable(inventory,csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& rows=parsed.rows;const size_t first=header&&!rows.empty()?1:0;
+  const size_t width=rows.empty()?ip_column:rows.front().size();
+  if(ip_column<1||ip_column>width||width>250||rows.size()>4096)return fail("inventory_columns");
+  for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
+  std::map<uint64_t,size_t> multiplicity;
+  for(size_t i=first;i<rows.size();++i)if(auto ip=PoolIP(rows[i][ip_column-1]))++multiplicity[*ip];
+  auto append=[&](std::string& out,const TableRow& row){
+    if(!out.empty())out+='\n';for(size_t i=0;i<row.size();++i){
+      if(i)out+='\t';const auto& s=row[i];r.formula_like|=Formula(s);
+      const bool q=s.find_first_of("\t\r\n\"")!=s.npos;if(q)out+='"';
+      for(char c:s){if(c=='"')out+='"';out+=c;if(out.size()>1048576)return false;}if(q)out+='"';
+    }return out.size()<=1048576;
+  };
+  TableRow heads={"元レコード","判定","正規化IPv4","スコープCIDR","同一IP記録数","スコープ名称","範囲開始IP","範囲終了IP"};
+  if(first)heads.insert(heads.end(),rows.front().begin(),rows.front().end());
+  else for(size_t i=0;i<width;++i)heads.push_back("第"+std::to_string(i+1)+"列");
+  if(!append(r.audit,heads)||!append(r.summary,{"CIDR","名称","開始IP","終了IP","範囲件数","除外件数","照合対象件数","記録済IP種類数","一覧に未記録","記録率(%)","除外にも記録されたIP種類数","重複記録行数"})||
+     !append(r.gaps,{"CIDR","名称","未記録開始IP","未記録終了IP","件数"}))return fail("output_limit");
+  for(size_t i=first;i<rows.size();++i){
+    const auto& row=rows[i];const View raw=row[ip_column-1];++r.rows;
+    TableRow out={std::to_string(i+1),"","","","","","",""};
+    if(Trim(raw).empty()){++r.blank;out[1]="空欄";}
+    else if(const auto ip=PoolIP(raw)){
+      out[2]=PoolIPText(*ip);out[4]=std::to_string(multiplicity[*ip]);
+      const bool duplicate=multiplicity[*ip]>1;r.duplicate_rows+=duplicate;
+      if(auto* scope=owner(*ip,*ip)){
+        out[3]=scope->cidr;out[5]=scope->label;out[6]=PoolIPText(scope->range.first);out[7]=PoolIPText(scope->range.last);scope->duplicate_rows+=duplicate;
+        const bool excluded=std::any_of(scope->exclusions.begin(),scope->exclusions.end(),[&](const auto& x){return *ip>=x.first&&*ip<=x.last;});
+        if(excluded){out[1]="除外にも記録";++r.excluded_rows;scope->excluded_recorded.insert(*ip);}
+        else{out[1]="記録あり";scope->recorded.insert(*ip);}
+      }else{out[1]="範囲外";++r.outside;}
+    }else{out[1]="IPv4不正・対象外";++r.invalid;}
+    out.insert(out.end(),row.begin(),row.end());if(!append(r.audit,out))return fail("output_limit");
+  }
+  for(auto& s:r.scopes){
+    const auto capacity=s.range.last-s.range.first+1,ex=PoolRangeCount(s.exclusions);
+    const uint64_t eligible=capacity-ex,active=s.recorded.size(),missing=eligible-active;
+    const uint64_t tenths=eligible?(1000*active+eligible/2)/eligible:0;
+    const std::string rate=eligible?std::to_string(tenths/10)+"."+std::to_string(tenths%10):"";
+    r.capacity+=eligible;r.excluded+=ex;r.recorded+=active;r.unrecorded+=missing;
+    auto occupied=s.exclusions;for(uint64_t ip:s.recorded)occupied.push_back({ip,ip});
+    occupied=MergePoolRanges(std::move(occupied));
+    uint64_t cursor=s.range.first;
+    for(const auto& x:occupied){if(cursor<x.first)s.unrecorded.push_back({cursor,x.first-1});cursor=x.last+1;}
+    if(cursor<=s.range.last)s.unrecorded.push_back({cursor,s.range.last});
+    if(PoolRangeCount(s.unrecorded)!=missing)return fail("coverage");
+    if(!append(r.summary,{s.cidr,s.label,PoolIPText(s.range.first),PoolIPText(s.range.last),std::to_string(capacity),std::to_string(ex),std::to_string(eligible),std::to_string(active),std::to_string(missing),rate,std::to_string(s.excluded_recorded.size()),std::to_string(s.duplicate_rows)}))return fail("output_limit");
+    for(const auto& x:s.unrecorded)if(!append(r.gaps,{s.cidr,s.label,PoolIPText(x.first),PoolIPText(x.last),std::to_string(x.last-x.first+1)}))return fail("output_limit");
+  }
+  return r;
+}
+
 }  // namespace mozc::rekey_tools::network_match
 #endif

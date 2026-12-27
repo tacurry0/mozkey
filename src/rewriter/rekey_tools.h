@@ -80,6 +80,10 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"表の列プロファイル 列点検 分布 欠損 空白 重複 一意キー 候補 先頭ゼロ 型 csv tsv profiling column profile quality"},
   {2,"保存先容量推移 容量増減 日次 増加率 容量上限 到達目安 storage growth runway trend"},
   {4,"dns正逆引き照合 dns a aaaa ptr 正引き 逆引き 名前解決 fqdn ホスト名 ip 台帳 reverse forward audit"},
+  {4,"ipv4プール記録点検 dhcp スコープ cidr 利用率 除外 台帳 未記録 アドレス 範囲 pool scope utilization inventory"},
+  {3,"検証対象抽出 復元テスト 検証端末 台帳 サンプル抽出 部署 共有 フォルダ 分類 抽出 inspection sample stratified selection"},
+  {3,"検証結果照合 検証結果 復元確認 実施記録 成否 未実施 記録なし inspection outcomes reconciliation"},
+  {0,"文章の折り返し整形 PDF コピー 改行 文書 文章 結合 段落 line wrap reflow"},
 };
 // Explicit pin preferences only. The page ids are stable; appending
 // a tool never changes the meaning of existing pins. No use/visit history.
@@ -10452,6 +10456,275 @@ inline PersonalRuleMerge MergePersonalRuleTables(
   }
   result.ok = true;
   return result;
+}
+
+// Deterministic sample of explicitly supplied records, not a network/file
+// scan and not an assertion of statistical representativeness. Stable raw
+// IDs, rather than row order, determine selection. Duplicate/blank IDs
+// are excluded completely, never arbitrarily merged or repaired.
+struct InspectionSampleOptions {
+  bool csv=false,header=true;
+  size_t key=1,group=0,per_group=3;
+  uint32_t seed=1;
+};
+struct InspectionSampleResult {
+  std::string selected,coverage,excluded,error;
+  size_t rows=0,eligible=0,picked=0,groups=0,blank_key=0,duplicates=0,blank_group=0,shortfall=0,error_row=0;
+  bool formula_like=false;
+};
+inline uint64_t InspectionOrder(std::string_view key,uint32_t seed) {
+  // FNV-1a with fixed unsigned arithmetic and a final avalanche. It is
+  // a reproducible ordering only; not a cryptographic or private identifier.
+  uint64_t h=14695981039346656037ull;
+  for(unsigned i=0;i<4;++i){h^=(seed>>(i*8))&255u;h*=1099511628211ull;}
+  for(unsigned char c:key){h^=c;h*=1099511628211ull;}
+  h^=h>>30;h*=0xbf58476d1ce4e5b9ull;h^=h>>27;h*=0x94d049bb133111ebull;return h^(h>>31);
+}
+inline InspectionSampleResult SampleInspectionRows(std::string_view input,const InspectionSampleOptions& o){
+  InspectionSampleResult r;
+  auto fail=[&](std::string reason,size_t row=0){r={};r.error=std::move(reason);r.error_row=row;return r;};
+  const auto table=ParseTable(input,o.csv?',':'	');
+  if(!table.error.empty())return fail(table.error);
+  const auto& rows=table.rows;const size_t width=rows.front().size(),start=o.header?1:0;
+  if(width+2>256||o.key<1||o.key>width||o.group>width||o.group==o.key||o.per_group<1||o.per_group>1000)return fail("columns");
+  for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
+  std::map<std::string,size_t> frequency;
+  for(size_t i=start;i<rows.size();++i)if(!LedgerBlank(rows[i][o.key-1]))++frequency[rows[i][o.key-1]];
+  struct Candidate{size_t row;uint64_t order;};
+  struct Group{size_t observed=0,excluded=0;std::vector<Candidate> eligible;};
+  std::map<std::string,Group> groups;
+  std::vector<std::string> disposition(rows.size());
+  r.rows=rows.size()-start;
+  for(size_t i=start;i<rows.size();++i){
+    const auto& row=rows[i];const auto& key=row[o.key-1];
+    const std::string group=o.group?row[o.group-1]:"全体";
+    const bool no_group=o.group&&LedgerBlank(group);
+    Group* g=nullptr;
+    if(!no_group){g=&groups[group];++g->observed;}
+    if(LedgerBlank(key)){disposition[i]="識別子空欄";++r.blank_key;}
+    else if(frequency.at(key)>1){disposition[i]="識別子重複（全行除外）";++r.duplicates;}
+    else if(no_group){disposition[i]="分類空欄";++r.blank_group;}
+    else {g->eligible.push_back({i,InspectionOrder(key,o.seed)});++r.eligible;}
+    if(g&&!disposition[i].empty())++g->excluded;
+  }
+  auto append=[&](std::string& out,const TableRow& row){
+    if(!out.empty())out+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)out+='\t';
+      const auto& v=row[i];auto k=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=k!=v.npos&&std::string_view("=+-@").find(v[k])!=v.npos;
+      const bool q=v.find_first_of("\t\r\n\"")!=v.npos;
+      if(q)out+='"';
+      for(char c:v){if(c=='"')out+='"';out+=c;}
+      if(q)out+='"';
+      if(out.size()>1048576)return false;
+    }return true;
+  };
+  auto heading=[&](std::string extra){TableRow h={"元レコード",std::move(extra)};
+    if(o.header)h.insert(h.end(),rows.front().begin(),rows.front().end());
+    else for(size_t j=0;j<width;++j)h.push_back("第"+std::to_string(j+1)+"列");return h;};
+  if(!append(r.selected,heading("分類内抽出順位"))||!append(r.excluded,heading("除外理由"))||
+     !append(r.coverage,{"分類","入力件数","除外件数","抽出可能件数","指定件数","抽出件数","不足数"}))return fail("limit");
+  r.groups=groups.size();
+  for(auto& [name,g]:groups){
+    std::sort(g.eligible.begin(),g.eligible.end(),[&](const Candidate& a,const Candidate& b){
+      if(a.order!=b.order)return a.order<b.order;return rows[a.row][o.key-1]<rows[b.row][o.key-1];});
+    const size_t picked=std::min(o.per_group,g.eligible.size()),shortfall=o.per_group-picked;
+    r.picked+=picked;r.shortfall+=shortfall;
+    if(!append(r.coverage,{name,std::to_string(g.observed),std::to_string(g.excluded),std::to_string(g.eligible.size()),std::to_string(o.per_group),std::to_string(picked),std::to_string(shortfall)}))return fail("limit");
+    for(size_t i=0;i<picked;++i){const auto row=g.eligible[i].row;TableRow a={std::to_string(row+1),std::to_string(i+1)};
+      a.insert(a.end(),rows[row].begin(),rows[row].end());if(!append(r.selected,a))return fail("limit");}
+  }
+  for(size_t i=start;i<rows.size();++i)if(!disposition[i].empty()){
+    TableRow a={std::to_string(i+1),disposition[i]};a.insert(a.end(),rows[i].begin(),rows[i].end());
+    if(!append(r.excluded,a))return fail("limit");
+  }
+  return r;
+}
+
+// Reconcile a planned inspection list with explicitly recorded outcomes only.
+// No outcome is inferred from absence or chosen from duplicate evidence.
+struct InspectionAuditOptions {
+  bool csv_plan=false,csv_evidence=false,header_plan=true,header_evidence=true;
+  size_t plan_key=1,evidence_key=1,group=0,outcome=2;
+};
+struct InspectionAuditResult {
+  std::string detail,coverage,evidence,error;
+  size_t error_row=0,planned=0,evidence_rows=0,blank_evidence=0,unexpected=0,ambiguous_evidence=0;
+  // success, failure, not-run, unrecognized (including blank), no record,
+  // duplicate evidence, invalid plan.
+  std::array<size_t,7> counts{};
+  bool formula_like=false;
+};
+inline InspectionAuditResult AuditInspectionResults(std::string_view plan,std::string_view evidence,const InspectionAuditOptions& o){
+  InspectionAuditResult r;
+  auto fail=[&](std::string why,size_t row=0){r={};r.error=std::move(why);r.error_row=row;return r;};
+  auto a=ParseTable(plan,o.csv_plan?',':'\t');
+  auto b=ParseTable(evidence,o.csv_evidence?',':'\t');
+  if(!a.error.empty())return fail("plan:"+a.error);
+  if(!b.error.empty())return fail("evidence:"+b.error);
+  const size_t aw=a.rows.front().size(),bw=b.rows.front().size(),as=o.header_plan?1:0,bs=o.header_evidence?1:0;
+  if(aw>252||bw>254||!o.plan_key||o.plan_key>aw||o.group>aw||o.group==o.plan_key||
+     !o.evidence_key||o.evidence_key>bw||!o.outcome||o.outcome>bw||o.outcome==o.evidence_key)return fail("columns");
+  for(size_t i=0;i<a.rows.size();++i)if(a.rows[i].size()!=aw)return fail("plan:rectangle",i+1);
+  for(size_t i=0;i<b.rows.size();++i)if(b.rows[i].size()!=bw)return fail("evidence:rectangle",i+1);
+  std::map<std::string,std::vector<size_t>> ap,bp;
+  for(size_t i=as;i<a.rows.size();++i)if(!LedgerBlank(a.rows[i][o.plan_key-1]))ap[a.rows[i][o.plan_key-1]].push_back(i);
+  for(size_t i=bs;i<b.rows.size();++i)if(!LedgerBlank(b.rows[i][o.evidence_key-1]))bp[b.rows[i][o.evidence_key-1]].push_back(i);
+  r.planned=a.rows.size()-as;r.evidence_rows=b.rows.size()-bs;
+  constexpr std::array<const char*,7> labels={"成功","失敗","未実施","結果要確認","記録なし","記録重複","予定要確認"};
+  auto append=[&](std::string& out,const TableRow& row){
+    if(!out.empty())out+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)out+='\t';
+      const auto& v=row[i];auto k=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=k!=v.npos&&std::string_view("=+-@").find(v[k])!=v.npos;
+      const bool q=v.find_first_of("\t\r\n\"")!=v.npos;
+      if(q)out+='"';for(char c:v){if(c=='"')out+='"';out+=c;}if(q)out+='"';
+      if(out.size()>1048576)return false;
+    }return true;
+  };
+  auto heading=[](TableRow h,const ParsedTable& t,bool header){
+    if(header)h.insert(h.end(),t.rows.front().begin(),t.rows.front().end());
+    else for(size_t j=0;j<t.rows.front().size();++j)h.push_back("第"+std::to_string(j+1)+"列");
+    return h;
+  };
+  TableRow ch={"分類","分類状態","予定行数"};for(auto* x:labels)ch.push_back(x);
+  if(!append(r.coverage,ch)||!append(r.detail,heading({"予定元行","判定","記録元行","記録結果（原文）"},a,o.header_plan))||
+     !append(r.evidence,heading({"記録元行","対応状態"},b,o.header_evidence)))return fail("limit");
+  std::map<std::pair<bool,std::string>,std::array<size_t,7>> groups;
+  for(size_t i=as;i<a.rows.size();++i){
+    const auto& row=a.rows[i];const auto& id=row[o.plan_key-1];
+    const std::string group=o.group?row[o.group-1]:"全体";
+    size_t state=6;std::string source,value;
+    if(!LedgerBlank(id)&&ap.at(id).size()==1){
+      auto it=bp.find(id);
+      if(it==bp.end())state=4;
+      else if(it->second.size()!=1)state=5;
+      else{
+        const size_t j=it->second.front();source=std::to_string(j+1);value=b.rows[j][o.outcome-1];
+        state=value=="成功"?0:value=="失敗"?1:value=="未実施"?2:3;
+      }
+    }
+    ++r.counts[state];++groups[{o.group&&LedgerBlank(group),group}][state];
+    TableRow out={std::to_string(i+1),labels[state],source,value};out.insert(out.end(),row.begin(),row.end());
+    if(!append(r.detail,out))return fail("limit");
+  }
+  for(size_t i=bs;i<b.rows.size();++i){
+    const auto& row=b.rows[i];const auto& id=row[o.evidence_key-1];std::string state;
+    if(LedgerBlank(id)){state="識別子空欄";++r.blank_evidence;}
+    else if(!ap.contains(id)){state="予定外";++r.unexpected;}
+    else if(ap.at(id).size()!=1||bp.at(id).size()!=1){state="重複・対応要確認";++r.ambiguous_evidence;}
+    else state="予定と対応";
+    TableRow out={std::to_string(i+1),state};out.insert(out.end(),row.begin(),row.end());
+    if(!append(r.evidence,out))return fail("limit");
+  }
+  for(const auto& [key,c]:groups){
+    size_t total=0;for(auto n:c)total+=n;
+    TableRow row={key.second,key.first?"分類空欄":"分類あり",std::to_string(total)};
+    for(auto n:c)row.push_back(std::to_string(n));
+    if(!append(r.coverage,row))return fail("limit");
+  }
+  return r;
+}
+
+// Explicit pasted-text line-wrap reflow. No content is removed except
+// nominated newline boundaries; ordinary paragraphs, structure and mixed
+// technical tokens are preserved conservatively unless explicitly selected.
+struct DocumentReflowOptions {
+  int mode=0; // 0 Japanese, 1 English, 2 explicit no space, 3 explicit space
+  size_t min_line=18;
+  std::string boundaries;
+};
+struct DocumentReflowResult {
+  std::string text,audit,error;
+  size_t rows=0,joined=0,held=0,error_row=0,spaces_inserted=0;
+};
+inline DocumentReflowResult ReflowDocument(std::string_view input,const DocumentReflowOptions& o){
+  DocumentReflowResult r;
+  auto fail=[&](std::string error,size_t row=0){r={};r.error=std::move(error);r.error_row=row;return r;};
+  if(o.mode<0||o.mode>3||o.min_line<1||o.min_line>200)return fail("options");
+  const auto parsed=TextDiffLines(input);
+  if(!parsed||parsed->empty())return fail("size/control");
+  struct L{std::string_view text;std::u32string cp;bool ended;};
+  std::vector<L> lines;lines.reserve(parsed->size());
+  for(size_t i=0;i<parsed->size();++i){
+    auto v=(*parsed)[i];const auto offsets=DiffScalarOffsets(v.value);
+    if(!offsets)return fail("utf8",i+1);
+    lines.push_back({v.value,TermScalars(v.value,*offsets),v.ended});
+  }
+  r.rows=lines.size();std::set<size_t> explicit_rows;
+  if(o.mode>=2){
+    if(o.boundaries.empty()||o.boundaries.size()>8192)return fail("指定行");
+    std::string_view list=o.boundaries;
+    auto trim=[](std::string_view s){const auto p=s.find_first_not_of(" \t");if(p==s.npos)return std::string_view{};return s.substr(p,s.find_last_not_of(" \t")-p+1);};
+    auto number=[&](std::string_view raw)->std::optional<size_t>{
+      raw=trim(raw);if(raw.empty())return {};size_t n=0;auto [p,ec]=std::from_chars(raw.data(),raw.data()+raw.size(),n);
+      if(ec!=std::errc{}||p!=raw.data()+raw.size()||n<1||n>=lines.size())return {};
+      return n;
+    };
+    while(!list.empty()){
+      size_t comma=list.find(',');auto token=trim(list.substr(0,comma));size_t dash=token.find('-');
+      const auto from=number(token.substr(0,dash)),to=dash==token.npos?from:number(token.substr(dash+1));
+      if(!from||!to||*from>*to)return fail("指定行");
+      for(size_t n=*from;n<=*to;++n)explicit_rows.insert(n);
+      if(comma==list.npos)break;
+      list.remove_prefix(comma+1);if(trim(list).empty())return fail("指定行");
+    }
+  }
+  auto jp=[](char32_t c){return (c>=0x3041&&c<=0x30ff)||(c>=0x3400&&c<=0x9fff)||c==0x3005||c==0x3006;};
+  auto latin=[](char32_t c){return (c>=U'a'&&c<=U'z')||(c>=U'A'&&c<=U'Z');};
+  auto hs=[](char32_t c){return c==U' '||c==U'\t'||c==0x3000;};
+  auto terminal=[](char32_t c){return std::u32string_view(U"。！？.!?：:；;").find(c)!=std::u32string_view::npos;};
+  auto heading=[](std::u32string_view c){
+    if(c.empty())return true;
+    if(std::u32string_view(U"・●○■□◆◇▶►※★☆◎△▲▼#-＊*【「（〔〈《").find(c.front())!=std::u32string_view::npos||
+       (c.front()>=0x2460&&c.front()<=0x2473)||c.front()==U'('||c.front()==U'[')return true;
+    auto digit=[](char32_t x){return (x>=U'0'&&x<=U'9')||(x>=0xff10&&x<=0xff19);};
+    size_t n=0;while(n<c.size()&&digit(c[n]))++n;
+    if(n&&n<c.size()&&std::u32string_view(U".．、)）:：").find(c[n])!=std::u32string_view::npos)return true;
+    return c.size()>=3&&c.front()==U'第'&&digit(c[1]);
+  };
+  auto technical=[](std::string_view v){
+    return v.find('\t')!=v.npos||v.find("://")!=v.npos||v.find('\\')!=v.npos||v.find('@')!=v.npos||
+           v.find(char(96))!=v.npos||v.find(" = ")!=v.npos||v.find("->")!=v.npos;
+  };
+  r.audit="改行元行\t判定\t理由";
+  for(size_t i=0;i<lines.size();++i){
+    const auto& a=lines[i];r.text+=a.text;
+    if(!a.ended)continue;
+    if(i+1==lines.size()){r.text+='\n';continue;}
+    const auto& b=lines[i+1];bool join=false;std::string reason;
+    if(o.mode>=2){
+      join=explicit_rows.contains(i+1);
+      if(join&&(LedgerBlank(a.text)||LedgerBlank(b.text)))return fail("空行は結合不可",i+1);
+      reason=join?"指定行":"指定外";
+    }else if(LedgerBlank(a.text)||LedgerBlank(b.text))reason="空行・段落";
+    else if(technical(a.text)||technical(b.text))reason="表・URL・パス等";
+    else if(hs(a.cp.front())||hs(b.cp.front()))reason="インデント";
+    else if(heading(a.cp)||heading(b.cp))reason="箇条書き・見出し候補";
+    else if(a.cp.size()<o.min_line)reason="短い行";
+    else if(hs(a.cp.back()))reason="行末空白";
+    else if(terminal(a.cp.back()))reason="文末・見出し記号";
+    else if(o.mode==0){
+      const char32_t x=a.cp.back(),y=b.cp.front();
+      join=(jp(x)||x==U'、'||x==U'）'||x==U'」')&&jp(y);
+      reason=join?"和文の折り返し候補":"文字種が不明確";
+    }else{
+      // Do not repair hyphenation or split identifiers. A single space
+      // is inserted between ordinary Latin text edges only.
+      const char32_t x=a.cp.back(),y=b.cp.front();
+      join=(latin(x)||x==U','||x==U')'||x==U'"')&&latin(y);
+      reason=join?"英文の折り返し候補":"文字種・ハイフン等";
+    }
+    if(join){
+      ++r.joined;
+      if((o.mode==1||o.mode==3)&&!hs(a.cp.back())&&!hs(b.cp.front())){r.text+=' ';++r.spaces_inserted;}
+    }else{r.text+='\n';++r.held;}
+    r.audit+='\n';r.audit+=std::to_string(i+1);r.audit+=join?"\t結合\t":"\t保持\t";r.audit+=reason;
+    if(r.text.size()>524288||r.audit.size()>524288)return fail("limit");
+  }
+  return r;
 }
 
 }  // namespace mozc::rekey_tools

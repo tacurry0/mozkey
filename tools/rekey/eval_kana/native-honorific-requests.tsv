@@ -1345,3 +1345,245 @@ native_compound_guard	しりょうをおとどけいたたけないでしょか	
 native_compound_guard	おとどけいたたけないでしょか	-	3	0	0	-
 native_compound_guard	おとどけいたたけないでしょか	-	4	4	0	-
 native_compound_guard	おとどけいたたけないでしょか	-	4	0	1	-
+
+# Separated licensed formal omissions, synthetic and unchanged lexical witness.
+omission_honorific	おしらせいただますでしょか	お知らせいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおしらせいただますでしょか	お知らせいただけますでしょうか	4	0	0	-	top=お知らせ	preview=1
+omission_guard	おしらせいただけますでしょうか	-	4	0	0	-
+omission_guard	おしらせいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおしらせいただますでしょか	-	4	0	0	-	top=お知らせ書
+omission_honorific	おしらせいたけますでしょか	お知らせいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおしらせいたけますでしょか	お知らせいただけますでしょうか	4	0	0	-	top=お知らせ	preview=1
+omission_guard	おしらせいただけますでしょうか	-	4	0	0	-
+omission_guard	おしらせいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおしらせいたけますでしょか	-	4	0	0	-	top=お知らせ書
+omission_honorific	おしらせいただないでしょか	お知らせいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおしらせいただないでしょか	お知らせいただけないでしょうか	4	0	0	-	top=お知らせ	preview=1
+omission_guard	おしらせいただけないでしょうか	-	4	0	0	-
+omission_guard	おしらせいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおしらせいただないでしょか	-	4	0	0	-	top=お知らせ書
+omission_honorific	おしらせいたけないでしょか	お知らせいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおしらせいたけないでしょか	お知らせいただけないでしょうか	4	0	0	-	top=お知らせ	preview=1
+omission_guard	おしらせいただけないでしょうか	-	4	0	0	-
+omission_guard	おしらせいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおしらせいたけないでしょか	-	4	0	0	-	top=お知らせ書
+omission_honorific	おまちいただますでしょか	お待ちいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおまちいただますでしょか	お待ちいただけますでしょうか	4	0	0	-	top=お待ち	preview=1
+omission_guard	おまちいただけますでしょうか	-	4	0	0	-
+omission_guard	おまちいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおまちいただますでしょか	-	4	0	0	-	top=お待ち書
+omission_honorific	おまちいたけますでしょか	お待ちいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおまちいたけますでしょか	お待ちいただけますでしょうか	4	0	0	-	top=お待ち	preview=1
+omission_guard	おまちいただけますでしょうか	-	4	0	0	-
+omission_guard	おまちいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおまちいたけますでしょか	-	4	0	0	-	top=お待ち書
+omission_honorific	おまちいただないでしょか	お待ちいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおまちいただないでしょか	お待ちいただけないでしょうか	4	0	0	-	top=お待ち	preview=1
+omission_guard	おまちいただけないでしょうか	-	4	0	0	-
+omission_guard	おまちいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおまちいただないでしょか	-	4	0	0	-	top=お待ち書
+omission_honorific	おまちいたけないでしょか	お待ちいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおまちいたけないでしょか	お待ちいただけないでしょうか	4	0	0	-	top=お待ち	preview=1
+omission_guard	おまちいただけないでしょうか	-	4	0	0	-
+omission_guard	おまちいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおまちいたけないでしょか	-	4	0	0	-	top=お待ち書
+omission_honorific	おおくりいただますでしょか	お送りいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおおくりいただますでしょか	お送りいただけますでしょうか	4	0	0	-	top=お送り	preview=1
+omission_guard	おおくりいただけますでしょうか	-	4	0	0	-
+omission_guard	おおくりいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおおくりいただますでしょか	-	4	0	0	-	top=お送り書
+omission_honorific	おおくりいたけますでしょか	お送りいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおおくりいたけますでしょか	お送りいただけますでしょうか	4	0	0	-	top=お送り	preview=1
+omission_guard	おおくりいただけますでしょうか	-	4	0	0	-
+omission_guard	おおくりいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおおくりいたけますでしょか	-	4	0	0	-	top=お送り書
+omission_honorific	おおくりいただないでしょか	お送りいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおおくりいただないでしょか	お送りいただけないでしょうか	4	0	0	-	top=お送り	preview=1
+omission_guard	おおくりいただけないでしょうか	-	4	0	0	-
+omission_guard	おおくりいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおおくりいただないでしょか	-	4	0	0	-	top=お送り書
+omission_honorific	おおくりいたけないでしょか	お送りいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおおくりいたけないでしょか	お送りいただけないでしょうか	4	0	0	-	top=お送り	preview=1
+omission_guard	おおくりいただけないでしょうか	-	4	0	0	-
+omission_guard	おおくりいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおおくりいたけないでしょか	-	4	0	0	-	top=お送り書
+omission_honorific	おうけとりいただますでしょか	お受け取りいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおうけとりいただますでしょか	お受け取りいただけますでしょうか	4	0	0	-	top=お受け取り	preview=1
+omission_guard	おうけとりいただけますでしょうか	-	4	0	0	-
+omission_guard	おうけとりいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおうけとりいただますでしょか	-	4	0	0	-	top=お受け取り書
+omission_honorific	おうけとりいたけますでしょか	お受け取りいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおうけとりいたけますでしょか	お受け取りいただけますでしょうか	4	0	0	-	top=お受け取り	preview=1
+omission_guard	おうけとりいただけますでしょうか	-	4	0	0	-
+omission_guard	おうけとりいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおうけとりいたけますでしょか	-	4	0	0	-	top=お受け取り書
+omission_honorific	おうけとりいただないでしょか	お受け取りいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおうけとりいただないでしょか	お受け取りいただけないでしょうか	4	0	0	-	top=お受け取り	preview=1
+omission_guard	おうけとりいただけないでしょうか	-	4	0	0	-
+omission_guard	おうけとりいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおうけとりいただないでしょか	-	4	0	0	-	top=お受け取り書
+omission_honorific	おうけとりいたけないでしょか	お受け取りいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおうけとりいたけないでしょか	お受け取りいただけないでしょうか	4	0	0	-	top=お受け取り	preview=1
+omission_guard	おうけとりいただけないでしょうか	-	4	0	0	-
+omission_guard	おうけとりいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおうけとりいたけないでしょか	-	4	0	0	-	top=お受け取り書
+omission_honorific	おもちいただますでしょか	お持ちいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおもちいただますでしょか	お持ちいただけますでしょうか	4	0	0	-	top=お持ち	preview=1
+omission_guard	おもちいただけますでしょうか	-	4	0	0	-
+omission_guard	おもちいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおもちいただますでしょか	-	4	0	0	-	top=お持ち書
+omission_honorific	おもちいたけますでしょか	お持ちいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおもちいたけますでしょか	お持ちいただけますでしょうか	4	0	0	-	top=お持ち	preview=1
+omission_guard	おもちいただけますでしょうか	-	4	0	0	-
+omission_guard	おもちいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおもちいたけますでしょか	-	4	0	0	-	top=お持ち書
+omission_honorific	おもちいただないでしょか	お持ちいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおもちいただないでしょか	お持ちいただけないでしょうか	4	0	0	-	top=お持ち	preview=1
+omission_guard	おもちいただけないでしょうか	-	4	0	0	-
+omission_guard	おもちいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおもちいただないでしょか	-	4	0	0	-	top=お持ち書
+omission_honorific	おもちいたけないでしょか	お持ちいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおもちいたけないでしょか	お持ちいただけないでしょうか	4	0	0	-	top=お持ち	preview=1
+omission_guard	おもちいただけないでしょうか	-	4	0	0	-
+omission_guard	おもちいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおもちいたけないでしょか	-	4	0	0	-	top=お持ち書
+omission_honorific	おわたしいただますでしょか	お渡しいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおわたしいただますでしょか	お渡しいただけますでしょうか	4	0	0	-	top=お渡し	preview=1
+omission_guard	おわたしいただけますでしょうか	-	4	0	0	-
+omission_guard	おわたしいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおわたしいただますでしょか	-	4	0	0	-	top=お渡し書
+omission_honorific	おわたしいたけますでしょか	お渡しいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおわたしいたけますでしょか	お渡しいただけますでしょうか	4	0	0	-	top=お渡し	preview=1
+omission_guard	おわたしいただけますでしょうか	-	4	0	0	-
+omission_guard	おわたしいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおわたしいたけますでしょか	-	4	0	0	-	top=お渡し書
+omission_honorific	おわたしいただないでしょか	お渡しいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおわたしいただないでしょか	お渡しいただけないでしょうか	4	0	0	-	top=お渡し	preview=1
+omission_guard	おわたしいただけないでしょうか	-	4	0	0	-
+omission_guard	おわたしいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおわたしいただないでしょか	-	4	0	0	-	top=お渡し書
+omission_honorific	おわたしいたけないでしょか	お渡しいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおわたしいたけないでしょか	お渡しいただけないでしょうか	4	0	0	-	top=お渡し	preview=1
+omission_guard	おわたしいただけないでしょうか	-	4	0	0	-
+omission_guard	おわたしいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおわたしいたけないでしょか	-	4	0	0	-	top=お渡し書
+omission_honorific	おつかいいただますでしょか	お使いいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおつかいいただますでしょか	お使いいただけますでしょうか	4	0	0	-	top=お使い	preview=1
+omission_guard	おつかいいただけますでしょうか	-	4	0	0	-
+omission_guard	おつかいいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおつかいいただますでしょか	-	4	0	0	-	top=お使い書
+omission_honorific	おつかいいたけますでしょか	お使いいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおつかいいたけますでしょか	お使いいただけますでしょうか	4	0	0	-	top=お使い	preview=1
+omission_guard	おつかいいただけますでしょうか	-	4	0	0	-
+omission_guard	おつかいいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおつかいいたけますでしょか	-	4	0	0	-	top=お使い書
+omission_honorific	おつかいいただないでしょか	お使いいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおつかいいただないでしょか	お使いいただけないでしょうか	4	0	0	-	top=お使い	preview=1
+omission_guard	おつかいいただけないでしょうか	-	4	0	0	-
+omission_guard	おつかいいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおつかいいただないでしょか	-	4	0	0	-	top=お使い書
+omission_honorific	おつかいいたけないでしょか	お使いいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおつかいいたけないでしょか	お使いいただけないでしょうか	4	0	0	-	top=お使い	preview=1
+omission_guard	おつかいいただけないでしょうか	-	4	0	0	-
+omission_guard	おつかいいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおつかいいたけないでしょか	-	4	0	0	-	top=お使い書
+omission_honorific	おためしいただますでしょか	お試しいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおためしいただますでしょか	お試しいただけますでしょうか	4	0	0	-	top=お試し	preview=1
+omission_guard	おためしいただけますでしょうか	-	4	0	0	-
+omission_guard	おためしいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおためしいただますでしょか	-	4	0	0	-	top=お試し書
+omission_honorific	おためしいたけますでしょか	お試しいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおためしいたけますでしょか	お試しいただけますでしょうか	4	0	0	-	top=お試し	preview=1
+omission_guard	おためしいただけますでしょうか	-	4	0	0	-
+omission_guard	おためしいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおためしいたけますでしょか	-	4	0	0	-	top=お試し書
+omission_honorific	おためしいただないでしょか	お試しいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおためしいただないでしょか	お試しいただけないでしょうか	4	0	0	-	top=お試し	preview=1
+omission_guard	おためしいただけないでしょうか	-	4	0	0	-
+omission_guard	おためしいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおためしいただないでしょか	-	4	0	0	-	top=お試し書
+omission_honorific	おためしいたけないでしょか	お試しいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおためしいたけないでしょか	お試しいただけないでしょうか	4	0	0	-	top=お試し	preview=1
+omission_guard	おためしいただけないでしょうか	-	4	0	0	-
+omission_guard	おためしいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおためしいたけないでしょか	-	4	0	0	-	top=お試し書
+omission_honorific	おえらびいただますでしょか	お選びいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおえらびいただますでしょか	お選びいただけますでしょうか	4	0	0	-	top=お選び	preview=1
+omission_guard	おえらびいただけますでしょうか	-	4	0	0	-
+omission_guard	おえらびいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおえらびいただますでしょか	-	4	0	0	-	top=お選び書
+omission_honorific	おえらびいたけますでしょか	お選びいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおえらびいたけますでしょか	お選びいただけますでしょうか	4	0	0	-	top=お選び	preview=1
+omission_guard	おえらびいただけますでしょうか	-	4	0	0	-
+omission_guard	おえらびいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおえらびいたけますでしょか	-	4	0	0	-	top=お選び書
+omission_honorific	おえらびいただないでしょか	お選びいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおえらびいただないでしょか	お選びいただけないでしょうか	4	0	0	-	top=お選び	preview=1
+omission_guard	おえらびいただけないでしょうか	-	4	0	0	-
+omission_guard	おえらびいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおえらびいただないでしょか	-	4	0	0	-	top=お選び書
+omission_honorific	おえらびいたけないでしょか	お選びいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおえらびいたけないでしょか	お選びいただけないでしょうか	4	0	0	-	top=お選び	preview=1
+omission_guard	おえらびいただけないでしょうか	-	4	0	0	-
+omission_guard	おえらびいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおえらびいたけないでしょか	-	4	0	0	-	top=お選び書
+omission_honorific	おしらべいただますでしょか	お調べいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおしらべいただますでしょか	お調べいただけますでしょうか	4	0	0	-	top=お調べ	preview=1
+omission_guard	おしらべいただけますでしょうか	-	4	0	0	-
+omission_guard	おしらべいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおしらべいただますでしょか	-	4	0	0	-	top=お調べ書
+omission_honorific	おしらべいたけますでしょか	お調べいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおしらべいたけますでしょか	お調べいただけますでしょうか	4	0	0	-	top=お調べ	preview=1
+omission_guard	おしらべいただけますでしょうか	-	4	0	0	-
+omission_guard	おしらべいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおしらべいたけますでしょか	-	4	0	0	-	top=お調べ書
+omission_honorific	おしらべいただないでしょか	お調べいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおしらべいただないでしょか	お調べいただけないでしょうか	4	0	0	-	top=お調べ	preview=1
+omission_guard	おしらべいただけないでしょうか	-	4	0	0	-
+omission_guard	おしらべいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおしらべいただないでしょか	-	4	0	0	-	top=お調べ書
+omission_honorific	おしらべいたけないでしょか	お調べいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおしらべいたけないでしょか	お調べいただけないでしょうか	4	0	0	-	top=お調べ	preview=1
+omission_guard	おしらべいただけないでしょうか	-	4	0	0	-
+omission_guard	おしらべいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおしらべいたけないでしょか	-	4	0	0	-	top=お調べ書
+omission_honorific	おこしいただますでしょか	お越しいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおこしいただますでしょか	お越しいただけますでしょうか	4	0	0	-	top=お越し	preview=1
+omission_guard	おこしいただけますでしょうか	-	4	0	0	-
+omission_guard	おこしいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおこしいただますでしょか	-	4	0	0	-	top=お越し書
+omission_honorific	おこしいたけますでしょか	お越しいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおこしいたけますでしょか	お越しいただけますでしょうか	4	0	0	-	top=お越し	preview=1
+omission_guard	おこしいただけますでしょうか	-	4	0	0	-
+omission_guard	おこしいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおこしいたけますでしょか	-	4	0	0	-	top=お越し書
+omission_honorific	おこしいただないでしょか	お越しいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおこしいただないでしょか	お越しいただけないでしょうか	4	0	0	-	top=お越し	preview=1
+omission_guard	おこしいただけないでしょうか	-	4	0	0	-
+omission_guard	おこしいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおこしいただないでしょか	-	4	0	0	-	top=お越し書
+omission_honorific	おこしいたけないでしょか	お越しいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおこしいたけないでしょか	お越しいただけないでしょうか	4	0	0	-	top=お越し	preview=1
+omission_guard	おこしいただけないでしょうか	-	4	0	0	-
+omission_guard	おこしいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおこしいたけないでしょか	-	4	0	0	-	top=お越し書
+omission_honorific	おもどりいただますでしょか	お戻りいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおもどりいただますでしょか	お戻りいただけますでしょうか	4	0	0	-	top=お戻り	preview=1
+omission_guard	おもどりいただけますでしょうか	-	4	0	0	-
+omission_guard	おもどりいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおもどりいただますでしょか	-	4	0	0	-	top=お戻り書
+omission_honorific	おもどりいたけますでしょか	お戻りいただけますでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおもどりいたけますでしょか	お戻りいただけますでしょうか	4	0	0	-	top=お戻り	preview=1
+omission_guard	おもどりいただけますでしょうか	-	4	0	0	-
+omission_guard	おもどりいただけますでしょう	-	4	0	0	-
+omission_guard	しりょうをおもどりいたけますでしょか	-	4	0	0	-	top=お戻り書
+omission_honorific	おもどりいただないでしょか	お戻りいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおもどりいただないでしょか	お戻りいただけないでしょうか	4	0	0	-	top=お戻り	preview=1
+omission_guard	おもどりいただけないでしょうか	-	4	0	0	-
+omission_guard	おもどりいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおもどりいただないでしょか	-	4	0	0	-	top=お戻り書
+omission_honorific	おもどりいたけないでしょか	お戻りいただけないでしょうか	4	0	0	-	preview=1
+omission_honorific_object	しりょうをおもどりいたけないでしょか	お戻りいただけないでしょうか	4	0	0	-	top=お戻り	preview=1
+omission_guard	おもどりいただけないでしょうか	-	4	0	0	-
+omission_guard	おもどりいただけないでしょう	-	4	0	0	-
+omission_guard	しりょうをおもどりいたけないでしょか	-	4	0	0	-	top=お戻り書

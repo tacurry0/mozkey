@@ -85,6 +85,26 @@ TEST_F(RekeyLexiconRewriterTest, SecondaryOnlyExactMatchingAndLocalPreference) {
   }
 }
 
+TEST_F(RekeyLexiconRewriterTest, InfrastructureCatalogUsesSecondaryExactCandidates) {
+  config_.set_enable_rekey_lexicon(true);
+  for(const auto& [reading,surface]:{std::pair{"あっぷろっかー","AppLocker"},
+      {"すかいしーくらいあんとびゅー","SKYSEA Client View"},
+      {"へんげわん","HENNGE One"},{"にゅーたにくすえーえいちぶい","Nutanix AHV"},
+      {"すなっぷしょっとれぷりけーしょん","Snapshot Replication"},
+      {"しのろじーどらいぶ","Synology Drive"},{"ふぉーてぃまねーじゃー","FortiManager"},
+      {"まいくろそふとすとあ","Microsoft Store"},{"ろぼこぴー","Robocopy"}}){
+    Segments rows;auto* part=Add(rows,reading);
+    ASSERT_TRUE(rewriter_.Rewrite(Request(reading),&rows));
+    ASSERT_EQ(part->candidates_size(),7);
+    EXPECT_EQ(part->candidate(0).value,"標準候補0");
+    EXPECT_EQ(part->candidate(2).value,surface);
+    EXPECT_TRUE(part->candidate(2).attributes&converter::Attribute::NO_LEARNING);
+    EXPECT_TRUE(part->candidate(2).ranking_constraints&converter::RankingConstraint::NO_TOP);
+    context_.set_is_private_input(true);Segments protected_rows;Add(protected_rows,reading);
+    EXPECT_FALSE(rewriter_.Rewrite(Request(reading),&protected_rows));context_.Clear();
+  }
+}
+
 TEST_F(RekeyLexiconRewriterTest, RespectsBoundariesAndExplicitUserChoices) {
   Segments segments;
   auto* head = Add(segments, "あくてぃぶ");
@@ -408,7 +428,7 @@ TEST_F(RekeyLexiconRewriterTest, PhysicalEmbeddedTechnicalTokenKeepsJapanesePart
   config_.set_rekey_correction_level(4);
   const auto table=std::make_shared<composer::Table>();
   ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
-  for(const std::string raw:{"fortigate","fortigtae"}){
+  for(const std::string raw:{"fortigate","fortigtae","fortifate"}){
     composer::Composer composer(table,request_,config_);
     for(char ch:raw){commands::KeyEvent key;key.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(key));}
     const std::string term_key=composer.GetQueryForConversion();
@@ -430,7 +450,7 @@ TEST_F(RekeyLexiconRewriterTest, PhysicalEmbeddedTechnicalTokenKeepsJapanesePart
       top->content_key=top->content_value=term_key;
       if(!attached)Add(segments,"を")->mutable_candidate(0)->value="を";
       auto* tail=Add(segments,"かくにんします");tail->mutable_candidate(0)->value="確認します";
-      if(raw=="fortigtae"){
+      if(raw!="fortigate"){
         config_.set_rekey_correction_level(3);
         auto weak=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_).SetContext(context_)
             .SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
@@ -534,17 +554,19 @@ TEST_F(RekeyLexiconRewriterTest, UserOwnedEnglishTypoRequiresExplicitOptIn) {
   };
   config_.set_rekey_correction_level(4);
   check("labruoter","");
+  check("labrputer","");
   config_.set_rekey_custom_english_typo_candidates(true);
   config_.set_rekey_correction_level(3);
   check("labruoter","");
   config_.set_rekey_correction_level(4);
   check("labruoter","LabRouter");
   check("labrouer","LabRouter");
+  check("labrputer","LabRouter");
   context_.set_is_private_input(true);
   check("labruoter","");
   context_.set_is_private_input(false);
   entry=config_.mutable_english_input_exceptions(0);
-  entry->set_enabled(false);check("labruoter","");
+  entry->set_enabled(false);check("labruoter","");check("labrputer","");
   entry->set_enabled(true);entry->set_system_preset_id("labrouter");check("labruoter","");
   entry->clear_system_preset_id();
   auto* other=config_.add_english_input_exceptions();
@@ -603,10 +625,17 @@ TEST_F(RekeyLexiconRewriterTest, TechnicalTypoRequiresStrongestAndSelection) {
   for (int level : {0, 1, 2, 3}) {
     config_.set_rekey_correction_level(level);
     check("snaphsot", "");
+    check("snapsjot", "");
   }
   config_.set_rekey_correction_level(4);
   check("snaphsot", "snapshot");
   check("snappshot", "snapshot");
+  check("snapsjot", "snapshot");
+  check("fortifate", "FortiGate");
+  check("microsift", "Microsoft");
+  check("poweeshell", "PowerShell");
+  check("snapmhot", "");
+  check("snapsjot", "", true);
   check("fortigtae", "FortiGate");
   check("direcotry", "Directory");
   check("widnows", "Windows");
@@ -616,12 +645,14 @@ TEST_F(RekeyLexiconRewriterTest, TechnicalTypoRequiresStrongestAndSelection) {
   check("snaphsot", "", true);
   context_.set_is_private_input(true);
   check("snaphsot", "");
+  check("snapsjot", "");
   context_.Clear();
   auto* exception = config_.add_english_input_exceptions();
   exception->set_input("snapshot");
   exception->set_preferred("SNAPSHOT");
   exception->set_enabled(false);
   check("snaphsot", "");
+  check("snapsjot", "");
   // A disposable profile matching the earlier candidate-only spelling pack.
   // Owning an exact spelling suppresses the built-in fuzzy fallback even
   // when enabled; the new personal typo option is separate and default off.
@@ -633,6 +664,7 @@ TEST_F(RekeyLexiconRewriterTest, TechnicalTypoRequiresStrongestAndSelection) {
   config_.set_rekey_custom_english_typo_candidates(true);
   check("snaphsot", "snapshot");
   check("snappshot", "snapshot");
+  check("snapsjot", "snapshot");
   exception->set_enabled(false);
   check("snaphsot", "");
   exception->set_input("snaphsot");

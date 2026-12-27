@@ -64,6 +64,7 @@ int main() {
   for (const auto& [reading, surface] :
        {std::pair{"あくてぃぶ", "Active Directory"},
         std::pair{"すなっぷ", "スナップショット"},
+        std::pair{"すなっぷしょっと", "Snapshot Replication"},
         std::pair{"ふぉーてぃ", "FortiGate"},
         std::pair{"はいぱーばっく", "Hyper Backup Vault"}}) {
     bool found = false;
@@ -73,8 +74,9 @@ int main() {
     }
     assert(found);
   }
-  for (const auto& key : {"", "あく", "192.0.2.8", "SQL", "すなっぷしょっと"})
+  for (const auto& key : {"", "あく", "192.0.2.8", "SQL", "すなっぷしょっとを"})
     assert(FindTermPrefixes(key).empty());
+  assert(FindTerms("すなっぷしょっと").front().text=="スナップショット");
   // Raw token matches are exact and whole; Japanese text/URLs/typos abstain.
   const std::pair<std::string_view,std::string_view> raw_cases[] = {
       { "ipsec", "IPsec" },
@@ -104,6 +106,13 @@ int main() {
       { "vmware", "VMware" },
       { "vlan", "VLAN" },
       { "onedrive", "OneDrive" },
+      { "applocker", "AppLocker" },
+      { "skysea", "SKYSEA" },
+      { "hennge", "HENNGE" },
+      { "nutanix", "Nutanix" },
+      { "forticlient", "FortiClient" },
+      { "robocopy", "Robocopy" },
+      { "wireshark", "Wireshark" },
       { "snapshot", "snapshot" },
       { "SNAPSHOT", "snapshot" },
       { "backup", "backup" },
@@ -129,6 +138,113 @@ int main() {
     assert(FindRawTechnicalSpelling(typed) == expected);
   }
   std::cout << "PASS: " << std::size(raw_cases) << " exact raw IT spelling tests\n";
+  // Exact new stable catalog readings; no top candidate or new learning.
+  constexpr std::pair<std::string_view,std::string_view> new_terms[]={
+      {"あっぷろっかー","AppLocker"},
+      {"あくてぃぶばっくあっぷふぉーびじねす","Active Backup for Business"},
+      {"あーるえーあいでぃー","RAID"},
+      {"らでぃうす","RADIUS"},
+      {"あーるでぃーぴー","RDP"},
+      {"あーるぴーおー","RPO"},
+      {"あーるてぃーおー","RTO"},
+      {"あいぴーぶいふぉー","IPv4"},
+      {"あいぴーぶいしっくす","IPv6"},
+      {"あいえすしーえすあい","iSCSI"},
+      {"いーえすえっくすあい","ESXi"},
+      {"いんでっくすさーびす","インデックスサービス"},
+      {"うぃんどうずおーとぱいろっと","Windows Autopilot"},
+      {"うぃんどうずでぃふぇんだーふぁいあうぉーる","Windows Defender Firewall"},
+      {"うぃんどうずあっぷでーとえーじぇんと","Windows Update Agent"},
+      {"うぃんどうずいんすとーらー","Windows Installer"},
+      {"うぃんどうずたすくすけじゅーらー","Windows タスク スケジューラ"},
+      {"えーでぃーでぃーえす","AD DS"},
+      {"えーでぃーしーえす","AD CS"},
+      {"えすえすえいち","SSH"},
+      {"えすえふてぃーぴー","SFTP"},
+      {"えすえむびーすりー","SMB3"},
+      {"えすきゅーえるさーばー","SQL Server"},
+      {"えすきゅーえるさーばーまねじめんとすたじお","SQL Server Management Studio"},
+      {"えぬてぃーえふえす","NTFS"},
+      {"えぬえふえす","NFS"},
+      {"えぬてぃーぴー","NTP"},
+      {"えむえすあい","MSI"},
+      {"えるだっぷ","LDAP"},
+      {"えるだっぷえす","LDAPS"},
+      {"おーぷんえすえすえる","OpenSSL"},
+      {"おーぷんえーあい","OpenAI"},
+      {"おらま","Ollama"},
+      {"かーべろす","Kerberos"},
+      {"ぎがびっといーさねっと","ギガビットイーサネット"},
+      {"ぐるーぷぽりしーかんり","グループポリシーの管理"},
+      {"しーあいでぃーあーる","CIDR"},
+      {"しすろぐ","Syslog"},
+      {"しのろじーどらいぶ","Synology Drive"},
+      {"しのろじーどらいぶさーばー","Synology Drive Server"},
+      {"しゅうふくいんすとーる","修復インストール"},
+      {"じーじーゆーえふ","GGUF"},
+      {"じぇいそん","JSON"},
+      {"すかいしー","SKYSEA"},
+      {"すかいしーくらいあんとびゅー","SKYSEA Client View"},
+      {"すなっぷしょっとれぷりけーしょん","Snapshot Replication"},
+      {"せくたーさいず","セクターサイズ"},
+      {"せいごうせいちぇっく","整合性チェック"},
+      {"そふとうぇあはいふ","ソフトウェア配布"},
+      {"たすくすけじゅーらー","タスク スケジューラ"},
+      {"ちゅうかんしょうめいしょ","中間証明書"},
+      {"てぃーしーぴー","TCP"},
+      {"でぃーえすえむ","DSM"},
+      {"でぃーえぬえすまねーじゃー","DNS Manager"},
+      {"でぃすくぱーと","DiskPart"},
+      {"にゅーたにくす","Nutanix"},
+      {"にゅーたにくすえーえいちぶい","Nutanix AHV"},
+      {"にゅーたにくすぷりずむ","Nutanix Prism"},
+      {"はいぱーぶいまねーじゃー","Hyper-V Manager"},
+      {"ばっくあっぷりぽじとり","バックアップリポジトリ"},
+      {"びーとりーえふえす","Btrfs"},
+      {"ふぁいるすてーしょん","File Station"},
+      {"ふぉーてぃくらいあんと","FortiClient"},
+      {"ふぉーてぃまねーじゃー","FortiManager"},
+      {"ふぉーてぃあならいざー","FortiAnalyzer"},
+      {"ふぉーてぃすいっち","FortiSwitch"},
+      {"ふぉーてぃえーぴー","FortiAP"},
+      {"ふぉーてぃがーど","FortiGuard"},
+      {"ふぉーてぃとーくん","FortiToken"},
+      {"ぶいえむうぇあぶいすふぃあ","VMware vSphere"},
+      {"へんげ","HENNGE"},
+      {"へんげわん","HENNGE One"},
+      {"まいくろそふとあっぷでーとかたろぐ","Microsoft Update Catalog"},
+      {"まいくろそふとえんとらあいでぃー","Microsoft Entra ID"},
+      {"まいくろそふとえんとらこねくと","Microsoft Entra Connect"},
+      {"まいくろそふとすとあ","Microsoft Store"},
+      {"まいくろそふとでぃふぇんだー","Microsoft Defender"},
+      {"まいくろそふといんちゅーん","Microsoft Intune"},
+      {"ゆーでぃーぴー","UDP"},
+      {"れふす","ReFS"},
+      {"ろぼこぴー","Robocopy"},
+      {"わいやーしゃーく","Wireshark"},
+      {"えーしーえる","ACL"},
+      {"あいしーえむぴー","ICMP"},
+      {"えいちてぃーてぃーぴー","HTTP"},
+      {"えいちてぃーてぃーぴーえす","HTTPS"},
+      {"さむる","SAML"},
+      {"にゅーたにっくす","Nutanix"},
+      {"しのろじーすなっぷしょっとれぷりけーしょん","Synology Snapshot Replication"},
+      {"ふぉるてぃくらいあんと","FortiClient"},
+      {"すかいしーくらいあんとびゅう","SKYSEA Client View"},
+      {"おんえぬえぬえっくすらんたいむ","ONNX Runtime"},
+      {"れいどこうせい","RAID構成"},
+      {"あいすかじー","iSCSI"},
+      {"ばたーえふえす","Btrfs"},
+      {"りーふす","ReFS"},
+      {"らでぃあす","RADIUS"},
+      {"おーらま","Ollama"},
+  };
+  uint16_t next_id=1221;
+  for(const auto& [key,value]:new_terms){
+    const auto terms=FindTerms(key);assert(terms.size()==1&&terms[0].text==value&&terms[0].id==next_id++);
+    assert(InsertionRank(terms[0],0,0)>=1);assert(FindTerms(std::string(key)+"を").empty());
+  }
+  std::cout<<"PASS "<<std::size(new_terms)<<" added catalog readings and preserved stable IDs\n";
   // The physical-token typo path is a separate opt-in suggestion. The raw
   // exact path above must not turn a prefix or a typo into an exact match.
   constexpr std::pair<std::string_view, std::string_view> typo_cases[] = {
@@ -139,6 +255,10 @@ int main() {
     {"fortiigate","FortiGate"},{"fortigte","FortiGate"},{"outllook","Outlook"},
     {"outolok","Outlook"},{"outlok","Outlook"},{"direcotry","Directory"},
     {"widnows","Windows"},{"mcirosoft","Microsoft"},
+    {"snapsjot","snapshot"},{"fortifate","FortiGate"},{"microsift","Microsoft"},
+    {"poweeshell","PowerShell"},{"sharepoimt","SharePoint"},{"windoes","Windows"},
+    {"snapmhot",""},{"SNAPSJOT",""},{"snapsjot2",""},{"snapsjot.example",""},
+    {"snapsjotx",""},{"znapsjot",""},{"snapshoy",""},
     {"snapsho",""},{"snapshotno",""},{"snapshot",""},{"SNAPHSOT",""},
     {"snapsh0t",""},{"snap-shot",""},{"snapshot.example",""},{"snaps hot",""},
     {"ssnapshot",""},{"napshot",""},{"snaphsotx",""},{"Outlook",""},

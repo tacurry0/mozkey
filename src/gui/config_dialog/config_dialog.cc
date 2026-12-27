@@ -6522,6 +6522,8 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   }
   tools.terminology_presets = tools_panel::DecodeTerminologyPresets(
       QByteArray::fromStdString(config.rekey_terminology_presets()));
+  tools.export_presets = tools_panel::DecodeExportPresets(
+      QByteArray::fromStdString(config.rekey_export_presets()));
   tools.context_symbols = config.rekey_context_symbols();
   tools.typing_stats = config.rekey_local_typing_stats();
   rekeyPhrasesEdit->setProperty("rekeyLearning",
@@ -7001,6 +7003,10 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   if(term_presets.isEmpty())config->clear_rekey_terminology_presets();
   else config->set_rekey_terminology_presets(
       QJsonDocument(term_presets).toJson(QJsonDocument::Compact).toStdString());
+  const auto export_presets=tools_panel::CanonicalExportPresets(tools.export_presets);
+  if(export_presets.isEmpty())config->clear_rekey_export_presets();
+  else config->set_rekey_export_presets(
+      QJsonDocument(export_presets).toJson(QJsonDocument::Compact).toStdString());
   if (tools.picker.isEmpty()) {
     config->clear_rekey_picker_preferences();
   } else {

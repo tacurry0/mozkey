@@ -1980,3 +1980,437 @@ compound-honorific	ごかいとういたたけますでしょか	ご回答いた
 compound-honorific	しりょうをごかいとういたたけますでしょか	ご回答いただけますでしょうか	4	0	0	-	preview=1	top=ご回答いた
 compound-honorific	ごかいとういたたけないでしょか	ご回答いただけないでしょうか	4	0	0	-	preview=1
 compound-honorific	しりょうをごかいとういたたけないでしょか	ご回答いただけないでしょうか	4	0	0	-	preview=1	top=ご回答いた
+
+# Separated licensed formal omissions, synthetic and unchanged lexical witness.
+omission_direct	かくにんしていただますでしょか	確認していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしていただけますでしょうか	-	4	0	0	-
+omission_guard	かくにんしていただますでしょか	-	3	0	0	-
+omission_guard	かくにんしていただますでしょか	-	4	4	0	-
+omission_guard	かくにんしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしていただますでしょか	確認していただけますでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしていただますでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんしていたけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしていただけますでしょうか	-	4	0	0	-
+omission_guard	かくにんしていたけますでしょか	-	3	0	0	-
+omission_guard	かくにんしていたけますでしょか	-	4	4	0	-
+omission_guard	かくにんしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしていたけますでしょか	確認していただけますでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしていたけますでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんしていただないでしょか	確認していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしていただけないでしょうか	-	4	0	0	-
+omission_guard	かくにんしていただないでしょか	-	3	0	0	-
+omission_guard	かくにんしていただないでしょか	-	4	4	0	-
+omission_guard	かくにんしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしていただないでしょか	確認していただけないでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしていただないでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんしていたけないでしょか	確認していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしていただけないでしょうか	-	4	0	0	-
+omission_guard	かくにんしていたけないでしょか	-	3	0	0	-
+omission_guard	かくにんしていたけないでしょか	-	4	4	0	-
+omission_guard	かくにんしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしていたけないでしょか	確認していただけないでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしていたけないでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんしておいていただますでしょか	確認しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	かくにんしておいていただますでしょか	-	3	0	0	-
+omission_guard	かくにんしておいていただますでしょか	-	4	4	0	-
+omission_guard	かくにんしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしておいていただますでしょか	確認しておいていただけますでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしておいていただますでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんしておいていたけないでしょか	確認しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	かくにんしておいていたけないでしょか	-	3	0	0	-
+omission_guard	かくにんしておいていたけないでしょか	-	4	4	0	-
+omission_guard	かくにんしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしておいていたけないでしょか	確認しておいていただけないでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしておいていたけないでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんしていただいもよろしいでしょか	確認していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	かくにんしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	かくにんしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	かくにんしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしていただいもよろしいでしょか	確認していただいてもよろしいでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしていただいもよろしいでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんさせていただてもよろしいでしょか	確認させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	かくにんさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	かくにんさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	かくにんさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	ほぞんしていただますでしょか	保存していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしていただけますでしょうか	-	4	0	0	-
+omission_guard	ほぞんしていただますでしょか	-	3	0	0	-
+omission_guard	ほぞんしていただますでしょか	-	4	4	0	-
+omission_guard	ほぞんしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしていただますでしょか	保存していただけますでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしていただますでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんしていたけますでしょか	保存していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしていただけますでしょうか	-	4	0	0	-
+omission_guard	ほぞんしていたけますでしょか	-	3	0	0	-
+omission_guard	ほぞんしていたけますでしょか	-	4	4	0	-
+omission_guard	ほぞんしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしていたけますでしょか	保存していただけますでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしていたけますでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんしていただないでしょか	保存していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしていただけないでしょうか	-	4	0	0	-
+omission_guard	ほぞんしていただないでしょか	-	3	0	0	-
+omission_guard	ほぞんしていただないでしょか	-	4	4	0	-
+omission_guard	ほぞんしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしていただないでしょか	保存していただけないでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしていただないでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんしていたけないでしょか	保存していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしていただけないでしょうか	-	4	0	0	-
+omission_guard	ほぞんしていたけないでしょか	-	3	0	0	-
+omission_guard	ほぞんしていたけないでしょか	-	4	4	0	-
+omission_guard	ほぞんしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしていたけないでしょか	保存していただけないでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしていたけないでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんしておいていただますでしょか	保存しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	ほぞんしておいていただますでしょか	-	3	0	0	-
+omission_guard	ほぞんしておいていただますでしょか	-	4	4	0	-
+omission_guard	ほぞんしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしておいていただますでしょか	保存しておいていただけますでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしておいていただますでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんしておいていたけないでしょか	保存しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	ほぞんしておいていたけないでしょか	-	3	0	0	-
+omission_guard	ほぞんしておいていたけないでしょか	-	4	4	0	-
+omission_guard	ほぞんしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしておいていたけないでしょか	保存しておいていただけないでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしておいていたけないでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんしていただいもよろしいでしょか	保存していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	ほぞんしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	ほぞんしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	ほぞんしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしていただいもよろしいでしょか	保存していただいてもよろしいでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしていただいもよろしいでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんさせていただてもよろしいでしょか	保存させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	ほぞんさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	ほぞんさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	ほぞんさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	れんらくしていただますでしょか	連絡していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしていただけますでしょうか	-	4	0	0	-
+omission_guard	れんらくしていただますでしょか	-	3	0	0	-
+omission_guard	れんらくしていただますでしょか	-	4	4	0	-
+omission_guard	れんらくしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしていただますでしょか	連絡していただけますでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしていただますでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくしていたけますでしょか	連絡していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしていただけますでしょうか	-	4	0	0	-
+omission_guard	れんらくしていたけますでしょか	-	3	0	0	-
+omission_guard	れんらくしていたけますでしょか	-	4	4	0	-
+omission_guard	れんらくしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしていたけますでしょか	連絡していただけますでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしていたけますでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくしていただないでしょか	連絡していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしていただけないでしょうか	-	4	0	0	-
+omission_guard	れんらくしていただないでしょか	-	3	0	0	-
+omission_guard	れんらくしていただないでしょか	-	4	4	0	-
+omission_guard	れんらくしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしていただないでしょか	連絡していただけないでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしていただないでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくしていたけないでしょか	連絡していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしていただけないでしょうか	-	4	0	0	-
+omission_guard	れんらくしていたけないでしょか	-	3	0	0	-
+omission_guard	れんらくしていたけないでしょか	-	4	4	0	-
+omission_guard	れんらくしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしていたけないでしょか	連絡していただけないでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしていたけないでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくしておいていただますでしょか	連絡しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	れんらくしておいていただますでしょか	-	3	0	0	-
+omission_guard	れんらくしておいていただますでしょか	-	4	4	0	-
+omission_guard	れんらくしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしておいていただますでしょか	連絡しておいていただけますでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしておいていただますでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくしておいていたけないでしょか	連絡しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	れんらくしておいていたけないでしょか	-	3	0	0	-
+omission_guard	れんらくしておいていたけないでしょか	-	4	4	0	-
+omission_guard	れんらくしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしておいていたけないでしょか	連絡しておいていただけないでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしておいていたけないでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくしていただいもよろしいでしょか	連絡していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	れんらくしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	れんらくしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	れんらくしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしていただいもよろしいでしょか	連絡していただいてもよろしいでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしていただいもよろしいでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくさせていただてもよろしいでしょか	連絡させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	れんらくさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	れんらくさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	れんらくさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	へんこうしていただますでしょか	変更していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしていただけますでしょうか	-	4	0	0	-
+omission_guard	へんこうしていただますでしょか	-	3	0	0	-
+omission_guard	へんこうしていただますでしょか	-	4	4	0	-
+omission_guard	へんこうしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしていただますでしょか	変更していただけますでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしていただますでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうしていたけますでしょか	変更していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしていただけますでしょうか	-	4	0	0	-
+omission_guard	へんこうしていたけますでしょか	-	3	0	0	-
+omission_guard	へんこうしていたけますでしょか	-	4	4	0	-
+omission_guard	へんこうしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしていたけますでしょか	変更していただけますでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしていたけますでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうしていただないでしょか	変更していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしていただけないでしょうか	-	4	0	0	-
+omission_guard	へんこうしていただないでしょか	-	3	0	0	-
+omission_guard	へんこうしていただないでしょか	-	4	4	0	-
+omission_guard	へんこうしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしていただないでしょか	変更していただけないでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしていただないでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうしていたけないでしょか	変更していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしていただけないでしょうか	-	4	0	0	-
+omission_guard	へんこうしていたけないでしょか	-	3	0	0	-
+omission_guard	へんこうしていたけないでしょか	-	4	4	0	-
+omission_guard	へんこうしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしていたけないでしょか	変更していただけないでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしていたけないでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうしておいていただますでしょか	変更しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	へんこうしておいていただますでしょか	-	3	0	0	-
+omission_guard	へんこうしておいていただますでしょか	-	4	4	0	-
+omission_guard	へんこうしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしておいていただますでしょか	変更しておいていただけますでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしておいていただますでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうしておいていたけないでしょか	変更しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	へんこうしておいていたけないでしょか	-	3	0	0	-
+omission_guard	へんこうしておいていたけないでしょか	-	4	4	0	-
+omission_guard	へんこうしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしておいていたけないでしょか	変更しておいていただけないでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしておいていたけないでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうしていただいもよろしいでしょか	変更していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	へんこうしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	へんこうしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	へんこうしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしていただいもよろしいでしょか	変更していただいてもよろしいでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしていただいもよろしいでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうさせていただてもよろしいでしょか	変更させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	へんこうさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	へんこうさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	へんこうさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	とうろくしていただますでしょか	登録していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしていただけますでしょうか	-	4	0	0	-
+omission_guard	とうろくしていただますでしょか	-	3	0	0	-
+omission_guard	とうろくしていただますでしょか	-	4	4	0	-
+omission_guard	とうろくしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしていただますでしょか	登録していただけますでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしていただますでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくしていたけますでしょか	登録していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしていただけますでしょうか	-	4	0	0	-
+omission_guard	とうろくしていたけますでしょか	-	3	0	0	-
+omission_guard	とうろくしていたけますでしょか	-	4	4	0	-
+omission_guard	とうろくしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしていたけますでしょか	登録していただけますでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしていたけますでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくしていただないでしょか	登録していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしていただけないでしょうか	-	4	0	0	-
+omission_guard	とうろくしていただないでしょか	-	3	0	0	-
+omission_guard	とうろくしていただないでしょか	-	4	4	0	-
+omission_guard	とうろくしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしていただないでしょか	登録していただけないでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしていただないでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくしていたけないでしょか	登録していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしていただけないでしょうか	-	4	0	0	-
+omission_guard	とうろくしていたけないでしょか	-	3	0	0	-
+omission_guard	とうろくしていたけないでしょか	-	4	4	0	-
+omission_guard	とうろくしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしていたけないでしょか	登録していただけないでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしていたけないでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくしておいていただますでしょか	登録しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	とうろくしておいていただますでしょか	-	3	0	0	-
+omission_guard	とうろくしておいていただますでしょか	-	4	4	0	-
+omission_guard	とうろくしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしておいていただますでしょか	登録しておいていただけますでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしておいていただますでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくしておいていたけないでしょか	登録しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	とうろくしておいていたけないでしょか	-	3	0	0	-
+omission_guard	とうろくしておいていたけないでしょか	-	4	4	0	-
+omission_guard	とうろくしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしておいていたけないでしょか	登録しておいていただけないでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしておいていたけないでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくしていただいもよろしいでしょか	登録していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	とうろくしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	とうろくしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	とうろくしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしていただいもよろしいでしょか	登録していただいてもよろしいでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしていただいもよろしいでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくさせていただてもよろしいでしょか	登録させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	とうろくさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	とうろくさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	とうろくさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	そうしんしていただますでしょか	送信していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしていただけますでしょうか	-	4	0	0	-
+omission_guard	そうしんしていただますでしょか	-	3	0	0	-
+omission_guard	そうしんしていただますでしょか	-	4	4	0	-
+omission_guard	そうしんしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしていただますでしょか	送信していただけますでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしていただますでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんしていたけますでしょか	送信していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしていただけますでしょうか	-	4	0	0	-
+omission_guard	そうしんしていたけますでしょか	-	3	0	0	-
+omission_guard	そうしんしていたけますでしょか	-	4	4	0	-
+omission_guard	そうしんしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしていたけますでしょか	送信していただけますでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしていたけますでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんしていただないでしょか	送信していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしていただけないでしょうか	-	4	0	0	-
+omission_guard	そうしんしていただないでしょか	-	3	0	0	-
+omission_guard	そうしんしていただないでしょか	-	4	4	0	-
+omission_guard	そうしんしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしていただないでしょか	送信していただけないでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしていただないでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんしていたけないでしょか	送信していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしていただけないでしょうか	-	4	0	0	-
+omission_guard	そうしんしていたけないでしょか	-	3	0	0	-
+omission_guard	そうしんしていたけないでしょか	-	4	4	0	-
+omission_guard	そうしんしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしていたけないでしょか	送信していただけないでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしていたけないでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんしておいていただますでしょか	送信しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	そうしんしておいていただますでしょか	-	3	0	0	-
+omission_guard	そうしんしておいていただますでしょか	-	4	4	0	-
+omission_guard	そうしんしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしておいていただますでしょか	送信しておいていただけますでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしておいていただますでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんしておいていたけないでしょか	送信しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	そうしんしておいていたけないでしょか	-	3	0	0	-
+omission_guard	そうしんしておいていたけないでしょか	-	4	4	0	-
+omission_guard	そうしんしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしておいていたけないでしょか	送信しておいていただけないでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしておいていたけないでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんしていただいもよろしいでしょか	送信していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	そうしんしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	そうしんしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	そうしんしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしていただいもよろしいでしょか	送信していただいてもよろしいでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしていただいもよろしいでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんさせていただてもよろしいでしょか	送信させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	そうしんさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	そうしんさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	そうしんさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	しゅうせいしていただますでしょか	修正していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしていただけますでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしていただますでしょか	-	3	0	0	-
+omission_guard	しゅうせいしていただますでしょか	-	4	4	0	-
+omission_guard	しゅうせいしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしていただますでしょか	修正していただけますでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしていただますでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいしていたけますでしょか	修正していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしていただけますでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしていたけますでしょか	-	3	0	0	-
+omission_guard	しゅうせいしていたけますでしょか	-	4	4	0	-
+omission_guard	しゅうせいしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしていたけますでしょか	修正していただけますでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしていたけますでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいしていただないでしょか	修正していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしていただけないでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしていただないでしょか	-	3	0	0	-
+omission_guard	しゅうせいしていただないでしょか	-	4	4	0	-
+omission_guard	しゅうせいしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしていただないでしょか	修正していただけないでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしていただないでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいしていたけないでしょか	修正していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしていただけないでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしていたけないでしょか	-	3	0	0	-
+omission_guard	しゅうせいしていたけないでしょか	-	4	4	0	-
+omission_guard	しゅうせいしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしていたけないでしょか	修正していただけないでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしていたけないでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいしておいていただますでしょか	修正しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしておいていただますでしょか	-	3	0	0	-
+omission_guard	しゅうせいしておいていただますでしょか	-	4	4	0	-
+omission_guard	しゅうせいしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしておいていただますでしょか	修正しておいていただけますでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしておいていただますでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいしておいていたけないでしょか	修正しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしておいていたけないでしょか	-	3	0	0	-
+omission_guard	しゅうせいしておいていたけないでしょか	-	4	4	0	-
+omission_guard	しゅうせいしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしておいていたけないでしょか	修正しておいていただけないでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしておいていたけないでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいしていただいもよろしいでしょか	修正していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	しゅうせいしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	しゅうせいしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしていただいもよろしいでしょか	修正していただいてもよろしいでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしていただいもよろしいでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいさせていただてもよろしいでしょか	修正させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	しゅうせいさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	しゅうせいさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	しゅうせいさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	かいとうしていただますでしょか	回答していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしていただけますでしょうか	-	4	0	0	-
+omission_guard	かいとうしていただますでしょか	-	3	0	0	-
+omission_guard	かいとうしていただますでしょか	-	4	4	0	-
+omission_guard	かいとうしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしていただますでしょか	回答していただけますでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしていただますでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうしていたけますでしょか	回答していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしていただけますでしょうか	-	4	0	0	-
+omission_guard	かいとうしていたけますでしょか	-	3	0	0	-
+omission_guard	かいとうしていたけますでしょか	-	4	4	0	-
+omission_guard	かいとうしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしていたけますでしょか	回答していただけますでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしていたけますでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうしていただないでしょか	回答していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしていただけないでしょうか	-	4	0	0	-
+omission_guard	かいとうしていただないでしょか	-	3	0	0	-
+omission_guard	かいとうしていただないでしょか	-	4	4	0	-
+omission_guard	かいとうしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしていただないでしょか	回答していただけないでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしていただないでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうしていたけないでしょか	回答していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしていただけないでしょうか	-	4	0	0	-
+omission_guard	かいとうしていたけないでしょか	-	3	0	0	-
+omission_guard	かいとうしていたけないでしょか	-	4	4	0	-
+omission_guard	かいとうしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしていたけないでしょか	回答していただけないでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしていたけないでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうしておいていただますでしょか	回答しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	かいとうしておいていただますでしょか	-	3	0	0	-
+omission_guard	かいとうしておいていただますでしょか	-	4	4	0	-
+omission_guard	かいとうしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしておいていただますでしょか	回答しておいていただけますでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしておいていただますでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうしておいていたけないでしょか	回答しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	かいとうしておいていたけないでしょか	-	3	0	0	-
+omission_guard	かいとうしておいていたけないでしょか	-	4	4	0	-
+omission_guard	かいとうしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしておいていたけないでしょか	回答しておいていただけないでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしておいていたけないでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうしていただいもよろしいでしょか	回答していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	かいとうしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	かいとうしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	かいとうしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしていただいもよろしいでしょか	回答していただいてもよろしいでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしていただいもよろしいでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうさせていただてもよろしいでしょか	回答させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	かいとうさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	かいとうさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	かいとうさせていただてもよろしいでしょか	-	4	0	1	-

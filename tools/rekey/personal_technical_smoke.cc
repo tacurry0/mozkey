@@ -35,6 +35,10 @@ int main(){
  assert(run("snaphsot",{{"snapshot","snapshot",true,true}}).spelling.empty());
  assert(run("snapshot",{{"snapshot","snapshot",true,false}}).spelling.empty());
  assert(run("labruoter",{{"labrouter","LabRouter",true,false}}).spelling=="LabRouter");
+ assert(run("labrputer",{{"labrouter","LabRouter",true,false}}).spelling=="LabRouter");
+ assert(run("labrputer",{{"labrouter","LabRouter",false,false}}).blocked);
+ assert(run("labrputer",{{"labrouter","LabRouter",true,true}}).spelling.empty());
+ assert(run("labrputer",{{"labrouter","LabRouter",true,false},{"labrluter","LabrLuter",true,false}}).blocked);
  assert(run("labruoter",{{"labrouter","LabRouter",false,false}}).blocked);
  assert(run("labruoter",{{"labrouter","LabRouter",true,true}}).spelling.empty());
  assert(run("labruoter",{{"labrouter","LabRouter",true,false},{"labrouter","LabRouter",false,true}}).blocked);

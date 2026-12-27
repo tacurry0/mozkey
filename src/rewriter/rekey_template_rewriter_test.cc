@@ -2047,7 +2047,7 @@ TEST(RekeyToolsTest, CompositeKeyAuditReturnsExactWholeRowsAndGroups) {
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
   std::vector<int> expected_ids;
-  for(int id=0;id<54;++id)expected_ids.push_back(id);
+  for(int id=0;id<58;++id)expected_ids.push_back(id);
   EXPECT_EQ(FindToolNavigation(-1,""),expected_ids);
   EXPECT_EQ(FindToolNavigation(2,"復元時刻の照合 restore point"),(std::vector<int>{49}));
   EXPECT_EQ(FindToolNavigation(0,"文書の用語統一 terminology"),(std::vector<int>{50}));
@@ -2066,10 +2066,81 @@ TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   EXPECT_EQ(FindToolNavigation(4,"CSV"),(std::vector<int>{}));
   EXPECT_EQ(FindToolNavigation(-1,"台帳 照合"),(std::vector<int>{16,53}));
   EXPECT_EQ(FindToolNavigation(4,"dns 正引き 逆引き"),(std::vector<int>{53}));
+  EXPECT_EQ(FindToolNavigation(4,"ipv4プール記録点検 dhcp"),(std::vector<int>{54}));
+  EXPECT_EQ(FindToolNavigation(3,"検証対象抽出 inspection"),(std::vector<int>{55}));
+  EXPECT_EQ(FindToolNavigation(3,"検証結果照合 outcomes"),(std::vector<int>{56}));
+  EXPECT_EQ(FindToolNavigation(0,"文章の折り返し整形 reflow"),(std::vector<int>{57}));
   EXPECT_EQ(FindToolNavigation(3,"台帳 照合"),(std::vector<int>{16}));
   EXPECT_TRUE(FindToolNavigation(99,"").empty());
 }
 
+TEST(RekeyToolsTest, DocumentReflowNeverChangesNonBoundaryCharacters) {
+  using namespace rekey_tools;
+  DocumentReflowOptions o;o.min_line=8;
+  const std::string raw="概要\r\nバックアップの実施結果について\r\n確認しました。\r\n\r\n■ 復元結果\r\n端末一覧の更新を実施したため\r\n後続の確認を行います。\r\n1. 項目\r\nhttps://example.invalid\r\n次の行";
+  auto a=ReflowDocument(raw,o);
+  EXPECT_TRUE(a.error.empty());EXPECT_EQ(a.joined,2);EXPECT_EQ(a.spaces_inserted,0);
+  EXPECT_EQ(a.text,"概要\nバックアップの実施結果について確認しました。\n\n■ 復元結果\n端末一覧の更新を実施したため後続の確認を行います。\n1. 項目\nhttps://example.invalid\n次の行");
+  EXPECT_NE(a.audit.find("2\t結合\t和文"),std::string::npos);
+  o.mode=1;
+  auto e=ReflowDocument("The backup result has\nbeen checked.\n\nDo not change a hyphen-\nated token\nhttps://example.invalid",o);
+  EXPECT_EQ(e.joined,1);EXPECT_EQ(e.spaces_inserted,1);
+  EXPECT_EQ(e.text,"The backup result has been checked.\n\nDo not change a hyphen-\nated token\nhttps://example.invalid");
+  o.mode=2;o.boundaries="1,3-4";
+  auto m=ReflowDocument("ABC001\r\n日本語\n既存空白 \n  確認\n済み\n",o);
+  EXPECT_EQ(m.joined,3);EXPECT_EQ(m.text,"ABC001日本語\n既存空白   確認済み\n");
+  o.mode=3;o.boundaries="1-2";auto q=ReflowDocument("A\nB \n C",o);
+  EXPECT_EQ(q.text,"A B  C");EXPECT_EQ(q.spaces_inserted,1);
+  o.boundaries="2";EXPECT_EQ(ReflowDocument("A\n\nB",o).error,"空行は結合不可");
+  for(const auto* invalid:{"0","3","2-1","1,","1--2","x","1-9"," ","1,,2"}){
+    o.boundaries=invalid;EXPECT_EQ(ReflowDocument("A\nB\nC",o).error,"指定行");
+  }
+  EXPECT_EQ(ReflowDocument(std::string("A\n")+char(0xff),o).error,"utf8");
+}
+
+TEST(RekeyToolsTest, InspectionAuditNeverAssumesUnrecordedOrDuplicateSuccess) {
+  using namespace rekey_tools;
+  InspectionAuditOptions o;o.group=2;
+  auto r=AuditInspectionResults("ID\t班\n001\tA\n002\tA\n003\tA\n004\tB\n005\tB\n006\tB\n007\tB\n007\tA\n\tA",
+      "ID\t結果\t備考\n001\t成功\tOK\n002\t失敗\tx\n003\t未実施\t延期\n004\tOK\t要確認\n006\t成功\ta\n006\t失敗\tb\n007\t成功\t重複予定\n1\t成功\t別ID\n\t成功\t空欄",o);
+  EXPECT_TRUE(r.error.empty());
+  EXPECT_EQ(r.planned,9);EXPECT_EQ(r.evidence_rows,9);
+  EXPECT_EQ(r.counts,(std::array<size_t,7>{1,1,1,1,1,1,3}));
+  EXPECT_EQ(r.unexpected,1);EXPECT_EQ(r.blank_evidence,1);EXPECT_EQ(r.ambiguous_evidence,3);
+  EXPECT_NE(r.detail.find("6\t記録なし\t\t\t005\tB"),std::string::npos);
+  EXPECT_NE(r.coverage.find("A\t分類あり\t5\t1\t1\t1\t0\t0\t0\t2"),std::string::npos);
+  EXPECT_NE(r.evidence.find("予定外\t1\t成功"),std::string::npos);
+  o.csv_evidence=true;
+  auto c=AuditInspectionResults("ID\t班\n0001\tA\n1\tA","ID,結果,備考\n0001,成功,\"x\ny\"\n1,,=TEST",o);
+  EXPECT_EQ(c.counts,(std::array<size_t,7>{1,0,0,1,0,0,0}));
+  EXPECT_TRUE(c.formula_like);EXPECT_NE(c.evidence.find("\"x\ny\""),std::string::npos);
+  EXPECT_EQ(AuditInspectionResults("ID\t班\n1\tA","ID,結果",o).counts[4],1);
+  EXPECT_EQ(AuditInspectionResults("ID\t班\n1","ID,結果",o).error,"plan:rectangle");
+}
+
+TEST(RekeyToolsTest, InspectionSampleExcludesDuplicatesAndPreservesOrderWitness){
+  using namespace rekey_tools;
+  InspectionSampleOptions o;o.group=2;o.per_group=2;o.seed=71;
+  auto a=SampleInspectionRows("ID\tGroup\tValue\n001\tA\ta\n002\tA\tb\n003\tB\tc\n003\tA\td\n\tB\tblank\n004\tB\tfile\n005\t\tunknown",o);
+  ASSERT_TRUE(a.error.empty());
+  EXPECT_EQ(a.rows,7);EXPECT_EQ(a.eligible,3);EXPECT_EQ(a.picked,3);
+  EXPECT_EQ(a.shortfall,1);EXPECT_EQ(a.duplicates,2);EXPECT_EQ(a.blank_key,1);EXPECT_EQ(a.blank_group,1);
+  EXPECT_NE(a.coverage.find("A\t3\t1\t2\t2\t2\t0"),std::string::npos);
+  EXPECT_NE(a.coverage.find("B\t3\t2\t1\t2\t1\t1"),std::string::npos);
+  auto b=SampleInspectionRows("ID\tGroup\tValue\n004\tB\tfile\n003\tA\td\n002\tA\tb\n005\t\tunknown\n\tB\tblank\n001\tA\ta\n003\tB\tc",o);
+  ASSERT_TRUE(b.error.empty());EXPECT_EQ(a.coverage,b.coverage);
+  auto ids=[](const InspectionSampleResult& r){
+    std::set<std::string> result;auto t=ParseTable(r.selected,'\t');
+    for(size_t i=1;i<t.rows.size();++i)result.insert(t.rows[i][2]);return result;
+  };
+  EXPECT_EQ(ids(a),ids(b));EXPECT_EQ(ids(a),(std::set<std::string>{"001","002","004"}));
+  o.csv=true;o.group=0;o.per_group=3;
+  const auto c=SampleInspectionRows("ID,Group,Note\n0001,A,\"multi\nline\"\n001,A,=TEST\n1,A,x",o);
+  ASSERT_TRUE(c.error.empty());EXPECT_EQ(c.picked,3);EXPECT_TRUE(c.formula_like);
+  auto ct=ParseTable(c.selected,'\t');ASSERT_TRUE(ct.error.empty());
+  for(size_t i=1;i<ct.rows.size();++i)if(ct.rows[i][2]=="0001")EXPECT_EQ(ct.rows[i][4],"multi\nline");
+  o.key=2;o.group=2;EXPECT_EQ(SampleInspectionRows("ID,Group\n1,A",o).error,"columns");
+}
 TEST(RekeyToolsTest, SelectedRestoreRelativeNamesOnly){
   using namespace rekey_tools;
   const auto a=R"(\\demo-src\sample\RestoreSet\部門\001.xlsx

@@ -78,6 +78,152 @@ int main(int argc, char** argv) {
   REQUIRE(RekeyToolsDraft::Get(edit).terminology_presets==QJsonArray{preset_example});
   draft.Set(edit);
 
+  // Explicit format/column settings only, bounded and isolated per tool.
+  const auto preset_row=[](QString tool,QString name,QJsonArray vals){return QJsonObject{{"tool",tool},{"name",name},{"values",vals}};};
+  const auto dns_layout=preset_row("dns","Weekly",{0,0,1,3,4,1,1,2,3});
+  const auto inventory_layout=preset_row("inventory","Weekly",{1,0,3,1});
+  const auto pool_layout=preset_row("pool","Weekly",{1,1,4});
+  const auto storage_layout=preset_row("storage","Weekly",{0,1,1,2,3,4,1,90});
+  const auto backup_layout=preset_row("backup","Weekly",{0,1,0,0,0,0,0,2,3});
+  const auto updates_layout=preset_row("updates","Weekly",{1,0,3,1,2});
+  const auto eventpair_layout=preset_row("eventpair","Weekly",{1,2,0,4,3});
+  const auto schedule_layout=preset_row("schedule","Weekly",{1,2,3,0,1,4,0,12,45});
+  const auto recovery_layout=preset_row("recovery","Weekly",{2,2880,90,2,1});
+  const QJsonArray layouts{dns_layout,inventory_layout,pool_layout,storage_layout,backup_layout,updates_layout,eventpair_layout,schedule_layout,recovery_layout};
+  REQUIRE(CanonicalExportPresets(layouts)==layouts);
+  REQUIRE(DecodeExportPresets(QJsonDocument(layouts).toJson(QJsonDocument::Compact))==layouts);
+  REQUIRE(DecodeExportPresets(QByteArray(32*1024+1,'x')).isEmpty());
+  REQUIRE(DecodeExportPresets("{bad").isEmpty());
+  for(qsizetype i=0;i<layouts.size();++i){
+    const auto original=layouts[i].toObject();
+    for(qsizetype j=0;j<original.value("values").toArray().size();++j){
+      auto bad=original;
+      for(const QJsonValue invalid:{QJsonValue(-1),QJsonValue(1000000),QJsonValue(1.5),QJsonValue("sensitive-data"),QJsonValue(true),QJsonValue()}){
+        auto vals=original.value("values").toArray();vals.replace(j,invalid);bad["values"]=vals;
+        REQUIRE(CanonicalExportPresets(QJsonArray{bad}).isEmpty());
+      }
+    }
+    auto bad=original;bad["source"]="private-raw-row";REQUIRE(CanonicalExportPresets(QJsonArray{bad}).isEmpty());
+    bad=original;bad["name"]=QStringLiteral(" untrimmed ");REQUIRE(CanonicalExportPresets(QJsonArray{bad}).isEmpty());
+    bad=original;bad["name"]=QStringLiteral("bad\nname");REQUIRE(CanonicalExportPresets(QJsonArray{bad}).isEmpty());
+    REQUIRE(CanonicalExportPresets(QJsonArray{original,original})==QJsonArray{original});
+  }
+  REQUIRE(CanonicalExportPresets(QJsonArray{preset_row("dns","Dup",{0,0,1,3,3,1,1,2,3})}).isEmpty());
+  REQUIRE(CanonicalExportPresets(QJsonArray{preset_row("inventory","Dup",{1,0,3,3})}).isEmpty());
+  REQUIRE(CanonicalExportPresets(QJsonArray{preset_row("backup","Incomplete",{0,1,0,0,0,0,0,2,0})}).isEmpty());
+  REQUIRE(CanonicalExportPresets(QJsonArray{preset_row("storage","Dup",{0,1,1,2,2,4,1,90})}).isEmpty());
+  REQUIRE(CanonicalExportPresets(QJsonArray{preset_row("other","Unknown",{0,1,2})}).isEmpty());
+  REQUIRE(CanonicalExportPresets(QJsonArray{preset_row("updates","Dup",{1,0,1,1,2})}).isEmpty());
+  REQUIRE(CanonicalExportPresets(QJsonArray{preset_row("eventpair","Dup",{1,2,0,3,3})}).isEmpty());
+  REQUIRE(CanonicalExportPresets(QJsonArray{preset_row("recovery","Invalid role",{2,2880,90,4,1})}).isEmpty());
+  QJsonArray all_layouts;
+  for(const auto& item:layouts)for(int j=0;j<9;++j){auto row=item.toObject();row["name"]=QString::number(j);all_layouts.append(row);}
+  REQUIRE(CanonicalExportPresets(all_layouts).size()==72);
+  REQUIRE(DecodeExportPresets(QJsonDocument(CanonicalExportPresets(all_layouts)).toJson(QJsonDocument::Compact)).size()==72);
+  QJsonArray many;
+  for(int i=0;i<12;++i)many.append(preset_row("pool","Pool"+QString::number(i),{1,1,4}));
+  REQUIRE(CanonicalExportPresets(many).size()==8);
+  auto layout_roundtrip=draft;layout_roundtrip.export_presets=layouts;
+  layout_roundtrip.Set(edit);REQUIRE(RekeyToolsDraft::Get(edit).export_presets==layouts);
+  QTimer::singleShot(30,[&]{
+    auto* w=qobject_cast<QDialog*>(QApplication::activeModalWidget());REQUIRE(w);
+    auto combo=[&](const QString& name){auto* x=w->findChild<QComboBox*>(name);REQUIRE(x);return x;};
+    auto spin=[&](const QString& name){auto* x=w->findChild<QSpinBox*>(name);REQUIRE(x);return x;};
+    auto check=[&](const QString& name){auto* x=w->findChild<QCheckBox*>(name);REQUIRE(x);return x;};
+    auto source=[&](const QString& name){auto* x=w->findChild<QPlainTextEdit*>(name);REQUIRE(x);return x;};
+    auto button=[&](const QString& name){auto* x=w->findChild<QPushButton*>(name);REQUIRE(x);return x;};
+    auto list=[&](const QString& tool){return combo("rekeyExportPreset_"+tool+"_List");};
+    auto action=[&](const QString& tool,const QString& act){return button("rekeyExportPreset_"+tool+"_"+act);};
+    auto name=[&](const QString& tool){auto* x=w->findChild<QLineEdit*>("rekeyExportPreset_"+tool+"_Name");REQUIRE(x);return x;};
+    for(const QString tool:{"dns","inventory","pool","storage","backup","updates","eventpair","schedule","recovery"})REQUIRE(list(tool)->count()==2);
+    // Loading options must not touch the pasted data, only invalidate old results.
+    auto* dnsa=source("rekeyDnsForward");auto* dnsb=source("rekeyDnsReverse");
+    dnsa->setPlainText("Name\tIP\nprivate-raw-source.test\t192.0.2.77");
+    dnsb->setPlainText("IP\tPTR\n192.0.2.77\tprivate-raw-source.test");
+    button("rekeyDnsRun")->click();REQUIRE(button("rekeyDnsCopy")->isEnabled());
+    const auto old_a=dnsa->toPlainText(),old_b=dnsb->toPlainText();
+    list("dns")->setCurrentIndex(1);action("dns","Load")->click();
+    REQUIRE(spin("rekeyDnsAName")->value()==3&&spin("rekeyDnsAIP")->value()==4&&spin("rekeyDnsAType")->value()==1);
+    REQUIRE(!button("rekeyDnsCopy")->isEnabled()&&source("rekeyDnsOutput")->toPlainText().isEmpty()&&dnsa->toPlainText()==old_a&&dnsb->toPlainText()==old_b);
+    // Cross-tool deletion must not invalidate selected identity in another page.
+    list("dns")->setCurrentIndex(1);action("dns","Remove")->click();REQUIRE(list("dns")->count()==1);
+    source("rekeyIPInventorySource")->setPlainText("private-inventory");
+    source("rekeyIPInventoryRanges")->setPlainText("private-CIDR");
+    list("inventory")->setCurrentIndex(1);action("inventory","Load")->click();
+    REQUIRE(combo("rekeyIPInventoryFormat")->currentIndex()==1&&!check("rekeyIPInventoryHeader")->isChecked());
+    REQUIRE(spin("rekeyIPInventoryColumn")->value()==3&&spin("rekeyIPInventoryKeyColumn")->value()==1);
+    REQUIRE(source("rekeyIPInventorySource")->toPlainText()=="private-inventory"&&source("rekeyIPInventoryRanges")->toPlainText()=="private-CIDR");
+    source("rekeyPoolScopes")->setPlainText("private-scope");
+    source("rekeyPoolExclusions")->setPlainText("private-exclusion");
+    list("pool")->setCurrentIndex(1);action("pool","Load")->click();
+    REQUIRE(combo("rekeyPoolFormat")->currentIndex()==1&&spin("rekeyPoolIPColumn")->value()==4);
+    REQUIRE(source("rekeyPoolScopes")->toPlainText()=="private-scope"&&source("rekeyPoolExclusions")->toPlainText()=="private-exclusion");
+    list("storage")->setCurrentIndex(1);action("storage","Load")->click();REQUIRE(spin("rekeyStorageTrendHorizon")->value()==90);
+    list("backup")->setCurrentIndex(1);action("backup","Load")->click();
+    REQUIRE(spin("rekeyBackupBatchOriginal")->value()==0&&spin("rekeyBackupStorageBefore")->value()==2&&spin("rekeyBackupStorageAfter")->value()==3);
+    source("rekeyBackupBatchSource")->setPlainText("ID\tBefore\tAfter\nprivate-backup\t750GB\t12.25TB");
+    button("rekeyBackupBatchRun")->click();REQUIRE(button("rekeyBackupBatchCopy")->isEnabled());
+    REQUIRE(source("rekeyBackupBatchOutput")->toPlainText().contains("\t11.5\t"));
+    // Additional workflow layouts retain all text inputs and discard stale output.
+    source("rekeyUpdateDevices")->setPlainText("private-pc");
+    source("rekeyUpdateKBs")->setPlainText("KB1234567");
+    source("rekeyUpdateSource")->setPlainText("PC\tKB\tState\nprivate-pc\tKB1234567\tInstalled");
+    source("rekeyUpdateComplete")->setPlainText("Installed");
+    button("rekeyUpdateRun")->click();REQUIRE(button("rekeyUpdateCopy")->isEnabled());
+    list("updates")->setCurrentIndex(1);action("updates","Load")->click();
+    REQUIRE(combo("rekeyUpdateFormat")->currentIndex()==1&&!check("rekeyUpdateHeader")->isChecked());
+    REQUIRE(spin("rekeyUpdateDeviceColumn")->value()==3&&spin("rekeyUpdateKBColumn")->value()==1&&spin("rekeyUpdateStateColumn")->value()==2);
+    REQUIRE(!button("rekeyUpdateCopy")->isEnabled()&&source("rekeyUpdateDevices")->toPlainText()=="private-pc"&&source("rekeyUpdateComplete")->toPlainText()=="Installed");
+    auto line=[&](const QString& name){auto* x=w->findChild<QLineEdit*>(name);REQUIRE(x);return x;};
+    source("rekeyEventPairSource")->setPlainText("private-events");
+    line("rekeyEventPairKeys")->setText("1,2");line("rekeyEventPairBegin")->setText("private-start");
+    list("eventpair")->setCurrentIndex(1);action("eventpair","Load")->click();
+    REQUIRE(combo("rekeyEventPairFormat")->currentIndex()==1&&combo("rekeyEventPairZone")->currentIndex()==2&&!check("rekeyEventPairHeader")->isChecked());
+    REQUIRE(spin("rekeyEventPairTime")->value()==4&&spin("rekeyEventPairEvent")->value()==3&&line("rekeyEventPairKeys")->text()=="1,2");
+    REQUIRE(source("rekeyEventPairSource")->toPlainText()=="private-events"&&line("rekeyEventPairBegin")->text()=="private-start");
+    source("rekeyScheduleAText")->setPlainText("private-schedule");
+    line("rekeyScheduleAKeys")->setText("1,2");line("rekeyScheduleCutoff")->setText("private-cutoff");
+    list("schedule")->setCurrentIndex(1);action("schedule","Load")->click();
+    REQUIRE(combo("rekeyScheduleAFormat")->currentIndex()==1&&combo("rekeyScheduleAZone")->currentIndex()==2&&spin("rekeyScheduleATime")->value()==3);
+    REQUIRE(combo("rekeyScheduleBFormat")->currentIndex()==0&&combo("rekeyScheduleBZone")->currentIndex()==1&&spin("rekeyScheduleBTime")->value()==4&&!check("rekeyScheduleHeader")->isChecked());
+    REQUIRE(spin("rekeyScheduleEarly")->value()==12&&spin("rekeyScheduleLate")->value()==45&&source("rekeyScheduleAText")->toPlainText()=="private-schedule"&&line("rekeyScheduleAKeys")->text()=="1,2"&&line("rekeyScheduleCutoff")->text()=="private-cutoff");
+    source("rekeyRecoveryTargets")->setPlainText("2026-12-24 16:35:00");
+    source("rekeyRecoveryA")->setPlainText("2026-12-24 02:00:00");
+    source("rekeyRecoveryB")->setPlainText("2026-12-24 16:00:00");
+    button("rekeyRecoveryRun")->click();REQUIRE(button("rekeyRecoveryCopy")->isEnabled());
+    list("recovery")->setCurrentIndex(1);action("recovery","Load")->click();
+    REQUIRE(combo("rekeyRecoveryZone")->currentIndex()==2&&spin("rekeyRecoveryMaxA")->value()==2880&&spin("rekeyRecoveryMaxB")->value()==90);
+    REQUIRE(combo("rekeyRecoveryRoleA")->currentIndex()==2&&combo("rekeyRecoveryRoleB")->currentIndex()==1&&!button("rekeyRecoveryCopy")->isEnabled()&&source("rekeyRecoveryTargets")->toPlainText()=="2026-12-24 16:35:00");
+    // Existing name cannot be overwritten without selecting that exact record.
+    list("storage")->setCurrentIndex(0);name("storage")->setText("Weekly");spin("rekeyStorageTrendHorizon")->setValue(120);
+    action("storage","Save")->click();REQUIRE(list("storage")->currentIndex()==0);
+    list("storage")->setCurrentIndex(1);action("storage","Load")->click();REQUIRE(spin("rekeyStorageTrendHorizon")->value()==90);
+    spin("rekeyStorageTrendHorizon")->setValue(120);action("storage","Save")->click();
+    spin("rekeyStorageTrendHorizon")->setValue(30);action("storage","Load")->click();REQUIRE(spin("rekeyStorageTrendHorizon")->value()==120);
+    // Explicitly save a second independent format without touching pasted rows.
+    name("storage")->setText("Month");spin("rekeyStorageTrendHorizon")->setValue(180);action("storage","Save")->click();REQUIRE(list("storage")->count()==3);
+    Button(w,"設定に戻る")->click();
+  });
+  OpenRekeyTools(edit,53);
+  const auto saved_layouts=RekeyToolsDraft::Get(edit).export_presets;
+  REQUIRE(saved_layouts.size()==9);
+  const auto saved_bytes=QJsonDocument(saved_layouts).toJson(QJsonDocument::Compact);
+  REQUIRE(!saved_bytes.contains("private-")&&!saved_bytes.contains("192.0.2.77")&&!saved_bytes.contains("11.5")&&!saved_bytes.contains("2026-12-24")&&!saved_bytes.contains("Installed")&&!saved_bytes.contains("KB1234567"));
+  QTimer::singleShot(30,[&]{
+    auto* w=qobject_cast<QDialog*>(QApplication::activeModalWidget());REQUIRE(w);
+    auto* list=w->findChild<QComboBox*>("rekeyExportPreset_storage_List");
+    auto* load=w->findChild<QPushButton*>("rekeyExportPreset_storage_Load");
+    auto* remove=w->findChild<QPushButton*>("rekeyExportPreset_storage_Remove");
+    auto* data=w->findChild<QPlainTextEdit*>("rekeyStorageTrendSource");
+    auto* days=w->findChild<QSpinBox*>("rekeyStorageTrendHorizon");
+    REQUIRE(list&&load&&remove&&data&&days&&list->count()==3&&data->toPlainText().isEmpty());
+    list->setCurrentIndex(2);load->click();REQUIRE(days->value()==180);
+    remove->click();REQUIRE(list->count()==2);w->reject();
+  });
+  OpenRekeyTools(edit,52);
+  REQUIRE(RekeyToolsDraft::Get(edit).export_presets==saved_layouts);
+  draft.Set(edit);
+
   auto pin_roundtrip=draft;pin_roundtrip.pinned_tools=QJsonArray{44,0,44,-1,999,"1",1.5};
   pin_roundtrip.Set(edit);REQUIRE(RekeyToolsDraft::Get(edit).pinned_tools==QJsonArray({44,0}));
   draft.Set(edit);
@@ -263,11 +409,11 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 54);
+    REQUIRE(tabs && tabs->count() == 58);
     auto* category=w->findChild<QComboBox*>("rekeyToolCategory");
     auto* nav_search=w->findChild<QLineEdit*>("rekeyToolSearch");
     auto* nav_choose=w->findChild<QComboBox*>("rekeyToolSelect");
-    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==55);
+    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==59);
     auto* tool_pin=w->findChild<QPushButton*>("rekeyToolPin");
     REQUIRE(tool_pin&&tool_pin->text()==QStringLiteral("☆"));
     tool_pin->click();REQUIRE(tool_pin->text()==QStringLiteral("★"));
@@ -275,10 +421,10 @@ int main(int argc, char** argv) {
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==0);
     tool_pin->click();REQUIRE(nav_choose->count()==1&&!nav_choose->isEnabled());
     category->setCurrentIndex(category->findData(-1));
-    REQUIRE(nav_choose->count()==55);
+    REQUIRE(nav_choose->count()==59);
 
     category->setCurrentIndex(category->findData(4));
-    REQUIRE(nav_choose->count()==10&&tabs->currentIndex()==0);  // Nine network tools plus placeholder.
+    REQUIRE(nav_choose->count()==11&&tabs->currentIndex()==0);  // Ten network tools plus placeholder.
     nav_search->setText("CIDR SPLIT");
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==17&&tabs->currentIndex()==0);
     nav_search->returnPressed();
@@ -286,7 +432,53 @@ int main(int argc, char** argv) {
     nav_search->setText("notfound");
     REQUIRE(!nav_choose->isEnabled()&&tabs->currentIndex()==17);
     nav_search->clear();category->setCurrentIndex(0);
-    REQUIRE(nav_choose->count()==55&&nav_choose->currentData().toInt()==17);
+    REQUIRE(nav_choose->count()==59&&nav_choose->currentData().toInt()==17);
+    nav_search->setText(QStringLiteral("検証対象抽出"));REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==55);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==55);
+    auto* sample_src=w->findChild<QPlainTextEdit*>("rekeyInspectionSource");
+    auto* sample_out=w->findChild<QPlainTextEdit*>("rekeyInspectionOutput");
+    auto* sample_count=w->findChild<QSpinBox*>("rekeyInspectionCount");
+    auto* sample_run=w->findChild<QPushButton*>("rekeyInspectionRun");
+    auto* sample_copy=w->findChild<QPushButton*>("rekeyInspectionCopy");
+    auto* sample_view=w->findChild<QComboBox*>("rekeyInspectionView");
+    REQUIRE(sample_src&&sample_out&&sample_count&&sample_run&&sample_copy&&sample_view);
+    sample_src->setPlainText("ID\tGroup\tValue\n0001\tA\tfile1\n0002\tA\tfile2\n0003\tB\tfile3\n0003\tA\tduplicate\n\tB\tblank\n0004\tB\tfile4\n0005\t\tunknown");
+    sample_count->setValue(2);sample_run->click();REQUIRE(sample_copy->isEnabled());
+    REQUIRE(sample_out->toPlainText().contains("0001")&&sample_out->toPlainText().contains("0002")&&sample_out->toPlainText().contains("0004")&&!sample_out->toPlainText().contains("0003"));
+    sample_view->setCurrentIndex(1);REQUIRE(sample_out->toPlainText().contains("A\t3\t1\t2\t2\t2\t0")&&sample_out->toPlainText().contains("B\t3\t2\t1\t2\t1\t1"));
+    sample_view->setCurrentIndex(2);REQUIRE(sample_out->toPlainText().contains(QStringLiteral("識別子重複"))&&sample_out->toPlainText().contains(QStringLiteral("分類空欄")));
+    sample_count->setValue(1);REQUIRE(!sample_copy->isEnabled()&&sample_out->toPlainText().isEmpty());
+    nav_search->setText(QStringLiteral("検証結果照合"));REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==56);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==56);
+    {
+    auto* ia=w->findChild<QPlainTextEdit*>("rekeyInspectAuditPlan");auto* ib=w->findChild<QPlainTextEdit*>("rekeyInspectAuditEvidence");
+    auto* io=w->findChild<QPlainTextEdit*>("rekeyInspectAuditOutput");auto* ir=w->findChild<QPushButton*>("rekeyInspectAuditRun");
+    auto* ic=w->findChild<QPushButton*>("rekeyInspectAuditCopy");auto* iv=w->findChild<QComboBox*>("rekeyInspectAuditView");
+    REQUIRE(ia&&ib&&io&&ir&&ic&&iv);
+    ia->setPlainText(QStringLiteral("ID\t班\n001\tA\n002\tA\n003\tB\n004\tB"));
+    ib->setPlainText(QStringLiteral("ID\t結果\n001\t成功\n002\t失敗\n003\t成功\n003\t失敗\n0001\t成功"));
+    ir->click();REQUIRE(ic->isEnabled()&&io->toPlainText().contains(QStringLiteral("記録重複"))&&io->toPlainText().contains(QStringLiteral("記録なし")));
+    iv->setCurrentIndex(1);REQUIRE(io->toPlainText().contains(QStringLiteral("A\t分類あり\t2\t1\t1\t0\t0\t0\t0\t0")));
+    iv->setCurrentIndex(2);REQUIRE(io->toPlainText().contains(QStringLiteral("予定外\t0001\t成功")));
+    ib->appendPlainText(QStringLiteral("004\t未実施"));REQUIRE(!ic->isEnabled()&&io->toPlainText().isEmpty());
+    }
+    nav_search->setText(QStringLiteral("文章の折り返し整形"));REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==57);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==57);
+    {
+      auto* src=w->findChild<QPlainTextEdit*>("rekeyReflowSource");auto* out=w->findChild<QPlainTextEdit*>("rekeyReflowOutput");
+      auto* mode=w->findChild<QComboBox*>("rekeyReflowMode");auto* view=w->findChild<QComboBox*>("rekeyReflowView");
+      auto* line=w->findChild<QSpinBox*>("rekeyReflowMin");auto* rows=w->findChild<QLineEdit*>("rekeyReflowBoundaries");
+      auto* run=w->findChild<QPushButton*>("rekeyReflowRun");auto* copy=w->findChild<QPushButton*>("rekeyReflowCopy");
+      REQUIRE(src&&out&&mode&&view&&line&&rows&&run&&copy&&!rows->isEnabled());
+      src->setPlainText(QStringLiteral("概要\nバックアップの実施結果について\n確認しました。\n\n■ 復元結果"));line->setValue(8);run->click();
+      REQUIRE(copy->isEnabled()&&out->toPlainText()==QStringLiteral("概要\nバックアップの実施結果について確認しました。\n\n■ 復元結果"));
+      view->setCurrentIndex(1);REQUIRE(out->toPlainText().contains(QStringLiteral("2\t結合\t和文")));
+      mode->setCurrentIndex(2);REQUIRE(rows->isEnabled()&&!line->isEnabled()&&!copy->isEnabled());rows->setText("1");
+      view->setCurrentIndex(0);run->click();REQUIRE(out->toPlainText().startsWith(QStringLiteral("概要バックアップ")));
+      rows->setText("3");run->click();REQUIRE(!copy->isEnabled()&&out->toPlainText().isEmpty());
+      REQUIRE(src->toPlainText().startsWith(QStringLiteral("概要\n")));
+    }
+    nav_search->setText("CIDR SPLIT");nav_search->returnPressed();REQUIRE(tabs->currentIndex()==17);
     nav_search->setText(QStringLiteral("差し込み文"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==48&&tabs->currentIndex()==17);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==48);
@@ -688,6 +880,27 @@ int main(int argc, char** argv) {
     dns_view->setCurrentIndex(1);REQUIRE(dns_out->toPlainText().contains(QStringLiteral("A/AAAAとIPの種類が不一致"))&&!dns_out->toPlainText().contains("www.test"));
     dns_view->setCurrentIndex(2);REQUIRE(dns_out->toPlainText().contains(QStringLiteral("対象外レコード種別"))&&dns_out->toPlainText().contains("www.test"));
     a_name->setValue(4);REQUIRE(!dns_copy->isEnabled());dns_run->click();REQUIRE(!dns_copy->isEnabled());dns_a->clear();dns_b->clear();
+    nav_search->setText(QStringLiteral("IPv4プール記録点検"));
+    REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==54);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==54);
+    auto* pools=w->findChild<QPlainTextEdit*>("rekeyPoolScopes");
+    auto* excluded=w->findChild<QPlainTextEdit*>("rekeyPoolExclusions");
+    auto* inventory=w->findChild<QPlainTextEdit*>("rekeyPoolInventory");
+    auto* pool_out=w->findChild<QPlainTextEdit*>("rekeyPoolOutput");
+    auto* pool_run=w->findChild<QPushButton*>("rekeyPoolRun");
+    auto* pool_copy=w->findChild<QPushButton*>("rekeyPoolCopy");
+    auto* pool_view=w->findChild<QComboBox*>("rekeyPoolView");
+    auto* pool_fmt=w->findChild<QComboBox*>("rekeyPoolFormat");
+    REQUIRE(pools&&excluded&&inventory&&pool_out&&pool_run&&pool_copy&&pool_view&&pool_fmt);
+    pools->setPlainText(QStringLiteral("192.0.2.0/24\t192.0.2.20\t192.0.2.29\tA\n198.51.100.0/30"));
+    excluded->setPlainText(QStringLiteral("192.0.2.22-192.0.2.24\n192.0.2.24-192.0.2.25"));
+    pool_fmt->setCurrentIndex(1);
+    inventory->setPlainText(QStringLiteral("ID,IP\n001,192.0.2.20\n002,192.0.2.20\n003,192.0.2.22\n004,198.51.100.1"));
+    pool_run->click();REQUIRE(pool_copy->isEnabled()&&pool_out->toPlainText().contains(QStringLiteral("10\t4\t6\t1\t5\t16.7\t1\t2")));
+    pool_view->setCurrentIndex(1);REQUIRE(pool_out->toPlainText().contains("192.0.2.26\t192.0.2.29\t4"));
+    pool_view->setCurrentIndex(2);REQUIRE(pool_out->toPlainText().contains(QStringLiteral("除外にも記録"))&&pool_out->toPlainText().contains("001"));
+    pools->setPlainText("192.0.2.0/24\n192.0.2.0/25");REQUIRE(!pool_copy->isEnabled());pool_run->click();REQUIRE(!pool_copy->isEnabled()&&pool_out->toPlainText().isEmpty());
+    pools->clear();excluded->clear();inventory->clear();
     nav_search->setText(QStringLiteral("バックアップ計測一覧"));
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==36);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==36);

@@ -31,7 +31,8 @@ std::span<const Term> Lexicon();
 // Exact raw Roman technical token, never a prefix or fuzzy match.
 std::string_view FindRawTechnicalSpelling(std::string_view raw);
 // Strongest-mode, explicit secondary candidate only: one interior adjacent
-// transposition, repeated letter, or missing letter, unique catalog spelling.
+// transposition, repeated letter, missing letter, or one adjacent QWERTY
+// key in a 7+ letter token; unique catalog spelling.
 std::string_view FindRawTechnicalTypo(std::string_view raw);
 // Explicit global opt-in for user-owned (not managed preset) alphabetic
 // spellings. Never infer aliases or replace user-selected exact entries.

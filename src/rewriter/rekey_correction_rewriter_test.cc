@@ -650,6 +650,29 @@ TEST_F(RekeyCorrectionTest, NoProjectionAcrossAnUnverifiedPrefix) {
   EXPECT_EQ(segments_.conversion_segment(1).candidates_size(), 1);
 }
 
+TEST_F(RekeyCorrectionTest, ExplicitStandaloneMissingWorkStemDoesNotPreview) {
+  const std::string key="ていゅつ";  // one missing interior kana
+  Add(key,key);
+  config_.set_rekey_correction_level(3);
+  EXPECT_FALSE(Run(key));
+  config_.set_rekey_correction_level(4);
+  options_.request_type=RequestType::SUGGESTION;
+  EXPECT_FALSE(Run(key));
+  options_.request_type=RequestType::CONVERSION;
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run(key));
+  context_.set_is_private_input(false);
+  context_.set_input_field_type(commands::Context::NORMAL);
+  ASSERT_TRUE(Run(key));
+  const auto& segment=segments_.conversion_segment(0);
+  ASSERT_EQ(segment.candidates_size(),2);
+  EXPECT_EQ(segment.candidate(0).value,key);
+  EXPECT_EQ(segment.candidate(1).value,"提出");
+  EXPECT_TRUE(segment.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(segment.candidate(1).attributes&converter::Attribute::NO_LEARNING);
+  EXPECT_FALSE(segment.candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+}
+
 TEST_F(RekeyCorrectionTest, StrongReadingRepairCanSpanNativeSegments) {
   const std::string key = "おせわになております";
   Add("おせわになて", "お世話に名手");
@@ -1214,6 +1237,35 @@ TEST_F(RekeyCorrectionTest, NativeTeFormRecoveryMergedAndSplitPreview) {
   Add("くたさい","くたさい");
   EXPECT_FALSE(Run("かいぎでくたさい"));
 }
+TEST_F(RekeyCorrectionTest, NativeSeparatedOmissionsPreserveVerbAndQuestion) {
+  config_.set_rekey_correction_level(4);
+  for(const auto& [good,bad]:std::array<std::array<std::string_view,2>,4>{{
+      {"いただけますでしょうか","いただますでしょか"},
+      {"いただけないでしょうか","いたけないでしょか"},
+      {"おいていただけますでしょうか","おいていただますでしょか"},
+      {"いただいてもよろしいでしょうか","いただいもよろしいでしょか"},
+  }}){
+    segments_.Clear();
+    Add("しりょうを","資料を");
+    auto* verb=Add("おくって","送って");
+    verb->lid=pos_.GetWeakCompoundVerbSuffixId();verb->rid=pos_.GetTeSuffixId();
+    Add(std::string(bad),std::string(bad));
+    ASSERT_TRUE(Run("しりょうをおくって"+std::string(bad)))<<bad;
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"資料を");
+    EXPECT_EQ(segments_.conversion_segment(1).candidate(0).value,"送って");
+    const auto& repair=segments_.conversion_segment(2).candidate(1);
+    EXPECT_EQ(repair.value,good);
+    EXPECT_TRUE(repair.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    EXPECT_TRUE(repair.ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(repair.attributes&converter::Attribute::NO_LEARNING);
+  }
+  segments_.Clear();
+  auto* noun=Add("かいぎ","会議");noun->lid=noun->rid=pos_.GetGeneralNounId();
+  auto* link=Add("で","で");link->lid=link->rid=pos_.GetVerbSuffixId();
+  Add("いただますでしょか","いただますでしょか");
+  EXPECT_FALSE(Run("かいぎでいただますでしょか"));
+}
+
 TEST_F(RekeyCorrectionTest, NativeCompoundFormalClosingPreviewWithUnchangedHead) {
   config_.set_rekey_correction_level(4);
   for(const auto& [good,bad]:std::array<std::array<std::string_view,2>,4>{{
@@ -1293,6 +1345,62 @@ TEST_F(RekeyCorrectionTest, NativeTeReceiptPreparationProgressAndPermission) {
   ASSERT_TRUE(Run("よんでおくひつようがありります"));
   EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"読ん");
   EXPECT_EQ(segments_.conversion_segment(2).candidate(1).value,"おくひつようがあります");
+}
+TEST_F(RekeyCorrectionTest, NativeTePreparationTrialAndPrerequisite) {
+  config_.set_rekey_correction_level(4);
+  for (const auto& [good,bad] : std::vector<std::pair<std::string_view,std::string_view>>{
+    {"おかなければなりません","おかなければばなりません"},
+    {"おかなければなりません","おかなけれなりません"},
+    {"おかなければいけません","おかなければばいけません"},
+    {"おかなければいけません","おかなけれいけません"},
+    {"おかなくてはいけません","おかなくてははいけません"},
+    {"おかなくてはいけません","おかなくていけません"},
+    {"おかなくてもだいじょうぶです","おかなくてもだいいじょうぶです"},
+    {"おかなくてもだいじょうぶです","おかなくてもだじょうぶです"},
+    {"おかないほうがよいです","おかないほううがよいです"},
+    {"おかないほうがよいです","おかないほがよいです"},
+    {"みないとわかりません","みないとわかかりません"},
+    {"みないとわかりません","みないとわりません"},
+    {"みなければわかりません","みなければわわかりません"},
+    {"みなければわかりません","みなければかりません"},
+    {"みたところもんだいありませんでした","みたところもんだいいありませんでした"},
+    {"みたところもんだいありませんでした","みたところもんだありませんでした"},
+    {"みたところかいぜんしました","みたところかいいぜんしました"},
+    {"みたところかいぜんしました","みたところかぜんしました"},
+    {"みたところかわりませんでした","みたところかわりりませんでした"},
+    {"みたところかわりませんでした","みたところかわませんでした"},
+    {"からでないとわかりません","からでないとわわかりません"},
+    {"からでないとわかりません","からでないとかりません"},
+    {"からでないとできません","からでないととできません"},
+    {"からでないとできません","からでないできません"},
+    {"からでなければはんだんできません","からでなければはんんだんできません"},
+    {"からでなければはんだんできません","からでなければはだんできません"},
+    {"おいたほうがよいでしょうか","おいたほうがよよいでしょうか"},
+    {"おいたほうがよいでしょうか","おいたほうがいでしょうか"},
+    {"おいたほうがよいです","おいたほうががよいです"},
+    {"おいたほうがよいです","おいたほうよいです"},
+    {"みたほうがよいでしょうか","みたほうがよいいでしょうか"},
+    {"みたほうがよいでしょうか","みたほうがよでしょうか"},
+    {"みてもよろしいでしょうか","みてもよろしいいでしょうか"},
+    {"みてもよろしいでしょうか","みてもよろしでしょうか"},
+    {"みてもかまいませんか","みてもかまいいませんか"},
+    {"みてもかまいませんか","みてもかまませんか"},
+  }){
+    segments_.Clear();
+    auto* verb=Add("おくって","送って");
+    verb->lid=pos_.GetWeakCompoundVerbSuffixId();verb->rid=pos_.GetTeSuffixId();
+    Add(std::string(bad),std::string(bad));
+    ASSERT_TRUE(Run("おくって"+std::string(bad)))<<bad;
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"送って");
+    const auto& repair=segments_.conversion_segment(1).candidate(1);
+    EXPECT_EQ(repair.value,good);
+    EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(repair.attributes & converter::Attribute::NO_LEARNING);
+    bool preview=false;
+    EXPECT_FALSE(rekey::RepairTeFormAuxiliary(good,good,&preview));
+    EXPECT_FALSE(rekey::RepairTeFormAuxiliary(bad,"別の読み",&preview));
+  }
 }
 TEST_F(RekeyCorrectionTest, NativeTeRecoveryRespectsProtectedAndWeakChoices) {
   config_.set_rekey_correction_level(4);

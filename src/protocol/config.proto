@@ -919,6 +919,9 @@ message Config {
   // Explicit named document terminology rule tables only; not source text,
   // previews, history, or learned vocabulary. Local bounded JSON.
   optional string rekey_terminology_presets = 11014;
+  // Explicit named export layouts only: numeric column/format preferences.
+  // Never pasted source, result, host, IP, path, or log data.
+  optional string rekey_export_presets = 11015;
   message RekeyPhrase {
     optional string reading = 1;
     optional string phrase = 2;

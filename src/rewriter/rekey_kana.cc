@@ -331,7 +331,9 @@ ActionHead SplitEndingHead(View head) {
 // For a complete, well-formed inflection, we can separately test mistakes
 // *in* the action noun. Never edit a recognized reading (even an ambiguous
 // or protected one). Require a clear cost gap over other spellings.
-std::string RepairStem(View key, bool strong, LookupBudget& lookup) {
+std::string RepairStem(View key, bool strong, LookupBudget& lookup,
+                       bool* competing_evidence=nullptr) {
+  if(competing_evidence)*competing_evidence=false;
   if (key.size() < 4 * kKana || key.size() > 8 * kKana) return {};
   const Stem* original = lookup.Get(key);
   if (original == nullptr || original->known) return {};
@@ -380,6 +382,7 @@ std::string RepairStem(View key, bool strong, LookupBudget& lookup) {
       }
     }
   }
+  if(competing_evidence)*competing_evidence=best<100000;
   return second - best >= 700 ? value : std::string();
 }
 
@@ -598,6 +601,26 @@ constexpr Pair kLongAuxiliaryEndings[] = {
     {"しないばあいはれんらくしてください","しない場合は連絡してください"},
     {"したられんらくしてください","したら連絡してください"},
     {"したらかくにんしてください","したら確認してください"},
+      // Preparation, trial and prerequisite reports retain the original
+      // action, polarity and completed ending. Only bounded kana edits.
+      {"しておかなければなりません","しておかなければなりません"},
+      {"しておかなければいけません","しておかなければいけません"},
+      {"しておかなくてはいけません","しておかなくてはいけません"},
+      {"しておかなくてもだいじょうぶです","しておかなくても大丈夫です"},
+      {"しておかないほうがよいです","しておかない方がよいです"},
+      {"してみないとわかりません","してみないと分かりません"},
+      {"してみなければわかりません","してみなければ分かりません"},
+      {"してみたところもんだいありませんでした","してみたところ問題ありませんでした"},
+      {"してみたところかいぜんしました","してみたところ改善しました"},
+      {"してみたところかわりませんでした","してみたところ変わりませんでした"},
+      {"してからでないとわかりません","してからでないと分かりません"},
+      {"してからでないとできません","してからでないとできません"},
+      {"してからでなければはんだんできません","してからでなければ判断できません"},
+      {"しておいたほうがよいでしょうか","しておいた方がよいでしょうか"},
+      {"しておいたほうがよいです","しておいた方がよいです"},
+      {"してみたほうがよいでしょうか","してみた方がよいでしょうか"},
+      {"してみてもよろしいでしょうか","してみてもよろしいでしょうか"},
+      {"してみてもかまいませんか","してみてもかまいませんか"},
       // Short honorific constructions omit して but require explicit ご.
       {"いただけますか", "いただけますか"},
       {"いただけませんか", "いただけませんか"},
@@ -634,6 +657,7 @@ int FormalClosingEdit(View typed, View target) {
 }
 
 bool MissingDakutenBeforeFormalClosing(View typed,View target);
+bool OmissionBeforeFormalClosing(View typed,View target);
 
 // Native Japanese honorific verbs use お + an exact inflected stem, rather
 // than ご + a Sino-Japanese verbal noun. Keep the stem untouched. This
@@ -704,14 +728,15 @@ std::optional<Suggestion> RepairNativeHonorific(View key, View native_top) {
     // A separately licensed missing dakuten and known malformed closing
     // now also work with these exact native honorific heads. The unchanged
     // beginning of the tail remains part of the reversible preview witness.
-    const bool voiced_closing=MissingDakutenBeforeFormalClosing(typed,tail);
-    if(voiced_closing)cost=std::min(cost,4);
+    const bool compound_closing=MissingDakutenBeforeFormalClosing(typed,tail)||
+        OmissionBeforeFormalClosing(typed,tail);
+    if(compound_closing)cost=std::min(cost,4);
     if(cost>=kNoMatch)continue;
     const auto value=std::string(head->surface).append(surface);
     // Do not accept a different lexical segmentation or kanji compound.
     // If even the first tail kana did not survive normal native conversion,
     // offer the explicit candidate but never auto-preview it.
-    const auto witness=std::string(head->surface).append(typed.substr(0,voiced_closing?2*kKana:kKana));
+    const auto witness=std::string(head->surface).append(typed.substr(0,compound_closing?2*kKana:kKana));
     repair.Offer(cost,value,true,witness);
   }
   if(repair.ambiguous||repair.surface.empty())return std::nullopt;
@@ -802,6 +827,51 @@ bool MissingDakutenBeforeFormalClosing(View typed,View target) {
   return proofs==1;
 }
 
+// Two independent omissions, but not generic deletion distance: the first
+// is a single missing kana in one of the fixed, witnessed request auxiliaries
+// below; the second is an already licensed malformed formal closing. Two
+// unchanged intermediate kana and both opening/final anchors are mandatory.
+bool OmissionBeforeFormalClosing(View typed,View target) {
+  if(!IsKana(typed)||!IsKana(target)||target.size()<10*kKana||
+     target.size()>24*kKana||!typed.starts_with(target.substr(0,2*kKana))||
+     !typed.ends_with(target.substr(target.size()-kKana)))return false;
+  constexpr std::pair<View,size_t> licensed[]={
+    {"いただけます",2},{"いただけます",3},
+    {"いただけない",2},{"いただけない",3},
+    {"いただいても",3},{"いただいても",4},
+  };
+  size_t proofs=0;
+  for(const auto& [bad,good]:kFormalClosingTypos){
+    if(good!="でしょうか"||bad!="でしょか"||
+       !typed.ends_with(bad)||!target.ends_with(good))continue;
+    // Closing substitution must itself be an omission (not a voiced error,
+    // repeat or another inferred change).
+    if(bad.size()+kKana!=good.size())continue;
+    const View a=typed.substr(0,typed.size()-bad.size());
+    const View b=target.substr(0,target.size()-good.size());
+    if(b.size()!=a.size()+kKana||b.size()<5*kKana)continue;
+    for(const auto& [fragment,index]:licensed){
+      size_t from=0;
+      for(;;){
+        const size_t where=b.find(fragment,from);
+        if(where==View::npos)break;
+        from=where+kKana;
+        const size_t at=where+index*kKana;
+        if(at<2*kKana||at+3*kKana>b.size())continue;
+        // Exact grammar except the one missing kana. Reject adjacent equal
+        // kana that make a deletion proof ambiguous.
+        if(b.substr(at,kKana)==b.substr(at-kKana,kKana)||
+           b.substr(at,kKana)==b.substr(at+kKana,kKana))continue;
+        if(a.substr(0,at)!=b.substr(0,at)||a.substr(at)!=b.substr(at+kKana))continue;
+        const std::string corrected=std::string(b).append(bad);
+        if(FormalClosingEdit(corrected,target)!=2)continue;
+        if(++proofs>1)return false;
+      }
+    }
+  }
+  return proofs==1;
+}
+
 std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
                                                LookupBudget& lookup) {
   // Never rewrite already-complete legitimate endings, even if another
@@ -812,7 +882,7 @@ std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
   auto try_action = [&](View action, bool after_object) -> std::optional<Suggestion> {
     Choice repair;
     for (const auto& [tail, surface] : kLongAuxiliaryEndings) {
-      for (int delta : {-1, 0, 1, 2}) {
+      for (int delta : {-2, -1, 0, 1, 2}) {
         const size_t size = (tail.size()/kKana + delta)*kKana;
         if (action.size() < size + 3*kKana) continue;
         const auto typed = action.substr(action.size()-size);
@@ -825,8 +895,10 @@ std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
         const bool repeat_pair=delta==2&&DoubleRepeatedLongEnding(typed,tail);
         const bool repeat_closing=delta>=0&&RepeatedBeforeFormalClosing(typed,tail);
         const bool voiced_closing=MissingDakutenBeforeFormalClosing(typed,tail);
-        if (!ordinary && closing_cost == kNoMatch && !repeat_pair && !repeat_closing && !voiced_closing) continue;
-        const int cost = ordinary ? ordinary_cost : repeat_pair||repeat_closing||voiced_closing ? 4 : closing_cost;
+        const bool omission_closing=delta==-2&&OmissionBeforeFormalClosing(typed,tail);
+        if(delta==-2&&!omission_closing)continue;
+        if (!ordinary && closing_cost == kNoMatch && !repeat_pair && !repeat_closing && !voiced_closing && !omission_closing) continue;
+        const int cost = ordinary ? ordinary_cost : repeat_pair||repeat_closing||voiced_closing||omission_closing ? 4 : closing_cost;
         const auto head = SplitEndingHead(action.substr(0,action.size()-size));
         const bool honorific = tail.starts_with("いただ") || tail.starts_with("くださ");
         if (honorific && (head.action.prefix != "ご" ||
@@ -1634,6 +1706,26 @@ std::optional<std::string> RepairTeFormAuxiliary(
       {"いるさいちゅうです","いるさいちゅうです"},
       {"もよろしいでしょうか","もよろしいでしょうか"},
       {"もかまいませんか","もかまいませんか"},
+      // Explicit preparation, trial and prerequisite statements after
+      // the witnessed native te/de boundary. Preserve the raw kana tail.
+      {"おかなければなりません","おかなければなりません"},
+      {"おかなければいけません","おかなければいけません"},
+      {"おかなくてはいけません","おかなくてはいけません"},
+      {"おかなくてもだいじょうぶです","おかなくてもだいじょうぶです"},
+      {"おかないほうがよいです","おかないほうがよいです"},
+      {"みないとわかりません","みないとわかりません"},
+      {"みなければわかりません","みなければわかりません"},
+      {"みたところもんだいありませんでした","みたところもんだいありませんでした"},
+      {"みたところかいぜんしました","みたところかいぜんしました"},
+      {"みたところかわりませんでした","みたところかわりませんでした"},
+      {"からでないとわかりません","からでないとわかりません"},
+      {"からでないとできません","からでないとできません"},
+      {"からでなければはんだんできません","からでなければはんだんできません"},
+      {"おいたほうがよいでしょうか","おいたほうがよいでしょうか"},
+      {"おいたほうがよいです","おいたほうがよいです"},
+      {"みたほうがよいでしょうか","みたほうがよいでしょうか"},
+      {"みてもよろしいでしょうか","みてもよろしいでしょうか"},
+      {"みてもかまいませんか","みてもかまいませんか"},
     // Complete witnessed aspect/report and temporal fragments only.
       {"いるばあい","いるばあい"},
       {"いるばあいは","いるばあいは"},
@@ -2160,11 +2252,12 @@ std::optional<std::string> RepairTeFormAuxiliary(
     // boundary and exact tail. Unlike arbitrary two-edit distance, a known
     // missing dakuten plus a separately proven closing may qualify for
     // reversible preview. Other compound and small-tsu repairs stay explicit.
-    const bool voiced_closing=MissingDakutenBeforeFormalClosing(typed,tail);
-    if(voiced_closing)cost=std::min(cost,4);
+    const bool compound_closing=MissingDakutenBeforeFormalClosing(typed,tail)||
+        OmissionBeforeFormalClosing(typed,tail);
+    if(compound_closing)cost=std::min(cost,4);
     if (cost<kNoMatch) {
       const bool eligible=surface==tail&&
-          (known_request_preview||dakuten||early_swap||repeated_opening||voiced_closing||(cost<=2&&IsReversibleLiveReadingEdit(typed,tail)));
+          (known_request_preview||dakuten||early_swap||repeated_opening||compound_closing||(cost<=2&&IsReversibleLiveReadingEdit(typed,tail)));
       repair.Offer(cost,std::string(surface),eligible);
     }
   }
@@ -4162,10 +4255,18 @@ std::optional<Suggestion> Suggest(const Input& input,
                             .append(particle).append(ending.surface)};
     }
     if (!exact) {
-      const auto corrected = RepairStem(key, strong, lookup);
-      if (!corrected.empty()) {
-        return Suggestion{Kind::kReading, corrected};
-      }
+      bool competing=false;
+      const auto corrected = RepairStem(key,strong,lookup,&competing);
+      const auto missing=RepairMissingWorkStem(key,lookup);
+      // A different transposition/dakuten candidate and a plausible
+      // missing-kana reading are competing intents. Decline both rather
+      // than allowing the cheaper edit to guess a different action.
+      if(!corrected.empty()&&missing.plausible&&corrected!=missing.surface)return std::nullopt;
+      if(!corrected.empty())return Suggestion{Kind::kReading,corrected};
+      // The same vetted missing-stem family is useful in a standalone
+      // conversion (e.g. a table heading), without guessing intent at
+      // the preedit stage. A known reading or competing edit stays protected.
+      if(!competing&&!missing.surface.empty())return Suggestion{Kind::kReading,missing.surface};
     }
   }
   return std::nullopt;
