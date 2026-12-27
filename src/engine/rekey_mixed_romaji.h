@@ -351,9 +351,50 @@ inline constexpr Phrase kNativeTeEndings[]={
     {"いただきありがとうございます","いただきありがとうございます"},
     {"いただきありがとうございました","いただきありがとうございました"},
 };
+// Complete aspect constructions following an independently witnessed te/de
+// verb. Both parts must be present in the typed reading. The fixed explicit
+// mapping never invents polarity, an auxiliary, an aspect or a reported fact.
+// These are input-repair alternatives, not text generation or completion.
+inline constexpr View kNativeTeReportHeads[]={
+    "いる","いない","いた","いなかった","おる","ある","あった",
+    "おく","おいた","おいている","しまう","しまった","しまっている","みた",
+};
+inline constexpr Phrase kNativeTeReportEndings[]={
+    {"ことをかくにんしました","ことを確認しました"},
+    {"ことをかくにんしております","ことを確認しております"},
+    {"ことがわかりました","ことが分かりました"},
+    {"ことをはあくしています","ことを把握しています"},
+    {"ことをにんしきしております","ことを認識しております"},
+    {"ことをほうこくいたします","ことを報告いたします"},
+    {"ことをごれんらくいたします","ことをご連絡いたします"},
+    {"かどうかかくにんしてください","かどうか確認してください"},
+    {"かどうかかくにんしております","かどうか確認しております"},
+    {"かどうかおしえてください","かどうか教えてください"},
+    {"かどうかおしえていただけますか","かどうか教えていただけますか"},
+    {"かどうかわかりません","かどうか分かりません"},
+    {"とにんしきしています","と認識しています"},
+    {"とにんしきしております","と認識しております"},
+    {"とかんがえています","と考えています"},
+    {"とおもいます","と思います"},
+    {"かもしれません","かもしれません"},
+    {"のではないでしょうか","のではないでしょうか"},
+    {"のでごかくにんください","のでご確認ください"},
+    {"ようにみえます","ように見えます"},
+};
 inline std::string NativeTeTail(View key){
   for(const auto& e:kNativeTeEndings)if(e.reading==key)return std::string(e.surface);
-  return {};
+  std::optional<std::string> found;
+  for(const auto head:kNativeTeReportHeads){
+    if(!key.starts_with(head))continue;
+    const View tail=key.substr(head.size());
+    for(const auto& e:kNativeTeReportEndings){
+      if(e.reading!=tail)continue;
+      std::string value(head);value+=e.surface;
+      if(found&&*found!=value)return {};
+      found=std::move(value);
+    }
+  }
+  return found?std::move(*found):std::string{};
 }
 // An independent native renyo stem is already settled. Permit a short
 // suffix such as mす only in this separately witnessed grammatical route.
@@ -366,9 +407,47 @@ inline constexpr Phrase kNativePoliteEndings[]={
     {"ますでしょうか","ますでしょうか"},{"たいです","たいです"},{"たくありません","たくありません"},
     {"たいとおもいます","たいと思います"},{"たかったです","たかったです"},
 };
+// Complete polite connective and action combinations after an independently
+// dictionary-proven continuative verb. Both the exact tense/polarity and
+// the request/report must already be typed; do not generate an action.
+inline constexpr View kNativePoliteContinuationHeads[]={
+    "ますので","ましたので","ませんので","ませんでしたので",
+    "ますが","ましたが","ませんが","ませんでしたが",
+};
+inline constexpr Phrase kNativePoliteContinuationEndings[]={
+    {"ごかくにんください","ご確認ください"},
+    {"かくにんしてください","確認してください"},
+    {"ごかくにんいただけますか","ご確認いただけますか"},
+    {"ごかくにんをおねがいいたします","ご確認をお願いいたします"},
+    {"ごたいおうをおねがいいたします","ご対応をお願いいたします"},
+    {"よろしくおねがいいたします","よろしくお願いいたします"},
+    {"よろしくおねがいします","よろしくお願いします"},
+    {"しょうしょうおまちください","少々お待ちください"},
+    {"もうしょうしょうおまちください","もう少々お待ちください"},
+    {"あらためてごれんらくいたします","改めてご連絡いたします"},
+    {"ごれんらくいたします","ご連絡いたします"},
+    {"あとでかくにんします","後で確認します"},
+    {"あとでかくにんいたします","後で確認いたします"},
+    {"おしえていただけますか","教えていただけますか"},
+    {"へんこうしてください","変更してください"},
+    {"たいおうします","対応します"},
+    {"おてすうをおかけします","お手数をおかけします"},
+    {"ごめいわくをおかけします","ご迷惑をおかけします"},
+};
 inline std::string NativePoliteTail(View key){
   for(const auto& e:kNativePoliteEndings)if(e.reading==key)return std::string(e.surface);
-  return {};
+  std::optional<std::string> found;
+  for(const auto head:kNativePoliteContinuationHeads){
+    if(!key.starts_with(head))continue;
+    const View tail=key.substr(head.size());
+    for(const auto& e:kNativePoliteContinuationEndings){
+      if(e.reading!=tail)continue;
+      std::string value(head);value+=e.surface;
+      if(found&&*found!=value)return {};
+      found=std::move(value);
+    }
+  }
+  return found?std::move(*found):std::string{};
 }
 // Only complete negative constructions following a witnessed native
 // mizen stem. Never insert negation into a positive lexical prefix.
@@ -392,6 +471,41 @@ inline std::string NativeNegativeTail(View key){
   for(const auto& e:kNativeNegativeEndings)if(e.reading==key)return std::string(e.surface);
   return {};
 }
+// Shared judgement and reporting clauses only after an independently
+// confirmed complete native dictionary-form or completed past verb.
+// They do not repair the lexical verb itself or determine its tense.
+inline constexpr Phrase kNativeVerbJudgementEndings[]={
+    {"とおもいます","と思います"},
+    {"とおもいました","と思いました"},
+    {"とはおもいません","とは思いません"},
+    {"とおもっています","と思っています"},
+    {"とおもっております","と思っております"},
+    {"とかんがえています","と考えています"},
+    {"とかんがえております","と考えております"},
+    {"とりかいしています","と理解しています"},
+    {"とにんしきしています","と認識しています"},
+    {"とにんしきしております","と認識しております"},
+    {"とはんだんしました","と判断しました"},
+    {"とはんだんしています","と判断しています"},
+    {"とかくにんしました","と確認しました"},
+    {"かもしれません","かもしれません"},
+    {"かもしれないです","かもしれないです"},
+    {"かもしれないでしょうか","かもしれないでしょうか"},
+    {"のではないでしょうか","のではないでしょうか"},
+    {"のではありませんか","のではありませんか"},
+    {"のではないかとおもいます","のではないかと思います"},
+    {"のですか","のですか"},
+    {"のですが","のですが"},
+    {"のでしょうか","のでしょうか"},
+    {"かどうかかくにんしてください","かどうか確認してください"},
+    {"かどうかおしえてください","かどうか教えてください"},
+    {"かどうかわかりません","かどうか分かりません"},
+    {"かどうかおしえていただけますか","かどうか教えていただけますか"},
+};
+inline std::string NativeVerbJudgementTail(View key){
+  for(const auto& e:kNativeVerbJudgementEndings)if(e.reading==key)return std::string(e.surface);
+  return {};
+}
 // Complete clause continuations after a separately witnessed native
 // dictionary-form verb. Never apply these relaxed lexical boundaries to
 // an unknown noun, partial stem, adjective or user-dictionary spelling.
@@ -411,7 +525,7 @@ inline constexpr Phrase kNativeTerminalEndings[]={
 };
 inline std::string NativeTerminalTail(View key){
   for(const auto& e:kNativeTerminalEndings)if(e.reading==key)return std::string(e.surface);
-  return {};
+  return NativeVerbJudgementTail(key);
 }
 // Post-past clauses require a separately witnessed ta/da auxiliary and
 // the exact independent lexical stem. Never manufacture a past tense.
@@ -431,7 +545,7 @@ inline constexpr Phrase kNativePastEndings[]={
 };
 inline std::string NativePastTail(View key){
   for(const auto& e:kNativePastEndings)if(e.reading==key)return std::string(e.surface);
-  return {};
+  return NativeVerbJudgementTail(key);
 }
 // Conditional requests require a real dictionary conjugation and the
 // explicit native ba marker; no condition is invented from free text.
@@ -454,7 +568,7 @@ inline std::string NativeConditionalTail(View key){
   return {};
 }
 // Independently witnessed native nominal or terminal i-adjective predicates.
-enum class NativePredicateTail { kNone,kNominal,kAdjective };
+enum class NativePredicateTail { kNone,kNominal,kAdjective,kAdjectiveKu };
 inline constexpr Phrase kNativeNominalEndings[]={
     {"です","です"},
     {"ですか","ですか"},
@@ -511,11 +625,50 @@ inline constexpr Phrase kNativeAdjectiveEndings[]={
     {"のですが","のですが"},
     {"のでしょうか","のでしょうか"},
 };
+// -ku is a separate adjective inflection; only the native exact-token
+// witness can enable these dependent negation/transition/action clauses.
+inline constexpr Phrase kNativeAdjectiveKuEndings[]={
+    {"なかった","なかった"},
+    {"ないです","ないです"},
+    {"なかったです","なかったです"},
+    {"ないでしょうか","ないでしょうか"},
+    {"ないとおもいます","ないと思います"},
+    {"なかったとおもいます","なかったと思います"},
+    {"ありません","ありません"},
+    {"ありませんでした","ありませんでした"},
+    {"ありませんか","ありませんか"},
+    {"はありません","はありません"},
+    {"はありませんでした","はありませんでした"},
+    {"はないです","はないです"},
+    {"はないでしょうか","はないでしょうか"},
+    {"なります","なります"},
+    {"なりました","なりました"},
+    {"なりません","なりません"},
+    {"なりませんでした","なりませんでした"},
+    {"なりましたか","なりましたか"},
+    {"なっています","なっています"},
+    {"なっております","なっております"},
+    {"なってきました","なってきました"},
+    {"なってしまいました","なってしまいました"},
+    {"ならないようにします","ならないようにします"},
+    {"ならないようにしてください","ならないようにしてください"},
+    {"してほしいです","してほしいです"},
+    {"してください","してください"},
+    {"していただけますか","していただけますか"},
+    {"したいです","したいです"},
+    {"しておきます","しておきます"},
+    {"してみます","してみます"},
+    {"てもよいです","てもよいです"},
+    {"てもかまいません","ても構いません"},
+    {"てもだいじょうぶです","ても大丈夫です"},
+};
 inline std::string NativePredicateSurface(View key,NativePredicateTail type){
   if(type==NativePredicateTail::kNominal){
     for(const auto& e:kNativeNominalEndings)if(e.reading==key)return std::string(e.surface);
   }else if(type==NativePredicateTail::kAdjective){
     for(const auto& e:kNativeAdjectiveEndings)if(e.reading==key)return std::string(e.surface);
+  }else if(type==NativePredicateTail::kAdjectiveKu){
+    for(const auto& e:kNativeAdjectiveKuEndings)if(e.reading==key)return std::string(e.surface);
   }
   return {};
 }
@@ -640,7 +793,7 @@ inline std::optional<Repair> FindGrammarTailAtBoundary(View reading,View raw,siz
      prefix_bytes>=reading.size()||raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=raw.npos)
     return std::nullopt;
   const View prefix=reading.substr(0,prefix_bytes),tail=reading.substr(prefix_bytes);
-  if(!Hiragana(prefix)||(native_te_tail&&(!prefix.ends_with("て")&&!prefix.ends_with("で")))||(native_past_tail&&(!prefix.ends_with("た")&&!prefix.ends_with("だ")))||(native_conditional_tail&&!prefix.ends_with("ば")))return std::nullopt;
+  if(!Hiragana(prefix)||(native_predicate==NativePredicateTail::kAdjectiveKu&&!prefix.ends_with("く"))||(native_te_tail&&(!prefix.ends_with("て")&&!prefix.ends_with("で")))||(native_past_tail&&(!prefix.ends_with("た")&&!prefix.ends_with("だ")))||(native_conditional_tail&&!prefix.ends_with("ば")))return std::nullopt;
   const auto ends=RawEndpoints(raw,prefix);
   std::optional<Repair> result;
   for(size_t split=1;split+((native_polite_tail||predicate)?3:((native_te_tail||native_negative_tail||native_past_tail||native_conditional_tail)?4:6))<=raw.size();++split){

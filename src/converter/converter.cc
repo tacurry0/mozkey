@@ -1617,18 +1617,27 @@ bool Converter::ConfirmRekeyNativeTopic(const Segment& current,const Segment* be
 }
 
 bool Converter::ConfirmRekeyNativePredicate(const Segment& stem,bool adjective) const {
+  return ConfirmRekeyNativePredicateKind(stem,adjective,false);
+}
+
+bool Converter::ConfirmRekeyNativeAdjectiveKu(const Segment& stem) const {
+  return ConfirmRekeyNativePredicateKind(stem,true,true);
+}
+
+bool Converter::ConfirmRekeyNativePredicateKind(const Segment& stem,bool adjective,bool ku) const {
   if(stem.segment_type()!=Segment::FREE||stem.candidates_size()==0)return false;
   const auto& top=stem.candidate(0);
   if(top.key!=stem.key()||top.effective_converted_segment_count()!=1||top.value.empty()||
      !Util::IsValidUtf8(top.value)||!top.proper_noun_spans.empty()||top.key.size()>39)return false;
   const auto pos=[&](uint16_t id){
-    return adjective?pos_matcher_.IsRekeyTerminalAdjective(id):pos_matcher_.IsRekeyCopulaNominal(id);
+    return adjective?(ku?pos_matcher_.IsRekeyContinuativeAdjective(id):pos_matcher_.IsRekeyTerminalAdjective(id)):pos_matcher_.IsRekeyCopulaNominal(id);
   };
   const rekey::NativeTeUnit unit{std::string_view(stem.key().data(),stem.key().size()),
     top.value,top.content_key,top.content_value,false,false,
     pos_matcher_.IsTeSuffix(top.lid),pos_matcher_.IsTeSuffix(top.rid),
     pos_matcher_.IsVerbSuffix(top.lid),pos_matcher_.IsVerbSuffix(top.rid)};
-  if(!(adjective?rekey::NativeTerminalAdjectiveBoundary(unit,pos(top.lid),pos(top.rid)):
+  if(!(adjective?(ku?rekey::NativeAdjectiveKuBoundary(unit,pos(top.lid),pos(top.rid)):
+                      rekey::NativeTerminalAdjectiveBoundary(unit,pos(top.lid),pos(top.rid))):
                  rekey::NativeCopulaBoundary(unit,pos(top.lid),pos(top.rid))))return false;
   // Independent exact native token; no unverified compound or user override.
   ConversionOptions options;

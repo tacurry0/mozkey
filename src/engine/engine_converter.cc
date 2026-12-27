@@ -2338,6 +2338,14 @@ std::string EngineConverter::GetRekeyReversibleLivePreview(
           if(mixed)return {};
           mixed=std::move(terminal);mixed_prefix_segments=i+1;
         }
+        auto ku=rekey_mixed::FindGrammarTailAtBoundary(
+            std::string_view(reading.data(),reading.size()),
+            std::string_view(exact_raw.data(),exact_raw.size()),end,false,false,false,false,false,false,false,
+            rekey_mixed::NativePredicateTail::kAdjectiveKu);
+        if(ku&&converter_->ConfirmRekeyNativeAdjectiveKu(segment)){
+          if(mixed)return {};
+          mixed=std::move(ku);mixed_prefix_segments=i+1;
+        }
         for(bool adjective:{false,true}){
           auto predicate=rekey_mixed::FindGrammarTailAtBoundary(
               std::string_view(reading.data(),reading.size()),

@@ -1288,6 +1288,18 @@ TEST(RekeyTemplateRewriterTest, BusinessDaysWithExplicitExceptions) {
   EXPECT_FALSE(BusinessDayOffset("2026/12/26",0).working);
 }
 
+TEST(RekeyTemplateRewriterTest, BatchDeadlinesPreserveRowsAndExplicitCalendar) {
+  using namespace rekey_tools;
+  BusinessDeadlineOptions o;o.offset_col=3;o.actual_col=4;o.holidays="2026/12/28";o.workdays="2026/12/26";
+  const std::string input="ID\t起算日\t営業日数\t既存期日\n001\t2026/12/25\t2\t2026-12-29\n002\t2026/12/25\t2\t2026-12-28\n003\t2026/12/25\t\t2026/12/29";
+  const auto r=BusinessDeadlineTable(input,o);ASSERT_TRUE(r.error.empty());
+  EXPECT_EQ(r.computed,2);EXPECT_EQ(r.uncomputed,1);EXPECT_EQ(r.matched,1);EXPECT_EQ(r.earlier,1);EXPECT_EQ(r.review_rows,2);
+  EXPECT_NE(r.all.find("2026/12/29\t一致"),std::string::npos);
+  EXPECT_EQ(r.review.find("001"),std::string::npos);
+  o.workdays=o.holidays;EXPECT_EQ(BusinessDeadlineTable(input,o).error,"conflict");
+  o.workdays="2026/12/26";o.offset_col=0;o.fixed_offset=2;
+  EXPECT_EQ(BusinessDeadlineTable(input,o).computed,3);
+}
 TEST(RekeyTemplateRewriterTest, ExplicitMonthScheduleAndDateArithmetic) {
   using namespace std::chrono;
   using namespace rekey_tools;
@@ -1764,6 +1776,26 @@ TEST(RekeyToolsTest, SchemaAliasesAndTemplateAreExplicit) {
   EXPECT_EQ(SchemaTemplateFromTable("ID,ID\n1,2",true).error,"source_header");
 }
 
+TEST(RekeyToolsTest, PositionSchemaRequiresReviewedHeaderAndKeepsDuplicateIdentity) {
+  using namespace rekey_tools;
+  const std::string input="PC\t判定\t判定\t\n0007\t旧値\t適用\t001";
+  const std::string m="出力列名\t種別\t元列名または固定値\nID\t列番号\t1|PC\n状態\t列番号\t3|判定\nメモ\t列番号\t4|";
+  const auto r=StandardizeTable(input,m,false);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.text,"ID\t状態\tメモ\n0007\t適用\t001");EXPECT_EQ(r.unused,1);
+  EXPECT_NE(r.audit.find("判定\t未使用元列\t2"),std::string::npos);
+  EXPECT_NE(r.audit.find("確認済み列番号: 判定\t3"),std::string::npos);
+  EXPECT_EQ(StandardizeTable("PC\t判定\t別名\t\n0007\t旧値\t適用\t001",m,false).error,"position_header");
+  EXPECT_EQ(StandardizeTable(input,"出力列名\t種別\t元列名または固定値\nID\t列\tPC\n状態\t列番号\t3|判定",false).error,"source_header");
+  const auto recipe=SchemaTemplateFromTable(input,false,true);
+  ASSERT_TRUE(recipe.error.empty());EXPECT_EQ(recipe.text.find("0007"),std::string::npos);
+  EXPECT_EQ(ParseTable(StandardizeTable(input,recipe.text,false).text,'\t').rows[1],(TableRow{"0007","旧値","適用","001"}));
+  EXPECT_EQ(SchemaTemplateFromTable(input,false).error,"source_header");
+  const auto blanks=StandardizeTable("PC\t判定\n0007\t\n0008\t適用\n0009\t",
+      "出力列名\t種別\t元列名または固定値\n状態\t列番号\t2|判定",false);
+  const auto rows=ParseTable(blanks.text,'\t').rows;
+  ASSERT_EQ(rows.size(),4);EXPECT_EQ(rows[1],(TableRow{""}));EXPECT_EQ(rows[3],(TableRow{""}));
+}
+
 TEST(RekeyToolsTest, BatchPhraseDraftsUseExactColumnsAndNeverReexpandValues) {
   using namespace rekey_tools;
   using namespace std::chrono;
@@ -2033,6 +2065,24 @@ TEST(RekeyToolsTest, LedgerConditionalRequiredPreservesOriginalRows) {
   EXPECT_EQ(r.conditional_missing,2);EXPECT_EQ(r.conditional_issue_rows,2);EXPECT_EQ(r.issue_rows,2);EXPECT_EQ(r.ok_rows,1);
   EXPECT_NE(r.issues.find("条件付き必須空欄:第3列"),std::string::npos);EXPECT_NE(r.issues.find("001\t完了\t\t対象"),std::string::npos);
   o.conditional_required_tsv="2\t完了\t2";EXPECT_EQ(AuditLedger("A\tB\n001\t完了",o).error,"conditional");
+}
+
+TEST(RekeyToolsTest, LedgerCrossColumnRelationsAreExplicitAndAuditable) {
+  using namespace rekey_tools;
+  LedgerAuditOptions o;
+  o.row_relations_tsv="2\t日付以前\t3\t6\t完了\n4\t文字一致\t5";
+  const auto r=AuditLedger("ID\t開始\t終了\t予定ID\t実ID\t状態\n001\t2026-12-25\t2026/12/26\t0008\t8\t完了\n002\t2026-12-26\t2026-12-25\t1\t1\t完了\n003\t2026-12-26\t\t001\t001\t保留\n004\t2026-12-25\t2026-12-25\t1\t1\t完了",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.relations_checked,7);EXPECT_EQ(r.relations_passed,5);
+  EXPECT_EQ(r.relations_failed,2);EXPECT_EQ(r.relations_unknown,0);EXPECT_EQ(r.relations_skipped,1);EXPECT_EQ(r.issue_rows,2);
+  EXPECT_NE(r.issues.find("列間条件不一致:第4列 文字一致 第5列"),std::string::npos);
+  EXPECT_NE(r.issues.find("0008\t8"),std::string::npos);
+  o.row_relations_tsv="1\t数値以下\t2";
+  auto n=AuditLedger("予定\t実績\n-5.1\t-5.10\n9007199254740993\t9007199254740992\n\t\n0.0000001\t1",o);
+  EXPECT_EQ(n.relations_passed,1);EXPECT_EQ(n.relations_failed,1);EXPECT_EQ(n.relations_unknown,2);
+  o.row_relations_tsv="1\t日付以前\t2\t3\t完了";
+  n=AuditLedger("開始\t終了\t状態\n2026-12-25\t2026-12-26\t\n2026-2-30\t2026-3-01\t完了",o);
+  EXPECT_EQ(n.relations_unknown,2);EXPECT_EQ(n.issue_rows,2);
+  o.row_relations_tsv="1\t日付以前\t1";EXPECT_EQ(AuditLedger("A\tB\n1\t2",o).error,"relations");
 }
 
 TEST(RekeyToolsTest, LedgerAuditPreservesRowsAndFlagsEveryDuplicate) {

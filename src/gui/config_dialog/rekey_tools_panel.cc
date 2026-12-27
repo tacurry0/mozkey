@@ -1592,14 +1592,30 @@ class Tools final : public QDialog {
     conditional->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
     conditional->setPlaceholderText(QStringLiteral("条件付き必須（任意・見出しなし）：条件列\t値\t必須列\n4\t対象\t2,3\n4\t完了\t3"));
     conditional->setMaximumHeight(86);v->addWidget(conditional);
+    auto* relations=new QPlainTextEdit;relations->setObjectName("rekeyLedgerRelations");
+    relations->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    relations->setPlaceholderText(QStringLiteral("列間検査（任意）：左列\t比較\t右列 [\t条件列\t条件値]\n2\t日付以前\t3\n4\t文字一致\t5\t6\t完了"));
+    relations->setMaximumHeight(92);v->addWidget(relations);
+    auto* relation_bar=new QHBoxLayout;
+    auto* lhs=new QSpinBox;lhs->setRange(1,256);lhs->setAccessibleName(QStringLiteral("比較の左列"));
+    auto* relation_mode=new QComboBox;relation_mode->setAccessibleName(QStringLiteral("列間比較の種類"));
+    relation_mode->addItems({QStringLiteral("文字一致"),QStringLiteral("文字不一致"),QStringLiteral("数値一致"),QStringLiteral("数値以下"),QStringLiteral("数値以上"),QStringLiteral("日付一致"),QStringLiteral("日付以前"),QStringLiteral("日付以後")});
+    auto* rhs=new QSpinBox;rhs->setRange(1,256);rhs->setValue(2);rhs->setAccessibleName(QStringLiteral("比較の右列"));
+    auto* add_relation=new QPushButton(QStringLiteral("列間検査を追加"));
+    relation_bar->addWidget(lhs);relation_bar->addWidget(relation_mode,1);relation_bar->addWidget(rhs);relation_bar->addWidget(add_relation);v->addLayout(relation_bar);
+    connect(add_relation,&QPushButton::clicked,this,[=]{
+      const auto line=QString::number(lhs->value())+"\t"+relation_mode->currentText()+"\t"+QString::number(rhs->value());
+      if(relations->toPlainText().isEmpty())relations->setPlainText(line);
+      else relations->appendPlainText(line);
+    });
     auto* status=Hint(QString());status->setObjectName("rekeyLedgerStatus");status->setTextFormat(Qt::PlainText);
     auto* view=new QComboBox;view->setObjectName("rekeyLedgerView");
-    view->addItems({QStringLiteral("要確認のレコードのみ"),QStringLiteral("全レコードと判定"),QStringLiteral("指定項目内OKのみ")});v->addWidget(view);
+    view->addItems({QStringLiteral("要確認のレコードのみ"),QStringLiteral("全レコードと判定"),QStringLiteral("指定項目内OKのみ"),QStringLiteral("列間検査のルール別集計")});v->addWidget(view);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyLedgerOutput");output->setReadOnly(true);
     output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(120);
     auto result=std::make_shared<rekey_tools::LedgerAuditResult>();
     auto show=[=]{
-      const auto& text=view->currentIndex()==1?result->all:view->currentIndex()==2?result->passed:result->issues;
+      const auto& text=view->currentIndex()==1?result->all:view->currentIndex()==2?result->passed:view->currentIndex()==3?result->relations_report:result->issues;
       output->setPlainText(QString::fromUtf8(text.data(),text.size()));
     };
     auto* run=Action(v,QStringLiteral("台帳を検査する"),[=]{
@@ -1608,6 +1624,7 @@ class Tools final : public QDialog {
       o.required_columns=required->text().toUtf8().toStdString();o.unique_columns=keys->text().toUtf8().toStdString();o.format_rules=rules->text().toUtf8().toStdString();
       o.canonical_address_keys=canonical->isChecked();o.allowed_values_tsv=allowed->toPlainText().toUtf8().toStdString();
       o.conditional_required_tsv=conditional->toPlainText().toUtf8().toStdString();
+      o.row_relations_tsv=relations->toPlainText().toUtf8().toStdString();
       *result=rekey_tools::AuditLedger(input->toPlainText().toUtf8().toStdString(),o);
       auto n=[](size_t x){return static_cast<qulonglong>(x);};
       if(!result->error.empty()){
@@ -1616,7 +1633,8 @@ class Tools final : public QDialog {
           result->error=="rules"?QStringLiteral("形式は列番号:形式（例 2:ipv4）。同じ列に複数形式は設定できません。"):
           result->error=="allowed"?QStringLiteral("許可値は列番号と値をタブで区切り、1レコードに1つ指定してください。"):
           result->error=="conditional"?QStringLiteral("条件付き必須は、条件列・空欄以外の条件値・必須列番号（例 2,3）をタブで指定。条件列自身は必須列にできません。"):
-          result->error=="no_checks"?QStringLiteral("必須・一意キー・形式・許可値・条件付き必須のいずれかを指定してください。"):
+          result->error=="relations"?QStringLiteral("列間検査は異なる実在列と指定の比較種類をタブで指定。任意条件は条件列・空欄以外の値を追加してください。"):
+          result->error=="no_checks"?QStringLiteral("必須・一意キー・形式・許可値・条件付き必須・列間検査のいずれかを指定してください。"):
           QStringLiteral("入力の形式・件数・容量を確認してください。"));
       }else{
         QString summary=QStringLiteral("入力 %1行 / 要確認 %2行 / 指定項目内OK %3行").arg(n(result->input_rows)).arg(n(result->issue_rows)).arg(n(result->ok_rows));
@@ -1626,6 +1644,8 @@ class Tools final : public QDialog {
           .arg(n(result->invalid_key_rows)).arg(n(result->disallowed_cells)).arg(n(result->blank_allowed_cells));
         if(!o.conditional_required_tsv.empty())summary+=QStringLiteral("\n条件一致 %1行 / 対象 %2セル / 条件付き空欄 %3セル・%4行（必須空欄と重複する場合あり）")
           .arg(n(result->conditional_rows)).arg(n(result->conditional_cells)).arg(n(result->conditional_missing)).arg(n(result->conditional_issue_rows));
+        if(!o.row_relations_tsv.empty())summary+=QStringLiteral("\n列間検査 %1件 / 一致 %2件 / 不一致 %3件 / 比較不能 %4件 / 条件外 %5件 / 要確認 %6行")
+          .arg(n(result->relations_checked)).arg(n(result->relations_passed)).arg(n(result->relations_failed)).arg(n(result->relations_unknown)).arg(n(result->relations_skipped)).arg(n(result->relations_issue_rows));
         if(result->formula_like)summary+=QStringLiteral("\nExcelでは貼り付け先を文字列形式に設定してください。");
         status->setText(summary);
       }
@@ -1640,9 +1660,10 @@ class Tools final : public QDialog {
     for(auto* edit:{required,keys,rules})connect(edit,&QLineEdit::textChanged,this,[=](const QString&){clear();});
     connect(allowed,&QPlainTextEdit::textChanged,this,clear);
     connect(conditional,&QPlainTextEdit::textChanged,this,clear);
+    connect(relations,&QPlainTextEdit::textChanged,this,clear);
     for(auto* check:{header,fold,trim,canonical})connect(check,&QCheckBox::toggled,this,[=](bool){clear();});
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
-    v->addWidget(Hint(QStringLiteral("一意キーは複合キーの組み合わせで照合。空欄・重複は別判定し重複全行を残します。形式は空欄を除く文字列の検査（必須指定で空欄も検査）。先頭0は保持。等価表記オプションは形式を指定済みのIP/MACキーのみ。許可値と条件値は入力どおり完全一致。複数条件の一致時は必要列をまとめ、同じ条件付き空欄は1セルとして数えます。空欄は必須指定で検査。日付は実在する暦日、IP/MAC/SHA-256は表記のみを確認します。接続・実ファイル・端末の状態は検証しません。元データの変更・保存・通信なし。")));v->addStretch();
+    v->addWidget(Hint(QStringLiteral("一意キーは複合キーの組み合わせで照合。空欄・重複は別判定し重複全行を残します。形式は空欄を除く文字列の検査（必須指定で空欄も検査）。先頭0は保持。等価表記オプションは形式を指定済みのIP/MACキーのみ。許可値と条件値は入力どおり完全一致。複数条件の一致時は必要列をまとめ、同じ条件付き空欄は1セルとして数えます。列間検査は左値と右値の文字・10進数（小数6桁まで）・暦日を比較し、空欄や不正値は比較不能、条件値の不一致は条件外です。条件列が空欄なら要確認。「列間検査のルール別集計」で判定件数を確認できます。IDの文字比較は先頭0を区別します。その他の空欄は必須指定で検査。日付は実在する暦日、IP/MAC/SHA-256は表記のみを確認します。接続・実ファイル・端末の状態は検証しません。元データの変更・保存・通信なし。")));v->addStretch();
   }
 
   void BuildEventPair(QVBoxLayout* v) {
@@ -2756,7 +2777,7 @@ class Tools final : public QDialog {
     auto* source=new QPlainTextEdit;source->setObjectName("rekeySchemaSource");source->setAccessibleName(QStringLiteral("元表（先頭行は列名）"));source->setPlaceholderText(QStringLiteral("元表を貼り付け：端末名\t資産番号\tIP\nPC-01\t0001\t192.0.2.1"));source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setMinimumHeight(100);v->addWidget(source,1);
     auto* rules=new QPlainTextEdit;rules->setObjectName("rekeySchemaRules");rules->setAccessibleName(QStringLiteral("列対応表（TSV）"));rules->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);rules->setLineWrapMode(QPlainTextEdit::NoWrap);rules->setMinimumHeight(115);
     rules->setPlainText(QStringLiteral("出力列名\t種別\t元列名または固定値\n管理番号\t列\t資産番号\nPC名\t列\t端末名\nIPアドレス\t任意列\tIP\n備考\t空欄\t"));
-    v->addWidget(Hint(QStringLiteral("列対応表（タブ区切り）：列＝必須、任意列＝無い場合だけ空欄、候補列／任意候補列＝別名を | で区切る（2列以上該当は中止）、固定＝全行に指定文字、空欄＝明示空欄。完全一致・大文字小文字区別。出力列名は一意。")));v->addWidget(rules,1);
+    v->addWidget(Hint(QStringLiteral("列対応表（タブ区切り）：列＝必須、任意列＝無い場合だけ空欄、候補列／任意候補列＝別名を | で区切る（2列以上該当は中止）、固定＝全行に指定文字、空欄＝明示空欄。列番号＝番号|現在の見出し（例 3|判定）。完全一致。出力列名は一意。")));v->addWidget(rules,1);
     auto* status=Hint(QString());status->setObjectName("rekeySchemaStatus");status->setTextFormat(Qt::PlainText);
     auto* view=new QComboBox;view->setObjectName("rekeySchemaView");view->addItems({QStringLiteral("標準化した表"),QStringLiteral("列対応・欠落・未使用監査")});v->addWidget(view);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeySchemaOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(100);
@@ -2770,7 +2791,9 @@ class Tools final : public QDialog {
         if(result->error=="missing_required")message=QStringLiteral("対応表の必須元列がありません。出力を停止しました。");
         else if(result->error=="ambiguous_alias")message=QStringLiteral("候補列が複数存在します。どの元列を使うか決めてください。出力を停止しました。");
         else if(result->error=="alias_names")message=QStringLiteral("候補列名は1〜8個、空欄・重複なしで指定してください。");
-        else if(result->error=="source_header")message=QStringLiteral("元表の列名が空欄または重複しています。");
+        else if(result->error=="position_rule")message=QStringLiteral("列番号は1始まりの実在する番号|元の見出しで指定してください。");
+        else if(result->error=="position_header")message=QStringLiteral("指定した列番号の見出しが一致しません。元表と対応表を確認してください。");
+        else if(result->error=="source_header")message=QStringLiteral("元表の列名が空欄または重複しています。列番号ひな形を使い、必要な列を目視で確認して指定してください。");
         else if(result->error=="mapping_header")message=QStringLiteral("対応表の見出しは指定の3列にしてください。");
         else if(result->error=="rectangle")message=QStringLiteral("元表の列数が一致しません。");
         status->setText(message+QStringLiteral("（%1 / %2行）").arg(QChar::fromLatin1(result->error_input)).arg(n(result->error_row)));return;
@@ -2783,6 +2806,12 @@ class Tools final : public QDialog {
       if(!result->error.empty()){status->setText(QStringLiteral("ひな形を作成できません。元表の列名・列数・形式を確認してください。"));return;}
       status->setText(QStringLiteral("対応表ひな形 %1列。既存対応表は変更していません。表示をコピーし、必要な部分を編集して対応表に貼り付けてください。").arg(static_cast<qulonglong>(result->cols)));
     });starter->setObjectName("rekeySchemaStarter");
+    auto* by_position=Action(v,QStringLiteral("元列番号から確認用ひな形を作る"),[=]{
+      *result=rekey_tools::SchemaTemplateFromTable(source->toPlainText().toUtf8().toStdString(),format->currentIndex()==1,true);
+      view->setCurrentIndex(0);show();
+      if(!result->error.empty()){status->setText(QStringLiteral("ひな形を作成できません。元表の列数・形式を確認してください。"));return;}
+      status->setText(QStringLiteral("列番号ひな形 %1列。重複・空欄見出しもそのまま記録。必要な列を確認して出力列名を編集し、対応表へ貼り付けてください。").arg(static_cast<qulonglong>(result->cols)));
+    });by_position->setObjectName("rekeySchemaPositionStarter");
     v->addWidget(status);v->addWidget(output,1);
     auto* copy=Action(v,QStringLiteral("表示中の表をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeySchemaCopy");copy->setEnabled(false);
     connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
@@ -2790,6 +2819,7 @@ class Tools final : public QDialog {
     connect(source,&QPlainTextEdit::textChanged,this,clear);connect(rules,&QPlainTextEdit::textChanged,this,clear);
     connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
     connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    v->addWidget(Hint(QStringLiteral("元見出しに重複・空欄がある場合、すべての元列を列番号|現在の見出しで明示する場合のみ許可します。見出しが同じ列の入れ替わりは自動判別できないため、毎回列順と内容を確認してください。名前での照合に自動変更しません。監査表で元番号と未使用列を確認できます。")));
     v->addWidget(Hint(QStringLiteral("元表と対応表は変更・保存・通信しません。定型の対応表は自分で控えて再利用できます。空欄・先頭ゼロ・長いID・引用セルをそのまま保持し、数式は実行しません。")));v->addStretch();
   }
 
@@ -4219,7 +4249,53 @@ class Tools final : public QDialog {
     connect(start,&QLineEdit::textChanged,this,[=](const QString&){clear();});
     connect(days,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
     connect(holidays,&QPlainTextEdit::textChanged,this,clear);connect(workdays,&QPlainTextEdit::textChanged,this,clear);
-    v->addWidget(Hint(QStringLiteral("開始日を含めない。負数は前へ、0は起算日のまま。休日と出勤日の重複はエラー。祝日データや社内カレンダーの自動取得はしません。入力・結果の保存と通信なし。")));v->addStretch();
+    v->addWidget(Hint(QStringLiteral("開始日を含めない。負数は前へ、0は起算日のまま。休日と出勤日の重複はエラー。祝日データや社内カレンダーの自動取得はしません。入力・結果の保存と通信なし。")));
+    v->addWidget(Hint(QStringLiteral("台帳の期日を一括計算（上の休日・振替出勤日を使用）")));
+    auto* batch_format=new QComboBox;batch_format->setObjectName("rekeyBusinessBatchFormat");
+    batch_format->addItems({QStringLiteral("タブ区切り"),QStringLiteral("CSV")});v->addWidget(batch_format);
+    auto* batch_header=new QCheckBox(QStringLiteral("先頭レコードは見出し"));batch_header->setChecked(true);v->addWidget(batch_header);
+    auto* batch_source=new QPlainTextEdit;batch_source->setObjectName("rekeyBusinessBatchSource");batch_source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    batch_source->setPlaceholderText(QStringLiteral("ID\t起算日\t営業日数\t現在の期日\n001\t2026/12/25\t2\t2026/12/29"));
+    batch_source->setLineWrapMode(QPlainTextEdit::NoWrap);batch_source->setMinimumHeight(110);v->addWidget(batch_source);
+    auto* batch_form=new QFormLayout;
+    auto* bstart=new QSpinBox;bstart->setObjectName("rekeyBusinessBatchStart");bstart->setRange(1,256);bstart->setValue(2);
+    auto* boffset=new QSpinBox;boffset->setObjectName("rekeyBusinessBatchOffset");boffset->setRange(0,256);boffset->setSpecialValueText(QStringLiteral("上の固定営業日数"));
+    auto* bactual=new QSpinBox;bactual->setObjectName("rekeyBusinessBatchActual");bactual->setRange(0,256);bactual->setSpecialValueText(QStringLiteral("比較しない"));
+    batch_form->addRow(QStringLiteral("起算日列"),bstart);batch_form->addRow(QStringLiteral("営業日数列"),boffset);batch_form->addRow(QStringLiteral("既存期日列（任意）"),bactual);v->addLayout(batch_form);
+    auto* bstatus=Hint(QString());bstatus->setObjectName("rekeyBusinessBatchStatus");bstatus->setTextFormat(Qt::PlainText);
+    auto* bview=new QComboBox;bview->setObjectName("rekeyBusinessBatchView");bview->addItems({QStringLiteral("全件と期日"),QStringLiteral("要確認のみ")});v->addWidget(bview);
+    auto* bout=new QPlainTextEdit;bout->setObjectName("rekeyBusinessBatchOutput");bout->setReadOnly(true);bout->setLineWrapMode(QPlainTextEdit::NoWrap);bout->setMinimumHeight(110);
+    auto batch=std::make_shared<rekey_tools::BusinessDeadlineResult>();
+    auto bshow=[=]{const auto& text=bview->currentIndex()==0?batch->all:batch->review;bout->setPlainText(QString::fromUtf8(text.data(),text.size()));};
+    auto* brun=Action(v,QStringLiteral("台帳の期日を一括計算"),[=]{
+      rekey_tools::BusinessDeadlineOptions o;
+      o.csv=batch_format->currentIndex()==1;o.header=batch_header->isChecked();
+      o.start_col=bstart->value();o.offset_col=boffset->value();o.actual_col=bactual->value();
+      o.fixed_offset=days->value();o.holidays=holidays->toPlainText().toUtf8().toStdString();o.workdays=workdays->toPlainText().toUtf8().toStdString();
+      *batch=rekey_tools::BusinessDeadlineTable(batch_source->toPlainText().toUtf8().toStdString(),o);
+      auto n=[](size_t k){return qulonglong(k);};
+      if(!batch->error.empty())bstatus->setText(batch->error=="conflict"?QStringLiteral("同じ日付が休日と出勤日の両方にあります。"):batch->error=="columns"?QStringLiteral("起算日・営業日数・既存期日は異なる実在列を指定してください。"):batch->error=="rectangle"?QStringLiteral("%1番目の行の列数が一致しません。").arg(n(batch->error_row)):QStringLiteral("入力・日付一覧・処理上限を確認してください。"));
+      else{
+        QString message=QStringLiteral("入力 %1行 / 計算済み %2行 / 計算不能 %3行 / 要確認 %4行 / 休業日 %5行").arg(n(batch->rows)).arg(n(batch->computed)).arg(n(batch->uncomputed)).arg(n(batch->review_rows)).arg(n(batch->nonworking));
+        if(o.actual_col)message+=QStringLiteral("\n期日一致 %1 / 前 %2 / 後 %3 / 空欄 %4 / 不正 %5").arg(n(batch->matched)).arg(n(batch->earlier)).arg(n(batch->later)).arg(n(batch->actual_missing)).arg(n(batch->actual_invalid));
+        message+=QStringLiteral("\n登録休日 %1日、指定出勤日 %2日。").arg(n(batch->holiday_count)).arg(n(batch->workday_count));
+        if(!batch->holiday_count)message+=QStringLiteral(" 祝日・社休日未指定。");
+        if(batch->formula_like)message+=QStringLiteral("\nExcelの貼り付け先を文字列形式にしてください。");
+        bstatus->setText(message);
+      }
+      bshow();
+    });brun->setObjectName("rekeyBusinessBatchRun");v->addWidget(bout);v->addWidget(bstatus);
+    auto* bcopy=Action(v,QStringLiteral("表示中の期日表をTSVでコピー"),[this,bout]{if(!bout->toPlainText().isEmpty())CopyText(bout->toPlainText());});
+    bcopy->setObjectName("rekeyBusinessBatchCopy");bcopy->setEnabled(false);
+    connect(bout,&QPlainTextEdit::textChanged,bcopy,[=]{bcopy->setEnabled(!bout->toPlainText().isEmpty());});
+    connect(bview,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){bshow();});
+    auto bclear=[=]{*batch={};bout->clear();bstatus->clear();};
+    connect(batch_source,&QPlainTextEdit::textChanged,this,bclear);
+    for(auto* value:{bstart,boffset,bactual,days})connect(value,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){bclear();});
+    connect(batch_format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){bclear();});
+    connect(batch_header,&QCheckBox::toggled,this,[=](bool){bclear();});
+    connect(holidays,&QPlainTextEdit::textChanged,this,bclear);connect(workdays,&QPlainTextEdit::textChanged,this,bclear);
+    v->addWidget(Hint(QStringLiteral("一括計算は起算日列と営業日数列（または上の固定値）から計算。既存期日の差は入力期日−計算期日（暦日）。空欄・不正値を補完しません。期日以外の元データ、先頭ゼロ、引用符・改行を保持。元表を変更・保存・通信しません。")));v->addStretch();
   }
 
   void BuildCalculations(QVBoxLayout* v) {

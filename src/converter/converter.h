@@ -240,6 +240,7 @@ class Converter final : public ConverterInterface {
   bool ConfirmRekeyNativeConditional(const Segment& current,const Segment* before) const override;
   bool ConfirmRekeyNativeTopic(const Segment& current,const Segment* before) const override;
   bool ConfirmRekeyNativePredicate(const Segment& stem,bool adjective) const override;
+  bool ConfirmRekeyNativeAdjectiveKu(const Segment& stem) const override;
 
   void LookupUserDictionaryPrefixEntries(
       absl::string_view key,
@@ -247,6 +248,7 @@ class Converter final : public ConverterInterface {
 
  private:
   friend class ConverterTestPeer;
+  bool ConfirmRekeyNativePredicateKind(const Segment& stem,bool adjective,bool ku) const;
   bool ConfirmRekeyVerbToken(absl::string_view key,absl::string_view value,
                             bool polite,bool negative=false,bool terminal=false,bool past=false,bool conditional=false) const;
 

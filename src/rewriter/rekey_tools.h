@@ -14,6 +14,7 @@
 #include <map>
 #include <iterator>
 #include <set>
+#include <tuple>
 #include <utility>
 #include <string>
 #include <string_view>
@@ -51,13 +52,13 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"縦持ち変換 逆ピボット csv tsv 横持ち 集計 unpivot melt normalize"},
   {3,"表の縦結合 csv tsv 追記 列名 統合 append stack union"},
   {4,"ログ伏字 アドレス伏字 ip ipv4 ipv6 mac ホスト名 文字列 匿名化 マスク redact mask"},
-  {2,"営業日 期日 平日 日付 休日 振替出勤 business days deadline calendar"},
+  {2,"営業日 期日 一括期日 台帳日付 平日 日付 休日 振替出勤 business days deadline calendar"},
   {3,"パス一覧 ファイル フォルダ 共有 unc 拡張子 相対パス 容量 集計 バイト windows path files directory capacity"},
   {3,"json 表変換 api レスポンス 配列 オブジェクト tsv json table records"},
   {3,"相対パス照合 復元 サンプル 共有 名称 差分 容量 バイト sha256 hash bytes path compare restore relative"},
   {3,"最新行抽出 端末 台帳 最終更新 最終接続 重複 最新 日時 最大 latest dedup"},
   {3,"日付点検 台帳 最終接続 更新日 未更新 経過日数 期限 超過 期日 date age expiry overdue stale"},
-  {3,"台帳検査 必須 空欄 重複 複合キー 形式 ip mac 日付 sha256 許可値 選択肢 表記ゆれ csv tsv validation audit"},
+  {3,"台帳検査 列間検査 列間比較 必須 空欄 重複 複合キー 形式 ip mac 日付 sha256 許可値 選択肢 表記ゆれ csv tsv validation audit"},
   {2,"開始終了照合 開始 終了 ログ イベント 時刻 所要時間 バックアップ ジョブ 対応 event pairing start end duration"},
   {2,"時系列件数集計 時間帯 日別 月別 時刻 ログ 件数 発生 傾向 time bucket histogram hourly daily monthly"},
   {2,"予定実績照合 定期処理 バックアップ ジョブ 実行 予定 実績 遅延 記録 時刻 照合 schedule audit planned actual timing"},
@@ -2364,14 +2365,15 @@ struct BusinessDayResult {
   size_t elapsed=0,weekend=0,holiday=0,overrides=0,holiday_count=0,override_count=0;
   bool working=false;
 };
-inline BusinessDayResult BusinessDayOffset(std::string_view start_text,int offset,
-    std::string_view holidays={},std::string_view workdays={}) {
+struct BusinessCalendar {
+  std::set<std::chrono::sys_days> holidays,workdays;
+  std::string error;
+};
+inline BusinessCalendar ParseBusinessCalendar(std::string_view holidays,std::string_view workdays){
   using namespace std::chrono;
-  auto fail=[](std::string e){BusinessDayResult r;r.error=std::move(e);return r;};
-  if(offset<-3660||offset>3660||holidays.size()>8192||workdays.size()>8192)return fail("limit");
-  const auto start=BusinessDate(start_text);
-  if(!start)return fail("date");
-  std::set<sys_days> holiday_set,workday_set;
+  BusinessCalendar cal;
+  auto fail=[](std::string error){BusinessCalendar r;r.error=std::move(error);return r;};
+  if(holidays.size()>8192||workdays.size()>8192)return fail("limit");
   auto parse_list=[](std::string_view list,std::set<sys_days>* out){
     size_t lines=0;
     while(!list.empty()){
@@ -2387,12 +2389,21 @@ inline BusinessDayResult BusinessDayOffset(std::string_view start_text,int offse
     }
     return true;
   };
-  if(!parse_list(holidays,&holiday_set))return fail("holidays");
-  if(!parse_list(workdays,&workday_set))return fail("workdays");
-  for(const auto& date:holiday_set)if(workday_set.contains(date))return fail("conflict");
+  if(!parse_list(holidays,&cal.holidays))return fail("holidays");
+  if(!parse_list(workdays,&cal.workdays))return fail("workdays");
+  for(const auto& date:cal.holidays)if(cal.workdays.contains(date))return fail("conflict");
+  return cal;
+}
+inline BusinessDayResult BusinessDayOffsetWithCalendar(std::chrono::sys_days start,int offset,
+    const BusinessCalendar& cal){
+  using namespace std::chrono;
+  auto fail=[](std::string e){BusinessDayResult r;r.error=std::move(e);return r;};
+  if(!cal.error.empty())return fail(cal.error);
+  if(offset<-3660||offset>3660)return fail("limit");
+  const auto& holiday_set=cal.holidays;const auto& workday_set=cal.workdays;
   BusinessDayResult r;
   r.holiday_count=holiday_set.size();r.override_count=workday_set.size();
-  auto date=*start;
+  auto date=start;
   const auto lower=sys_days(year(1)/1/1),upper=sys_days(year(9999)/12/31);
   const int direction=offset<0?-1:1;
   int remaining=offset<0?-offset:offset;
@@ -2407,6 +2418,13 @@ inline BusinessDayResult BusinessDayOffset(std::string_view start_text,int offse
   r.iso=BusinessIso(date);r.label=BusinessDateLabel(date);
   r.working=workday_set.contains(date)||(!holiday_set.contains(date)&&weekday(date).iso_encoding()<=5);
   return r;
+}
+inline BusinessDayResult BusinessDayOffset(std::string_view start_text,int offset,
+    std::string_view holidays={},std::string_view workdays={}) {
+  auto fail=[](std::string e){BusinessDayResult r;r.error=std::move(e);return r;};
+  if(offset<-3660||offset>3660||holidays.size()>8192||workdays.size()>8192)return fail("limit");
+  const auto start=BusinessDate(start_text);if(!start)return fail("date");
+  return BusinessDayOffsetWithCalendar(*start,offset,ParseBusinessCalendar(holidays,workdays));
 }
 inline std::string BusinessQuickDate(std::string_view expr,std::chrono::year_month_day today) {
   if(!expr.starts_with("biz:")||!expr.ends_with('='))return {};
@@ -4682,23 +4700,26 @@ inline bool ValidSchemaColumn(std::string_view name) {
 }
 // Produce an editable mapping starter, with headings only. Never copy any
 // source data cells into the recipe or overwrite an existing mapping.
-inline TableSchemaResult SchemaTemplateFromTable(std::string_view input,bool csv) {
+inline TableSchemaResult SchemaTemplateFromTable(std::string_view input,bool csv,bool positional=false) {
   auto fail=[](std::string why,size_t row=0){TableSchemaResult r;r.error=std::move(why);r.error_input='A';r.error_row=row;return r;};
   const auto src=ParseTable(input,csv?',':'\t');
   if(!src.error.empty())return fail(src.error);
   const auto& heads=src.rows.front();
   std::set<std::string> names;
   if(heads.size()>256)return fail("limit",1);
-  for(const auto& name:heads)if(!ValidSchemaColumn(name)||!names.insert(name).second)return fail("source_header",1);
+  if(!positional)for(const auto& name:heads)if(!ValidSchemaColumn(name)||!names.insert(name).second)return fail("source_header",1);
   for(size_t i=1;i<src.rows.size();++i)if(src.rows[i].size()!=heads.size())return fail("rectangle",i+1);
   TableSchemaResult r;r.rows=src.rows.size()-1;r.cols=heads.size();
   r.text="出力列名\t種別\t元列名または固定値";
-  for(const auto& name:heads){
-    std::string cell;
-    if(name.find('"')!=name.npos){
-      cell+='"';for(char c:name){if(c=='"')cell+='"';cell+=c;}cell+='"';
-    }else cell=name;
-    r.text+="\n"+cell+"\t列\t"+cell;
+  auto encode=[](const std::string& value){
+    if(value.find_first_of("\t\r\n\"")==value.npos)return value;
+    std::string cell="\"";for(char c:value){if(c=='"')cell+='"';cell+=c;}cell+='"';return cell;
+  };
+  for(size_t i=0;i<heads.size();++i){
+    const auto& name=heads[i];
+    const std::string value=positional?std::to_string(i+1)+"|"+name:name;
+    if(positional)r.text+="\n列"+std::to_string(i+1)+"\t列番号\t"+encode(value);
+    else {const auto cell=encode(name);r.text+="\n"+cell+"\t列\t"+cell;}
     if(r.text.size()>262144)return fail("limit");
     const auto q=name.find_first_not_of(" \t\r\n");
     r.formula_like|=q!=name.npos&&std::string_view("=+-@").find(name[q])!=name.npos;
@@ -4714,9 +4735,21 @@ inline TableSchemaResult StandardizeTable(std::string_view input,
   if(!src.error.empty())return fail(src.error,'A');
   if(!rules.error.empty())return fail(rules.error,'M');
   const auto& heads=src.rows.front();
+  // Explicit positional recipes are a separate reviewed mode: every
+  // sourced output must name the one-based column AND exact current header.
+  // Never silently reinterpret a name-based recipe with duplicate headings.
+  bool has_position=false,has_named=false;
+  for(size_t i=1;i<rules.rows.size();++i)if(rules.rows[i].size()==3){
+    const auto& mode=rules.rows[i][1];
+    has_position|=mode=="列番号";
+    has_named|=mode=="列"||mode=="任意列"||mode=="候補列"||mode=="任意候補列";
+  }
+  const bool reviewed_position_only=has_position&&!has_named;
   std::map<std::string,size_t> index;
-  for(size_t i=0;i<heads.size();++i)
+  for(size_t i=0;i<heads.size();++i){
+    if(reviewed_position_only)continue;
     if(!ValidSchemaColumn(heads[i])||!index.emplace(heads[i],i).second)return fail("source_header",'A',1);
+  }
   for(size_t i=1;i<src.rows.size();++i)
     if(src.rows[i].size()!=heads.size())return fail("rectangle",'A',i+1);
   if(rules.rows.front()!=TableRow{"出力列名","種別","元列名または固定値"})
@@ -4726,19 +4759,31 @@ inline TableSchemaResult StandardizeTable(std::string_view input,
   if(src.rows.size()>kMaxCells/r.cols)return fail("limit");
   struct Rule{std::string name,mode,value;size_t source;};
   std::vector<Rule> plan;
-  std::set<std::string> outputs,used;
+  std::set<std::string> outputs;std::set<size_t> used;
   for(size_t i=1;i<rules.rows.size();++i){
     const auto& row=rules.rows[i];
     if(row.size()!=3||!ValidSchemaColumn(row[0])||!outputs.insert(row[0]).second)
       return fail("mapping_row",'M',i+1);
     Rule rule{row[0],row[1],row[2],heads.size()};
-    if(rule.mode=="列"||rule.mode=="任意列"){
+    if(rule.mode=="列番号"){
+      // First | separates the positive decimal column number from the
+      // exact heading. Blank, quotes, tabs, newlines and later | are data.
+      const size_t sep=rule.value.find('|');
+      if(sep==std::string::npos||sep==0)return fail("position_rule",'M',i+1);
+      const std::string_view raw(rule.value.data(),sep);
+      if(raw.find_first_not_of("0123456789")!=raw.npos||raw.front()=='0')return fail("position_rule",'M',i+1);
+      const auto col=LookupColumns(raw,heads.size(),1);
+      if(!col)return fail("position_rule",'M',i+1);
+      rule.source=col->front();
+      if(heads[rule.source]!=rule.value.substr(sep+1))return fail("position_header",'M',i+1);
+      used.insert(rule.source);
+    }else if(rule.mode=="列"||rule.mode=="任意列"){
       if(!ValidSchemaColumn(rule.value))return fail("source_name",'M',i+1);
       const auto it=index.find(rule.value);
       if(it==index.end()){
         if(rule.mode=="列")return fail("missing_required",'M',i+1);
         ++r.missing_columns;r.missing_cells+=r.rows;
-      }else{rule.source=it->second;used.insert(rule.value);}
+      }else{rule.source=it->second;used.insert(rule.source);}
     }else if(rule.mode=="候補列"||rule.mode=="任意候補列"){
       // Alternatives are explicit, case-sensitive headings. Do not choose
       // the first when two headings coexist (even if their values agree).
@@ -4759,7 +4804,7 @@ inline TableSchemaResult StandardizeTable(std::string_view input,
       if(rule.source==heads.size()){
         if(rule.mode=="候補列")return fail("missing_required",'M',i+1);
         ++r.missing_columns;r.missing_cells+=r.rows;
-      }else used.insert(heads[rule.source]);
+      }else used.insert(rule.source);
     }else if(rule.mode=="空欄"){
       if(!rule.value.empty())return fail("blank_value",'M',i+1);
     }else if(rule.mode!="固定")return fail("mode",'M',i+1);
@@ -4771,7 +4816,7 @@ inline TableSchemaResult StandardizeTable(std::string_view input,
       if(j)dest+='\t';
       const auto& value=row[j];const auto q=value.find_first_not_of(" \t\r\n");
       r.formula_like|=q!=value.npos&&std::string_view("=+-@").find(value[q])!=value.npos;
-      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos;
+      const bool quote=value.find_first_of("\t\r\n\"")!=value.npos||(row.size()==1&&value.empty());
       if(quote)dest+='"';
       for(char c:value){if(c=='"')dest+='"';dest+=c;if(dest.size()>kMaxOutput)return false;}
       if(quote)dest+='"';
@@ -4793,11 +4838,11 @@ inline TableSchemaResult StandardizeTable(std::string_view input,
   for(size_t j=0;j<plan.size();++j){
     const auto& q=plan[j];const bool found=q.source<heads.size();
     const bool alternative=q.mode=="候補列"||q.mode=="任意候補列";
-    const std::string status=found?(alternative?"採用元列: "+heads[q.source]:"元列あり"):
+    const std::string status=found?(q.mode=="列番号"?"確認済み列番号: "+heads[q.source]:alternative?"採用元列: "+heads[q.source]:"元列あり"):
       (q.mode=="任意列"||q.mode=="任意候補列")?"元列なし・空欄":q.mode=="固定"?"固定値":"明示空欄";
     if(!append(r.audit,{q.name,q.mode,q.value,status,found?std::to_string(q.source+1):"",found?std::to_string(empty[j]):"",found?"0":std::to_string(r.rows)}))return fail("limit");
   }
-  for(size_t i=0;i<heads.size();++i)if(!used.contains(heads[i])){
+  for(size_t i=0;i<heads.size();++i)if(!used.contains(i)){
     ++r.unused;
     if(!append(r.audit,{"","",heads[i],"未使用元列",std::to_string(i+1),"",""}))return fail("limit");
   }
@@ -6275,6 +6320,101 @@ inline std::optional<int64_t> LatestCalendarDate(std::string_view s) {
   if(!day.ok())return {};
   return std::chrono::sys_days(day).time_since_epoch().count();
 }
+// Batch deadline calculator: reuse the exact single-date work calendar.
+// Start dates and row offsets are explicit; actual deadline is optional.
+// A missing or invalid field is never substituted with today or a default.
+struct BusinessDeadlineOptions {
+  bool csv=false,header=true;
+  size_t start_col=2,offset_col=0,actual_col=0;
+  int fixed_offset=5;
+  std::string holidays,workdays;
+};
+struct BusinessDeadlineResult {
+  std::string all,review,error;
+  size_t rows=0,computed=0,uncomputed=0,review_rows=0,matched=0,earlier=0,later=0,
+      actual_missing=0,actual_invalid=0,nonworking=0,holiday_count=0,workday_count=0,error_row=0;
+  bool formula_like=false;
+};
+inline std::optional<int> BusinessBatchOffset(std::string_view v){
+  if(v.empty())return {};
+  bool neg=v.front()=='-';
+  if(neg||v.front()=='+')v.remove_prefix(1);
+  auto n=UnsignedDecimal(v,3660);
+  if(!n)return {};
+  return neg?-static_cast<int>(*n):static_cast<int>(*n);
+}
+inline BusinessDeadlineResult BusinessDeadlineTable(std::string_view input,const BusinessDeadlineOptions& o){
+  using namespace std::chrono;
+  BusinessDeadlineResult r;
+  auto fail=[](std::string e,size_t row=0){BusinessDeadlineResult x;x.error=std::move(e);x.error_row=row;return x;};
+  const auto cal=ParseBusinessCalendar(o.holidays,o.workdays);
+  if(!cal.error.empty())return fail(cal.error);
+  r.holiday_count=cal.holidays.size();r.workday_count=cal.workdays.size();
+  const auto parsed=ParseTable(input,o.csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& rows=parsed.rows;size_t width=rows.front().size(),first=o.header?1:0;
+  if(rows.size()<=first)return fail("empty");
+  if(!o.start_col||o.start_col>width||o.offset_col>width||o.actual_col>width||
+     o.start_col==o.offset_col||o.start_col==o.actual_col||
+     (o.offset_col&&o.offset_col==o.actual_col)||(!o.offset_col&&(o.fixed_offset<-3660||o.fixed_offset>3660)))return fail("columns");
+  if(width+8>256||rows.size()>4096)return fail("limit");
+  for(size_t i=0;i<rows.size();++i)if(rows[i].size()!=width)return fail("rectangle",i+1);
+  auto append=[&](std::string& out,const TableRow& row){
+    if(!out.empty())out+='\n';
+    for(size_t j=0;j<row.size();++j){
+      if(j)out+='\t';const auto& v=row[j];const auto q=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=q!=v.npos&&std::string_view("=+-@").find(v[q])!=v.npos;
+      bool quote=v.find_first_of("\t\r\n\"")!=v.npos;
+      if(quote)out+='\"';
+      for(char c:v){if(c=='\"')out+='\"';out+=c;}
+      if(quote)out+='\"';
+      if(out.size()>1048576)return false;
+    }return true;
+  };
+  TableRow header={"原表レコード","計算期日","判定","暦日移動","除外土日","指定休日","指定出勤日","入力期日との差(暦日)"};
+  if(o.header)header.insert(header.end(),rows[0].begin(),rows[0].end());
+  else for(size_t j=0;j<width;++j)header.push_back("第"+std::to_string(j+1)+"列");
+  if(!append(r.all,header)||!append(r.review,header))return fail("limit");
+  size_t cost=0;
+  for(size_t i=first;i<rows.size();++i){
+    ++r.rows;const auto& row=rows[i];
+    auto start=LatestCalendarDate(row[o.start_col-1]);
+    auto n=o.offset_col?BusinessBatchOffset(row[o.offset_col-1]):std::optional<int>(o.fixed_offset);
+    TableRow line(8);line[0]=std::to_string(i+1);bool needs=false;
+    if(!start||!n){
+      ++r.uncomputed;needs=true;
+      if(!start)line[2]=row[o.start_col-1].empty()?"起算日空欄":"起算日不正";
+      if(!n){if(!line[2].empty())line[2]+=" / ";line[2]+=row[o.offset_col-1].empty()?"営業日数空欄":"営業日数不正";}
+    }else{
+      auto result=BusinessDayOffsetWithCalendar(sys_days(days(*start)),*n,cal);
+      if(!result.error.empty()){++r.uncomputed;needs=true;line[2]="計算範囲外";}
+      else{
+        ++r.computed;cost+=result.elapsed;if(cost>2000000)return fail("limit");
+        line[1]=result.iso;line[3]=std::to_string(result.elapsed);
+        line[4]=std::to_string(result.weekend);line[5]=std::to_string(result.holiday);line[6]=std::to_string(result.overrides);
+        if(!result.working){++r.nonworking;needs=true;}
+        line[2]="計算済み";
+        if(o.actual_col){
+          const auto& raw=row[o.actual_col-1];auto actual=LatestCalendarDate(raw);
+          if(raw.empty()){++r.actual_missing;needs=true;line[2]="入力期日空欄";}
+          else if(!actual){++r.actual_invalid;needs=true;line[2]="入力期日不正";}
+          else{
+            const auto expected=LatestCalendarDate(result.iso);if(!expected)return fail("range",i+1);
+            const int64_t delta=*actual-*expected;line[7]=std::to_string(delta);
+            if(delta<0){++r.earlier;needs=true;line[2]="入力期日が前";}
+            else if(delta>0){++r.later;needs=true;line[2]="入力期日が後";}
+            else{++r.matched;line[2]="一致";}
+          }
+        }
+        if(!result.working)line[2]+=" / 計算期日は休業日";
+      }
+    }
+    line.insert(line.end(),row.begin(),row.end());
+    if(!append(r.all,line))return fail("limit");
+    if(needs){++r.review_rows;if(!append(r.review,line))return fail("limit");}
+  }
+  return r;
+}
 // Calendar-day review of a pasted ledger. An explicit reference date and
 // threshold are used for every row. Never turn missing/bad/future last-seen
 // dates into a fictitious age or an OK result. In due-date mode a future
@@ -7467,14 +7607,17 @@ struct LedgerAuditOptions {
   bool canonical_address_keys=false;
   std::string allowed_values_tsv;
   std::string conditional_required_tsv;
+  std::string row_relations_tsv;
 };
 struct LedgerAuditResult {
-  std::string all,issues,passed,error;
+  std::string all,issues,passed,relations_report,error;
   size_t input_rows=0,issue_rows=0,ok_rows=0,missing_cells=0,
       missing_key_rows=0,duplicate_keys=0,duplicate_rows=0,
       invalid_cells=0,blank_type_cells=0,error_row=0;
   size_t invalid_key_rows=0,disallowed_cells=0,blank_allowed_cells=0;
   size_t conditional_rows=0,conditional_cells=0,conditional_missing=0,conditional_issue_rows=0;
+  size_t relations_checked=0,relations_passed=0,relations_failed=0,relations_unknown=0,relations_issue_rows=0;
+  size_t relations_skipped=0;
   bool formula_like=false;
 };
 inline bool LedgerBlank(std::string_view value) {
@@ -7579,6 +7722,54 @@ inline std::optional<std::vector<LedgerConditionalRule>> LedgerConditionalRequir
   }
   return out;
 }
+// Explicit row-level checks with optional exact activation column/value.
+// Syntax: left column TAB mode TAB right column [TAB condition column TAB exact value].
+// No inferred correspondence, numeric/date typing, coercion or blank-equals-blank.
+enum class LedgerRelationKind {kTextEq,kTextNe,kNumEq,kNumLe,kNumGe,kDateEq,kDateLe,kDateGe};
+struct LedgerRelationRule {size_t left,right;LedgerRelationKind kind;size_t trigger;std::string value;};
+inline std::optional<std::vector<LedgerRelationRule>> LedgerRelations(std::string_view spec,size_t width){
+  std::vector<LedgerRelationRule> out;
+  if(LedgerBlank(spec))return out;
+  if(spec.size()>65536)return std::nullopt;
+  const auto p=ParseTable(spec,'\t');
+  if(!p.error.empty()||p.rows.size()>128)return std::nullopt;
+  static const std::map<std::string,LedgerRelationKind> modes={
+    {"文字一致",LedgerRelationKind::kTextEq},{"文字不一致",LedgerRelationKind::kTextNe},
+    {"数値一致",LedgerRelationKind::kNumEq},{"数値以下",LedgerRelationKind::kNumLe},{"数値以上",LedgerRelationKind::kNumGe},
+    {"日付一致",LedgerRelationKind::kDateEq},{"日付以前",LedgerRelationKind::kDateLe},{"日付以後",LedgerRelationKind::kDateGe}};
+  std::set<std::tuple<size_t,size_t,LedgerRelationKind,size_t,std::string>> seen;
+  for(const auto& row:p.rows){
+    if(row.size()!=3&&row.size()!=5)return std::nullopt;
+    auto l=LookupColumns(row[0],width,1),r=LookupColumns(row[2],width,1);
+    auto k=modes.find(row[1]);if(!l||!r||l->front()==r->front()||k==modes.end())return std::nullopt;
+    size_t t=width;std::string val;
+    if(row.size()==5){auto c=LookupColumns(row[3],width,1);if(!c||LedgerBlank(row[4]))return std::nullopt;t=c->front();val=row[4];}
+    auto key=std::make_tuple(l->front(),r->front(),k->second,t,val);
+    if(seen.insert(key).second)out.push_back({l->front(),r->front(),k->second,t,std::move(val)});
+  }
+  return out;
+}
+inline std::string LedgerRelationLabel(LedgerRelationKind k){
+  switch(k){
+    case LedgerRelationKind::kTextEq:return "文字一致";case LedgerRelationKind::kTextNe:return "文字不一致";
+    case LedgerRelationKind::kNumEq:return "数値一致";case LedgerRelationKind::kNumLe:return "数値以下";case LedgerRelationKind::kNumGe:return "数値以上";
+    case LedgerRelationKind::kDateEq:return "日付一致";case LedgerRelationKind::kDateLe:return "日付以前";case LedgerRelationKind::kDateGe:return "日付以後";
+  }
+  return {};
+}
+// nullopt means not assessable, never pass (even for two empty values).
+inline std::optional<bool> LedgerRelationPass(std::string_view a,std::string_view b,LedgerRelationKind k){
+  if(LedgerBlank(a)||LedgerBlank(b))return {};
+  if(k==LedgerRelationKind::kTextEq)return a==b;
+  if(k==LedgerRelationKind::kTextNe)return a!=b;
+  if(k==LedgerRelationKind::kNumEq||k==LedgerRelationKind::kNumLe||k==LedgerRelationKind::kNumGe){
+    auto x=GroupDecimalParse(a),y=GroupDecimalParse(b);if(!x||!y)return {};
+    const int cmp=GroupCompare(*x,*y);
+    return k==LedgerRelationKind::kNumEq?cmp==0:k==LedgerRelationKind::kNumLe?cmp<=0:cmp>=0;
+  }
+  auto x=LatestCalendarDate(a),y=LatestCalendarDate(b);if(!x||!y)return {};
+  return k==LedgerRelationKind::kDateEq?*x==*y:k==LedgerRelationKind::kDateLe?*x<=*y:*x>=*y;
+}
 inline LedgerAuditResult AuditLedger(std::string_view input,const LedgerAuditOptions& o) {
   LedgerAuditResult r;
   auto fail=[&](std::string e,size_t row=0){r={};r.error=std::move(e);r.error_row=row;return r;};
@@ -7595,15 +7786,19 @@ inline LedgerAuditResult AuditLedger(std::string_view input,const LedgerAuditOpt
   const auto types=LedgerRules(o.format_rules,width);
   const auto allowed=LedgerAllowedValues(o.allowed_values_tsv,width);
   const auto conditional=LedgerConditionalRequired(o.conditional_required_tsv,width);
+  const auto relations=LedgerRelations(o.row_relations_tsv,width);
   if(!req||!unique)return fail("columns");
   if(!types)return fail("rules");
   if(!allowed)return fail("allowed");
   if(!conditional)return fail("conditional");
-  if(req->empty()&&unique->empty()&&types->empty()&&allowed->empty()&&conditional->empty())return fail("no_checks");
+  if(!relations)return fail("relations");
+  if(req->empty()&&unique->empty()&&types->empty()&&allowed->empty()&&conditional->empty()&&relations->empty())return fail("no_checks");
   if(width+3>256||rows.size()>4096)return fail("limit");
   r.input_rows=rows.size()-first;
   std::vector<std::vector<std::string>> problems(rows.size());
   std::map<TableRow,std::vector<size_t>> keys;
+  struct RelationCount{size_t passed=0,failed=0,unknown=0,skipped=0;};
+  std::vector<RelationCount> relation_counts(relations->size());
   auto col_text=[](size_t c){return "第"+std::to_string(c+1)+"列";};
   for(size_t i=first;i<rows.size();++i){
     const auto& row=rows[i];auto& issue=problems[i];
@@ -7619,6 +7814,23 @@ inline LedgerAuditResult AuditLedger(std::string_view input,const LedgerAuditOpt
       issue.push_back("条件付き必須空欄:"+col_text(c));++r.conditional_missing;missing_condition=true;
     }
     if(missing_condition)++r.conditional_issue_rows;
+    bool relation_issue=false;
+    for(size_t ri=0;ri<relations->size();++ri){
+      const auto& rule=(*relations)[ri];auto& rc=relation_counts[ri];
+      const auto label=col_text(rule.left)+" "+LedgerRelationLabel(rule.kind)+" "+col_text(rule.right);
+      // An empty trigger value is unknown, not an assertion that the rule is inactive.
+      if(rule.trigger<width&&LedgerBlank(row[rule.trigger])){
+        ++r.relations_unknown;++r.relations_checked;++rc.unknown;relation_issue=true;
+        issue.push_back("列間検査の条件空欄:"+col_text(rule.trigger)+" ("+label+")");continue;
+      }
+      if(rule.trigger<width&&row[rule.trigger]!=rule.value){++r.relations_skipped;++rc.skipped;continue;}
+      ++r.relations_checked;
+      auto verdict=LedgerRelationPass(row[rule.left],row[rule.right],rule.kind);
+      if(!verdict){++r.relations_unknown;++rc.unknown;relation_issue=true;issue.push_back("列間比較不能:"+label);}
+      else if(!*verdict){++r.relations_failed;++rc.failed;relation_issue=true;issue.push_back("列間条件不一致:"+label);}
+      else {++r.relations_passed;++rc.passed;}
+    }
+    if(relation_issue)++r.relations_issue_rows;
     if(!unique->empty()){
       TableRow key;bool blank_key=false,invalid_key=false;
       for(size_t c:*unique){
@@ -7667,6 +7879,15 @@ inline LedgerAuditResult AuditLedger(std::string_view input,const LedgerAuditOpt
       if(target.size()>kLimit)return false;
     }return true;
   };
+  if(!relations->empty()){
+    if(!append(r.relations_report,{"左列","比較","右列","条件列","条件値","一致","不一致","比較不能","条件外"}))return fail("limit");
+    for(size_t i=0;i<relations->size();++i){
+      const auto& q=(*relations)[i];const auto& c=relation_counts[i];
+      TableRow line={std::to_string(q.left+1),LedgerRelationLabel(q.kind),std::to_string(q.right+1),
+        q.trigger==width?"":std::to_string(q.trigger+1),q.value,std::to_string(c.passed),std::to_string(c.failed),std::to_string(c.unknown),std::to_string(c.skipped)};
+      if(!append(r.relations_report,line))return fail("limit");
+    }
+  }
   TableRow heading={"原表レコード","判定","確認内容"};
   if(o.header)heading.insert(heading.end(),rows.front().begin(),rows.front().end());
   else for(size_t c=0;c<width;++c)heading.push_back(col_text(c));

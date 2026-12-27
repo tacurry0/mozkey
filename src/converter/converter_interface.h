@@ -243,6 +243,10 @@ class ConverterInterface {
     return false;
   }
 
+  virtual bool ConfirmRekeyNativeAdjectiveKu(const Segment& stem) const {
+    return false;
+  }
+
   // Clear segments and keep the context
   virtual void CancelConversion(Segments* segments) const = 0;
 
