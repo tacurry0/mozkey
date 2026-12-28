@@ -275,6 +275,8 @@ std::string GetMozcToolCommand(TipLangBarCallback::ItemId menu_id) {
       return "word_register_dialog";
     case TipLangBarCallback::kRekeyAssistant:
       return "rekey_assistant";
+    case TipLangBarCallback::kRekeyInputTools:
+      return "rekey_input_tools";
     case TipLangBarCallback::kAbout:
       // Open the about dialog.
       return "about_dialog";
@@ -1010,6 +1012,7 @@ class TipTextServiceImpl
       case TipLangBarCallback::kDictionary:
       case TipLangBarCallback::kWordRegister:
       case TipLangBarCallback::kRekeyAssistant:
+      case TipLangBarCallback::kRekeyInputTools:
       case TipLangBarCallback::kAbout:
         return SpawnTool(GetMozcToolCommand(menu_id));
       case TipLangBarCallback::kHelp:

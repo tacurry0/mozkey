@@ -88,6 +88,7 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"ソフトウェア版点検 バージョン 製品版 最低版 基準版 インベントリ version inventory audit"},
   {3,"容量単位一括換算 容量 バイト bytes TB TiB GB GiB 単位 正規化 capacity normalization"},
   {0,"見えない文字 点検 不可視文字 ゼロ幅 BOM 全角 半角 空白 NBSP Unicode 文字コード 文字化け bidi whitespace invisible audit"},
+  {3,"多段見出し 平坦化 結合セル 表 台帳 Excel 複数行 ヘッダー 階層 空欄 列名 multirow header flatten merged cells"},
 };
 // Explicit pin preferences only. The page ids are stable; appending
 // a tool never changes the meaning of existing pins. No use/visit history.
@@ -362,6 +363,110 @@ class InlinePhraseCollector {
   std::vector<std::string> values_;
   std::vector<std::string> readings_;
 };
+
+// Explicitly registered static personal phrases only. A physical internal
+// repeat or adjacent swap may repair a still-unfinished kana prefix. A
+// uniquely anchored single missing kana is a fallback for longer reads.
+// A final fallback accepts one explicit voicing/small-kana pair only, with
+// three witnessed kana on both sides; never a general substitution or
+// complete reading. Existing exact and native
+// converted surfaces take priority in the caller.
+struct PersonalPhrasePrefix {
+  std::string_view reading,value;
+  bool favorite=false;
+};
+inline std::vector<std::string> PersonalTypoPhrasePredictions(
+    std::string_view typed,std::string_view native,
+    std::span<const PersonalPhrasePrefix> entries) {
+  constexpr size_t k=3;
+  if(typed!=native||!InlineReading(typed)||typed.size()<6*k||typed.size()>96||
+     entries.empty()||entries.size()>500)return {};
+  for(const auto& seed:kInlinePhrases)
+    if(std::string_view(seed.key).starts_with(typed))return {};
+  for(const auto& seed:kTemplates)
+    if(std::string_view(seed.key).starts_with(typed))return {};
+  for(const auto& e:entries)
+    if(InlineReading(e.reading)&&e.reading.starts_with(typed))return {};
+  std::set<std::string> corrected;
+  for(size_t i=2*k;i+2*k<typed.size();i+=k){
+    if(i>=3*k&&typed.substr(i,k)==typed.substr(i-k,k))
+      corrected.emplace(std::string(typed.substr(0,i))+std::string(typed.substr(i+k)));
+    if(i+4*k<=typed.size()&&typed.substr(i,k)!=typed.substr(i+k,k)){
+      std::string swap(typed);
+      for(size_t j=0;j<k;++j)std::swap(swap[i+j],swap[i+k+j]);
+      corrected.insert(std::move(swap));
+    }
+  }
+  std::string prefix;
+  for(const auto& c:corrected)for(const auto& e:entries){
+    if(!InlineReading(e.reading)||!e.reading.starts_with(c))continue;
+    // Exact or one-kana-short reading after repair is not an unfinished
+    // two-kana completion; don't offer anything under that ambiguity.
+    if(e.reading.size()<c.size()+2*k)return {};
+    if(!prefix.empty()&&prefix!=c)return {};
+    prefix=c;
+  }
+  // Preserve the repeat/swap candidate and ambiguity behavior above.
+  // Only if no such prefix exists, match one omitted kana directly against
+  // the user's registered readings; do not enumerate or infer vocabulary.
+  if(prefix.empty()&&typed.size()>=9*k&&typed.size()+k<=96){
+    for(const auto& e:entries){
+      if(!InlineReading(e.reading)||e.reading.size()<typed.size()+k)continue;
+      const auto repaired=e.reading.substr(0,typed.size()+k);
+      bool hit=false;
+      for(size_t i=3*k;i+3*k<=typed.size();i+=k){
+        if(repaired.substr(0,i)==typed.substr(0,i)&&repaired.substr(i+k)==typed.substr(i)){
+          hit=true;break;
+        }
+      }
+      if(!hit)continue;
+      // A complete or only one-kana-short registration is ambiguous; it
+      // can be a real reading, not a safe unfinished completion.
+      if(e.reading.size()<repaired.size()+2*k)return {};
+      if(!prefix.empty()&&prefix!=repaired)return {};
+      prefix.assign(repaired);
+    }
+  }
+  // After repeat/swap and omission have had their original priority,
+  // accept another user-owned unfinished reading only when one witnessed
+  // kana differs by a standard modifier (dakuten, handakuten, small kana).
+  // The word itself is never inferred, and a complete/one-short reading
+  // or competing repaired prefix blocks every alternative.
+  if(prefix.empty()&&typed.size()>=8*k){
+    const auto modifier=[](std::string_view a,std::string_view b){
+      if(a==b||a.size()!=k||b.size()!=k)return false;
+      for(std::string_view group:{"かが","きぎ","くぐ","けげ","こご",
+          "さざ","しじ","すず","せぜ","そぞ","ただ","ちぢ","つづ","てで","とど",
+          "はばぱ","ひびぴ","ふぶぷ","へべぺ","ほぼぽ",
+          "あぁ","いぃ","うぅ","えぇ","おぉ","やゃ","ゆゅ","よょ","つっ","わゎ","うゔ"}){
+        bool has_a=false,has_b=false;
+        for(size_t i=0;i<group.size();i+=k){
+          has_a|=group.substr(i,k)==a;has_b|=group.substr(i,k)==b;
+        }
+        if(has_a&&has_b)return true;
+      }
+      return false;
+    };
+    for(const auto& e:entries){
+      if(!InlineReading(e.reading)||e.reading.size()<typed.size())continue;
+      const auto repaired=e.reading.substr(0,typed.size());
+      if(repaired==typed)continue; // already blocked by exact-reading check
+      size_t i=0;
+      while(i<typed.size()&&typed.substr(i,k)==repaired.substr(i,k))i+=k;
+      if(i<3*k||i+4*k>typed.size()||
+         !modifier(typed.substr(i,k),repaired.substr(i,k))||
+         typed.substr(i+k)!=repaired.substr(i+k))continue;
+      if(e.reading.size()<repaired.size()+2*k)return {};
+      if(!prefix.empty()&&prefix!=repaired)return {};
+      prefix.assign(repaired);
+    }
+  }
+  if(prefix.empty())return {};
+  InlinePhraseCollector picks(prefix);
+  for(bool favorite:{true,false})for(const auto& e:entries)
+    if(e.favorite==favorite)picks.Offer(e.reading,e.value);
+  return picks.values();
+}
 
 // Productive continuation of unfinished grammatical endings. Unlike fixed
 // catalog phrases, this works with an arbitrary already-converted subject or
@@ -11345,6 +11450,102 @@ inline UnicodeAuditResult AuditUnicodeText(std::string_view source,const Unicode
   }
   r.lines=source.empty()?0:line;r.affected_lines=affected.size();
   for(const auto& [name,count]:totals)r.summary+='\n'+name+'\t'+std::to_string(count.first)+'\t'+std::to_string(count.second);
+  return r;
+}
+
+
+// Explicitly flatten pasted hierarchical spreadsheet headings. Only the
+// designated header records can change: all body cells survive byte-for-byte
+// inside their parsed field representation. No inference from data rows.
+struct MultiHeaderOptions {
+  bool csv=false, fill_horizontal=false, qualify_ambiguous=false;
+  size_t header_rows=2;
+  std::string separator=" / ";
+};
+struct MultiHeaderResult {
+  std::string text,audit,error;
+  size_t data_rows=0,columns=0,filled=0,blank=0,duplicate=0,qualified=0,error_row=0;
+  bool formula_like=false,audit_formula_like=false,ready=false;
+};
+inline MultiHeaderResult FlattenMultiHeader(std::string_view input,const MultiHeaderOptions& o={}){
+  MultiHeaderResult r;
+  auto fail=[](std::string error,size_t row=0){MultiHeaderResult x;x.error=std::move(error);x.error_row=row;return x;};
+  if(o.header_rows<1||o.header_rows>8||o.separator.empty()||o.separator.size()>32||
+     o.separator.find_first_of("\t\r\n")!=o.separator.npos||!DiffScalarOffsets(o.separator))return fail("見出し設定");
+  const auto parsed=ParseTable(input,o.csv?',':'\t');
+  if(!parsed.error.empty())return fail(parsed.error);
+  const auto& rows=parsed.rows;
+  if(rows.size()<=o.header_rows)return fail("見出し行とデータ行が必要");
+  const auto width=rows.front().size();
+  if(!width)return fail("列がありません");
+  for(size_t i=0;i<rows.size();++i){
+    if(rows[i].size()!=width)return fail("列数不一致",i+1);
+    for(const auto& v:rows[i])if(!DiffScalarOffsets(v))return fail("UTF-8形式",i+1);
+  }
+  r.data_rows=rows.size()-o.header_rows;r.columns=width;
+  TableRow labels(width),carry(o.header_rows);
+  std::vector<size_t> inherited(width);
+  std::map<std::string,size_t> count;
+  auto blank=[](std::string_view s){return LedgerBlank(s);};
+  for(size_t c=0;c<width;++c){
+    std::string previous;
+    for(size_t h=0;h<o.header_rows;++h){
+      const auto& v=rows[h][c];
+      if(!v.empty()){
+        carry[h]=v;
+        // A new explicit ancestor is a boundary. Never fill a subordinate
+        // label from the preceding group, even if its name was identical.
+        for(size_t j=h+1;j<o.header_rows;++j)carry[j].clear();
+      }
+      const auto& label=(o.fill_horizontal&&v.empty())?carry[h]:v;
+      if(v.empty()&&!label.empty()){++r.filled;++inherited[c];}
+      if(blank(label)||label==previous)continue;
+      if(!labels[c].empty())labels[c]+=o.separator;
+      labels[c]+=label;previous=label;
+    }
+    if(blank(labels[c])){labels[c].clear();++r.blank;}
+    else ++count[labels[c]];
+  }
+  for(const auto& label:labels)if(!label.empty()&&count[label]>1)++r.duplicate;
+  TableRow finals=labels;std::set<std::string> occupied;
+  for(const auto& label:labels)if(!label.empty())occupied.insert(label);
+  std::vector<std::string> statuses(width);
+  for(size_t c=0;c<width;++c){
+    const bool missing=labels[c].empty(),dup=!missing&&count[labels[c]]>1;
+    statuses[c]=missing?"空欄":dup?"重複":inherited[c]?"左補完":"原文";
+    if(!(missing||dup)||!o.qualify_ambiguous)continue;
+    const std::string stem=(missing?"":labels[c]+" ")+"[列"+std::to_string(c+1)+"]";
+    auto qualified=stem;
+    for(size_t suffix=2;occupied.count(qualified);++suffix)qualified=stem+"("+std::to_string(suffix)+")";
+    occupied.insert(qualified);finals[c]=std::move(qualified);
+    statuses[c]+="・列番号付与";++r.qualified;
+  }
+  constexpr size_t cap=1048576;
+  auto append=[](std::string& out,const TableRow& fields,bool& formula)->bool{
+    if(!out.empty())out+='\n';
+    for(size_t j=0;j<fields.size();++j){
+      if(j)out+='\t';
+      const auto& field=fields[j];const auto first=field.find_first_not_of(" \t\r\n");
+      formula|=first!=field.npos&&std::string_view("=+-@").find(field[first])!=field.npos;
+      const bool quote=(fields.size()==1&&field.empty())||field.find_first_of("\t\r\n\"")!=field.npos;
+      if(quote)out+='"';
+      for(char ch:field){if(ch=='"')out+='"';out+=ch;if(out.size()>cap)return false;}
+      if(quote)out+='"';
+    }
+    return out.size()<=cap;
+  };
+  TableRow audit_head={"元列番号","状態","左補完数","平坦見出し","出力見出し"};
+  for(size_t h=0;h<o.header_rows;++h)audit_head.push_back("元見出し"+std::to_string(h+1));
+  if(!append(r.audit,audit_head,r.audit_formula_like))return fail("出力容量");
+  for(size_t c=0;c<width;++c){
+    TableRow row={std::to_string(c+1),statuses[c],std::to_string(inherited[c]),labels[c],finals[c]};
+    for(size_t h=0;h<o.header_rows;++h)row.push_back(rows[h][c]);
+    if(!append(r.audit,row,r.audit_formula_like))return fail("出力容量");
+  }
+  r.ready=o.qualify_ambiguous||(r.blank==0&&r.duplicate==0);
+  if(!r.ready)return r;
+  if(!append(r.text,finals,r.formula_like))return fail("出力容量");
+  for(size_t i=o.header_rows;i<rows.size();++i)if(!append(r.text,rows[i],r.formula_like))return fail("出力容量",i+1);
   return r;
 }
 

@@ -100,7 +100,20 @@ bool SafePreview(const QString& task, const QString& result) {
 
 bool SafeResultPreview(const QString& task,const QString& result,
                        const QString& original,const QString& private_terms){
-  if(!OllamaTaskIsProtectedTranslation(task.toStdString())||private_terms.isEmpty())
+  const auto id=task.toStdString();
+  if(OllamaTaskCjkLiteralTerms(id)&&!OllamaTaskIsProtectedTranslation(id)){
+    // Business editing, summarizing, email and bullet candidates promise
+    // exact ordered values. Maintain that promise even after a manual edit
+    // or a selective diff acceptance, not just after model restoration.
+    if(!SafePreview(task,result)||!SafeRuleSelection(task,original,private_terms)||
+       !SafeRuleSelection(task,result,private_terms))return false;
+    const auto before=original.toUtf8(),after=result.toUtf8(),terms=private_terms.toUtf8();
+    const auto literal=std::string_view(terms.constData(),terms.size());
+    const auto a=MaskOllamaTaskValues(id,std::string_view(before.constData(),before.size()),literal);
+    const auto b=MaskOllamaTaskValues(id,std::string_view(after.constData(),after.size()),literal);
+    return a&&b&&a->values==b->values;
+  }
+  if(!OllamaTaskIsProtectedTranslation(id)||private_terms.isEmpty())
     return SafePreview(task,result);
   // The ordinary script gate still applies, but not to exact protected names
   // restored locally. Deliberate user edits must retain this ordered set.
@@ -179,6 +192,48 @@ bool SafeRuleSelection(const QString& task, const QString& text, const QString& 
   return text.size() <= 12000 && text.toUtf8().size() <= 32768 &&
          Plain(text) &&
          !text.normalized(QString::NormalizationForm_KC).contains(secret);
+}
+
+ProtectedLiteralSelection AddProtectedLiterals(const QString& task,const QString& source,
+    const QString& existing,const QStringList& selected){
+  if(!OllamaTaskAcceptsLiteralTerms(task.toStdString())||selected.isEmpty()||selected.size()>16||
+     source.toUtf8().size()>4096||existing.toUtf8().size()>2048)return {};
+  const auto parse=[&](const QString& terms){
+    const auto utf=terms.toUtf8();
+    const std::string_view value(utf.constData(),utf.size());
+    return OllamaTaskEnglishSource(task.toStdString())?ParseOllamaEnglishTerms(value):ParseOllamaCjkTerms(value);
+  };
+  auto known=parse(existing);
+  if(!known)return {};
+  ProtectedLiteralSelection result;result.terms=existing;
+  for(const auto& term:selected){
+    const auto single=parse(term);
+    // Exactly one unmodified literal, not a list or an invisible suffix.
+    if(!single||single->size()!=1||QString::fromUtf8(single->front().data(),
+       static_cast<qsizetype>(single->front().size()))!=term||!source.contains(term))return {};
+    if(std::find(known->begin(),known->end(),single->front())!=known->end())continue;
+    if(known->size()>=16)return {};
+    if(!result.terms.isEmpty()&&!result.terms.endsWith(QChar('\n')))result.terms+=QChar('\n');
+    result.terms+=term;known->push_back(single->front());++result.added;
+  }
+  if(!SafeRuleSelection(task,source,result.terms))return {};
+  result.valid=true;return result;
+}
+QStringList QuotedProtectedLiterals(const QString& task,const QString& source,const QString& existing){
+  QStringList result;
+  if(!OllamaTaskAcceptsLiteralTerms(task.toStdString())||source.toUtf8().size()>4096)return result;
+  // An explicit quotation is only a candidate, never automatic protection.
+  // Ordinary phrases and nested/unbalanced quotations are not inferred.
+  static const QRegularExpression quote(QStringLiteral(R"REKEY(「([^「」『』\r\n]{1,48})」|『([^「」『』\r\n]{1,48})』|"([^"\r\n]{1,80})")REKEY"));
+  auto matches=quote.globalMatch(source);
+  while(matches.hasNext()&&result.size()<16){
+    const auto hit=matches.next();QString term;
+    for(int i=1;i<=3;++i)if(!hit.captured(i).isEmpty()){term=hit.captured(i);break;}
+    if(term.isEmpty()||result.contains(term))continue;
+    const auto plan=AddProtectedLiterals(task,source,existing,{term});
+    if(plan.valid&&plan.added==1)result.append(term);
+  }
+  return result;
 }
 
 QStringList Suggestions(const QString& task, const QString& source) {

@@ -545,6 +545,59 @@ TEST_F(RekeyLexiconRewriterTest, StructuredTechnicalClauseRetainsEveryTypedDigit
   }
 }
 
+TEST_F(RekeyLexiconRewriterTest, MixedStructuredListKeepsExistingTechnicalCandidates) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_enable_english_input_exceptions(true);
+  config_.set_preedit_method(config::Config::ROMAN);
+  config_.set_punctuation_method(config::Config::TOUTEN_KUTEN);
+  config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);
+  config_.set_use_spelling_correction(true);
+  config_.set_rekey_correction_level(4);
+  const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
+  composer::Composer composer(table,request_,config_);
+  std::vector<std::string> readings;
+  // All segment strings come from the actual default Roman composer;
+  // never reconstruct raw token digits from the native candidate.
+  for(std::string_view raw:{"fortigate","to","kb5143579",",","cve-2026-1001","wo","kakuninnsimasu"}){
+    const std::string before=composer.GetQueryForConversion();
+    for(char ch:raw){commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));}
+    const std::string after=composer.GetQueryForConversion();
+    ASSERT_TRUE(after.starts_with(before))<<raw;
+    readings.push_back(after.substr(before.size()));
+  }
+  ASSERT_EQ(readings[1],"と");
+  ASSERT_EQ(readings[3],"、");
+  ASSERT_EQ(readings[5],"を");
+  ASSERT_EQ(composer.GetRawString(),"fortigatetokb5143579,cve-2026-1001wokakuninnsimasu");
+  Segments segs;
+  for(size_t i=0;i<readings.size();++i){
+    auto* c=Add(segs,readings[i])->mutable_candidate(0);
+    c->value=readings[i];c->content_value=readings[i];
+    if(i==2||i==4)c->attributes|=converter::Attribute::NUMBER;
+  }
+  auto run=[&](){
+    auto req=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_)
+      .SetContext(context_).SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+    return rewriter_.Rewrite(req,&segs);
+  };
+  context_.set_is_private_input(true);EXPECT_FALSE(run());context_.Clear();
+  ASSERT_TRUE(run());
+  for(const auto& [index,want]:{std::pair{0,"FortiGate"},{2,"KB5143579"},{4,"CVE-2026-1001"}}){
+    const auto& part=segs.conversion_segment(index);
+    EXPECT_EQ(part.candidate(0).value,readings[index]);
+    EXPECT_EQ(part.candidate(2).value,want);
+    EXPECT_TRUE(part.candidate(2).ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(part.candidate(2).attributes&converter::Attribute::NO_LEARNING);
+    EXPECT_EQ(part.candidate(2).effective_converted_segment_count(),1);
+    if(index!=0)EXPECT_EQ(part.candidate(2).description,"Rekey 技術表記（文中）");
+  }
+  EXPECT_EQ(segs.conversion_segment(3).candidate(0).value,"、");
+  EXPECT_EQ(segs.conversion_segment(5).candidate(0).value,"を");
+  EXPECT_FALSE(run());
+}
+
 TEST_F(RekeyLexiconRewriterTest, PhysicalEmbeddedTechnicalTokenKeepsJapaneseParticle) {
   config_.set_enable_rekey_lexicon(true);
   config_.set_enable_english_input_exceptions(true);
@@ -644,6 +697,156 @@ TEST_F(RekeyLexiconRewriterTest, FusedPhysicalObjectMarkerOnlyWithCompletedNativ
   auto* user=config_.add_english_input_exceptions();
   user->set_input("snapshot");user->set_preferred("Snapshot");user->set_enabled(false);
   check(false);
+}
+
+TEST_F(RekeyLexiconRewriterTest, CandidateOnlyRegisteredEnglishKeepsExactJapaneseParticle) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_enable_english_input_exceptions(true);
+  config_.set_preedit_method(config::Config::ROMAN);
+  config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);
+  config_.set_rekey_correction_level(3);
+  config_.set_rekey_custom_english_typo_candidates(false);
+  auto* entry=config_.add_english_input_exceptions();
+  entry->set_input("labroutera");entry->set_preferred("LabRouterA");
+  entry->set_behavior(config::Config::EnglishInputException::CANDIDATE_ONLY);
+  entry->set_enabled(true);
+  const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
+  composer::Composer composer(table,request_,config_);
+  for(char ch:std::string("labroutera")){
+    commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));
+  }
+  const std::string term=composer.GetQueryForConversion();
+  const size_t length=composer.GetLength();
+  for(char ch:std::string("wokakuninnsimasu")){
+    commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));
+  }
+  ASSERT_EQ(composer.GetQueryForConversion(),term+"をかくにんします");
+  ASSERT_EQ(composer.GetRawSubString(0,length),"labroutera");
+  ASSERT_EQ(composer.GetRawSubString(length,1),"wo");
+  for(bool attached:{false,true}){
+    Segments segments;
+    auto* first=Add(segments,term+(attached?"を":""));
+    auto* native=first->mutable_candidate(0);
+    native->value=term+(attached?"を":"");
+    native->content_key=native->content_value=term;
+    if(!attached)Add(segments,"を")->mutable_candidate(0)->value="を";
+    auto* tail=Add(segments,"かくにんします");tail->mutable_candidate(0)->value="確認します";
+    const auto run=[&](){
+      const auto req=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_)
+        .SetContext(context_).SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+      return rewriter_.Rewrite(req,&segments);
+    };
+    context_.set_is_private_input(true);EXPECT_FALSE(run());context_.Clear();
+    config_.mutable_english_input_exceptions(0)->set_enabled(false);EXPECT_FALSE(run());
+    config_.mutable_english_input_exceptions(0)->set_enabled(true);
+    config_.mutable_english_input_exceptions(0)->set_behavior(config::Config::EnglishInputException::AUTO_ASCII);
+    EXPECT_FALSE(run());
+    config_.mutable_english_input_exceptions(0)->set_behavior(config::Config::EnglishInputException::CANDIDATE_ONLY);
+    auto* alias=config_.add_english_input_exceptions();
+    alias->set_input("unrelatedalias");alias->set_preferred("LabRouterA");
+    alias->set_enabled(true);alias->set_behavior(config::Config::EnglishInputException::CANDIDATE_ONLY);
+    EXPECT_FALSE(run());config_.mutable_english_input_exceptions()->RemoveLast();
+    first->mutable_candidate(1)->attributes|=converter::Attribute::NO_MODIFICATION;
+    EXPECT_FALSE(run());first->mutable_candidate(1)->attributes=0;
+    ASSERT_TRUE(run())<<term<<" attached="<<attached;
+    EXPECT_EQ(first->candidate(0).value,term+(attached?"を":""));
+    EXPECT_EQ(first->candidate(2).value,attached?"LabRouterAを":"LabRouterA");
+    EXPECT_EQ(first->candidate(2).content_value,"LabRouterA");
+    EXPECT_EQ(first->candidate(2).description,"Rekey 英字表記（個人・文中）");
+    EXPECT_TRUE(first->candidate(2).ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(first->candidate(2).attributes&converter::Attribute::NO_LEARNING);
+    EXPECT_EQ(tail->candidate(0).value,"確認します");
+    EXPECT_FALSE(run());
+  }
+  // An explicitly registered technical surface is exact only. The
+  // same physical term/particle is preserved, including the chosen ID.
+  config_.mutable_english_input_exceptions(0)->set_preferred("LAB-0017");
+  Segments notation;
+  auto* first=Add(notation,term+"を");
+  first->mutable_candidate(0)->value=term+"を";
+  first->mutable_candidate(0)->content_key=term;
+  first->mutable_candidate(0)->content_value=term;
+  auto* tail=Add(notation,"かくにんします");tail->mutable_candidate(0)->value="確認します";
+  const auto run_notation=[&](){
+    const auto req=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_)
+        .SetContext(context_).SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+    return rewriter_.Rewrite(req,&notation);
+  };
+  config_.mutable_english_input_exceptions(0)->set_preferred("https://x.invalid");
+  EXPECT_FALSE(run_notation());
+  config_.mutable_english_input_exceptions(0)->set_preferred("LAB-0017");
+  ASSERT_TRUE(run_notation());
+  EXPECT_EQ(first->candidate(0).value,term+"を");
+  EXPECT_EQ(first->candidate(2).value,"LAB-0017を");
+  EXPECT_EQ(first->candidate(2).content_value,"LAB-0017");
+  EXPECT_EQ(tail->candidate(0).value,"確認します");
+  EXPECT_FALSE(run_notation());
+}
+
+TEST_F(RekeyLexiconRewriterTest, UserOwnedEnglishTypoInJapaneseClauseUsesExactOwner) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_enable_english_input_exceptions(true);
+  config_.set_preedit_method(config::Config::ROMAN);
+  config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);
+  config_.set_use_spelling_correction(true);
+  config_.set_rekey_correction_level(4);
+  auto* entry=config_.add_english_input_exceptions();
+  entry->set_input("labroutera");entry->set_preferred("LabRouterA");
+  entry->set_behavior(config::Config::EnglishInputException::CANDIDATE_ONLY);
+  entry->set_enabled(true);
+  const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
+  composer::Composer composer(table,request_,config_);
+  for(char ch:std::string("labrotuera")){
+    commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));
+  }
+  const std::string term=composer.GetQueryForConversion();
+  const size_t length=composer.GetLength();
+  for(char ch:std::string("wokakuninnsimasu")){
+    commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));
+  }
+  ASSERT_EQ(composer.GetQueryForConversion(),term+"をかくにんします");
+  ASSERT_EQ(composer.GetRawSubString(0,length),"labrotuera");
+  ASSERT_EQ(composer.GetRawSubString(length,1),"wo");
+  for(bool attached:{false,true}){
+    Segments segments;
+    auto* first=Add(segments,term+(attached?"を":""));
+    auto* native=first->mutable_candidate(0);
+    native->value=term+(attached?"を":"");
+    native->content_key=native->content_value=term;
+    if(!attached)Add(segments,"を")->mutable_candidate(0)->value="を";
+    auto* tail=Add(segments,"かくにんします");tail->mutable_candidate(0)->value="確認します";
+    const auto run=[&](){
+      const auto req=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_)
+        .SetContext(context_).SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+      return rewriter_.Rewrite(req,&segments);
+    };
+    config_.set_rekey_custom_english_typo_candidates(false);EXPECT_FALSE(run());
+    config_.set_rekey_custom_english_typo_candidates(true);
+    config_.set_rekey_correction_level(3);EXPECT_FALSE(run());
+    config_.set_rekey_correction_level(4);
+    context_.set_is_private_input(true);EXPECT_FALSE(run());context_.Clear();
+    config_.mutable_english_input_exceptions(0)->set_enabled(false);EXPECT_FALSE(run());
+    config_.mutable_english_input_exceptions(0)->set_enabled(true);
+    auto* alias=config_.add_english_input_exceptions();
+    alias->set_input("unrelatedalias");alias->set_preferred("LabRouterA");
+    alias->set_enabled(true);alias->set_behavior(config::Config::EnglishInputException::CANDIDATE_ONLY);
+    EXPECT_FALSE(run());config_.mutable_english_input_exceptions()->RemoveLast();
+    first->mutable_candidate(1)->attributes|=converter::Attribute::NO_MODIFICATION;
+    EXPECT_FALSE(run());first->mutable_candidate(1)->attributes=0;
+    ASSERT_TRUE(run())<<term<<" attached="<<attached;
+    EXPECT_EQ(first->candidate(0).value,term+(attached?"を":""));
+    EXPECT_EQ(first->candidate(2).value,attached?"LabRouterAを":"LabRouterA");
+    EXPECT_EQ(first->candidate(2).content_value,"LabRouterA");
+    EXPECT_EQ(first->candidate(2).description,"Rekey 英字補正（個人・文中）");
+    EXPECT_TRUE(first->candidate(2).ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(first->candidate(2).attributes&converter::Attribute::NO_LEARNING);
+    EXPECT_EQ(tail->candidate(0).value,"確認します");
+    EXPECT_FALSE(run());
+  }
 }
 
 TEST_F(RekeyLexiconRewriterTest, UserOwnedEnglishTypoRequiresExplicitOptIn) {

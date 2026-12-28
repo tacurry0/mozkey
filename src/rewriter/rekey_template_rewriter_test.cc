@@ -157,6 +157,116 @@ TEST(RekeyTemplateRewriterTest, PersonalPhrasesPredictWithoutReplacingTop) {
   EXPECT_FALSE(rewriter.Rewrite(request, &segments));
 }
 
+TEST(RekeyTemplateRewriterTest, PersonalPhraseTypoPredictionIsBoundedAndOptional) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;
+  cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  cfg.set_use_spelling_correction(true);cfg.set_enable_rekey_lexicon(false);
+  for(const auto* value:{"定期連絡を行いました。","定期連絡の確認をお願いします。","複数行\nコピー専用"}){
+    auto* row=cfg.add_rekey_phrases();row->set_reading("ていきれんらくかくにんしました");
+    row->set_phrase(value);
+  }
+  cfg.mutable_rekey_phrases(1)->set_favorite(true);
+  commands::Context context;commands::Request style;
+  auto run=[&](std::string key,std::string top,bool expect,std::string prefix=""){
+    Segments s;AddSegment(&s,key);
+    auto* part=s.mutable_conversion_segment(0);
+    part->mutable_candidate(0)->value=top;
+    const auto req=ConversionRequestBuilder().SetConfig(cfg).SetContext(context).SetRequest(style)
+      .SetRequestType(ConversionRequest::SUGGESTION).SetKey(key).Build();
+    rewriter.Rewrite(req,&s);
+    EXPECT_EQ(part->candidate(0).value,top);
+    std::vector<std::string> picks;
+    for(size_t i=1;i<part->candidates_size();++i){
+      const auto& c=part->candidate(i);
+      if(c.value!=prefix+"定期連絡の確認をお願いします。"&&c.value!=prefix+"定期連絡を行いました。")continue;
+      EXPECT_EQ(c.key,key);EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);picks.push_back(c.value);
+    }
+    if(expect){
+      ASSERT_EQ(picks.size(),2);
+      EXPECT_EQ(picks[0],prefix+"定期連絡の確認をお願いします。");
+      EXPECT_EQ(picks[1],prefix+"定期連絡を行いました。");
+      EXPECT_FALSE(rewriter.Rewrite(req,&s));
+    }else EXPECT_TRUE(picks.empty());
+  };
+  const std::string key="ていきれれんらく";
+  run(key,key,true);
+  run("けんしょう。"+key,"検証。"+key,true,"検証。");
+  run(key,"定期連絡",false);
+  cfg.set_rekey_correction_level(3);run(key,key,false);
+  cfg.set_rekey_correction_level(4);context.set_is_private_input(true);run(key,key,false);
+  context.Clear();style.set_rekey_app_style(2);run(key,key,false);style.set_rekey_app_style(0);
+  auto* exact=cfg.add_rekey_phrases();exact->set_reading(key+"です");exact->set_phrase("明示した登録を優先。");
+  run(key,key,false);
+}
+
+TEST(RekeyTemplateRewriterTest, PersonalPhraseLongOmissionIsAnExplicitFallback) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;
+  cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  cfg.set_use_spelling_correction(true);cfg.set_enable_rekey_lexicon(false);
+  auto* phrase=cfg.add_rekey_phrases();phrase->set_reading("ていきれんらくかくにんしました");phrase->set_phrase("定期連絡を確認しました。");
+  commands::Context context;commands::Request style;
+  const std::string typed="ていきれらくかくにん";  // internal omission of ん
+  auto run=[&](std::string key,std::string native,bool expect,std::string prefix=""){
+    Segments segments;AddSegment(&segments,key);
+    auto* part=segments.mutable_conversion_segment(0);part->mutable_candidate(0)->value=native;
+    const auto request=ConversionRequestBuilder().SetConfig(cfg).SetContext(context).SetRequest(style)
+      .SetRequestType(ConversionRequest::SUGGESTION).SetKey(key).Build();
+    rewriter.Rewrite(request,&segments);EXPECT_EQ(part->candidate(0).value,native);
+    bool found=false;
+    for(size_t i=1;i<part->candidates_size();++i){
+      const auto& c=part->candidate(i);if(c.value!=prefix+"定期連絡を確認しました。")continue;
+      found=true;EXPECT_EQ(c.key,key);EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+    }
+    EXPECT_EQ(found,expect);
+  };
+  run(typed,typed,true);
+  run("けんしょう。"+typed,"検証。"+typed,true,"検証。");
+  run(typed,"定期連絡",false);
+  cfg.set_rekey_correction_level(3);run(typed,typed,false);cfg.set_rekey_correction_level(4);
+  context.set_is_private_input(true);run(typed,typed,false);context.Clear();
+  auto* conflict=cfg.add_rekey_phrases();conflict->set_reading("ていきれすらくかくにんしました");conflict->set_phrase("別の明示登録。");
+  run(typed,typed,false);
+}
+
+TEST(RekeyTemplateRewriterTest, PersonalPhraseModifierFallbackRemainsExplicit) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;
+  cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  cfg.set_use_spelling_correction(true);cfg.set_enable_rekey_lexicon(false);
+  auto* phrase=cfg.add_rekey_phrases();
+  phrase->set_reading("ていきれんらくかくにんしました");
+  phrase->set_phrase("定期連絡を確認しました。");
+  commands::Context context;commands::Request style;
+  const std::string typed="ていきれんらくがくにん";
+  auto run=[&](std::string key,std::string native,bool expect,std::string prefix=""){
+    Segments segments;AddSegment(&segments,key);
+    auto* part=segments.mutable_conversion_segment(0);part->mutable_candidate(0)->value=native;
+    const auto request=ConversionRequestBuilder().SetConfig(cfg).SetContext(context).SetRequest(style)
+      .SetRequestType(ConversionRequest::SUGGESTION).SetKey(key).Build();
+    rewriter.Rewrite(request,&segments);EXPECT_EQ(part->candidate(0).value,native);
+    bool found=false;
+    for(size_t i=1;i<part->candidates_size();++i){
+      const auto& c=part->candidate(i);if(c.value!=prefix+"定期連絡を確認しました。")continue;
+      found=true;EXPECT_EQ(c.key,key);EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+      EXPECT_FALSE(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    }
+    EXPECT_EQ(found,expect);
+  };
+  run(typed,typed,true);
+  run("けんしょう。"+typed,"検証。"+typed,true,"検証。");
+  run(typed,"定期連絡",false);
+  run("ていきれんらくなくにん","ていきれんらくなくにん",false);
+  cfg.set_rekey_correction_level(3);run(typed,typed,false);cfg.set_rekey_correction_level(4);
+  context.set_is_private_input(true);run(typed,typed,false);context.Clear();
+  auto* exact=cfg.add_rekey_phrases();exact->set_reading(typed+"です");exact->set_phrase("明示登録を優先。");
+  run(typed,typed,false);
+}
+
 TEST(RekeyTemplateRewriterTest, SharedBudgetKeepsExistingPredictionOrder) {
   RekeyTemplateRewriter rewriter;
   config::Config cfg;
@@ -2103,7 +2213,8 @@ TEST(RekeyToolsTest, CompositeKeyAuditReturnsExactWholeRowsAndGroups) {
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
   std::vector<int> expected_ids;
-  for(int id=0;id<62;++id)expected_ids.push_back(id);
+  for(int id=0;id<63;++id)expected_ids.push_back(id);
+  EXPECT_EQ(FindToolNavigation(3,"多段見出し flatten"),(std::vector<int>{62}));
   EXPECT_EQ(FindToolNavigation(-1,""),expected_ids);
   EXPECT_EQ(FindToolNavigation(2,"復元時刻の照合 restore point"),(std::vector<int>{49}));
   EXPECT_EQ(FindToolNavigation(0,"文書の用語統一 terminology"),(std::vector<int>{50}));
@@ -2577,6 +2688,28 @@ TEST(RekeyToolsTest, NominalAttributionAndConnectivePrediction) {
   EXPECT_TRUE(c.values().empty());
 }
 
+TEST(RekeyToolsTest, MultiHeaderPreservesDataAndRequiresExplicitAmbiguityResolution) {
+  using namespace rekey_tools;
+  MultiHeaderOptions o;o.header_rows=3;o.fill_horizontal=true;
+  auto r=FlattenMultiHeader("A\t\tB\t\nA1\t\t\tB2\nX\tY\tZ\tQ\n001\t002\t003\t004",o);
+  ASSERT_TRUE(r.ready);EXPECT_EQ(r.filled,3);
+  auto table=ParseTable(r.text,'\t');ASSERT_EQ(table.rows.size(),2);
+  EXPECT_EQ(table.rows[0],(TableRow{"A / A1 / X","A / A1 / Y","B / Z","B / B2 / Q"}));
+  EXPECT_EQ(table.rows[1],(TableRow{"001","002","003","004"}));
+  o={};
+  const std::string amb="A\tA\t\tA [列1]\n\t\t\t\n001\t\t-3\t  ";
+  r=FlattenMultiHeader(amb,o);EXPECT_FALSE(r.ready);EXPECT_TRUE(r.text.empty());
+  EXPECT_EQ(r.blank,1);EXPECT_EQ(r.duplicate,2);EXPECT_FALSE(r.audit.empty());
+  o.qualify_ambiguous=true;r=FlattenMultiHeader(amb,o);ASSERT_TRUE(r.ready);EXPECT_EQ(r.qualified,3);
+  EXPECT_TRUE(r.formula_like);table=ParseTable(r.text,'\t');ASSERT_EQ(table.rows.size(),2);
+  EXPECT_EQ(table.rows[0],(TableRow{"A [列1](2)","A [列2]","[列3]","A [列1]"}));
+  EXPECT_EQ(table.rows[1],(TableRow{"001","","-3","  "}));
+  o={};o.csv=true;
+  r=FlattenMultiHeader("端末,容量\nID,GB\n001,\"1.5\n2.5\"",o);
+  ASSERT_TRUE(r.ready);table=ParseTable(r.text,'\t');ASSERT_EQ(table.rows.size(),2);
+  EXPECT_EQ(table.rows[1],(TableRow{"001","1.5\n2.5"}));
+  EXPECT_FALSE(FlattenMultiHeader("A,B\nX,Y\n001",o).ready);
+}
 TEST(RekeyToolsTest, UnicodeAuditKeepsOriginalAndProtectedScalars) {
   using namespace rekey_tools;
   const std::string s="ＡＢ\u00a0C\u200b  \r\n👩\u200d💻\u202e";

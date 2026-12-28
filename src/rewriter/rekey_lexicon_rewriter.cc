@@ -173,12 +173,14 @@ bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
   for(const auto& rule:request.config().rekey_typo_rules())
     if(!rule.typed().empty()&&reading.find(rule.typed())!=std::string_view::npos)allow_typo=false;
   auto matches = rekey::FindEmbeddedIT(units,allow_typo);
-  bool raw_embedded=false,structured_embedded=false;
-  // Only when the established phonetic catalog has no candidate. Exact
-  // composer offsets and raw reconstruction must prove every unit.
+  bool raw_embedded=false;
+  size_t structured_begin=static_cast<size_t>(-1);
+  // Existing ordinary IT suggestions retain priority. Exact structured
+  // list items may coexist only when their witnessed spans are disjoint.
+  // Exact composer offsets and raw reconstruction must prove every unit.
   const auto& composer=request.composer();
   const auto& config=request.config();
-  if(matches.empty()&&config.enable_english_input_exceptions()&&
+  if(matches.size()<3&&(matches.empty()||allow_typo)&&config.enable_english_input_exceptions()&&
      config.preedit_method()==config::Config::ROMAN&&!config.presentation_mode()&&
      request.request().special_romanji_table()==commands::Request::DEFAULT_TABLE&&
      !composer.suppress_language_aware_raw_input()&&composer.GetInputMode()==transliteration::HIRAGANA&&
@@ -217,9 +219,20 @@ bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
       for(const auto& entry:config.english_input_exceptions()){
         reserved.push_back(entry.input());reserved.push_back(entry.preferred());
       }
-      matches=rekey::FindEmbeddedRawIT(physical,reserved,allow_typo,allow_typo);
-      raw_embedded=!matches.empty();
-      if(matches.empty()&&allow_typo){
+      if(matches.empty()){
+        std::vector<rekey::PersonalRawTechnicalRule> personal;
+        personal.reserve(config.english_input_exceptions_size());
+        for(const auto& entry:config.english_input_exceptions()){
+          const bool candidate_only=entry.behavior()==config::Config::EnglishInputException::CANDIDATE_ONLY;
+          const bool valid=entry.behavior()==config::Config::EnglishInputException::AUTO_ASCII||candidate_only;
+          personal.push_back({entry.input(),entry.preferred(),entry.enabled()&&valid,
+                              !entry.system_preset_id().empty(),candidate_only});
+        }
+        matches=rekey::FindEmbeddedRawIT(physical,reserved,allow_typo,allow_typo,personal,
+            allow_typo&&config.rekey_custom_english_typo_candidates(),true);
+        raw_embedded=!matches.empty();
+      }
+      if(matches.size()<3&&allow_typo){
         // Numbers are not eligible for approximate spelling; an exact
         // physical token may retain them, provided native ownership is clear.
         for(size_t i=0;i<count;++i){
@@ -232,13 +245,15 @@ bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
             if(c->attributes&Attribute::NO_MODIFICATION)safe.eligible=false;
           physical[i].native=safe;
         }
-        matches=rekey::FindEmbeddedStructuredTechnical(physical,reserved);
-        structured_embedded=!matches.empty();
+        structured_begin=matches.size();
+        const auto exact=rekey::FindEmbeddedStructuredTechnical(physical,reserved);
+        rekey::AppendDisjointStructuredTechnical(matches,exact);
       }
     }
   }
   bool changed = false;
-  for (const auto& match : matches) {
+  for (size_t index=0;index<matches.size();++index) {
+    const auto& match=matches[index];
     auto* segment = segments->mutable_conversion_segment(match.first);
     bool exists = false;
     size_t position = request.request().rekey_app_style() == 4 ||
@@ -264,7 +279,7 @@ bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
     added->lid = lid;
     added->rid = rid;
     added->cost = cost;
-    added->description = structured_embedded?"Rekey 技術表記（文中）":raw_embedded?(match.fused_object?"Rekey 英字復元（助詞）":(match.typo?"Rekey 英字補正（文中）":"Rekey 英字復元（文中）")):
+    added->description = index>=structured_begin?"Rekey 技術表記（文中）":raw_embedded?(match.fused_object?"Rekey 英字復元（助詞）":(match.personal_english?(match.typo?"Rekey 英字補正（個人・文中）":"Rekey 英字表記（個人・文中）"):(match.typo?"Rekey 英字補正（文中）":"Rekey 英字復元（文中）"))):
         (match.typo ? "Rekey IT（読み補正）" : "Rekey IT（文中）");
     added->attributes |= kTermAttributes;
     added->ranking_constraints |= RankingConstraint::NO_TOP;

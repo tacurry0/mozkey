@@ -12,6 +12,17 @@ bool SafePreview(const QString& task, const QString& result);
 // Cross-language protected names are permitted only as exact ordered source literals.
 bool SafeResultPreview(const QString& task,const QString& result,
                        const QString& original,const QString& private_terms);
+// Explicit session-only exact terms. Selection never infers names, modifies
+// source text, invokes a model or persists anything. Atomic on invalid input.
+struct ProtectedLiteralSelection {
+  QString terms;
+  int added=0;
+  bool valid=false;
+};
+ProtectedLiteralSelection AddProtectedLiterals(const QString& task,const QString& source,
+    const QString& existing,const QStringList& selected);
+QStringList QuotedProtectedLiterals(const QString& task,const QString& source,
+                                   const QString& existing);
 QStringList Suggestions(const QString& task, const QString& source);
 }  // namespace mozc::gui::assist
 #endif

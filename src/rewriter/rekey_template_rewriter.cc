@@ -545,19 +545,34 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
   // compete with personal dictionaries, even when not the first candidate.
   constexpr uint32_t typo_unsafe=blocked|converter::Attribute::NO_LEARNING|
       converter::Attribute::DISABLE_RESCORING;
-  bool allow_it_typo=prior_predictions==0&&request.config().enable_rekey_lexicon()&&
+  bool allow_personal_typo=prior_predictions==0&&
       request.config().use_spelling_correction()&&request.config().rekey_correction_level()==4&&
       request.request().rekey_app_style()!=2&&native.key==request.key()&&
       !(native.attributes&typo_unsafe)&&
       (!pos||(!pos->IsUniqueNoun(native.lid)&&!pos->IsUniqueNoun(native.rid)));
+  bool allow_it_typo=allow_personal_typo&&request.config().enable_rekey_lexicon();
   for(const auto& c:segment->candidates())
     if(c->attributes&(converter::Attribute::USER_DICTIONARY|
-       converter::Attribute::NO_MODIFICATION|converter::Attribute::COMMAND_CANDIDATE))allow_it_typo=false;
+       converter::Attribute::NO_MODIFICATION|converter::Attribute::COMMAND_CANDIDATE))allow_it_typo=allow_personal_typo=false;
   for(const auto& rule:request.config().rekey_typo_rules())
-    if(!rule.typed().empty()&&request.key().find(rule.typed())!=request.key().npos)allow_it_typo=false;
+    if(!rule.typed().empty()&&request.key().find(rule.typed())!=request.key().npos)allow_it_typo=allow_personal_typo=false;
   for(const auto& entry:request.config().rekey_phrases())
     if(!entry.reading().empty()&&(std::string_view(request.key().data(),request.key().size()).ends_with(entry.reading())||
        entry.reading().starts_with(request.key())))allow_it_typo=false;
+  // User-only typo completion is subordinate to every existing prediction.
+  // Keep full readings even if their body is picker-only/invalid so those
+  // explicit registrations still block a competing typo guess.
+  const auto personal_typo=[&](std::string_view typed,std::string_view surface){
+    if(!allow_personal_typo||typed!=surface||typed.size()<18||typed.size()>96||
+       request.config().rekey_phrases_size()==0||request.config().rekey_phrases_size()>500||
+       !rekey::FindTerms(typed).empty()||!rekey::FindTermPrefixes(typed).empty())
+      return std::vector<std::string>{};
+    std::vector<rekey_tools::PersonalPhrasePrefix> rows;
+    rows.reserve(request.config().rekey_phrases_size());
+    for(const auto& entry:request.config().rekey_phrases())
+      rows.push_back({entry.reading(),Util::IsValidUtf8(entry.phrase())?std::string_view(entry.phrase()):std::string_view{},entry.favorite()});
+    return rekey_tools::PersonalTypoPhrasePredictions(typed,surface,rows);
+  };
   const bool long_punctuated=request.key().size()>192;
   const size_t key_limit=long_punctuated?rekey_tools::kLongInlineKeyBytes:192;
   const size_t value_limit=long_punctuated?rekey_tools::kLongInlineValueBytes:216;
@@ -624,6 +639,10 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
       for(const auto* t:rekey::FindTechnicalPrefixTypo(suffix,value,true))
         if(prefix.size()+t->text.size()<=(long_punctuated?rekey_tools::kLongInlineValueBytes:240))
           predictions.push_back(prefix+std::string(t->text));
+    if(predictions.empty())
+      for(const auto& text:personal_typo(suffix,value))
+        if(prefix.size()+text.size()<=(long_punctuated?rekey_tools::kLongInlineValueBytes:240))
+          predictions.push_back(prefix+text);
   }else{
   rekey_tools::InlinePhraseCollector picks(request.key());
   for (bool favorite : {true, false}) {
@@ -744,6 +763,7 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
       else for(const auto* t:rekey::FindTechnicalPrefixTypo(request.key(),native.value))
         predictions.emplace_back(t->text);
     }
+    if(predictions.empty())predictions=personal_typo(request.key(),native.value);
   }
   const auto lid = native.lid;
   const auto rid = native.rid;

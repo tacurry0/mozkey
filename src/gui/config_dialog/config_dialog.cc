@@ -1095,6 +1095,20 @@ commands::Output::ConfigUpdateResult ConfigDialog::SetConfig(
                                       committed);
 }
 
+bool ConfigDialog::OpenInputToolsFromMenu() {
+  config::Config live;
+  if (incognitoModeCheckBox->isChecked() || !server_config_snapshot_ ||
+      !GetConfig(&live) || live.incognito_mode()) {
+    QMessageBox::information(this, windowTitle(), QStringLiteral(
+        "シークレットモード中、または設定を確認できないときは入力ツールを開けません。"));
+    return false;
+  }
+  // No surrounding input, app state or clipboard is supplied by this route.
+  // The existing panel owns all explicit copy/paste and privacy controls.
+  OpenRekeyTools(rekeyPhrasesEdit);
+  return true;
+}
+
 bool ConfigDialog::GetConfig(config::Config *config) {
   if (!client_->CheckVersionOrRestartServer()) {
     LOG(ERROR) << "CheckVersionOrRestartServer failed";

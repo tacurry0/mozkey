@@ -43,6 +43,7 @@ QPushButton* Button(QWidget* p, const QString& text) {
   for (auto* b : p->findChildren<QPushButton*>()) {
     if (b->text() == text && b->isVisible()) return b;
   }
+  fprintf(stderr,"Missing visible button: %s\n",text.toUtf8().constData());
   std::abort();
 }
 
@@ -70,6 +71,89 @@ int main(int argc, char** argv) {
       {"phrase", "候補日時をお知らせください。\nよろしくお願いいたします。"}, {"favorite", true}});
   draft.Set(edit);
   REQUIRE(RekeyToolsDraft::Get(edit).phrases == draft.phrases);
+  // Portable input assets: only these two user-maintained groups; no learned
+  // history, clipboard, settings or tool data. Exact content and conflict rules.
+  {
+    auto local=draft;
+    local.typo_rules=QJsonArray{QJsonObject{{"typed","くたさい"},{"corrected","ください"}}};
+    local.Set(edit);
+    QJsonArray incoming=local.phrases;
+    auto conflict=incoming.at(0).toObject();conflict["category"]="移行元";incoming.replace(0,conflict);
+    const auto special=QStringLiteral("作業完了") + QChar(0x2028) + QStringLiteral("報告します") + QChar(0x2029);
+    incoming.append(QJsonObject{{"reading","かくにん"},{"phrase",special},{"category","業務"},{"favorite",true}});
+    const auto typos=QStringLiteral("くたさい\tくれさい\nこにちは\tこんにちは");
+    QString error;
+    const auto bytes=ExportInputAssets(incoming,typos,&error);
+    REQUIRE(!bytes.isEmpty()&&error.isEmpty()&&bytes.contains("\\u2028")&&bytes.contains("\\u2029")&&!bytes.contains("clipboard"));
+    const auto plan=PreviewInputAssets(bytes,local.phrases,QStringLiteral("くたさい\tください"));
+    REQUIRE(plan.error.isEmpty()&&plan.phrase_added==1&&plan.phrase_duplicates==1&&plan.phrase_conflicts==1);
+    REQUIRE(plan.typo_added==1&&plan.typo_duplicates==0&&plan.typo_conflicts==1);
+    REQUIRE(plan.phrases.at(0)==local.phrases.at(0)&&plan.phrases.at(2).toObject().value("phrase").toString()==special);
+    REQUIRE(plan.typo_text==QStringLiteral("くたさい\tください\nこにちは\tこんにちは"));
+    const auto repeated=PreviewInputAssets(bytes,plan.phrases,plan.typo_text);
+    REQUIRE(repeated.error.isEmpty()&&repeated.phrase_added==0&&repeated.typo_added==0&&repeated.phrases==plan.phrases&&repeated.typo_text==plan.typo_text);
+    auto invalid=QJsonDocument::fromJson(bytes).object();invalid["clipboard"]="hidden";
+    const auto blocked=PreviewInputAssets(QJsonDocument(invalid).toJson(),local.phrases,QStringLiteral("くたさい\tください"));
+    REQUIRE(!blocked.error.isEmpty()&&blocked.phrases.isEmpty()&&blocked.typo_text.isEmpty());
+    invalid.remove("clipboard");invalid["typo_tsv"]="bad";
+    REQUIRE(!PreviewInputAssets(QJsonDocument(invalid).toJson(),local.phrases,QStringLiteral("くたさい\tください")).error.isEmpty());
+    auto bad=incoming;bad.append(incoming.at(0));REQUIRE(ExportInputAssets(bad,typos,&error).isEmpty());
+    auto empty=ExportInputAssets({},QString(),&error);
+    const auto noop=PreviewInputAssets(empty,local.phrases,QStringLiteral("くたさい\tください\n"));
+    REQUIRE(noop.error.isEmpty()&&noop.phrases==local.phrases&&noop.typo_text.endsWith('\n'));
+    REQUIRE(!PreviewInputAssets(QByteArray(768*1024+1,'x'),local.phrases,QString()).error.isEmpty());
+    // Actual production modal: preview then explicit staging; no writes to
+    // the parent config/disk/clipboard until the normal outer Apply path.
+    QTimer::singleShot(30,[&]{
+      auto* w=qobject_cast<QDialog*>(QApplication::activeModalWidget());REQUIRE(w);
+      auto* open=w->findChild<QPushButton*>("rekeyInputAssetOpen");REQUIRE(open);
+      QTimer::singleShot(20,[&]{
+        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());REQUIRE(dialog&&dialog!=w&&dialog->objectName()=="rekeyInputAssetDialog");
+        auto* input=dialog->findChild<QPlainTextEdit*>("rekeyInputAssetJson");
+        auto* preview=dialog->findChild<QPushButton*>("rekeyInputAssetPreview");
+        auto* apply=dialog->findChild<QPushButton*>("rekeyInputAssetApply");
+        auto* status=dialog->findChild<QLabel*>("rekeyInputAssetStatus");
+        REQUIRE(input&&preview&&apply&&status&&!apply->isEnabled());
+        input->setPlainText(QString::fromUtf8(bytes));preview->click();
+        REQUIRE(apply->isEnabled()&&status->text().contains(QStringLiteral("競合保留 1")));
+        input->appendPlainText("invalid");REQUIRE(!apply->isEnabled());
+        input->setPlainText(QString::fromUtf8(bytes));preview->click();REQUIRE(apply->isEnabled());apply->click();
+      });
+      open->click();
+      REQUIRE(RekeyToolsDraft::Get(edit).phrases==local.phrases&&RekeyToolsDraft::Get(edit).typo_rules==local.typo_rules);
+      auto* list=w->findChild<QListWidget*>("rekeyPhraseList");
+      auto* typos=w->findChild<QPlainTextEdit*>("PersonalTypoEditor");
+      REQUIRE(list&&list->count()==3&&typos&&typos->toPlainText()==plan.typo_text);
+      Button(w,"設定に戻る")->click();
+    });
+    OpenRekeyTools(edit,0);
+    const auto restored=RekeyToolsDraft::Get(edit);
+    REQUIRE(restored.phrases==plan.phrases&&restored.typo_rules.size()==2&&restored.typo_rules.at(0)==local.typo_rules.at(0));
+    // Entering private mode during an explicit preview discards it.
+    local.Set(edit);
+    QTimer::singleShot(30,[&]{
+      auto* w=qobject_cast<QDialog*>(QApplication::activeModalWidget());REQUIRE(w);
+      auto* open=w->findChild<QPushButton*>("rekeyInputAssetOpen");REQUIRE(open);
+      QTimer::singleShot(20,[&]{
+        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());REQUIRE(dialog&&dialog!=w);
+        auto* input=dialog->findChild<QPlainTextEdit*>("rekeyInputAssetJson");
+        auto* preview=dialog->findChild<QPushButton*>("rekeyInputAssetPreview");
+        auto* apply=dialog->findChild<QPushButton*>("rekeyInputAssetApply");
+        REQUIRE(input&&preview&&apply);
+        input->setPlainText(QString::fromUtf8(bytes));preview->click();REQUIRE(apply->isEnabled());
+        private_box->setChecked(true);
+      });
+      open->click();
+      REQUIRE(RekeyToolsDraft::Get(edit).phrases==local.phrases&&RekeyToolsDraft::Get(edit).typo_rules==local.typo_rules);
+      REQUIRE(w->findChild<QListWidget*>("rekeyPhraseList")->count()==2);
+      private_box->setChecked(false);
+      w->reject();
+    });
+    OpenRekeyTools(edit,0);
+    REQUIRE(RekeyToolsDraft::Get(edit).phrases==local.phrases&&RekeyToolsDraft::Get(edit).typo_rules==local.typo_rules);
+    draft.Set(edit);
+  }
+
   const auto sample_terms=QStringLiteral("元の用語\t統一後\t一致方法\nFortiGate\tFortiGate\t全半角・大小無視");
   const QJsonObject preset_example{{"name",QStringLiteral("業務用語")},{"rules",sample_terms}};
   REQUIRE(CanonicalTerminologyPresets(QJsonArray{preset_example,preset_example,QJsonObject{{"name","invalid"},{"rules","not a table"}}})==QJsonArray{preset_example});
@@ -129,6 +213,12 @@ int main(int argc, char** argv) {
   layout_roundtrip.Set(edit);REQUIRE(RekeyToolsDraft::Get(edit).export_presets==layouts);
   QTimer::singleShot(30,[&]{
     auto* w=qobject_cast<QDialog*>(QApplication::activeModalWidget());REQUIRE(w);
+    auto* tabs=w->findChild<QTabWidget*>("rekeyToolPages");REQUIRE(tabs);
+    const int initial=tabs->currentIndex();
+    // Explicitly visit the nine preset pages before examining their retained
+    // hidden controls. No production page is constructed merely by searching.
+    for(int page:{53,37,54,52,36,39,33,35,49})tabs->setCurrentIndex(page);
+    tabs->setCurrentIndex(initial);
     auto combo=[&](const QString& name){auto* x=w->findChild<QComboBox*>(name);REQUIRE(x);return x;};
     auto spin=[&](const QString& name){auto* x=w->findChild<QSpinBox*>(name);REQUIRE(x);return x;};
     auto check=[&](const QString& name){auto* x=w->findChild<QCheckBox*>(name);REQUIRE(x);return x;};
@@ -411,11 +501,18 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 62);
+    REQUIRE(tabs && tabs->count() == 63);
+    // Only the initial phrase page and always-validated typo editor exist.
+    REQUIRE(w->findChild<QListWidget*>("rekeyPhraseList"));
+    REQUIRE(w->findChild<QPlainTextEdit*>("PersonalTypoEditor"));
+    REQUIRE(!w->findChild<QPlainTextEdit*>("rekeyQuerySource"));
+    REQUIRE(!w->findChild<QPlainTextEdit*>("rekeyGroupSource"));
+    REQUIRE(!w->findChild<QPlainTextEdit*>("rekeyStatsReport"));
+
     auto* category=w->findChild<QComboBox*>("rekeyToolCategory");
     auto* nav_search=w->findChild<QLineEdit*>("rekeyToolSearch");
     auto* nav_choose=w->findChild<QComboBox*>("rekeyToolSelect");
-    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==63);
+    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==64);
     auto* tool_pin=w->findChild<QPushButton*>("rekeyToolPin");
     REQUIRE(tool_pin&&tool_pin->text()==QStringLiteral("☆"));
     tool_pin->click();REQUIRE(tool_pin->text()==QStringLiteral("★"));
@@ -423,18 +520,20 @@ int main(int argc, char** argv) {
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==0);
     tool_pin->click();REQUIRE(nav_choose->count()==1&&!nav_choose->isEnabled());
     category->setCurrentIndex(category->findData(-1));
-    REQUIRE(nav_choose->count()==63);
+    REQUIRE(nav_choose->count()==64);
 
     category->setCurrentIndex(category->findData(4));
     REQUIRE(nav_choose->count()==11&&tabs->currentIndex()==0);  // Ten network tools plus placeholder.
     nav_search->setText("CIDR SPLIT");
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==17&&tabs->currentIndex()==0);
+    REQUIRE(!tabs->widget(17)->findChild<QPlainTextEdit*>());
     nav_search->returnPressed();
     REQUIRE(tabs->currentIndex()==17);
+    REQUIRE(tabs->widget(17)->findChild<QPlainTextEdit*>());
     nav_search->setText("notfound");
     REQUIRE(!nav_choose->isEnabled()&&tabs->currentIndex()==17);
     nav_search->clear();category->setCurrentIndex(0);
-    REQUIRE(nav_choose->count()==63&&nav_choose->currentData().toInt()==17);
+    REQUIRE(nav_choose->count()==64&&nav_choose->currentData().toInt()==17);
     REQUIRE(category->findData(-3)>=0);
     category->setCurrentIndex(category->findData(-3));
     REQUIRE(nav_choose->count()==3&&nav_choose->itemData(1).toInt()==17&&nav_choose->itemData(2).toInt()==0);
@@ -447,6 +546,24 @@ int main(int argc, char** argv) {
     REQUIRE(nav_choose->count()==1&&!nav_choose->isEnabled());
     private_box->setChecked(false);REQUIRE(nav_choose->count()==1&&!nav_choose->isEnabled());
     category->setCurrentIndex(category->findData(-1));
+    nav_search->setText(QStringLiteral("多段見出し"));REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==62);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==62);
+    {
+      auto* src=w->findChild<QPlainTextEdit*>("rekeyMultiHeaderSource");auto* out=w->findChild<QPlainTextEdit*>("rekeyMultiHeaderOutput");
+      auto* run=w->findChild<QPushButton*>("rekeyMultiHeaderRun");auto* copy=w->findChild<QPushButton*>("rekeyMultiHeaderCopy");
+      auto* fill=w->findChild<QCheckBox*>("rekeyMultiHeaderFill");auto* qualify=w->findChild<QCheckBox*>("rekeyMultiHeaderQualify");
+      auto* view=w->findChild<QComboBox*>("rekeyMultiHeaderView");auto* status=w->findChild<QLabel*>("rekeyMultiHeaderStatus");
+      REQUIRE(src&&out&&run&&copy&&fill&&qualify&&view&&status&&!fill->isChecked()&&!qualify->isChecked());
+      src->setPlainText(QStringLiteral("端末\tネットワーク\t\nID\tIPv4\tMAC\n0017\t192.0.2.8\tAA:BB:CC:DD:EE:FF"));
+      run->click();view->setCurrentIndex(1);REQUIRE(out->toPlainText().contains(QStringLiteral("IPv4\tMAC\n0017"))&&copy->isEnabled());
+      fill->setChecked(true);REQUIRE(!copy->isEnabled()&&out->toPlainText().isEmpty());
+      run->click();view->setCurrentIndex(1);REQUIRE(out->toPlainText().contains(QStringLiteral("ネットワーク / MAC\n0017")));
+      src->setPlainText("A\tA\t\n\t\t\n001\t002\t003");fill->setChecked(false);run->click();view->setCurrentIndex(1);
+      REQUIRE(out->toPlainText().isEmpty()&&!copy->isEnabled()&&status->text().contains(QStringLiteral("重複 2列")));
+      qualify->setChecked(true);run->click();view->setCurrentIndex(1);
+      REQUIRE(out->toPlainText()==QStringLiteral("A [列1]\tA [列2]\t[列3]\n001\t002\t003"));
+      src->clear();REQUIRE(!copy->isEnabled()&&out->toPlainText().isEmpty());
+    }
     nav_search->setText(QStringLiteral("検証対象抽出"));REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==55);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==55);
     auto* sample_src=w->findChild<QPlainTextEdit*>("rekeyInspectionSource");

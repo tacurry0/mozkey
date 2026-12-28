@@ -2603,6 +2603,27 @@ std::optional<std::string> RepairTeFormAuxiliary(
       repair.Offer(cost,std::string(surface),eligible);
     }
   }
+  // Complete request/continuation tails can lose their second or
+  // penultimate kana. Only a unique same-reading surface qualifies, with
+  // five unchanged kana on the opposite side. Never replace a lexical
+  // meaning, relax chat/perception policies, or override prior repairs.
+  if(!repair.ambiguous&&repair.surface.empty()){
+    bool protected_alternative=false;
+    for(const auto& [tail,surface]:endings){
+      if(tail.size()<7*kKana||tail.size()!=typed.size()+kKana)continue;
+      const size_t near_edge[]={kKana,tail.size()-2*kKana};
+      for(const size_t at:near_edge){
+        if(typed.substr(0,at)==tail.substr(0,at)&&
+           typed.substr(at)==tail.substr(at+kKana)){
+          if(surface!=tail||IsChatRequestEnding(tail)||IsPerceptionEnding(tail))
+            protected_alternative=true;
+          else repair.Offer(3,std::string(surface),false);
+          break;
+        }
+      }
+    }
+    if(protected_alternative)return std::nullopt;
+  }
   if (repair.ambiguous||repair.surface.empty())return std::nullopt;
   if (reversible_preview)*reversible_preview=repair.ConfidentPreview();
   return std::move(repair.surface);
@@ -3080,6 +3101,24 @@ std::optional<std::string> RepairNativeAnchoredAuxiliary(
       repair.Offer(4,std::string(ending),false);
     }
   }
+  // Preserve established repairs first. A completed long auxiliary may
+  // also lose its second or penultimate kana. Require the opposite five
+  // kana unchanged, leave first/last omissions alone, and never auto-preview.
+  // Perception phrases retain their stricter dedicated policy.
+  if(!repair.ambiguous&&repair.surface.empty()){
+    for(View ending:endings){
+      if(IsPerceptionEnding(ending)||ending.size()<7*kKana||
+         ending.size()!=typed.size()+kKana)continue;
+      const size_t near_edge[]={kKana,ending.size()-2*kKana};
+      for(const size_t at:near_edge){
+        if(typed.substr(0,at)==ending.substr(0,at)&&
+           typed.substr(at)==ending.substr(at+kKana)){
+          repair.Offer(3,std::string(ending),false);
+          break;
+        }
+      }
+    }
+  }
   if(repair.ambiguous||repair.surface.empty())return std::nullopt;
   if(reversible_preview)*reversible_preview=repair.ConfidentPreview();
   return std::move(repair.surface);
@@ -3196,6 +3235,30 @@ std::optional<std::string> RepairNativeNounReportConnector(
     for(size_t at=kKana;at+kKana<form.size();at+=kKana){
       if(typed!=std::string(form.substr(0,at+kKana)).append(form.substr(at,kKana)).append(form.substr(at+kKana)))continue;
       if(!offer(form,form.size()>=4*kKana&&IsReversibleLiveReadingEdit(typed,form)))return std::nullopt;
+    }
+  }
+  // Complete, longer report connectors also tolerate an exact internal
+  // missing kana or adjacent transposition. Preserve at least two
+  // unchanged kana on both sides; exact/unfinished variants were rejected
+  // above. Vetted older fixes take precedence, and a new collision fails
+  // closed. Missing kana are explicit-only; a uniquely witnessed internal
+  // swap is eligible for the established reversible preview policy.
+  if(!answer){
+    for(View form:forms){
+      if(form.size()<6*kKana||!IsReversibleLiveReadingEdit(typed,form))continue;
+      if(typed.size()+kKana==form.size()){
+        for(size_t at=2*kKana;at+3*kKana<=form.size();at+=kKana){
+          if(typed==std::string(form.substr(0,at))+std::string(form.substr(at+kKana))&&
+             !offer(form,false))return std::nullopt;
+        }
+      }else if(typed.size()==form.size()){
+        for(size_t at=2*kKana;at+4*kKana<=form.size();at+=kKana){
+          if(form.substr(at,kKana)==form.substr(at+kKana,kKana))continue;
+          if(typed==std::string(form.substr(0,at))+std::string(form.substr(at+kKana,kKana))+
+                    std::string(form.substr(at,kKana))+std::string(form.substr(at+2*kKana))&&
+             !offer(form,true))return std::nullopt;
+        }
+      }
     }
   }
   if(answer&&reversible_preview)*reversible_preview=preview;

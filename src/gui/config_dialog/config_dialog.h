@@ -60,6 +60,8 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
 
  public:
   ConfigDialog();
+  // Explicit language-bar entry. Uses the same transient draft and CAS Apply.
+  bool OpenInputToolsFromMenu();
 
   // Methods defined in the 'slots' section (Qt's extension) will be processed
   // by Qt's moc tool (moc.exe on Windows). Unfortunately, preprocessor macros

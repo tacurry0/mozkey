@@ -78,4 +78,73 @@ TEST(RekeyTypoBackupTest, FillInPhraseImportAndMalformedFormAreAtomic) {
   EXPECT_FALSE(ImportPhrases(ExportPhrases(invalid),&draft));
   EXPECT_EQ(draft,before);
 }
+TEST(RekeyPhraseOrganizeTest, OnlySelectedMetadataChangesWithoutReordering) {
+  const QJsonArray original{
+      QJsonObject{{"reading", QStringLiteral("れんらく")},
+                  {"phrase", QStringLiteral("対象：{{rekey-input:対象}}\n日付：{{rekey:日付}}")},
+                  {"category", QStringLiteral("旧")}, {"favorite", false}},
+      QJsonObject{{"reading", QStringLiteral("めも")}, {"phrase", QStringLiteral("原文")},
+                  {"category", QStringLiteral("旧")}, {"favorite", true}},
+      QJsonObject{{"reading", QStringLiteral("ほうこく")}, {"phrase", QStringLiteral("原文2")},
+                  {"category", QStringLiteral("他")}, {"favorite", false}}};
+  const auto plan = OrganizePhrases(original, {2, 0}, QStringLiteral("業務"), 1);
+  ASSERT_TRUE(plan.error.isEmpty());
+  EXPECT_EQ(plan.changed, 2);
+  EXPECT_EQ(plan.merged.size(), original.size());
+  EXPECT_EQ(plan.merged.at(1), original.at(1));
+  for (int i : {0, 2}) {
+    auto expected = original.at(i).toObject();
+    expected.insert("category", QStringLiteral("業務"));
+    expected.insert("favorite", true);
+    EXPECT_EQ(plan.merged.at(i).toObject(), expected);
+  }
+  EXPECT_EQ(OrganizePhrases(plan.merged, {0, 2}, QStringLiteral("業務"), 1).changed, 0);
+  const auto clear = OrganizePhrases(plan.merged, {2}, QString(), -1);
+  ASSERT_TRUE(clear.error.isEmpty());
+  EXPECT_EQ(clear.changed, 1);
+  EXPECT_EQ(clear.merged.at(2).toObject().value("category").toString(), QString());
+  EXPECT_TRUE(clear.merged.at(2).toObject().value("favorite").toBool());
+}
+TEST(RekeyPhraseOrganizeTest, InvalidSelectionsAndCategoryAreAtomic) {
+  const QJsonArray original{QJsonObject{{"reading", "test"}, {"phrase", "text"}}};
+  for (const QVector<int>& bad : {QVector<int>{}, QVector<int>{-1}, QVector<int>{1},
+                                 QVector<int>{0, 0}}) {
+    const auto plan = OrganizePhrases(original, bad, QStringLiteral("業務"), 1);
+    EXPECT_FALSE(plan.error.isEmpty());
+    EXPECT_TRUE(plan.merged.isEmpty());
+    EXPECT_EQ(plan.changed, 0);
+  }
+  for (const QString& bad : {QString(49, 'a'), QStringLiteral("改\n行"),
+                             QStringLiteral("タ\tブ")}) {
+    const auto plan = OrganizePhrases(original, {0}, bad, 1);
+    EXPECT_FALSE(plan.error.isEmpty());
+    EXPECT_TRUE(plan.merged.isEmpty());
+    EXPECT_EQ(plan.changed, 0);
+  }
+  EXPECT_FALSE(OrganizePhrases(original, {0}, std::nullopt, -1).error.isEmpty());
+  EXPECT_FALSE(OrganizePhrases(original, {0}, QString(), 2).error.isEmpty());
+}
+TEST(RekeyTypoBackupTest, OrganizerEditsOnlyExactIndexAndRejectsDuplicate) {
+  const auto original=QStringLiteral("くたさい\tください\nこにちは\tこんにちは\t今日は\t変換単位");
+  QJsonArray parsed;QString error;
+  ASSERT_TRUE(ParseTypoRules(original,&parsed,&error));
+  auto row=parsed.at(1).toObject();
+  row.insert("surface",QStringLiteral("こんにちは"));
+  row.remove("allow_segments");row.insert("allow_suffix",true);
+  const auto edited=EditTypoRuleDraft(original,1,row);
+  ASSERT_TRUE(edited.error.isEmpty()&&edited.changed);
+  EXPECT_EQ(edited.rows.at(0),parsed.at(0));
+  EXPECT_EQ(edited.rows.at(1),QJsonValue(row));
+  auto conflict=row;conflict.insert("typed",QStringLiteral("くたさい"));
+  const auto blocked=EditTypoRuleDraft(original,1,conflict);
+  EXPECT_FALSE(blocked.error.isEmpty());EXPECT_FALSE(blocked.changed);
+  EXPECT_EQ(blocked.text,original);EXPECT_EQ(blocked.rows,parsed);
+  const auto removed=EditTypoRuleDraft(edited.text,0,std::nullopt);
+  ASSERT_TRUE(removed.error.isEmpty()&&removed.changed);
+  ASSERT_EQ(removed.rows.size(),1);EXPECT_EQ(removed.rows.at(0),QJsonValue(row));
+  auto malicious=row;malicious.insert("surface",QStringLiteral("追加\n別の行"));
+  EXPECT_FALSE(EditTypoRuleDraft(original,1,malicious).error.isEmpty());
+  EXPECT_FALSE(EditTypoRuleDraft(original,-1,row).error.isEmpty());
+  EXPECT_FALSE(EditTypoRuleDraft(original,1,parsed.at(1).toObject()).changed);
+}
 }  // namespace mozc::gui::tools_panel

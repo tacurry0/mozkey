@@ -33,6 +33,7 @@
 #include <QDialog>
 #include <QMessageBox>
 #include <QStringList>
+#include <QTimer>
 #include <QtGui>
 #include <string>
 
@@ -44,7 +45,7 @@
 #include "gui/base/util.h"
 #include "gui/config_dialog/config_dialog.h"
 
-int RunConfigDialog(int argc, char *argv[]) {
+static int RunConfigDialogImpl(int argc, char *argv[], bool open_tools) {
   Q_INIT_RESOURCE(qrc_config_dialog);
   auto app = mozc::gui::GuiUtil::InitQt(argc, argv);
 
@@ -63,8 +64,25 @@ int RunConfigDialog(int argc, char *argv[]) {
 
   mozc_config.show();
   mozc_config.raise();
+  if (open_tools) {
+    QTimer::singleShot(0, &mozc_config, [&mozc_config] {
+      if (!mozc_config.OpenInputToolsFromMenu()) mozc_config.reject();
+    });
+  }
   return app->exec();
 }
+
+int RunConfigDialog(int argc, char *argv[]) {
+  return RunConfigDialogImpl(argc, argv, false);
+}
+
+#ifdef _WIN32
+int RunRekeyInputTools(int argc, char *argv[]) {
+  // Share the existing per-desktop configuration singleton. Never open a
+  // second editor that could race the user-config compare-and-set.
+  return RunConfigDialogImpl(argc, argv, true);
+}
+#endif
 
 #ifdef _WIN32
 // An explicit IME menu action opens an empty draft directly. No active-app

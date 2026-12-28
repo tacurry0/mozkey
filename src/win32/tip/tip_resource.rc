@@ -160,6 +160,7 @@ BEGIN
     IDS_DICTIONARY          "辞書ツール"
     IDS_WORD_REGISTER       "単語登録"
     IDS_REKEY_ASSISTANT     "文章アシスタント"
+    IDS_REKEY_INPUT_TOOLS   "入力ツール"
     IDS_HELP                "ヘルプ"
     IDS_CANCEL              "キャンセル"
 #if defined(GOOGLE_JAPANESE_INPUT_BUILD)
@@ -204,6 +205,7 @@ BEGIN
     IDS_DICTIONARY          "Dictionary Tool"
     IDS_WORD_REGISTER       "Add Word"
     IDS_REKEY_ASSISTANT     "Writing Assistant"
+    IDS_REKEY_INPUT_TOOLS   "Input Tools"
     IDS_HELP                "Help"
     IDS_CANCEL              "Cancel"
 #if defined(GOOGLE_JAPANESE_INPUT_BUILD)

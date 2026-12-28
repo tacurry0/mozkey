@@ -47,6 +47,7 @@ struct PersonalRawTechnicalRule {
   std::string_view preferred;
   bool enabled = false;
   bool managed = false;
+  bool candidate_only = false; // for exact embedded recovery, never AUTO
 };
 struct PersonalRawTechnicalMatch {
   std::string_view spelling;
@@ -71,6 +72,7 @@ struct EmbeddedITMatch {
   std::string key, value, content_key, content_value;
   bool typo = false;
   bool fused_object = false; // consumes the entire observed fused reading, not a guessed boundary
+  bool personal_english = false; // explicit opt-in user-owned registered spelling
 };
 // Unique fixed IT reading with a single interior missing/repeated/swapped
 // kana, or an exact voicing/small-kana modifier pair; never a valid prefix,
@@ -89,13 +91,19 @@ struct EmbeddedRawITUnit {
 std::vector<EmbeddedITMatch> FindEmbeddedRawIT(
     std::span<const EmbeddedRawITUnit> units,
     std::span<const std::string_view> reserved_spellings,
-    bool allow_typo=false,bool allow_fused_object=false);
+    bool allow_typo=false,bool allow_fused_object=false,
+    std::span<const PersonalRawTechnicalRule> personal={},
+    bool allow_personal_typo=true,bool allow_personal_exact=false);
 // Exact physical structured token in a witnessed Japanese clause. Number
 // segments are allowed for this path only; the user-entered digits and
 // punctuation are never corrected or inferred. Explicit secondary candidate.
+// Exact Japanese comma or physically explicit full stop can delimit a list.
 std::vector<EmbeddedITMatch> FindEmbeddedStructuredTechnical(
     std::span<const EmbeddedRawITUnit> units,
     std::span<const std::string_view> reserved_spellings);
+void AppendDisjointStructuredTechnical(
+    std::vector<EmbeddedITMatch>& established,
+    std::span<const EmbeddedITMatch> candidates);
 // Prefix completion in an exact, uncommitted native context. All candidates
 // are strictly longer than the typed suffix; only fixed IT catalog entries.
 std::vector<const Term*> FindITPrefixCandidates(std::string_view suffix);

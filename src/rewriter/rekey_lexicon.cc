@@ -882,8 +882,10 @@ std::vector<EmbeddedITMatch> FindEmbeddedIT(
 
 std::vector<EmbeddedITMatch> FindEmbeddedRawIT(
     std::span<const EmbeddedRawITUnit> units,
-    std::span<const std::string_view> reserved,bool allow_typo,bool allow_fused_object){
-  if(units.empty()||units.size()>16||reserved.size()>8192)return {};
+    std::span<const std::string_view> reserved,bool allow_typo,bool allow_fused_object,
+    std::span<const PersonalRawTechnicalRule> personal,
+    bool allow_personal_typo,bool allow_personal_exact){
+  if(units.empty()||units.size()>16||reserved.size()>8192||personal.size()>4096)return {};
   auto particle=[](std::string_view key){
     for(std::string_view p:{"を","に","が","で","へ","の","は","も","と","から","まで","では","には","にも"})
       if(key==p)return true;
@@ -916,6 +918,37 @@ std::vector<EmbeddedITMatch> FindEmbeddedRawIT(
   };
   auto ascii=[](std::string_view word){
     return !word.empty()&&word.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")==word.npos;
+  };
+  auto exact_personal=[&](std::string_view raw)->std::string_view{
+    if(!allow_personal_exact||raw.size()<4||raw.size()>32||
+       raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=raw.npos)return {};
+    const PersonalRawTechnicalRule* owner=nullptr;
+    for(const auto& rule:personal){
+      if(!RawCaseEqual(raw,rule.input)&&!RawCaseEqual(raw,rule.preferred))continue;
+      // Only a uniquely owned CANDIDATE_ONLY spelling. A deliberate
+      // ASCII technical notation (C++, .NET, GPT-6, model/asset IDs) is
+      // allowed for the exact trigger, never for a fuzzy guess.
+      const bool casing=ascii(rule.preferred)&&RawCaseEqual(raw,rule.preferred);
+      const bool notation=!rule.preferred.empty()&&rule.preferred.size()<=64&&
+          rule.preferred.find_first_of("0123456789.+#_-")!=rule.preferred.npos&&
+          rule.preferred.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.+#_-")==rule.preferred.npos&&
+          rule.preferred.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")!=rule.preferred.npos;
+      if(owner||!rule.enabled||rule.managed||!rule.candidate_only||
+         rule.input!=raw||(!casing&&!notation))return {};
+      owner=&rule;
+    }
+    if(!owner)return {};
+    for(const auto& rule:personal){
+      if(&rule==owner)continue;
+      if(RawCaseEqual(rule.input,owner->preferred)||RawCaseEqual(rule.preferred,owner->preferred))return {};
+    }
+    size_t reservations=0,target_reservations=0;
+    for(auto v:reserved){
+      if(RawCaseEqual(v,raw))++reservations;
+      if(RawCaseEqual(v,owner->preferred))++target_reservations;
+    }
+    if(reservations>2||target_reservations>2)return {};
+    return owner->preferred;
   };
   auto leftover=[](std::string_view key){
     for(size_t j=0;j<key.size();++j){
@@ -998,16 +1031,45 @@ std::vector<EmbeddedITMatch> FindEmbeddedRawIT(
       const auto particle_suffix=suffix(u);const size_t count=end-first+1;
       typo_permitted&=u.native.typo_eligible;
       auto offer=[&](std::string physical,std::string bare,std::string suffix_text){
-        if(!ascii(physical)||physical.size()<4||physical.size()>32||held(physical))return;
-        std::string_view spelling=FindRawTechnicalSpelling(physical);bool typo=false;
-        if(spelling.empty()&&typo_permitted&&leftover(bare)){
-          spelling=FindRawTechnicalTypo(physical);typo=!spelling.empty();
+        if(!ascii(physical)||physical.size()<4||physical.size()>32)return;
+        const bool reserved_token=held(physical);
+        std::string_view spelling=reserved_token?exact_personal(physical):std::string_view{};
+        bool typo=false,owned=!spelling.empty();
+        if(!owned){
+          if(reserved_token)return;
+          spelling=FindRawTechnicalSpelling(physical);
         }
-        if(spelling.empty()||held(spelling))return;
+        if(spelling.empty()&&typo_permitted&&leftover(bare)){
+          const auto fixed=FindRawTechnicalTypo(physical);
+          const auto custom=allow_personal_typo?FindPersonalRawTechnicalTypo(physical,personal):PersonalRawTechnicalMatch{};
+          if(custom.blocked)return;
+          if(!custom.spelling.empty()){
+            // Same rule as standalone recovery: a different built-in word
+            // is an ambiguity. The registered casing wins only when the
+            // exact target agrees. Do not bypass any other user's reserved
+            // reading or alias; only the unique input/preferred owner.
+            if(!fixed.empty()&&!RawCaseEqual(fixed,custom.spelling))return;
+            size_t owners=0;
+            for(const auto& rule:personal){
+              if(!RawCaseEqual(rule.input,custom.spelling)&&
+                 !RawCaseEqual(rule.preferred,custom.spelling))continue;
+              if(!rule.enabled||rule.managed||
+                 !RawCaseEqual(rule.input,custom.spelling)||
+                 rule.preferred!=custom.spelling)return;
+              ++owners;
+            }
+            size_t held_count=0;
+            for(auto v:reserved)if(RawCaseEqual(v,custom.spelling))++held_count;
+            if(owners!=1||held_count>2)return;
+            spelling=custom.spelling;owned=true;
+          }else spelling=fixed;
+          typo=!spelling.empty();
+        }
+        if(spelling.empty()||(!owned&&held(spelling)))return;
         const std::string value=std::string(spelling)+suffix_text;
         const std::string original=native+std::string(u.native.value);
         if(value==original)return;
-        proposals.push_back({first,count,bare+suffix_text,value,std::move(bare),std::string(spelling),typo});
+        proposals.push_back({first,count,bare+suffix_text,value,std::move(bare),std::string(spelling),typo,false,owned});
       };
       if(allow_fused_object&&allow_typo&&typo_permitted&&end+1<units.size()){
         const std::string physical=raw+std::string(u.raw);
@@ -1061,8 +1123,16 @@ std::vector<EmbeddedITMatch> FindEmbeddedStructuredTechnical(
       if(x==p)return true;
     return false;
   };
+  // Commas delimit actual IT incident lists without modifying the native
+  // punctuation. An ASCII dot may belong to an address or version, so
+  // only a physically explicit ideographic full stop is a sentence boundary.
+  auto punctuation=[](std::string_view native,std::string_view raw){
+    return (native=="、"&&(raw==","||raw=="、"||raw=="，"))||
+           (native=="。"&&raw=="。");
+  };
   auto separate=[&](const EmbeddedRawITUnit& u){
-    return u.native.eligible&&u.native.key==u.native.value&&particle(u.native.key);
+    return u.native.eligible&&u.native.key==u.native.value&&
+           (particle(u.native.key)||punctuation(u.native.key,u.raw));
   };
   auto attached=[&](const EmbeddedRawITUnit& u)->std::string_view{
     const auto& n=u.native;
@@ -1071,14 +1141,13 @@ std::vector<EmbeddedITMatch> FindEmbeddedStructuredTechnical(
        n.content_key.empty()||n.content_value.empty()||!n.key.starts_with(n.content_key)||
        !n.value.starts_with(n.content_value))return {};
     const auto tail=n.key.substr(n.content_key.size());
-    return particle(tail)&&n.value.substr(n.content_value.size())==tail?tail:std::string_view{};
+    if(n.value.substr(n.content_value.size())!=tail)return {};
+    return particle(tail)||punctuation(tail,u.raw.substr(u.raw_content.size()))?tail:std::string_view{};
   };
   auto left_boundary=[&](size_t i){
     if(i==0)return true;
     const auto& u=units[i-1];
-    return separate(u)||!attached(u).empty()||
-        (u.native.eligible&&u.native.key==u.native.value&&
-         (u.native.key=="、"||u.native.key=="。"));
+    return separate(u)||!attached(u).empty();
   };
   auto valid_chars=[](std::string_view x){
     return !x.empty()&&x.size()<=64&&
@@ -1130,6 +1199,20 @@ std::vector<EmbeddedITMatch> FindEmbeddedStructuredTechnical(
     if(!conflict){answer.push_back(a);if(answer.size()==3)break;}
   }
   return answer;
+}
+
+void AppendDisjointStructuredTechnical(
+    std::vector<EmbeddedITMatch>& established,
+    std::span<const EmbeddedITMatch> candidates) {
+  // Preserve established native/physical IT suggestions. Selecting one
+  // candidate must never consume a segment of another. Keep the old cap.
+  for(const auto& match:candidates){
+    if(established.size()>=3)break;
+    if(match.count==0||match.first>=16||match.count>16-match.first)continue;
+    if(std::none_of(established.begin(),established.end(),[&](const auto& old){
+         return match.first<old.first+old.count&&old.first<match.first+match.count;
+       }))established.push_back(match);
+  }
 }
 
 std::vector<const Term*> FindITPrefixCandidates(std::string_view suffix) {

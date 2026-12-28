@@ -10,6 +10,8 @@
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QLabel>
+#include <QListWidget>
+#include <QDialogButtonBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
@@ -208,6 +210,17 @@ class DraftDialog final : public QDialog {
     protected_names_->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
     protected_names_->setMaximumHeight(76);protected_names_->hide();
     ol->addWidget(protected_names_);
+    protected_picker_=new QWidget;
+    auto* picker_bar=new QHBoxLayout(protected_picker_);picker_bar->setContentsMargins(0,0,0,0);
+    protected_selected_=Button("assistProtectSelected","下書きの選択語を追加");
+    protected_selected_->setToolTip(QStringLiteral("選択した語句を完全一致で登録し、選択解除します。必要なら処理範囲を選び直してください。"));
+    protected_quoted_=Button("assistProtectQuoted","引用語から選ぶ");
+    protected_quoted_->setToolTip(QStringLiteral("処理範囲内の引用符に囲まれた語句だけを候補にします。自動登録しません。"));
+    picker_bar->addWidget(protected_selected_);picker_bar->addWidget(protected_quoted_);
+    protected_picker_->hide();ol->addWidget(protected_picker_);
+    connect(protected_selected_,&QPushButton::clicked,this,[this]{AddSelectedProtection();});
+    connect(protected_quoted_,&QPushButton::clicked,this,[this]{PickQuotedProtection();});
+
     UpdateOllamaPresetInfo();
     ollama_panel_->hide();
     root->addWidget(ollama_panel_);
@@ -236,12 +249,40 @@ class DraftDialog final : public QDialog {
                     "候補はここに表示されます。");
     target_->setReadOnly(true);
     root->addLayout(panels, 1);
+    protected_edit_status_=new QLabel;
+    protected_edit_status_->setObjectName("assistProtectedEditStatus");
+    protected_edit_status_->setWordWrap(true);
+    protected_edit_status_->hide();
+    root->addWidget(protected_edit_status_);
 
     variations_ = new QComboBox;
     variations_->setObjectName("assistAlternatives");
     variations_->setAccessibleName(QStringLiteral("言い換えの候補"));
     variations_->hide();
     root->addWidget(variations_);
+    // Explicit one-slot in-memory candidate comparison. No automatic
+    // history, disk write, clipboard or model invocation.
+    auto* held_bar=new QHBoxLayout;
+    hold_current_=Button("assistHoldCurrent","候補を保留");
+    hold_swap_=Button("assistHoldSwap","保留候補を戻す");
+    hold_show_=Button("assistHoldShow","保留を表示");
+    hold_show_->setCheckable(true);
+    hold_clear_=Button("assistHoldClear","保留を消去");
+    for(auto* button:{hold_current_,hold_swap_,hold_show_,hold_clear_})held_bar->addWidget(button);
+    root->addLayout(held_bar);
+    held_preview_=new QPlainTextEdit;
+    held_preview_->setObjectName("assistHeldCandidate");
+    held_preview_->setAccessibleName(QStringLiteral("保留した候補（読み取り専用）"));
+    held_preview_->setReadOnly(true);
+    held_preview_->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    held_preview_->setMaximumHeight(140);held_preview_->hide();
+    root->addWidget(held_preview_);
+    connect(hold_current_,&QPushButton::clicked,this,[this]{HoldCurrent();});
+    connect(hold_swap_,&QPushButton::clicked,this,[this]{RestoreHeld();});
+    connect(hold_clear_,&QPushButton::clicked,this,[this]{ClearHeld();RefreshHold();});
+    connect(hold_show_,&QPushButton::toggled,this,[this](bool){
+      if(!CheckPrivacy())return;RefreshHold();
+    });
     status_ = new QLabel;
     status_->setObjectName("assistStatus");
     status_->setWordWrap(true);
@@ -365,8 +406,10 @@ class DraftDialog final : public QDialog {
       source_->setFocus();
     });
     connect(ollama_discover_,&QPushButton::clicked,this,[this]{DiscoverOllama();});
-    connect(ollama_models_,&QComboBox::currentIndexChanged,this,[this]{Invalidate();});
-    connect(ollama_preset_,&QComboBox::currentIndexChanged,this,[this]{Invalidate();UpdateOllamaPresetInfo();});
+    // The exact draft/scope/task/protected terms still gate a held
+    // candidate if only the local model or runtime preset is changed.
+    connect(ollama_models_,&QComboBox::currentIndexChanged,this,[this]{Invalidate(true);});
+    connect(ollama_preset_,&QComboBox::currentIndexChanged,this,[this]{Invalidate(true);UpdateOllamaPresetInfo();});
     connect(protected_names_,&QPlainTextEdit::textChanged,this,[this]{Invalidate();});
     connect(preview_, &QPushButton::clicked, this, [this] { Preview(); });
     connect(cancel_, &QPushButton::clicked, this, [this] {
@@ -382,13 +425,22 @@ class DraftDialog final : public QDialog {
       status_->setText(ReportOnly(task_)?QStringLiteral("確認結果をコピーしました。下書きは変更していません。"):QStringLiteral("候補をコピーしました。下書きは変更していません。"));
     });
     connect(target_, &QPlainTextEdit::textChanged, this, [this] {
-      const bool good = Matches() && ValidResult(target_->toPlainText());
+      const bool matched=Matches();
+      const bool good = matched && ValidResult(target_->toPlainText());
+      const auto id=task_.toStdString();
+      const bool protected_business=OllamaTaskCjkLiteralTerms(id)&&!OllamaTaskIsProtectedTranslation(id);
+      const bool show_protected=matched&&protected_business&&!target_->toPlainText().isEmpty();
+      protected_edit_status_->setVisible(show_protected);
+      if(show_protected)protected_edit_status_->setText(good?
+        QStringLiteral("保護した数値・ID・指定語句は原文と一致しています。"):
+        QStringLiteral("保護条件を満たしていません。元の数値・ID・指定語句を維持するまでコピー・反映できません。"));
       const bool writable=good&&!ReportOnly(task_);
       apply_->setEnabled(writable);
       copy_->setEnabled(good);
       diff_toggle_->setEnabled(writable);
       if (!writable) diff_toggle_->setChecked(false);
       RefreshDifference();
+      RefreshHold();
     });
     connect(variations_, &QComboBox::activated, this, [this](int index) {
       if (!Matches() || index<0 || index>=variations_->count()) return;
@@ -461,10 +513,13 @@ class DraftDialog final : public QDialog {
     ollama_models_->setEnabled(free&&ollama_models_->count()>0);
     ollama_preset_->setEnabled(free);
     protected_names_->setEnabled(free);
+    protected_selected_->setEnabled(free&&source_->textCursor().hasSelection());
+    protected_quoted_->setEnabled(free&&!source_->toPlainText().isEmpty());
     reply_template_->setEnabled(free);
     reply_fill_->setEnabled(free&&source_->toPlainText().isEmpty());
     action_->setEnabled(free);
     cancel_->setEnabled(!free && (valid_||discovering_));
+    RefreshHold();
     if (mic_) {
       mic_->setEnabled(!job_);
       mic_->setText(recording ? "録音停止" : "録音開始");
@@ -482,13 +537,85 @@ class DraftDialog final : public QDialog {
     ollama_preset_info_->setText(QStringLiteral("コンテキスト %1 / 最大生成 %2 tokens / 入力 %3 UTF-8バイト / 最長 %4秒。メモリ使用量や速度はモデルによって異なります。")
       .arg(preset->context).arg(preset->predict).arg(preset->input_bytes).arg(preset->timeout_ms/1000));
   }
-  void Invalidate() {
+  struct HeldCandidate {
+    QString text,task,original,terms,glossary;
+    bool glossary_hold=false;
+    int revision=-1,anchor=0,position=0,start=0,end=0;
+  };
+  bool SameHeldScope() const {
+    if(!held_||!source_||!action_)return false;
+    const auto& h=*held_;
+    const auto cursor=source_->textCursor();
+    return action_->currentData().toString()==h.task&&
+      source_->document()->revision()==h.revision&&cursor.anchor()==h.anchor&&
+      cursor.position()==h.position&&source_->toPlainText().mid(h.start,h.end-h.start)==h.original&&
+      protected_names_->toPlainText()==h.terms&&glossary_rules_->toPlainText()==h.glossary&&
+      glossary_hold_->isChecked()==h.glossary_hold;
+  }
+  void ClearHeld() {
+    held_.reset();
+    if(held_preview_){held_preview_->clear();held_preview_->hide();}
+    if(hold_show_){const QSignalBlocker blocker(hold_show_);hold_show_->setChecked(false);}
+  }
+  void RefreshHold() {
+    if(!hold_current_||!hold_swap_||!hold_show_||!hold_clear_||!held_preview_)return;
+    const bool idle=!job_&&!microphone_.recording();
+    const auto text=target_->toPlainText();
+    const bool current=idle&&Matches()&&!ReportOnly(task_)&&task_!="voice"&&text!=original_&&ValidResult(text);
+    const bool stored=SameHeldScope();
+    hold_current_->setEnabled(current);
+    hold_current_->setText(stored?QStringLiteral("候補を保留（上書き）"):QStringLiteral("候補を保留"));
+    hold_swap_->setEnabled(idle&&stored);
+    hold_swap_->setText(current&&stored?QStringLiteral("保留と入れ替え"):QStringLiteral("保留候補を戻す"));
+    hold_show_->setEnabled(stored);
+    hold_clear_->setEnabled(stored);
+    held_preview_->setVisible(stored&&hold_show_->isChecked());
+  }
+  HeldCandidate MakeHeld(const QString& text)const {
+    return {text,task_,original_,protected_names_->toPlainText(),glossary_rules_->toPlainText(),
+      glossary_hold_->isChecked(),revision_,anchor_,position_,start_,end_};
+  }
+  void HoldCurrent() {
+    if(job_||microphone_.recording()||!Matches()||ReportOnly(task_)||task_=="voice"||!CheckPrivacy())return;
+    const auto text=target_->toPlainText();
+    if(text==original_||!ValidResult(text))return;
+    held_=MakeHeld(text);
+    held_preview_->setPlainText(text);
+    RefreshHold();
+    status_->setText(QStringLiteral("候補を一時保留しました。同じ原文・範囲・処理で候補を作り直せます。フォーカスを外すと消去します。"));
+  }
+  void RestoreHeld() {
+    if(job_||microphone_.recording()||!isActiveWindow()||!SameHeldScope()||!CheckPrivacy())return;
+    const auto previous=*held_;
+    const auto terms=OllamaTaskAcceptsLiteralTerms(previous.task.toStdString())?
+        previous.terms:QString();
+    if(!SafeRuleSelection(previous.task,previous.original,terms)||
+       !SafeResultPreview(previous.task,previous.text,previous.original,terms)){
+      ClearHeld();RefreshHold();return;
+    }
+    std::optional<HeldCandidate> next;
+    const auto text=target_->toPlainText();
+    if(Matches()&&task_==previous.task&&text!=original_&&text!=previous.text&&ValidResult(text))next=MakeHeld(text);
+    // Retain only the other valid candidate. Re-capture the exact current
+    // source; no comparison result is directly applied or copied.
+    Capture(false);
+    if(!Matches()||!CheckPrivacy())return;
+    ClearHeld();
+    if(next){held_=std::move(next);held_preview_->setPlainText(held_->text);}
+    ShowSuggestions({previous.text});
+    RefreshHold();
+    if(Matches())status_->setText(QStringLiteral("保留した候補を表示しました。下書きは変更していません。"));
+  }
+  void Invalidate(bool retain_held=false) {
+    if(!retain_held||!SameHeldScope())ClearHeld();
     discovering_=false;
     valid_ = false;
     timer_.stop();
     microphone_.Stop(false);
     if (job_) job_->requestInterruption();
     original_.clear();
+    protected_edit_status_->hide();
+    protected_edit_status_->clear();
     diff_toggle_->setChecked(false);
     diff_toggle_->setEnabled(false);
     diff_context_->setChecked(false);
@@ -511,6 +638,7 @@ class DraftDialog final : public QDialog {
     const auto literal_task=action_->currentData().toString().toStdString();
     const bool english_literal=OllamaTaskEnglishSource(literal_task);
     protected_names_->setVisible(OllamaTaskAcceptsLiteralTerms(literal_task));
+    protected_picker_->setVisible(OllamaTaskAcceptsLiteralTerms(literal_task));
     protected_names_->setPlaceholderText(english_literal?QStringLiteral("伏せたい英語の人名・社名（1行1件、16件まで）\n例：Acme Corp"):QStringLiteral("保護したい日本語の固有名詞・語句（1行1件、16件まで）\n例：東日本拠点"));
     protected_names_->setToolTip(english_literal?QStringLiteral("半角英字と単語間の半角スペース。完全一致する語句だけ保護。"):QStringLiteral("日本語・CJK文字を含む完全一致の語句。翻訳時もそのまま保持。未一致・重複・重なりは処理を中止。保存しません。"));
     reply_panel_->setVisible(action_->currentData().toString()=="quick-reply");
@@ -549,7 +677,7 @@ class DraftDialog final : public QDialog {
   }
 
   void Capture(bool voice) {
-    Invalidate();
+    Invalidate(!voice);
     task_ = voice ? QStringLiteral("voice") : action_->currentData().toString();
     const auto cursor = source_->textCursor();
     revision_ = source_->document()->revision();
@@ -586,6 +714,55 @@ class DraftDialog final : public QDialog {
     Invalidate();
     status_->setText(QStringLiteral("シークレットモード中、または設定を確認できません。処理は中止しました。下書きは変更していません。"));
     return false;
+  }
+
+  void AddSelectedProtection(){
+    if(job_||microphone_.recording()||!isActiveWindow()||!CheckPrivacy())return;
+    const auto task=action_->currentData().toString();
+    auto cursor=source_->textCursor();
+    if(!cursor.hasSelection())return;
+    const auto source=source_->toPlainText();
+    const auto term=source.mid(cursor.selectionStart(),cursor.selectionEnd()-cursor.selectionStart());
+    const auto plan=AddProtectedLiterals(task,source,protected_names_->toPlainText(),{term});
+    if(!plan.valid){status_->setText(QStringLiteral("選択語を追加できません。文字形式・全文の入力上限・重複する保護範囲を確認してください。"));return;}
+    if(!CheckPrivacy())return;
+    if(plan.added>0)protected_names_->setPlainText(plan.terms);
+    cursor.setPosition(cursor.selectionEnd());source_->setTextCursor(cursor);
+    status_->setText(QStringLiteral("保護語 %1件追加。処理範囲を選び直すか、全文の候補を作成してください。").arg(plan.added));
+  }
+
+  void PickQuotedProtection(){
+    if(job_||microphone_.recording()||!isActiveWindow()||!CheckPrivacy())return;
+    const auto task=action_->currentData().toString();
+    const auto full=source_->toPlainText();const auto cursor=source_->textCursor();
+    const auto scope=cursor.hasSelection()?full.mid(cursor.selectionStart(),cursor.selectionEnd()-cursor.selectionStart()):full;
+    const auto existing=protected_names_->toPlainText();const auto revision=source_->document()->revision();
+    const auto candidates=QuotedProtectedLiterals(task,scope,existing);
+    if(candidates.isEmpty()){status_->setText(QStringLiteral("現在の処理範囲に追加できる引用語がありません。下書きから選択して追加することもできます。"));return;}
+    QDialog dialog(this);dialog.setObjectName("assistQuotedProtectionDialog");
+    dialog.setWindowTitle(QStringLiteral("保護語を選ぶ"));
+    auto* layout=new QVBoxLayout(&dialog);
+    auto* summary=new QLabel(QStringLiteral("引用語の候補です。変更したくない語句だけにチェックを入れてください。人名・社名を自動判定しません。"));
+    summary->setWordWrap(true);layout->addWidget(summary);
+    auto* list=new QListWidget;list->setObjectName("assistQuotedProtectionList");
+    for(const auto& term:candidates){auto* item=new QListWidgetItem(term,list);item->setFlags(item->flags()|Qt::ItemIsUserCheckable);item->setCheckState(Qt::Unchecked);}
+    layout->addWidget(list);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto* add=buttons->addButton(QStringLiteral("選択した語句を追加"),QDialogButtonBox::AcceptRole);
+    add->setObjectName("assistQuotedProtectionAdd");add->setAutoDefault(false);add->setEnabled(false);layout->addWidget(buttons);
+    const auto chosen=[&]{QStringList rows;for(int i=0;i<list->count();++i)if(list->item(i)->checkState()==Qt::Checked)rows<<list->item(i)->text();return rows;};
+    connect(list,&QListWidget::itemChanged,&dialog,[&](QListWidgetItem*){add->setEnabled(!chosen().isEmpty());});
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{if(add->isEnabled())dialog.accept();});
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    dialog.resize(430,340);
+    if(dialog.exec()!=QDialog::Accepted||!CheckPrivacy()||source_->document()->revision()!=revision||
+       source_->toPlainText()!=full||source_->textCursor().anchor()!=cursor.anchor()||
+       source_->textCursor().position()!=cursor.position()||protected_names_->toPlainText()!=existing||
+       action_->currentData().toString()!=task)return;
+    const auto plan=AddProtectedLiterals(task,scope,existing,chosen());
+    if(!plan.valid){status_->setText(QStringLiteral("選んだ語句が重複・重なり、または上限に達しています。既存の保護語は変更していません。"));return;}
+    if(plan.added>0)protected_names_->setPlainText(plan.terms);
+    status_->setText(QStringLiteral("保護語 %1件追加しました。候補を作るまで処理しません。").arg(plan.added));
   }
 
   void Preview() {
@@ -719,7 +896,7 @@ class DraftDialog final : public QDialog {
       if (!Matches()||!CheckPrivacy()) return;
       auto text = done->result();
       if (!ValidResult(text)) {
-        Invalidate();
+        Invalidate(true);
         status_->setText(task_.startsWith("ollama-")?
             (done->error().isEmpty()?QStringLiteral("ローカルモデルから有効な候補を取得できませんでした。"):done->error()):
             QStringLiteral("候補を取得できませんでした。追加パックと入力内容を確認してください。"));
@@ -921,7 +1098,7 @@ class DraftDialog final : public QDialog {
   void ShowSuggestions(const QStringList& candidates) {
     if (!Matches()) return;
     if (candidates.isEmpty() || candidates.front() == original_) {
-      Invalidate();
+      Invalidate(true);
       status_->setText(
           QStringLiteral("この処理で提案できる変更はありません。"));
       return;
@@ -1038,6 +1215,10 @@ class DraftDialog final : public QDialog {
   QComboBox* ollama_preset_=nullptr;
   QLabel* ollama_preset_info_=nullptr;
   QPlainTextEdit* protected_names_=nullptr;
+  QWidget* protected_picker_=nullptr;
+  QPushButton* protected_selected_=nullptr;
+  QPushButton* protected_quoted_=nullptr;
+  QLabel* protected_edit_status_=nullptr;
   QPushButton* ollama_discover_=nullptr;
   bool discovering_=false;
   QWidget* glossary_ = nullptr;
@@ -1050,6 +1231,9 @@ class DraftDialog final : public QDialog {
   QPushButton* apply_ = nullptr;
   QPushButton* copy_ = nullptr;
   QPushButton* undo_ = nullptr;
+  QPushButton *hold_current_=nullptr,*hold_swap_=nullptr,*hold_show_=nullptr,*hold_clear_=nullptr;
+  QPlainTextEdit* held_preview_=nullptr;
+  std::optional<HeldCandidate> held_;
   QPushButton* diff_toggle_ = nullptr;
   QPushButton* diff_context_ = nullptr;
   QLabel* diff_summary_ = nullptr;

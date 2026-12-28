@@ -5,9 +5,11 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QElapsedTimer>
+#include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTimer>
+#include <QTextCursor>
 #include <iostream>
 #include <cstdlib>
 int main(int argc,char** argv){
@@ -47,15 +49,43 @@ int main(int argc,char** argv){
       const int index=models->findText("rekey-synthetic:fixture");
       if(index<0||!discover->isEnabled())return;
       models->setCurrentIndex(index);original->setPlainText(source);
-      terms->setPlainText(QStringLiteral("東日本テスト拠点"));
+      auto* protect=dialog->findChild<QPushButton*>("assistProtectSelected");
+      auto cursor=original->textCursor();cursor.setPosition(0);
+      cursor.setPosition(QStringLiteral("東日本テスト拠点").size(),QTextCursor::KeepAnchor);
+      original->setTextCursor(cursor);
+      if(!protect||!protect->isEnabled()){fail("selected protection unavailable");return;}
+      protect->click();
+      if(terms->toPlainText()!=QStringLiteral("東日本テスト拠点")||original->toPlainText()!=source||
+         original->textCursor().hasSelection()||!result->toPlainText().isEmpty()){fail("selected protection exact");return;}
       if(!preview->isEnabled()){fail("preview disabled");return;}
       preview->click();phase=2;return;
     }
     if(phase==2){
       if(!preview->isEnabled()||result->toPlainText().isEmpty())return;
       if(result->toPlainText()!=expected||original->toPlainText()!=source||!copy->isEnabled()||!apply->isEnabled()){fail("valid result");return;}
+      auto* protection=dialog->findChild<QLabel*>("assistProtectedEditStatus");
+      if(!protection||!protection->isVisible()||!protection->text().contains(QStringLiteral("一致"))){fail("protection status");return;}
+      // Actual editable preview: changing a witnessed value blocks copy
+      // and apply. Restore the original candidate, then the same controls
+      // should be enabled without another model request.
+      auto changed=expected;changed.replace(QStringLiteral("3台"),QStringLiteral("4台"));
+      result->setPlainText(changed);
+      if(copy->isEnabled()||apply->isEnabled()||!protection->text().contains(QStringLiteral("コピー・反映できません"))||
+         original->toPlainText()!=source){fail("changed protected value");return;}
+      result->setPlainText(expected);
+      if(!copy->isEnabled()||!apply->isEnabled()||!protection->text().contains(QStringLiteral("一致"))){fail("restore preview");return;}
       copy->click();
       if(QApplication::clipboard()->text()!=expected){fail("restored copy");return;}
+      // Explicitly retain a valid candidate across a failed second
+      // request. Never hold a value-mismatched result.
+      auto* hold=dialog->findChild<QPushButton*>("assistHoldCurrent");
+      auto* held=dialog->findChild<QPlainTextEdit*>("assistHeldCandidate");
+      if(!hold||!held||!hold->isEnabled()){fail("hold unavailable");return;}
+      hold->click();
+      if(held->toPlainText()!=expected){fail("held exact");return;}
+      result->setPlainText(changed);
+      if(hold->isEnabled()){fail("held invalid value allowed");return;}
+      result->setPlainText(expected);
       // Candidate remains an ephemeral preview; explicitly request again.
       QApplication::clipboard()->setText(QStringLiteral("SYNTHETIC CLIPBOARD SENTINEL"));
       preview->click();phase=3;return;
@@ -64,7 +94,12 @@ int main(int argc,char** argv){
       if(!preview->isEnabled())return;
       if(!result->toPlainText().isEmpty()||copy->isEnabled()||apply->isEnabled()||original->toPlainText()!=source||
         QApplication::clipboard()->text()!="SYNTHETIC CLIPBOARD SENTINEL"){fail("duplicate marker accepted");return;}
-      std::cout<<"PASS actual Windows Qt dialog protected loopback, exact restoration and rejected duplicate marker\n";
+      auto* restore=dialog->findChild<QPushButton*>("assistHoldSwap");
+      if(!restore||!restore->isEnabled()){fail("held candidate lost after rejection");return;}
+      restore->click();
+      if(result->toPlainText()!=expected||original->toPlainText()!=source||!copy->isEnabled()||!apply->isEnabled()||
+        QApplication::clipboard()->text()!="SYNTHETIC CLIPBOARD SENTINEL"){fail("held candidate restoration");return;}
+      std::cout<<"PASS actual Windows Qt dialog protected loopback, exact restoration and rejected duplicate marker; retained valid candidate\n";
       exit_code=0;poll.stop();dialog->reject();
     }
   });

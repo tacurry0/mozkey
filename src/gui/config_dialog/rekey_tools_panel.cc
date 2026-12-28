@@ -525,6 +525,50 @@ QString RulesText(const std::vector<rekey_tools::PersonalRuleEntry>& entries) {
 }
 }  // namespace
 
+TypoRuleEditPlan EditTypoRuleDraft(const QString& current,int index,
+                                  const std::optional<QJsonObject>& replacement) {
+  TypoRuleEditPlan r;
+  if(!ParseTypoRules(current,&r.rows,&r.error))return r;
+  r.text=current;
+  if(index<0||index>=r.rows.size()) {
+    r.error=QStringLiteral("補正ルールを選択してください。");return r;
+  }
+  auto updated=r.rows;
+  if(replacement){
+    const auto& row=*replacement;
+    if(!row.value("typed").isString()||!row.value("corrected").isString()||
+       (row.contains("surface")&&!row.value("surface").isString())||
+       (row.contains("allow_suffix")&&!row.value("allow_suffix").isBool())||
+       (row.contains("allow_segments")&&!row.value("allow_segments").isBool())||
+       (row.value("allow_suffix").toBool()&&row.value("allow_segments").toBool())){
+      r.error=QStringLiteral("読み・表示・適用範囲を確認してください。");return r;
+    }
+    for(auto it=row.constBegin();it!=row.constEnd();++it)
+      if(it.key()!="typed"&&it.key()!="corrected"&&it.key()!="surface"&&
+         it.key()!="allow_suffix"&&it.key()!="allow_segments"){
+        r.error=QStringLiteral("未対応の項目があります。");return r;
+      }
+    // Parse the serialized candidate with the existing editor's exact rules.
+    // Check single fields also: a delimiter in a form value cannot add rows.
+    for(auto key:{"typed","corrected","surface"}){
+      auto value=row.value(key).toString();
+      if(value.contains(QChar('\t'))||value.contains(QChar('\n'))||value.contains(QChar('\r'))){
+        r.error=QStringLiteral("入力欄に改行またはタブは使用できません。");return r;
+      }
+    }
+    updated.replace(index,row);
+  }else updated.removeAt(index);
+  const auto proposed=FormatTypoRules(updated);
+  QJsonArray verified;
+  if(!ParseTypoRules(proposed,&verified,&r.error))return r;
+  if(verified.size()!=updated.size()){
+    r.error=QStringLiteral("変更後の件数を確認してください。");return r;
+  }
+  r.changed=verified!=r.rows;
+  if(r.changed){r.rows=verified;r.text=proposed;}
+  return r;
+}
+
 QByteArray ExportTypoRules(const QString& text, QString* error) {
   if (!error) return {};
   QJsonArray rows;
@@ -581,6 +625,133 @@ bool MergeTypoRuleFile(const QByteArray& data, const QString& current,
 
 QByteArray ExportPhrases(const QJsonArray& phrases) {
   return Compact({{"format", "Rekey.Phrases.1"}, {"entries", phrases}});
+}
+
+PhraseOrganizePlan OrganizePhrases(const QJsonArray& current,
+                                  const QVector<int>& selected,
+                                  const std::optional<QString>& category,
+                                  int favorite) {
+  PhraseOrganizePlan result;
+  if (selected.isEmpty() || favorite < -1 || favorite > 1 ||
+      (!category && favorite == -1) || current.size() > 500) {
+    result.error = QStringLiteral("選択内容・変更項目を確認してください。");
+    return result;
+  }
+  QJsonArray next = current;
+  QSet<int> seen;
+  for (int i : selected) {
+    if (i < 0 || i >= current.size() || seen.contains(i) ||
+        !current.at(i).isObject()) {
+      result.error = QStringLiteral("定型文の選択内容を確認してください。");
+      return result;
+    }
+    seen.insert(i);
+    const auto original = current.at(i).toObject();
+    if (!ValidPhrase(original)) {
+      result.error = QStringLiteral("既存の定型文の形式を確認してください。");
+      return result;
+    }
+    auto row = original;
+    if (category && row.value("category").toString() != *category)
+      row.insert("category", *category);
+    if (favorite != -1 && row.value("favorite").toBool() != (favorite == 1))
+      row.insert("favorite", favorite == 1);
+    if (!ValidPhrase(row)) {
+      result.error = QStringLiteral("カテゴリーの形式・文字数を確認してください。");
+      return result;
+    }
+    next.replace(i, row);
+  }
+  if (ExportPhrases(next).size() > kMaxFile) {
+    result.error = QStringLiteral("登録上限512 KiBを超えます。既存の定型文は変更しません。");
+    return result;
+  }
+  for (int i : selected)
+    if (next.at(i) != current.at(i)) ++result.changed;
+  result.merged = next;
+  return result;
+}
+
+namespace {
+constexpr qsizetype kMaxAssetPack = 768 * 1024;
+bool StrictAssetPhrases(const QJsonArray& rows) {
+  if(rows.size()>500||ExportPhrases(rows).size()>kMaxFile)return false;
+  QSet<QString> identities;
+  for(const auto& item:rows){
+    if(!item.isObject())return false;
+    const auto row=item.toObject();
+    if(!row.value("reading").isString()||!row.value("phrase").isString()||!ValidPhrase(row))return false;
+    for(auto it=row.constBegin();it!=row.constEnd();++it)
+      if(it.key()!="reading"&&it.key()!="phrase"&&it.key()!="category"&&it.key()!="favorite")return false;
+    // Identity is an unambiguous structured pair, not a concatenated key.
+    const auto identity=QString::fromUtf8(QJsonDocument(QJsonArray{row.value("reading"),row.value("phrase")}).toJson(QJsonDocument::Compact));
+    if(identities.contains(identity))return false;
+    identities.insert(identity);
+  }
+  return true;
+}
+}
+QByteArray ExportInputAssets(const QJsonArray& phrases,const QString& typo_text,
+                             QString* error){
+  if(!error)return {};
+  error->clear();QJsonArray rules;
+  if(!StrictAssetPhrases(phrases)||!ParseTypoRules(typo_text,&rules,error)){
+    if(error->isEmpty())*error=QStringLiteral("定型文の形式・上限を確認してください。");
+    return {};
+  }
+  auto bytes=Compact({{"format","Rekey.InputAssets.1"},
+                       {"phrases",phrases},{"typo_tsv",FormatTypoRules(rules)}});
+  // QTextDocument may normalize literal Unicode line/paragraph separators.
+  // JSON escapes preserve them without changing any parsed string.
+  bytes.replace("\xe2\x80\xa8","\\u2028");bytes.replace("\xe2\x80\xa9","\\u2029");
+  if(bytes.size()>kMaxAssetPack){*error=QStringLiteral("移行データの上限768 KiBを超えています。");return {};}
+  return bytes;
+}
+InputAssetPlan PreviewInputAssets(const QByteArray& data,const QJsonArray& current_phrases,
+                                  const QString& current_typos){
+  InputAssetPlan result;
+  auto fail=[](const QString& error){InputAssetPlan r;r.error=error;return r;};
+  if(data.isEmpty()||data.size()>kMaxAssetPack||QString::fromUtf8(data).toUtf8()!=data)
+    return fail(QStringLiteral("移行用JSONのサイズ・UTF-8形式を確認してください。"));
+  QJsonParseError parse;
+  const auto doc=QJsonDocument::fromJson(data,&parse);
+  const auto root=doc.object();
+  if(parse.error!=QJsonParseError::NoError||!doc.isObject()||root.size()!=3||
+     root.value("format")!="Rekey.InputAssets.1"||!root.value("phrases").isArray()||
+     !root.value("typo_tsv").isString())
+    return fail(QStringLiteral("Rekeyの入力資産移行JSONではありません。"));
+  const auto incoming=root.value("phrases").toArray();
+  const auto incoming_typos=root.value("typo_tsv").toString();
+  QJsonArray old_rules,new_rules;QString error;
+  if(!StrictAssetPhrases(incoming)||!StrictAssetPhrases(current_phrases))
+    return fail(QStringLiteral("定型文の形式・重複・上限を確認してください。"));
+  if(!ParseTypoRules(current_typos,&old_rules,&error)||!ParseTypoRules(incoming_typos,&new_rules,&error))
+    return fail(error);
+  result.phrases=current_phrases;
+  for(const auto& item:incoming){
+    const auto row=item.toObject();bool duplicate=false;
+    for(const auto& prior_item:current_phrases){
+      const auto prior=prior_item.toObject();
+      if(!SamePhrase(row,prior))continue;
+      duplicate=true;
+      if(prior.value("category").toString()!=row.value("category").toString()||
+         prior.value("favorite").toBool()!=row.value("favorite").toBool())++result.phrase_conflicts;
+      else ++result.phrase_duplicates;
+      break;
+    }
+    if(!duplicate){result.phrases.append(row);++result.phrase_added;}
+  }
+  if(!StrictAssetPhrases(result.phrases))return fail(QStringLiteral("統合後の定型文の上限を超えます。"));
+  result.typo_text=current_typos;
+  if(!new_rules.isEmpty()){
+    QStringList conflicts;
+    if(!MergeTypoRuleFile(FormatTypoRules(new_rules).toUtf8(),current_typos,&result.typo_text,
+        &result.typo_added,&result.typo_duplicates,&conflicts,&error))return fail(error);
+    result.typo_conflicts=conflicts.size();
+    // Do not normalize untouched local edits merely because all rules overlap.
+    if(result.typo_added==0)result.typo_text=current_typos;
+  }
+  return result;
 }
 
 bool ImportPhrases(const QByteArray& data, QJsonArray* dest) {
@@ -927,75 +1098,101 @@ class Tools final : public QDialog {
       tabs->addTab(wrap, name);
       return box;
     };
-    BuildPhrases(page(QStringLiteral("定型文")));
-    BuildSymbols(page(QStringLiteral("絵文字・顔文字")));
-    auto* clips = page(QStringLiteral("クリップボード"));
-    auto* stats = page(QStringLiteral("入力統計"));
-    BuildCalculations(page(QStringLiteral("計算・変換")));
-    BuildTableTools(page(QStringLiteral("表データ")));
-    BuildListCompare(page(QStringLiteral("リスト照合")));
-    BuildKeyedTableDiff(page(QStringLiteral("台帳差分")));
+    // Add the navigation shells without constructing all 62 tools. Each
+    // page builds synchronously on its first explicit visit, retains its
+    // widget/state afterward, and is ready before the work tray observes it.
+    using Builder = void (Tools::*)(QVBoxLayout*);
+    struct DeferredPage { QVBoxLayout* box=nullptr; Builder build=nullptr; };
+    auto deferred=std::make_shared<std::vector<DeferredPage>>();
+    const auto defer=[&](const QString& name,Builder builder){
+      auto* box=page(name);
+      deferred->resize(tabs->count());
+      deferred->back()={box,builder};
+    };
+    defer(QStringLiteral("定型文"),&Tools::BuildPhrases);
+    defer(QStringLiteral("絵文字・顔文字"),&Tools::BuildSymbols);
+    defer(QStringLiteral("クリップボード"),&Tools::BuildClipboard);
+    defer(QStringLiteral("入力統計"),&Tools::BuildStats);
+    defer(QStringLiteral("計算・変換"),&Tools::BuildCalculations);
+    defer(QStringLiteral("表データ"),&Tools::BuildTableTools);
+    defer(QStringLiteral("リスト照合"),&Tools::BuildListCompare);
+    defer(QStringLiteral("台帳差分"),&Tools::BuildKeyedTableDiff);
     const int typo_tab = tabs->count();
     BuildPersonalTypos(page(QStringLiteral("補正ルール")));
-    BuildAddressExtract(page(QStringLiteral("アドレス抽出")));
-    BuildNetworkMatch(page(QStringLiteral("CIDR照合")));
-    BuildTimestampBatch(page(QStringLiteral("ログ時刻")));
-    BuildCIDRUnion(page(QStringLiteral("CIDR集約")));
-    BuildCIDRDiff(page(QStringLiteral("CIDR差分")));
-    BuildTableQuery(page(QStringLiteral("表の抽出")));
-    BuildTableGroup(page(QStringLiteral("表の集計")));
-    BuildTableLookup(page(QStringLiteral("台帳の照合")));
-    BuildSubnetSplit(page(QStringLiteral("CIDR分割")));
-    BuildTablePivot(page(QStringLiteral("クロス集計")));
-    BuildIntervalBatch(page(QStringLiteral("期間集計")));
-    BuildLogClassify(page(QStringLiteral("ログ分類")));
-    BuildLogTimeline(page(QStringLiteral("ログ時系列")));
-    BuildColumnTransform(page(QStringLiteral("列加工")));
-    BuildUnpivot(page(QStringLiteral("縦持ち変換")));
-    BuildTableStack(page(QStringLiteral("表の縦結合")));
-    BuildAddressMask(page(QStringLiteral("ログ伏字")));
-    BuildBusinessDays(page(QStringLiteral("営業日・期日")));
-    BuildPathInventory(page(QStringLiteral("パス一覧")));
-    BuildJsonTable(page(QStringLiteral("JSON表変換")));
-    BuildRelativePathCompare(page(QStringLiteral("相対パス照合")));
-    BuildLatestRows(page(QStringLiteral("最新行抽出")));
-    BuildDateReview(page(QStringLiteral("日付点検")));
-    BuildLedgerAudit(page(QStringLiteral("台帳検査")));
-    BuildEventPair(page(QStringLiteral("開始終了照合")));
-    BuildTimeBuckets(page(QStringLiteral("時系列件数集計")));
-    BuildScheduleAudit(page(QStringLiteral("予定実績照合")));
-    BuildBackupBatch(page(QStringLiteral("バックアップ計測一覧")));
-    BuildIPInventory(page(QStringLiteral("IP台帳分類")));
-    BuildRowExplode(page(QStringLiteral("複数値の行展開")));
-    BuildUpdateMatrix(page(QStringLiteral("更新プログラム記録点検")));
-    BuildCadence(page(QStringLiteral("定期記録の欠落点検")));
-    BuildColumnMask(page(QStringLiteral("台帳の列伏字")));
-    BuildTextDiff(page(QStringLiteral("文章差分")));
-    BuildNumericAudit(page(QStringLiteral("数値許容差")));
-    BuildPortRanges(page(QStringLiteral("ポート範囲点検")));
-    BuildRelationDiff(page(QStringLiteral("所属・権限の差分")));
-    BuildEventXml(page(QStringLiteral("WindowsイベントXML")));
-    BuildSchemaMapping(page(QStringLiteral("表の標準化")));
-    BuildBatchPhrases(page(QStringLiteral("差し込み文")));
-    BuildRecoveryPoints(page(QStringLiteral("復元時刻の照合")));
-    BuildTerminology(page(QStringLiteral("文書の用語統一")));
-    BuildColumnProfile(page(QStringLiteral("表の列プロファイル")));
-    BuildStorageTrend(page(QStringLiteral("保存先容量推移")));
-    BuildDnsAudit(page(QStringLiteral("DNS正逆引き照合")));
-    BuildIPv4PoolAudit(page(QStringLiteral("IPv4プール記録点検")));
-    BuildInspectionSample(page(QStringLiteral("検証対象抽出")));
-    BuildInspectionAudit(page(QStringLiteral("検証結果照合")));
-    BuildDocumentReflow(page(QStringLiteral("文章の折り返し整形")));
-    BuildRecordFields(page(QStringLiteral("項目別ログ抽出")));
-    BuildVersionInventory(page(QStringLiteral("ソフトウェア版点検")));
-    BuildCapacityNormalization(page(QStringLiteral("容量単位一括換算")));
-    BuildUnicodeAudit(page(QStringLiteral("見えない文字点検")));
+    defer(QStringLiteral("アドレス抽出"),&Tools::BuildAddressExtract);
+    defer(QStringLiteral("CIDR照合"),&Tools::BuildNetworkMatch);
+    defer(QStringLiteral("ログ時刻"),&Tools::BuildTimestampBatch);
+    defer(QStringLiteral("CIDR集約"),&Tools::BuildCIDRUnion);
+    defer(QStringLiteral("CIDR差分"),&Tools::BuildCIDRDiff);
+    defer(QStringLiteral("表の抽出"),&Tools::BuildTableQuery);
+    defer(QStringLiteral("表の集計"),&Tools::BuildTableGroup);
+    defer(QStringLiteral("台帳の照合"),&Tools::BuildTableLookup);
+    defer(QStringLiteral("CIDR分割"),&Tools::BuildSubnetSplit);
+    defer(QStringLiteral("クロス集計"),&Tools::BuildTablePivot);
+    defer(QStringLiteral("期間集計"),&Tools::BuildIntervalBatch);
+    defer(QStringLiteral("ログ分類"),&Tools::BuildLogClassify);
+    defer(QStringLiteral("ログ時系列"),&Tools::BuildLogTimeline);
+    defer(QStringLiteral("列加工"),&Tools::BuildColumnTransform);
+    defer(QStringLiteral("縦持ち変換"),&Tools::BuildUnpivot);
+    defer(QStringLiteral("表の縦結合"),&Tools::BuildTableStack);
+    defer(QStringLiteral("ログ伏字"),&Tools::BuildAddressMask);
+    defer(QStringLiteral("営業日・期日"),&Tools::BuildBusinessDays);
+    defer(QStringLiteral("パス一覧"),&Tools::BuildPathInventory);
+    defer(QStringLiteral("JSON表変換"),&Tools::BuildJsonTable);
+    defer(QStringLiteral("相対パス照合"),&Tools::BuildRelativePathCompare);
+    defer(QStringLiteral("最新行抽出"),&Tools::BuildLatestRows);
+    defer(QStringLiteral("日付点検"),&Tools::BuildDateReview);
+    defer(QStringLiteral("台帳検査"),&Tools::BuildLedgerAudit);
+    defer(QStringLiteral("開始終了照合"),&Tools::BuildEventPair);
+    defer(QStringLiteral("時系列件数集計"),&Tools::BuildTimeBuckets);
+    defer(QStringLiteral("予定実績照合"),&Tools::BuildScheduleAudit);
+    defer(QStringLiteral("バックアップ計測一覧"),&Tools::BuildBackupBatch);
+    defer(QStringLiteral("IP台帳分類"),&Tools::BuildIPInventory);
+    defer(QStringLiteral("複数値の行展開"),&Tools::BuildRowExplode);
+    defer(QStringLiteral("更新プログラム記録点検"),&Tools::BuildUpdateMatrix);
+    defer(QStringLiteral("定期記録の欠落点検"),&Tools::BuildCadence);
+    defer(QStringLiteral("台帳の列伏字"),&Tools::BuildColumnMask);
+    defer(QStringLiteral("文章差分"),&Tools::BuildTextDiff);
+    defer(QStringLiteral("数値許容差"),&Tools::BuildNumericAudit);
+    defer(QStringLiteral("ポート範囲点検"),&Tools::BuildPortRanges);
+    defer(QStringLiteral("所属・権限の差分"),&Tools::BuildRelationDiff);
+    defer(QStringLiteral("WindowsイベントXML"),&Tools::BuildEventXml);
+    defer(QStringLiteral("表の標準化"),&Tools::BuildSchemaMapping);
+    defer(QStringLiteral("差し込み文"),&Tools::BuildBatchPhrases);
+    defer(QStringLiteral("復元時刻の照合"),&Tools::BuildRecoveryPoints);
+    defer(QStringLiteral("文書の用語統一"),&Tools::BuildTerminology);
+    defer(QStringLiteral("表の列プロファイル"),&Tools::BuildColumnProfile);
+    defer(QStringLiteral("保存先容量推移"),&Tools::BuildStorageTrend);
+    defer(QStringLiteral("DNS正逆引き照合"),&Tools::BuildDnsAudit);
+    defer(QStringLiteral("IPv4プール記録点検"),&Tools::BuildIPv4PoolAudit);
+    defer(QStringLiteral("検証対象抽出"),&Tools::BuildInspectionSample);
+    defer(QStringLiteral("検証結果照合"),&Tools::BuildInspectionAudit);
+    defer(QStringLiteral("文章の折り返し整形"),&Tools::BuildDocumentReflow);
+    defer(QStringLiteral("項目別ログ抽出"),&Tools::BuildRecordFields);
+    defer(QStringLiteral("ソフトウェア版点検"),&Tools::BuildVersionInventory);
+    defer(QStringLiteral("容量単位一括換算"),&Tools::BuildCapacityNormalization);
+    defer(QStringLiteral("見えない文字点検"),&Tools::BuildUnicodeAudit);
+    defer(QStringLiteral("多段見出しの平坦化"),&Tools::BuildMultiHeader);
+    const auto ensure_page=[this,deferred](int index){
+      if(index<0||index>=static_cast<int>(deferred->size()))return;
+      auto& entry=(*deferred)[index];
+      if(!entry.build)return;
+      const auto builder=entry.build;
+      entry.build=nullptr;  // Mark before constructing to prevent re-entry.
+      // Construct on a hidden content widget, then expose it synchronously.
+      // Qt otherwise queues the initial show of newly added children on a
+      // visible page; the work tray must already see the usable controls.
+      auto* content=entry.box->parentWidget();
+      const bool was_visible=content->isVisible();
+      if(was_visible)content->hide();
+      (this->*builder)(entry.box);
+      if(was_visible)content->show();
+    };
+    connect(tabs,&QTabWidget::currentChanged,this,ensure_page);
+    if(initial_tab>=0&&initial_tab<tabs->count())tabs->setCurrentIndex(initial_tab);
+    ensure_page(tabs->currentIndex());
     BuildWorkTray(layout, toolbar, tabs);
     bool const learn = !Private() && Learning();
-    connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
-      if (tab == 2 && clips->count() == 0) BuildClipboard(clips);
-      if (tab == 3 && stats->count() == 0) BuildStats(stats);
-    });
     const auto refresh_navigation=[=]{
       // Filtering does not open a page. Only an explicit selection does.
       const auto bytes=search->text().toUtf8();
@@ -1048,7 +1245,6 @@ class Tools final : public QDialog {
       connect(privacy,&QCheckBox::toggled,this,[=](bool){refresh_navigation();});
     if(auto* learning=edit_->window()->findChild<QComboBox*>("historyLearningLevelComboBox"))
       connect(learning,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){refresh_navigation();});
-    tabs->setCurrentIndex(initial_tab);
     if(track_recent&&!Private()&&Learning())rekey_tools::RememberRecentTool(tabs->currentIndex(),recent.get());
     refresh_navigation();
     info_ = Hint(learn ? QStringLiteral("設定変更は「設定に戻る」の後、元の画面で適用してください。")
@@ -2942,6 +3138,36 @@ class Tools final : public QDialog {
     v->addWidget(Hint(QStringLiteral("KB～PBは1000進、KiB～PiBは1024進。大文字小文字を区別し、ビット・速度・通貨・指数表記は対象外。小数は6桁、桁区切りは3桁ごとのカンマまで。計算バイト数は入力値から正確に算出し、換算先は小数6桁で丸め有無を表示します。端数バイトは入力の丸めなどによる計算値で、実測ではありません。集計は換算できた行だけを足し、重複・親子フォルダ・共有容量を除外しないため、実使用量を保証しません。端末・ファイル・NASへのアクセス、元表の変更、保存・通信なし。")));v->addStretch();
   }
 
+  void BuildMultiHeader(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("Excelなどの複数行見出しを、1行の列名に変換します。入力した見出し行だけを加工し、データ行は変更しません。空欄・重複のある列名は確認表に表示します。")));
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyMultiHeaderSource");source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);source->setMinimumHeight(130);v->addWidget(source,1);
+    auto* csv=new QCheckBox(QStringLiteral("入力はCSV（既定はExcel貼り付けTSV）"));csv->setObjectName("rekeyMultiHeaderCsv");v->addWidget(csv);
+    auto* settings=new QHBoxLayout;settings->addWidget(Hint(QStringLiteral("見出し行数")));auto* count=new QSpinBox;count->setObjectName("rekeyMultiHeaderCount");count->setRange(1,8);count->setValue(2);settings->addWidget(count);
+    settings->addWidget(Hint(QStringLiteral("階層の区切り")));auto* sep=new QLineEdit(QStringLiteral(" / "));sep->setObjectName("rekeyMultiHeaderSeparator");sep->setMaxLength(16);settings->addWidget(sep,1);v->addLayout(settings);
+    auto* fill=new QCheckBox(QStringLiteral("結合セルの空欄を左の見出しで補完（上位見出しの境界を越えない）"));fill->setObjectName("rekeyMultiHeaderFill");v->addWidget(fill);
+    auto* qualify=new QCheckBox(QStringLiteral("空欄・重複する列名にだけ列番号を付与する"));qualify->setObjectName("rekeyMultiHeaderQualify");v->addWidget(qualify);
+    auto* view=new QComboBox;view->setObjectName("rekeyMultiHeaderView");view->addItems({QStringLiteral("列名の確認表"),QStringLiteral("変換後の表（TSV）")});v->addWidget(view);
+    auto* status=Hint(QString());status->setObjectName("rekeyMultiHeaderStatus");status->setTextFormat(Qt::PlainText);
+    auto* out=new QPlainTextEdit;out->setObjectName("rekeyMultiHeaderOutput");out->setReadOnly(true);out->setLineWrapMode(QPlainTextEdit::NoWrap);out->setMinimumHeight(135);
+    auto result=std::make_shared<rekey_tools::MultiHeaderResult>();
+    auto show=[=]{const auto& text=view->currentIndex()==0?result->audit:result->text;out->setPlainText(QString::fromUtf8(text.data(),text.size()));};
+    auto* run=Action(v,QStringLiteral("見出しを確認・変換"),[=]{
+      rekey_tools::MultiHeaderOptions o;o.csv=csv->isChecked();o.header_rows=count->value();o.separator=sep->text().toUtf8().toStdString();o.fill_horizontal=fill->isChecked();o.qualify_ambiguous=qualify->isChecked();
+      auto raw=source->document()->toRawText();raw.replace(QChar::ParagraphSeparator,QChar('\n'));
+      *result=rekey_tools::FlattenMultiHeader(raw.toUtf8().toStdString(),o);
+      const QSignalBlocker block(view);view->setCurrentIndex(0);show();const auto& r=*result;
+      if(!r.error.empty()){status->setText(QStringLiteral("変換停止：%1（元行 %2）").arg(QString::fromStdString(r.error)).arg(static_cast<qulonglong>(r.error_row)));return;}
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      status->setText(QStringLiteral("%1列 / データ %2行 / 左補完 %3箇所 / 空欄 %4列 / 重複 %5列 / 列番号付与 %6列\n%7%8").arg(n(r.columns)).arg(n(r.data_rows)).arg(n(r.filled)).arg(n(r.blank)).arg(n(r.duplicate)).arg(n(r.qualified)).arg(r.ready?QStringLiteral("変換後の表を表示できます。"):QStringLiteral("列名が曖昧です。確認表で確認後、必要に応じて列番号付与を選択してください。")).arg(r.formula_like||r.audit_formula_like?QStringLiteral(" 数式として扱われる可能性のある文字列があります。Excelでは文字列として取り込んでください。"):QString()));
+    });run->setObjectName("rekeyMultiHeaderRun");v->addWidget(status);v->addWidget(out,1);
+    auto* copy=Action(v,QStringLiteral("表示中の内容をコピー"),[this,result,view]{const auto& text=view->currentIndex()==0?result->audit:result->text;if(!text.empty())CopyText(QString::fromUtf8(text.data(),text.size()));});copy->setObjectName("rekeyMultiHeaderCopy");copy->setEnabled(false);
+    connect(out,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!out->toPlainText().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};out->clear();status->clear();};connect(source,&QPlainTextEdit::textChanged,this,clear);connect(sep,&QLineEdit::textChanged,this,[=](const QString&){clear();});connect(count,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    for(auto* check:{csv,fill,qualify})connect(check,&QCheckBox::toggled,this,[=](bool){clear();});
+    v->addWidget(Hint(QStringLiteral("左補完は指定した見出し内だけに適用します。元の列と階層を確認表に残し、先頭ゼロ・空欄・改行を含むデータはそのまま出力します。通信やファイル変更は行いません。")));v->addStretch();
+  }
+
   void BuildUnicodeAudit(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral("見た目が同じなのに台帳や文章の照合が合わないとき、全角ASCII・特殊空白・ゼロ幅文字・方向制御などを、元の文字位置とコードポイントで確認できます。既定では変更しません。")));
     auto* source=new QPlainTextEdit;source->setObjectName("rekeyUnicodeSource");source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);source->setMinimumHeight(130);v->addWidget(source,1);
@@ -4143,6 +4369,146 @@ class Tools final : public QDialog {
     clear();v->addWidget(status);
     v->addWidget(Hint(QStringLiteral("条件・数値順は符号付き10進数（小数対応）を厳密比較。数値条件では空欄を除外し、不正数値は処理を停止。複数順序列は優先順に比較し、各数値列の空欄は末尾、すべて同値なら元の順序。出力はTSV。全元行の判定では元の行番号・個々の条件・並べ替え後の出力行番号を確認できます。元のデータを変えず、自動保存・通信はありません。")));v->addStretch();
   }
+  void OpenTypoRuleOrganizer() {
+    if(Private()||!typo_editor_){Notify(QStringLiteral("プライベート入力中はルール編集を使用できません。"));return;}
+    const QString original=typo_editor_->toPlainText();
+    QJsonArray working;
+    QString error;
+    if(!ParseTypoRules(original,&working,&error)){Notify(error);return;}
+    const auto baseline=working;
+    std::optional<QJsonArray> previous;
+    QDialog d(this);d.setObjectName("rekeyTypoOrganizer");
+    d.setWindowTitle(QStringLiteral("補正ルール｜検索・編集"));
+    auto* layout=new QVBoxLayout(&d);
+    layout->addWidget(Hint(QStringLiteral("登録済みの読み・表示・適用範囲を検索して編集します。入力欄を変更したら「選択中を更新」を押してください。ここでの変更は下書きのみ。実際の変換は辞書・設定・入力状況によって異なります。")));
+    auto* filters=new QHBoxLayout;layout->addLayout(filters);
+    auto* search=new QLineEdit;search->setObjectName("rekeyTypoOrganizeSearch");
+    search->setPlaceholderText(QStringLiteral("読み・表示から検索"));
+    search->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);search->setMaxLength(128);
+    filters->addWidget(search,1);
+    auto* filter=new QComboBox;filter->setObjectName("rekeyTypoOrganizeFilter");
+    filter->addItems({QStringLiteral("すべて"),QStringLiteral("読み全体"),QStringLiteral("末尾"),QStringLiteral("変換単位")});
+    filters->addWidget(filter);
+    auto* count=Hint({});count->setObjectName("rekeyTypoOrganizeCount");layout->addWidget(count);
+    auto* list=new QListWidget;list->setObjectName("rekeyTypoOrganizeList");
+    list->setSelectionMode(QAbstractItemView::SingleSelection);list->setMinimumHeight(120);
+    layout->addWidget(list,1);
+    auto* form=new QFormLayout;layout->addLayout(form);
+    auto* typed=new QLineEdit;typed->setObjectName("rekeyTypoOrganizeTyped");
+    auto* corrected=new QLineEdit;corrected->setObjectName("rekeyTypoOrganizeCorrected");
+    auto* surface=new QLineEdit;surface->setObjectName("rekeyTypoOrganizeSurface");
+    for(auto* e:{typed,corrected,surface}){
+      e->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);e->setMaxLength(48);
+    }
+    form->addRow(QStringLiteral("間違えて入力する読み"),typed);
+    form->addRow(QStringLiteral("正しい読み"),corrected);
+    form->addRow(QStringLiteral("表示（任意）"),surface);
+    auto* scope=new QComboBox;scope->setObjectName("rekeyTypoOrganizeScope");
+    scope->addItems({QStringLiteral("読み全体"),QStringLiteral("末尾"),QStringLiteral("変換単位")});
+    form->addRow(QStringLiteral("適用範囲"),scope);
+    auto* preview=Hint({});preview->setObjectName("rekeyTypoOrganizePreview");layout->addWidget(preview);
+    auto* actions=new QHBoxLayout;layout->addLayout(actions);
+    auto* update=new QPushButton(QStringLiteral("選択中を更新"));update->setObjectName("rekeyTypoOrganizeUpdate");
+    auto* remove=new QPushButton(QStringLiteral("削除（下書き）"));remove->setObjectName("rekeyTypoOrganizeRemove");
+    auto* undo=new QPushButton(QStringLiteral("直前の変更を戻す"));undo->setObjectName("rekeyTypoOrganizeUndo");
+    for(auto* b:{update,remove,undo}){b->setAutoDefault(false);actions->addWidget(b);}
+    auto* status=Hint({});status->setObjectName("rekeyTypoOrganizeStatus");layout->addWidget(status);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto* apply=buttons->addButton(QStringLiteral("下書きに反映"),QDialogButtonBox::AcceptRole);
+    apply->setObjectName("rekeyTypoOrganizeApply");apply->setAutoDefault(false);
+    layout->addWidget(buttons);
+    const auto row_scope=[](const QJsonObject& r){
+      return r.value("allow_suffix").toBool()?1:r.value("allow_segments").toBool()?2:0;};
+    const auto selected=[&]{
+      return list->currentItem()?list->currentItem()->data(Qt::UserRole).toInt():-1;};
+    const auto form_row=[&]{
+      QJsonObject row{{"typed",typed->text()},{"corrected",corrected->text()}};
+      if(!surface->text().isEmpty())row.insert("surface",surface->text());
+      if(scope->currentIndex()==1)row.insert("allow_suffix",true);
+      if(scope->currentIndex()==2)row.insert("allow_segments",true);
+      return row;
+    };
+    const auto form_dirty=[&]{
+      const int at=selected();
+      return at>=0&&at<working.size()&&form_row()!=working.at(at).toObject();
+    };
+    const auto refresh_preview=[&]{
+      const int at=selected();
+      preview->setText(at>=0&&at<working.size()?QStringLiteral("%1：%2 → %3（%4）")
+        .arg(form_dirty()?QStringLiteral("未反映"):QStringLiteral("登録値"),typed->text(),
+             surface->text().isEmpty()?corrected->text():surface->text(),scope->currentText()):
+        QStringLiteral("ルールを選択してください。"));
+    };
+    const auto fields=[&]{
+      const int at=selected();const bool valid=at>=0&&at<working.size();
+      const QSignalBlocker a(typed),b(corrected),c(surface),e(scope);
+      const auto row=valid?working.at(at).toObject():QJsonObject{};
+      typed->setText(row.value("typed").toString());
+      corrected->setText(row.value("corrected").toString());
+      surface->setText(row.value("surface").toString());
+      scope->setCurrentIndex(row_scope(row));
+      for(auto* e:{typed,corrected,surface})e->setEnabled(valid);
+      scope->setEnabled(valid);update->setEnabled(valid);remove->setEnabled(valid);
+      refresh_preview();
+    };
+    const auto reload=[&](int prefer){
+      list->clear();
+      const auto term=search->text().trimmed();
+      for(int i=0;i<working.size();++i){
+        const auto r=working.at(i).toObject();const int k=row_scope(r);
+        const auto input=r.value("typed").toString(),reading=r.value("corrected").toString(),output=r.value("surface").toString();
+        if(filter->currentIndex()!=0&&filter->currentIndex()!=k+1)continue;
+        if(!term.isEmpty()&&!input.contains(term,Qt::CaseInsensitive)&&
+           !reading.contains(term,Qt::CaseInsensitive)&&!output.contains(term,Qt::CaseInsensitive))continue;
+        auto* item=new QListWidgetItem(QStringLiteral("%1 → %2  [%3]")
+            .arg(input,output.isEmpty()?reading:output,scope->itemText(k)),list);
+        item->setData(Qt::UserRole,i);item->setToolTip(reading);
+        if(i==prefer)list->setCurrentItem(item);
+      }
+      if(!list->currentItem()&&list->count())list->setCurrentRow(0);
+      count->setText(QStringLiteral("%1 / %2件").arg(list->count()).arg(working.size()));
+      apply->setEnabled(working!=baseline&&!Private());undo->setEnabled(previous.has_value()&&!Private());
+      fields();
+    };
+    connect(list,&QListWidget::currentRowChanged,&d,[&](int){fields();});
+    for(auto* input:{typed,corrected,surface})
+      connect(input,&QLineEdit::textChanged,&d,[&](const QString&){refresh_preview();});
+    connect(scope,QOverload<int>::of(&QComboBox::currentIndexChanged),&d,[&](int){refresh_preview();});
+    connect(search,&QLineEdit::textChanged,&d,[&](const QString&){const int at=selected();reload(at);});
+    connect(filter,QOverload<int>::of(&QComboBox::currentIndexChanged),&d,[&](int){const int at=selected();reload(at);});
+    const auto change=[&](bool deleting){
+      if(Private()){status->setText(QStringLiteral("プライベート入力中のため変更できません。"));return;}
+      const int at=selected();
+      std::optional<QJsonObject> replacement;
+      if(!deleting)replacement=form_row();
+      auto plan=EditTypoRuleDraft(FormatTypoRules(working),at,replacement);
+      if(!plan.error.isEmpty()){status->setText(plan.error);return;}
+      if(!plan.changed){status->setText(QStringLiteral("変更はありません。"));return;}
+      previous=working;working=plan.rows;reload(deleting?-1:at);
+      status->setText(deleting?QStringLiteral("選択した1件を下書きから削除しました。戻すこともできます。"):QStringLiteral("選択した1件を更新しました。"));
+    };
+    connect(update,&QPushButton::clicked,&d,[&]{change(false);});
+    connect(remove,&QPushButton::clicked,&d,[&]{change(true);});
+    connect(undo,&QPushButton::clicked,&d,[&]{
+      if(Private()||!previous)return;
+      working=*previous;previous.reset();reload(-1);status->setText(QStringLiteral("直前の変更を戻しました。"));
+    });
+    connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+    connect(apply,&QPushButton::clicked,&d,[&]{
+      if(Private()||working==baseline||typo_editor_->toPlainText()!=original){
+        status->setText(QStringLiteral("設定や下書きが変わりました。変更せず閉じて開き直してください。"));return;}
+      if(form_dirty()){
+        status->setText(QStringLiteral("入力欄の変更は未反映です。「選択中を更新」を押してください。"));return;
+      }
+      d.accept();
+    });
+    reload(-1);d.resize(QSize(680,600).boundedTo(screen()->availableGeometry().size()*0.92));
+    if(d.exec()==QDialog::Accepted&&!Private()&&typo_editor_->toPlainText()==original&&working!=baseline){
+      typo_editor_->setPlainText(FormatTypoRules(working));
+      Notify(QStringLiteral("補正ルールの編集を下書きに反映しました。元の画面で適用してください。"));
+    }
+  }
+
   void BuildPersonalTypos(QVBoxLayout* v) {
     v->addWidget(Hint(QStringLiteral(
         "自分がよく間違える読みを登録します。通常は読み全体が一致した場合のみ。「末尾」「変換単位」を選ぶと、登録した読み全体が実際の変換の区切りと一致する場合にも利用できます。"
@@ -4199,6 +4565,7 @@ class Tools final : public QDialog {
     });
     auto* files = new QHBoxLayout;
     v->addLayout(files);
+    Action(files,QStringLiteral("一覧・編集"),[this]{OpenTypoRuleOrganizer();});
     Action(files,QStringLiteral("補正ルールを読み込み"),[this] {
       const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("補正ルールを追加"),{},QStringLiteral("UTF-8 タブ区切り (*.tsv *.txt)"));
       if (path.isEmpty()) return;
@@ -5440,16 +5807,87 @@ class Tools final : public QDialog {
         "月・年の加減算は対象月に同じ日がなければ月末へ調整します。存在しない第5曜日の指定は結果を出しません。")));
     v->addStretch();
   }
+  bool InputAssetDialog() {
+    if(Private()||!typo_editor_){Notify(QStringLiteral("プライベート入力中は移行できません。"));return false;}
+    const auto old_phrases=draft_.phrases;
+    const auto old_typo=typo_editor_->toPlainText();
+    QDialog d(this);d.setObjectName("rekeyInputAssetDialog");d.setWindowTitle(QStringLiteral("入力資産のバックアップ・移行"));
+    auto* layout=new QVBoxLayout(&d);
+    layout->addWidget(Hint(QStringLiteral("定型文（読み・本文・分類・お気に入り）と個人補正ルールを一つのJSONにまとめます。既存の設定、学習履歴、クリップボード、入力統計は含みません。ファイルは平文です。機密情報に注意してください。")));
+    auto* backup=new QPushButton(QStringLiteral("現在の2種類をJSONファイルに保存"));backup->setObjectName("rekeyInputAssetExport");backup->setAutoDefault(false);layout->addWidget(backup);
+    auto* load=new QPushButton(QStringLiteral("移行JSONファイルを読み込む"));load->setObjectName("rekeyInputAssetLoad");load->setAutoDefault(false);layout->addWidget(load);
+    auto* input=new QPlainTextEdit;input->setObjectName("rekeyInputAssetJson");input->setPlaceholderText(QStringLiteral("移行JSONを読み込むか、ここに貼り付けてください。"));
+    input->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);input->setMinimumHeight(130);layout->addWidget(input,1);
+    auto* preview=new QPushButton(QStringLiteral("追加内容を確認"));preview->setObjectName("rekeyInputAssetPreview");preview->setAutoDefault(false);layout->addWidget(preview);
+    auto* status=Hint(QStringLiteral("既存の同一内容・競合は残し、追加できる項目だけを候補にします。"));status->setObjectName("rekeyInputAssetStatus");status->setTextFormat(Qt::PlainText);layout->addWidget(status);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto* apply=buttons->addButton(QStringLiteral("両方の追加を設定案に反映"),QDialogButtonBox::AcceptRole);
+    apply->setObjectName("rekeyInputAssetApply");apply->setAutoDefault(false);apply->setEnabled(false);layout->addWidget(buttons);
+    InputAssetPlan plan;QByteArray reviewed;
+    const auto invalidate=[&]{plan={};reviewed.clear();apply->setEnabled(false);status->setText(QStringLiteral("追加内容を確認してください。"));};
+    connect(input,&QPlainTextEdit::textChanged,&d,invalidate);
+    connect(backup,&QPushButton::clicked,&d,[&]{
+      if(Private())return;QString error;
+      const auto bytes=ExportInputAssets(old_phrases,old_typo,&error);
+      if(bytes.isEmpty()){status->setText(error);return;}
+      if(!Confirm(QStringLiteral("定型文と補正ルールを平文のJSONに書き出します。保存先にご注意ください。"))||Private())return;
+      const auto path=QFileDialog::getSaveFileName(&d,QStringLiteral("入力資産を書き出す"),QStringLiteral("Rekey-input-assets.json"),QStringLiteral("Rekey (*.json)"));
+      if(!path.isEmpty()&&!Private())status->setText(WriteFile(path,bytes)?QStringLiteral("保存しました。"):QStringLiteral("保存できませんでした。"));
+    });
+    connect(load,&QPushButton::clicked,&d,[&]{
+      if(Private())return;
+      QFile file(QFileDialog::getOpenFileName(&d,QStringLiteral("入力資産を読み込む"),{},QStringLiteral("Rekey (*.json)")));
+      if(file.fileName().isEmpty()||Private())return;
+      invalidate();
+      if(!file.open(QIODevice::ReadOnly)){status->setText(QStringLiteral("読み込めませんでした。"));return;}
+      auto bytes=file.read(kMaxAssetPack+1);
+      if(bytes.size()>kMaxAssetPack||QString::fromUtf8(bytes).toUtf8()!=bytes){status->setText(QStringLiteral("移行JSONは768 KiB以内のUTF-8にしてください。"));return;}
+      bytes.replace("\xe2\x80\xa8","\\u2028");bytes.replace("\xe2\x80\xa9","\\u2029");
+      if(bytes.size()>kMaxAssetPack){status->setText(QStringLiteral("移行JSONのサイズ上限を超えています。"));return;}
+      input->setPlainText(QString::fromUtf8(bytes));
+    });
+    connect(preview,&QPushButton::clicked,&d,[&]{
+      invalidate();if(Private())return;
+      reviewed=input->toPlainText().toUtf8();
+      plan=PreviewInputAssets(reviewed,old_phrases,old_typo);
+      if(!plan.error.isEmpty()){status->setText(plan.error);return;}
+      status->setText(QStringLiteral("定型文：追加 %1、重複 %2、競合保留 %3\n補正ルール：追加 %4、重複 %5、競合保留 %6\n競合は既存を保持します。保存は元の画面で適用してから。")
+          .arg(plan.phrase_added).arg(plan.phrase_duplicates).arg(plan.phrase_conflicts).arg(plan.typo_added).arg(plan.typo_duplicates).arg(plan.typo_conflicts));
+      apply->setEnabled(plan.phrase_added+plan.typo_added>0);
+    });
+    if(auto* box=edit_->window()->findChild<QCheckBox*>("incognitoModeCheckBox"))
+      connect(box,&QCheckBox::toggled,&d,[&](bool on){if(on){input->clear();d.reject();}});
+    connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+    connect(buttons,&QDialogButtonBox::accepted,&d,[&]{if(!Private()&&apply->isEnabled()&&reviewed==input->toPlainText().toUtf8())d.accept();});
+    d.resize(560,420);
+    if(d.exec()!=QDialog::Accepted||Private()||reviewed!=input->toPlainText().toUtf8()||
+       !plan.error.isEmpty()||plan.phrase_added+plan.typo_added==0||
+       draft_.phrases!=old_phrases||typo_editor_->toPlainText()!=old_typo)return false;
+    draft_.phrases=plan.phrases;
+    if(plan.typo_added>0)typo_editor_->setPlainText(plan.typo_text);
+    Notify(QStringLiteral("定型文・補正ルールを設定案に追加しました。元の画面で適用してください。"));
+    return true;
+  }
+
   void BuildPhrases(QVBoxLayout* v) {
     auto* search = new QLineEdit;
     search->setObjectName("rekeyPhraseSearch");
     search->setPlaceholderText(QStringLiteral("よみ・本文・カテゴリーを検索"));
     search->setClearButtonEnabled(true);
     auto* star = new QCheckBox(QStringLiteral("お気に入りのみ"));
+    auto* category = new QComboBox;
+    category->setObjectName("rekeyPhraseCategory");
+    category->setAccessibleName(QStringLiteral("カテゴリーで絞り込み"));
+    category->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    category->setMinimumContentsLength(10);
+    auto* count = Hint(QString());
+    count->setObjectName("rekeyPhraseCount");
     auto* bar = new QHBoxLayout;
+    bar->addWidget(category);
     bar->addWidget(search, 1);
     bar->addWidget(star);
     v->addLayout(bar);
+    v->addWidget(count);
     auto* list = new QListWidget;
     list->setObjectName("rekeyPhraseList");
     list->setAlternatingRowColors(true);
@@ -5465,12 +5903,35 @@ class Tools final : public QDialog {
       auto* row = list->currentItem();
       return row ? row->data(Qt::UserRole).toInt() : -1;
     };
-    auto reload = [this, search, star, list](int selected) {
+    auto reload = [this, search, star, category, count, list](int selected) {
+      const bool all = category->currentIndex() <= 0;
+      const auto current = category->currentData().toString();
+      QStringList groups;
+      for (const auto& item : draft_.phrases) {
+        const auto group = item.toObject().value("category").toString();
+        if (!groups.contains(group)) groups.append(group);
+      }
+      groups.sort(Qt::CaseInsensitive);
+      {
+        const QSignalBlocker block(category);
+        category->clear();
+        category->addItem(QStringLiteral("すべてのカテゴリー"));
+        for (const auto& group : groups)
+          category->addItem(group.isEmpty() ? QStringLiteral("（未分類）") : group, group);
+        int found = 0;
+        if (!all) {
+          for (int i = 1; i < category->count(); ++i)
+            if (category->itemData(i).toString() == current) { found = i; break; }
+        }
+        category->setCurrentIndex(found);
+      }
       list->clear();
       for (int i = 0; i < draft_.phrases.size(); ++i) {
         const auto p = draft_.phrases.at(i).toObject();
         const bool favorite = p.value("favorite").toBool();
         if (star->isChecked() && !favorite) continue;
+        if (category->currentIndex() > 0 &&
+            p.value("category").toString() != category->currentData().toString()) continue;
         const QString body = p.value("phrase").toString();
         const QString meta = p.value("category").toString() + "   " +
                              p.value("reading").toString();
@@ -5481,6 +5942,7 @@ class Tools final : public QDialog {
         if (i == selected) list->setCurrentItem(row);
       }
       if (!list->currentItem() && list->count()) list->setCurrentRow(0);
+      count->setText(QStringLiteral("%1 / %2件").arg(list->count()).arg(draft_.phrases.size()));
     };
     connect(list, &QListWidget::currentRowChanged, this, [this, index, preview] {
       if (index() < 0) { preview->clear(); return; }
@@ -5490,6 +5952,8 @@ class Tools final : public QDialog {
     });
     connect(search, &QLineEdit::textChanged, this, [reload] { reload(-1); });
     connect(star, &QCheckBox::toggled, this, [reload] { reload(-1); });
+    connect(category, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [reload] { reload(-1); });
     auto* edit = new QHBoxLayout;
     v->addLayout(edit);
     auto edit_row = [this, reload](int i, QJsonObject data) {
@@ -5613,8 +6077,9 @@ class Tools final : public QDialog {
     auto* up = Action(edit, QStringLiteral("上へ"), [move] { move(-1); });
     auto* down = Action(edit, QStringLiteral("下へ"), [move] { move(1); });
     connect(list, &QListWidget::currentRowChanged, this,
-            [this, index, search, star, change, copy, remove, up, down] {
-      const bool movable = index() >= 0 && search->text().isEmpty() && !star->isChecked();
+            [this, index, search, star, category, change, copy, remove, up, down] {
+      const bool movable = index() >= 0 && search->text().isEmpty() &&
+                           !star->isChecked() && category->currentIndex() == 0;
       change->setEnabled(index() >= 0);
       copy->setEnabled(index() >= 0);
       remove->setEnabled(index() >= 0);
@@ -5686,8 +6151,105 @@ class Tools final : public QDialog {
       if(Confirm(QStringLiteral("登録済み定型文を平文のTSVとしてコピーします。Excelに貼り付ける際は列を文字列形式にしてください。")))
         CopyText(table);
     });
-    auto* files = new QHBoxLayout;
-    v->addLayout(files);
+    auto* organize_row = new QHBoxLayout;
+    v->addLayout(organize_row);
+    auto* organize = Action(organize_row, QStringLiteral("まとめて整理"), [this, list, reload] {
+      if (!list->count()) { Notify(QStringLiteral("対象の定型文がありません。")); return; }
+      const auto snapshot = draft_.phrases;
+      QDialog d(this);
+      d.setWindowTitle(QStringLiteral("定型文｜まとめて整理"));
+      auto* layout = new QVBoxLayout(&d);
+      layout->addWidget(Hint(QStringLiteral("現在の一覧に表示されている定型文から対象を選びます。本文・よみ・順番は変えません。")));
+      auto* rows = new QListWidget;
+      rows->setObjectName("rekeyPhraseOrganizeRows");
+      for (int j = 0; j < list->count(); ++j) {
+        const auto* source = list->item(j);
+        auto* row = new QListWidgetItem(source->text(), rows);
+        row->setData(Qt::UserRole, source->data(Qt::UserRole));
+        row->setFlags(row->flags() | Qt::ItemIsUserCheckable);
+        row->setCheckState(Qt::Unchecked);
+      }
+      layout->addWidget(rows, 1);
+      auto* select = new QHBoxLayout;
+      layout->addLayout(select);
+      auto* select_all = new QPushButton(QStringLiteral("表示分をすべて選択"));
+      auto* select_none = new QPushButton(QStringLiteral("選択解除"));
+      select_all->setObjectName("rekeyPhraseOrganizeSelectAll");
+      select_none->setObjectName("rekeyPhraseOrganizeSelectNone");
+      select_all->setAutoDefault(false);
+      select_none->setAutoDefault(false);
+      select->addWidget(select_all);
+      select->addWidget(select_none);
+      auto* form = new QFormLayout;
+      layout->addLayout(form);
+      auto* change_category = new QCheckBox(QStringLiteral("カテゴリーを変更"));
+      change_category->setObjectName("rekeyPhraseOrganizeChangeCategory");
+      auto* target = new QLineEdit;
+      target->setObjectName("rekeyPhraseOrganizeCategory");
+      target->setMaxLength(48);
+      target->setPlaceholderText(QStringLiteral("空欄＝未分類"));
+      target->setEnabled(false);
+      form->addRow(change_category, target);
+      connect(change_category, &QCheckBox::toggled, target, &QWidget::setEnabled);
+      auto* favorite = new QComboBox;
+      favorite->setObjectName("rekeyPhraseOrganizeFavorite");
+      favorite->addItem(QStringLiteral("そのまま"), -1);
+      favorite->addItem(QStringLiteral("解除"), 0);
+      favorite->addItem(QStringLiteral("登録"), 1);
+      form->addRow(QStringLiteral("お気に入り"), favorite);
+      auto* status = Hint(QString());
+      status->setObjectName("rekeyPhraseOrganizeStatus");
+      layout->addWidget(status);
+      auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+      auto* apply = buttons->addButton(QStringLiteral("変更"), QDialogButtonBox::AcceptRole);
+      apply->setObjectName("rekeyPhraseOrganizeApply");
+      apply->setAutoDefault(false);
+      apply->setEnabled(false);
+      layout->addWidget(buttons);
+      PhraseOrganizePlan plan;
+      auto update = [&] {
+        QVector<int> selected;
+        for (int i = 0; i < rows->count(); ++i)
+          if (rows->item(i)->checkState() == Qt::Checked)
+            selected.append(rows->item(i)->data(Qt::UserRole).toInt());
+        const auto next_category = change_category->isChecked()
+            ? std::optional<QString>(target->text().trimmed()) : std::nullopt;
+        plan = OrganizePhrases(snapshot, selected, next_category, favorite->currentData().toInt());
+        apply->setEnabled(plan.error.isEmpty() && plan.changed > 0);
+        status->setText(plan.error.isEmpty()
+            ? QStringLiteral("選択 %1件 / 変更 %2件").arg(selected.size()).arg(plan.changed)
+            : QStringLiteral("選択 %1件｜%2").arg(selected.size()).arg(plan.error));
+      };
+      auto select_visible = [&](Qt::CheckState state) {
+        {
+          const QSignalBlocker blocker(rows);
+          for (int i = 0; i < rows->count(); ++i) rows->item(i)->setCheckState(state);
+        }
+        update();
+      };
+      connect(select_all, &QPushButton::clicked, &d, [&] { select_visible(Qt::Checked); });
+      connect(select_none, &QPushButton::clicked, &d, [&] { select_visible(Qt::Unchecked); });
+      connect(rows, &QListWidget::itemChanged, &d, [&](QListWidgetItem*) { update(); });
+      connect(change_category, &QCheckBox::toggled, &d, [&](bool) { update(); });
+      connect(target, &QLineEdit::textChanged, &d, [&](const QString&) { update(); });
+      connect(favorite, QOverload<int>::of(&QComboBox::currentIndexChanged), &d, [&](int) { update(); });
+      connect(buttons, &QDialogButtonBox::accepted, &d, [&] {
+        if (apply->isEnabled()) d.accept();
+      });
+      connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+      update();
+      d.resize(510, 420);
+      if (d.exec() == QDialog::Accepted && draft_.phrases == snapshot &&
+          plan.error.isEmpty() && plan.changed > 0) {
+        draft_.phrases = plan.merged;
+        reload(-1);
+        Notify(QStringLiteral("%1件の分類を変更しました。元の画面で適用してください。").arg(plan.changed));
+      }
+    });
+    organize->setObjectName("rekeyPhraseOrganizeOpen");
+    auto* transfer=Action(organize_row,QStringLiteral("入力資産の移行"),[this,reload]{if(InputAssetDialog())reload(-1);});
+    transfer->setObjectName("rekeyInputAssetOpen");
+    auto* files = organize_row;
     Action(files, QStringLiteral("読み込み・追加"), [this, reload] {
       QFile f(QFileDialog::getOpenFileName(this, QStringLiteral("定型文を追加"), {},
                                            QStringLiteral("Rekey (*.json)")));

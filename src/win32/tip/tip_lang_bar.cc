@@ -217,6 +217,8 @@ HRESULT TipLangBar::InitLangBar(TipLangBarCallback* text_service) {
          IDS_WORD_REGISTER, IDI_DICTIONARY_NT, IDI_DICTIONARY},
         {kTipLangBarItemTypeDefault, TipLangBarCallback::kRekeyAssistant,
          IDS_REKEY_ASSISTANT, IDI_PROPERTY_NT, IDI_PROPERTY},
+        {kTipLangBarItemTypeDefault, TipLangBarCallback::kRekeyInputTools,
+         IDS_REKEY_INPUT_TOOLS, IDI_TOOL_NT, IDI_TOOL},
         {kTipLangBarItemTypeDefault, TipLangBarCallback::kProperty,
          IDS_PROPERTY, IDI_PROPERTY_NT, IDI_PROPERTY},
         {kTipLangBarItemTypeSeparator, 0, 0, 0, 0},
@@ -253,6 +255,8 @@ HRESULT TipLangBar::InitLangBar(TipLangBarCallback* text_service) {
          IDI_DICTIONARY},  // Use Dictionary icon temporarily
         {kTipLangBarItemTypeDefault, TipLangBarCallback::kRekeyAssistant,
          IDS_REKEY_ASSISTANT, IDI_PROPERTY_NT, IDI_PROPERTY},
+        {kTipLangBarItemTypeDefault, TipLangBarCallback::kRekeyInputTools,
+         IDS_REKEY_INPUT_TOOLS, IDI_TOOL_NT, IDI_TOOL},
         {kTipLangBarItemTypeDefault, TipLangBarCallback::kProperty,
          IDS_PROPERTY, IDI_PROPERTY_NT, IDI_PROPERTY},
         {kTipLangBarItemTypeSeparator, 0, 0, 0, 0},

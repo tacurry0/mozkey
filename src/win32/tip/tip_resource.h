@@ -53,6 +53,7 @@
 #define IDS_CANDIDATE_WINDOW 132
 #define IDS_INDICATOR_WINDOW 133
 #define IDS_REKEY_ASSISTANT 134
+#define IDS_REKEY_INPUT_TOOLS 135
 
 // Historically, the TSF version of Mozc used the resource ID 102 for showing
 // IMM32 icon.  For this reason, we keep this ID for the product icon.

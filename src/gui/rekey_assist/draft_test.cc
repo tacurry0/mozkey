@@ -449,6 +449,28 @@ TEST(DraftTest, ProtectedJapaneseBusinessExplicitCjkTerms) {
   EXPECT_FALSE(SafeRuleSelection("ollama-proof",QString::fromStdString(source),QString::fromStdString(terms)));
 }
 
+TEST(DraftTest, ProtectedBusinessManualEditsRetainEveryOrderedValue) {
+  const QString source=QStringLiteral("東日本拠点の機器 DEV-0017 を3台確認。西日本拠点には未連絡。");
+  const QString names=QStringLiteral("東日本拠点\n西日本拠点");
+  const QString result=QStringLiteral("東日本拠点の機器 DEV-0017 を3台確認しました。西日本拠点にはまだ連絡していません。");
+  for(const auto* id:{"ollama-protected","ollama-protected-summary","ollama-protected-mail","ollama-protected-bullets"}) {
+    ASSERT_TRUE(SafeRuleSelection(id,source,names));
+    EXPECT_TRUE(SafeResultPreview(id,result,source,names));
+    for(const auto& [from,to]:std::array<std::pair<QString,QString>,5>{{
+      {"DEV-0017","DEV-0018"},{"3台","4台"},{"東日本拠点","東本拠点"},
+      {"西日本拠点","東日本拠点"},{"3台","３台"}}}){
+      auto changed=result;changed.replace(from,to);
+      EXPECT_FALSE(SafeResultPreview(id,changed,source,names));
+    }
+    EXPECT_FALSE(SafeResultPreview(id,result+QStringLiteral(" 2台を追加します。"),source,names));
+    EXPECT_FALSE(SafeResultPreview(id,result+QStringLiteral(" ٢台を追加します。"),source,names));
+    EXPECT_FALSE(SafeResultPreview(id,result+QStringLiteral("西日本拠点"),source,names));
+    EXPECT_TRUE(SafeResultPreview(id,result,source,{}));
+    auto changed=result;changed.replace("3台","4台");
+    EXPECT_FALSE(SafeResultPreview(id,changed,source,{}));
+  }
+}
+
 TEST(DraftTest, ProtectedCjkLiteralTranslationPreview) {
   const QString source=QStringLiteral("サーバー運用部の山田太郎さんがNAS検証を120件確認。サーバー運用部に報告する。");
   const QString terms=QStringLiteral("サーバー運用部\n山田太郎\nNAS検証");
@@ -485,6 +507,27 @@ TEST(DraftTest, ProtectedEnglishSourceExplicitNames) {
   EXPECT_FALSE(RestoreOllamaValues(*plan,"【REKEYAA】【REKEYAB】に【REKEYAC】に送ってください。【REKEYAD】に連絡します。"));
   EXPECT_TRUE(SafeRuleSelection("ollama-protected-from-en-ja",QString::fromStdString(source),"Acme Corp\nAlice"));
   EXPECT_FALSE(SafeRuleSelection("ollama-protected-from-en-ja","Please review the password for Acme Corp.","Acme Corp"));
+}
+TEST(DraftTest, ExplicitProtectedLiteralPickerDoesNotGuessOrOverwrite) {
+  const auto source=QStringLiteral("「東日本拠点」の機器 DEV-0017 を3台確認し、『西日本拠点』に報告します。");
+  const QStringList expected={QStringLiteral("東日本拠点"),QStringLiteral("西日本拠点")};
+  EXPECT_EQ(QuotedProtectedLiterals("ollama-protected",source,{}),expected);
+  auto result=AddProtectedLiterals("ollama-protected",source,{},expected);
+  ASSERT_TRUE(result.valid);EXPECT_EQ(result.added,2);
+  EXPECT_EQ(result.terms,expected.join('\n'));
+  EXPECT_TRUE(SafeRuleSelection("ollama-protected",source,result.terms));
+  auto duplicate=AddProtectedLiterals("ollama-protected",source,result.terms,expected);
+  EXPECT_TRUE(duplicate.valid);EXPECT_EQ(duplicate.added,0);EXPECT_EQ(duplicate.terms,result.terms);
+  EXPECT_FALSE(AddProtectedLiterals("ollama-protected",source,result.terms,{QStringLiteral("東日本")}).valid);
+  EXPECT_FALSE(AddProtectedLiterals("ollama-protected",source,result.terms,{QStringLiteral("不存在")}).valid);
+  EXPECT_FALSE(AddProtectedLiterals("ollama-protected",source,{}, {QStringLiteral("東日本拠点\n西日本拠点")}).valid);
+  EXPECT_FALSE(AddProtectedLiterals("ollama-proof",source,{},expected).valid);
+  EXPECT_TRUE(QuotedProtectedLiterals("ollama-protected",QStringLiteral("東日本拠点を確認します。"),{}).isEmpty());
+  EXPECT_TRUE(QuotedProtectedLiterals("ollama-protected",source+QStringLiteral("パスワード"),{}).isEmpty());
+  const auto english=QStringLiteral("Please send the report to \"Acme Corp\" and \"Alice\" at 08:15.");
+  const QStringList names={"Acme Corp","Alice"};
+  EXPECT_EQ(QuotedProtectedLiterals("ollama-protected-from-en-ja",english,{}),names);
+  EXPECT_TRUE(AddProtectedLiterals("ollama-protected-from-en-ja",english,{},names).valid);
 }
 TEST(DraftTest, StructuredQuickReplyPreservesExplicitScheduleAndValues) {
   const auto r=Suggestions("quick-reply",QStringLiteral("種類：日程\n第一希望：7日\n調整可能：8日\n同席：田中さん"));
