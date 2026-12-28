@@ -256,37 +256,50 @@ inline bool InlineReading(std::string_view key) {
   return InlineKanaReading(key,12);
 }
 inline bool InlineClauseMark(std::string_view c){
-  return c=="、"||c=="。"||c=="？"||c=="！";
+  return c=="、"||c=="。"||c=="？"||c=="！"||
+         c==","||c=="，"||c=="."||c=="．"||c=="?"||c=="!";
 }
-// An uncommitted, fully resolved composition only. The final unfinished
-// clause must satisfy the same min/max as ordinary inline predictions.
+// Recognize only exact supported punctuation bytes, never reinterpret
+// decimal, ASCII word, URL, or code input as an ordinary clause.
+inline size_t InlineClauseMarkLength(std::string_view s,size_t at){
+  if(at>=s.size())return 0;
+  if(InlineClauseMark(s.substr(at,1)))return 1;
+  if(at+3<=s.size()&&InlineClauseMark(s.substr(at,3)))return 3;
+  return 0;
+}
+// An uncommitted, fully resolved composition only. Every non-mark chunk
+// must remain ordinary hiragana. ASCII punctuation is a delimiter only
+// between such chunks; mixed technical identifiers are excluded.
 inline std::optional<size_t> PunctuatedInlineStart(std::string_view key,size_t key_limit=192){
-  if(key.size()>key_limit||key.size()%3)return std::nullopt;
+  if(key.size()>key_limit)return std::nullopt;
   size_t start=0;
-  for(size_t i=0;i<key.size();i+=3){
-    if(!InlineClauseMark(key.substr(i,3)))continue;
+  for(size_t i=0;i<key.size();){
+    const auto n=InlineClauseMarkLength(key,i);
+    if(!n){++i;continue;}
     if(!InlineKanaReading(key.substr(start,i-start),3))return std::nullopt;
-    start=i+3;
+    start=i+n;i+=n;
   }
   if(start==0||!InlineReading(key.substr(start)))return std::nullopt;
   return start;
 }
 // Caller additionally verifies native UTF-8 and scripts. Match every mark
-// in sequence and require nonempty native text on both sides. This is a
-// copied native prefix, never a reconstructed reading or app history.
+// in sequence with its EXACT width and require nonempty text on both sides.
+// The copied native prefix is never normalized or reconstructed.
 inline std::optional<size_t> PunctuatedNativeStart(std::string_view typed,
     std::string_view native,size_t key_limit=192,size_t value_limit=216){
   if(!PunctuatedInlineStart(typed,key_limit)||native.empty()||native.size()>value_limit)
     return std::nullopt;
   std::vector<std::string_view> marks;
-  for(size_t i=0;i<typed.size();i+=3)
-    if(InlineClauseMark(typed.substr(i,3)))marks.push_back(typed.substr(i,3));
+  for(size_t i=0;i<typed.size();){
+    const auto n=InlineClauseMarkLength(typed,i);
+    if(n){marks.push_back(typed.substr(i,n));i+=n;}else ++i;
+  }
   size_t count=0,start=0;
-  for(size_t i=0;i+3<=native.size();++i){
-    const auto c=native.substr(i,3);
-    if(!InlineClauseMark(c))continue;
-    if(i==start||count>=marks.size()||c!=marks[count++])return std::nullopt;
-    start=i+3;i+=2;
+  for(size_t i=0;i<native.size();){
+    const auto n=InlineClauseMarkLength(native,i);
+    if(!n){++i;continue;}
+    if(i==start||count>=marks.size()||native.substr(i,n)!=marks[count++])return std::nullopt;
+    start=i+n;i+=n;
   }
   if(count!=marks.size()||start>=native.size())return std::nullopt;
   return start;
@@ -322,16 +335,16 @@ inline bool LongPunctuatedWitness(std::string_view typed,std::string_view native
     // that the total strings happen to contain matching punctuation.
     auto terminal_mark=[](std::string_view s)->std::optional<std::string_view>{
       std::string_view result;
-      for(size_t i=0;i+3<=s.size();++i){
-        const auto c=s.substr(i,3);if(!InlineClauseMark(c))continue;
-        if(i+3!=s.size()||!result.empty())return std::nullopt;
-        result=c;i+=2;
+      for(size_t i=0;i<s.size();){
+        const auto n=InlineClauseMarkLength(s,i);
+        if(!n){++i;continue;}
+        if(i+n!=s.size()||!result.empty())return std::nullopt;
+        result=s.substr(i,n);i+=n;
       }
       return result;
     };
     const auto km=terminal_mark(u.key),vm=terminal_mark(u.value);
     if(!km||!vm||*km!=*vm)return false;
-    if(u.key.size()%3)return false;
     auto lexical=u.key.substr(0,u.key.size()-km->size());
     if(!lexical.empty()&&!InlineKanaReading(lexical,3))return false;
     if(lexical.empty()&&km->empty())return false;
@@ -466,6 +479,90 @@ inline std::vector<std::string> PersonalTypoPhrasePredictions(
   for(bool favorite:{true,false})for(const auto& e:entries)
     if(e.favorite==favorite)picks.Offer(e.reading,e.value);
   return picks.values();
+}
+
+// A complete, explicitly registered static phrase may also be offered as
+// an optional correction when its entire unresolved reading differs by
+// exactly one witnessed internal edit. Keep this separate from prefix
+// completion: a one-kana-short or longer alternative is an ambiguity,
+// not permission to complete untyped text.
+inline bool PersonalFullPhraseEdit(std::string_view typed,std::string_view target) {
+  constexpr size_t k=3,anchor=3*k;
+  if(!InlineReading(typed)||!InlineReading(target)||
+     typed.size()<8*k||target.size()<8*k||typed.size()>96||target.size()>96||typed==target)return false;
+  if(typed.size()==target.size()+k){
+    for(size_t i=anchor;i+k+anchor<=typed.size();i+=k)
+      if((typed.substr(i,k)==typed.substr(i-k,k)||typed.substr(i,k)==typed.substr(i+k,k))&&
+         typed.substr(0,i)==target.substr(0,i)&&typed.substr(i+k)==target.substr(i))return true;
+    return false;
+  }
+  if(target.size()==typed.size()+k){
+    for(size_t i=anchor;i+anchor<=typed.size();i+=k)
+      if(target.substr(0,i)==typed.substr(0,i)&&target.substr(i+k)==typed.substr(i))return true;
+    return false;
+  }
+  if(typed.size()!=target.size())return false;
+  size_t i=0;
+  while(i<typed.size()&&typed.substr(i,k)==target.substr(i,k))i+=k;
+  if(i<anchor||i+k+anchor>typed.size())return false;
+  if(i+2*k+anchor<=typed.size()&&typed.substr(i,k)==target.substr(i+k,k)&&
+     typed.substr(i+k,k)==target.substr(i,k)&&typed.substr(i+2*k)==target.substr(i+2*k))return true;
+  if(typed.substr(i+k)!=target.substr(i+k))return false;
+  for(std::string_view group:{"かが","きぎ","くぐ","けげ","こご",
+        "さざ","しじ","すず","せぜ","そぞ","ただ","ちぢ","つづ","てで","とど",
+        "はばぱ","ひびぴ","ふぶぷ","へべぺ","ほぼぽ",
+        "あぁ","いぃ","うぅ","えぇ","おぉ","やゃ","ゆゅ","よょ","つっ","わゎ","うゔ"}){
+    bool x=false,y=false;
+    for(size_t b=0;b<group.size();b+=k){
+      x|=group.substr(b,k)==typed.substr(i,k);y|=group.substr(b,k)==target.substr(i,k);
+    }
+    if(x&&y)return true;
+  }
+  return false;
+}
+inline std::vector<std::string> PersonalCompletePhraseCorrection(
+    std::string_view typed,std::string_view native,
+    std::span<const PersonalPhrasePrefix> entries) {
+  constexpr size_t k=3;
+  if(typed!=native||!InlineReading(typed)||typed.size()<8*k||typed.size()>96||
+     entries.empty()||entries.size()>500)return {};
+  for(const auto& seed:kInlinePhrases)
+    if(std::string_view(seed.key).starts_with(typed))return {};
+  for(const auto& seed:kTemplates)
+    if(std::string_view(seed.key).starts_with(typed))return {};
+  for(const auto& e:entries)
+    if(InlineReading(e.reading)&&e.reading.starts_with(typed))return {};
+  std::string_view reading,value;
+  for(const auto& e:entries){
+    if(!InlineReading(e.reading))continue;
+    for(size_t n:{typed.size()-k,typed.size(),typed.size()+k}){
+      if(n>e.reading.size()||n>96||!PersonalFullPhraseEdit(typed,e.reading.substr(0,n)))continue;
+      // Any competing unfinished registration or picker-only body is
+      // evidence of ambiguity, even if its value cannot be predicted.
+      if(n!=e.reading.size()||e.value.empty()||e.value.size()>240||
+         e.value.find("{{")!=e.value.npos)return {};
+      for(unsigned char c:e.value)if(c<0x20||c==0x7f)return {};
+      if(!reading.empty()&&(reading!=e.reading||value!=e.value))return {};
+      reading=e.reading;value=e.value;
+    }
+  }
+  return reading.empty()?std::vector<std::string>{}:std::vector<std::string>{std::string(value)};
+}
+
+// After a separately witnessed, fully typed native clause boundary, the
+// same explicit registered-phrase rescue can preserve the entire native
+// prefix and amend only an unresolved final suffix. No inferred offsets.
+inline std::vector<std::string> PersonalPhraseCorrectionsWithNativePrefix(
+    std::string_view typed,std::string_view native,std::string_view prefix,
+    std::span<const PersonalPhrasePrefix> entries) {
+  if(prefix.size()>native.size()||!native.starts_with(prefix)||
+     native.substr(prefix.size())!=typed||prefix.size()>240)return {};
+  auto out=PersonalTypoPhrasePredictions(typed,typed,entries);
+  if(out.empty())out=PersonalCompletePhraseCorrection(typed,typed,entries);
+  std::vector<std::string> result;
+  for(auto& value:out)
+    if(prefix.size()+value.size()<=240)result.push_back(std::string(prefix)+value);
+  return result;
 }
 
 // Productive continuation of unfinished grammatical endings. Unlike fixed

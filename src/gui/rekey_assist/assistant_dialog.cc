@@ -10,6 +10,7 @@
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QDialogButtonBox>
 #include <QPlainTextEdit>
@@ -124,6 +125,10 @@ class DraftDialog final : public QDialog {
       add(task.id.data(),task.label.data());
 #endif
     bar->addWidget(action_, 1);
+    task_search_toggle_=Button("assistTaskSearchToggle","探す");
+    task_search_toggle_->setCheckable(true);task_search_toggle_->setShortcut(QKeySequence("Ctrl+K"));
+    task_search_toggle_->setToolTip(QStringLiteral("処理方法を検索（Ctrl+K）。選ぶまで処理・候補を変更しません。"));
+    bar->addWidget(task_search_toggle_);
     preview_ = Button("assistPreview", "候補を作る");
     preview_->setShortcut(QKeySequence("Ctrl+Return"));
     preview_->setToolTip(QStringLiteral("Ctrl + Enter"));
@@ -150,6 +155,33 @@ class DraftDialog final : public QDialog {
       });
     }
     root->addLayout(bar);
+    task_search_panel_=new QWidget;task_search_panel_->setObjectName("assistTaskSearchPanel");
+    auto* search_layout=new QVBoxLayout(task_search_panel_);search_layout->setContentsMargins(0,0,0,0);
+    auto* search_bar=new QHBoxLayout;
+    task_search_query_=new QLineEdit;task_search_query_->setObjectName("assistTaskSearchQuery");
+    task_search_query_->setPlaceholderText(QStringLiteral("処理を検索（議事録、検証、翻訳…）"));
+    task_search_query_->setAccessibleName(QStringLiteral("処理方法の検索"));
+    task_search_query_->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    task_search_query_->setMaxLength(80);search_bar->addWidget(task_search_query_,1);
+    task_search_group_=new QComboBox;task_search_group_->setObjectName("assistTaskSearchGroup");
+    task_search_group_->addItems({QStringLiteral("すべて"),QStringLiteral("標準ルール"),QStringLiteral("AI追加パック"),QStringLiteral("Ollama")});
+    search_bar->addWidget(task_search_group_);search_layout->addLayout(search_bar);
+    task_search_list_=new QListWidget;task_search_list_->setObjectName("assistTaskSearchList");
+    task_search_list_->setAccessibleName(QStringLiteral("検索した処理方法"));task_search_list_->setMaximumHeight(170);
+    search_layout->addWidget(task_search_list_);
+    auto* search_buttons=new QHBoxLayout;
+    task_search_status_=new QLabel;task_search_status_->setObjectName("assistTaskSearchStatus");search_buttons->addWidget(task_search_status_,1);
+    task_search_select_=Button("assistTaskSearchSelect","選択");
+    auto* search_close=Button("assistTaskSearchClose","閉じる");search_buttons->addWidget(task_search_select_);search_buttons->addWidget(search_close);
+    search_layout->addLayout(search_buttons);task_search_panel_->hide();root->addWidget(task_search_panel_);
+    connect(task_search_toggle_,&QPushButton::toggled,this,[this](bool show){SetTaskSearch(show);});
+    connect(task_search_query_,&QLineEdit::textChanged,this,[this]{RefreshTaskSearch();});
+    connect(task_search_group_,&QComboBox::currentIndexChanged,this,[this]{RefreshTaskSearch();});
+    connect(task_search_list_,&QListWidget::currentRowChanged,this,[this](int i){task_search_select_->setEnabled(i>=0&&!job_&&!microphone_.recording());});
+    connect(task_search_select_,&QPushButton::clicked,this,[this]{ChooseTaskSearch();});
+    connect(task_search_list_,&QListWidget::itemDoubleClicked,this,[this](QListWidgetItem*){ChooseTaskSearch();});
+    connect(task_search_query_,&QLineEdit::returnPressed,this,[this]{if(task_search_select_->isEnabled())ChooseTaskSearch();});
+    connect(search_close,&QPushButton::clicked,this,[this]{CloseTaskSearch(true);});
     glossary_=new QWidget;
     glossary_->setObjectName("assistGlossary");
     auto* glossary_layout=new QVBoxLayout(glossary_);
@@ -238,6 +270,17 @@ class DraftDialog final : public QDialog {
     reply_fill_=Button("assistReplyFill","入力ひな形");
     reply_fill_->setToolTip(QStringLiteral("下書きが空の場合だけ必要な入力欄を入れます。既存の文章は上書きしません。"));
     reply_bar->addWidget(reply_fill_);
+    memo_clear_empty_=Button("assistMemoClearEmpty","空欄の任意欄を整理");
+    memo_append_=Button("assistMemoAppend","次の項目を追加");
+    memo_clear_empty_->setToolTip(QStringLiteral("下書き全体の空の任意欄だけ取り除きます。範囲選択中は利用できません。入力済みの文字・判定・必須欄は変更しません。"));
+    memo_append_->setToolTip(QStringLiteral("現在の記録が有効な場合に、新しい空の記録欄を末尾に追加します。範囲選択中は利用できません。"));
+    reply_bar->addWidget(memo_clear_empty_);reply_bar->addWidget(memo_append_);
+    memo_import_table_=Button("assistMemoImportTable","表→記録欄");
+    memo_import_table_->setToolTip(QStringLiteral("既知の列名を持つExcel用TSVを下書き全体に貼り、記録欄へ変換します。空欄は未記入のまま。未知・重複列や判定は拒否し、元に戻せます。"));
+    reply_bar->addWidget(memo_import_table_);
+    memo_import_table_->hide();
+    memo_clear_empty_->hide();memo_append_->hide();
+
     reply_panel_->hide();
     root->addWidget(reply_panel_);
 
@@ -392,18 +435,57 @@ class DraftDialog final : public QDialog {
     connect(glossary_rules_,&QPlainTextEdit::textChanged,this,[this]{Invalidate();});
     connect(glossary_hold_,&QCheckBox::toggled,this,[this](bool){Invalidate();});
     connect(reply_fill_,&QPushButton::clicked,this,[this]{
-      if(job_||microphone_.recording()||action_->currentData().toString()!="quick-reply"||!source_->toPlainText().isEmpty())return;
-      if(!CheckPrivacy())return;
+      if(job_||microphone_.recording()||!source_->toPlainText().isEmpty()||!CheckPrivacy())return;
+      const auto task=action_->currentData().toString();
       const auto kind=reply_template_->currentData().toString().toStdString();
-      const auto skeleton=structured_notes::QuickReplyTemplate(kind);
+      const auto skeleton=task=="quick-reply"?structured_notes::QuickReplyTemplate(kind):structured_notes::StructuredMemoTemplate(task.toStdString());
       if(!skeleton)return;
       source_->setPlainText(QString::fromUtf8(skeleton->data(),static_cast<qsizetype>(skeleton->size())));
-      auto cursor=source_->textCursor();
-      cursor.movePosition(QTextCursor::Start);
-      cursor.movePosition(QTextCursor::NextBlock);
-      cursor.movePosition(QTextCursor::EndOfBlock);
+      auto cursor=source_->textCursor();cursor.movePosition(QTextCursor::Start);
+      if(task=="quick-reply")cursor.movePosition(QTextCursor::NextBlock);
+      cursor.movePosition(QTextCursor::EndOfBlock);source_->setTextCursor(cursor);source_->setFocus();
+    });
+    connect(memo_clear_empty_,&QPushButton::clicked,this,[this]{
+      if(job_||microphone_.recording()||source_->textCursor().hasSelection()||!CheckPrivacy())return;
+      const auto task=action_->currentData().toString().toStdString();
+      const auto raw=source_->toPlainText().toUtf8();
+      const auto result=structured_notes::RemoveEmptyMemoOptionalFields(std::string_view(raw.constData(),raw.size()),task);
+      if(!result){status_->setText(QStringLiteral("必須欄・重複・不明な欄・値の形式を確認してください。下書きは変更していません。"));return;}
+      if(!result->removed){status_->setText(QStringLiteral("整理する空欄はありません。"));return;}
+      auto cursor=source_->textCursor();cursor.beginEditBlock();cursor.select(QTextCursor::Document);
+      cursor.insertText(QString::fromUtf8(result->text.data(),result->text.size()));cursor.endEditBlock();
       source_->setTextCursor(cursor);
-      source_->setFocus();
+      status_->setText(QStringLiteral("任意欄の空欄 %1件だけ整理しました。入力済みの値は変更していません。").arg(static_cast<qulonglong>(result->removed)));
+    });
+    connect(memo_append_,&QPushButton::clicked,this,[this]{
+      if(job_||microphone_.recording()||source_->textCursor().hasSelection()||!CheckPrivacy())return;
+      const auto task=action_->currentData().toString().toStdString();const auto raw=source_->toPlainText().toUtf8();
+      if(!structured_notes::CanAppendMemoRecord(std::string_view(raw.constData(),raw.size()),task)){
+        status_->setText(QStringLiteral("現在の記録を完成させ、未記入の任意欄を整理してから追加してください。"));return;
+      }
+      const auto skeleton=structured_notes::StructuredMemoTemplate(task);if(!skeleton)return;
+      if(static_cast<size_t>(raw.size())+skeleton->size()+2>32768){status_->setText(QStringLiteral("これ以上追加できません。"));return;}
+      auto cursor=source_->textCursor();cursor.movePosition(QTextCursor::End);cursor.beginEditBlock();
+      cursor.insertText(QStringLiteral("\n\n"));const auto first=cursor.position();
+      cursor.insertText(QString::fromUtf8(skeleton->data(),skeleton->size()));cursor.endEditBlock();
+      cursor.setPosition(first);cursor.movePosition(QTextCursor::EndOfBlock);source_->setTextCursor(cursor);source_->setFocus();
+      status_->setText(QStringLiteral("新しい空の記録欄を追加しました。未記入の任意欄は整理できます。"));
+    });
+    connect(memo_import_table_,&QPushButton::clicked,this,[this]{
+      if(job_||microphone_.recording()||source_->textCursor().hasSelection()||!CheckPrivacy())return;
+      const auto task=action_->currentData().toString();
+      const auto input=source_->toPlainText();const auto raw=input.toUtf8();
+      const auto result=structured_notes::RegisterTableToMemo(std::string_view(raw.constData(),raw.size()),task.toStdString());
+      if(!result||!SafeRuleSelection(task,input)){
+        status_->setText(QStringLiteral("既知の列名・列数・値・判定を確認してください。下書きは変更していません。"));return;}
+      const auto memo=QString::fromUtf8(result->text.data(),static_cast<qsizetype>(result->text.size()));
+      // Reuse the existing NFKC, sensitive text and output guards before
+      // replacing the draft. No clipboard, model or external I/O.
+      if(memo.toUtf8().toStdString()!=result->text||Suggestions(task,memo).isEmpty()||!CheckPrivacy()){
+        status_->setText(QStringLiteral("安全な形式の記録欄に変換できません。下書きは変更していません。"));return;}
+      auto cursor=source_->textCursor();cursor.beginEditBlock();cursor.select(QTextCursor::Document);
+      cursor.insertText(memo);cursor.endEditBlock();source_->setTextCursor(cursor);
+      status_->setText(QStringLiteral("%1件を記録欄に変換しました。元の値・空欄・判定を保持しています。Ctrl+Zで戻せます。").arg(static_cast<qulonglong>(result->rows)));
     });
     connect(ollama_discover_,&QPushButton::clicked,this,[this]{DiscoverOllama();});
     // The exact draft/scope/task/protected terms still gate a held
@@ -470,6 +552,7 @@ class DraftDialog final : public QDialog {
   bool event(QEvent* event) override {
     if (status_ && (event->type() == QEvent::WindowDeactivate ||
                     event->type() == QEvent::Hide)) {
+      CloseTaskSearch(false);
       Invalidate();
       undo_->setEnabled(false);
     }
@@ -504,6 +587,51 @@ class DraftDialog final : public QDialog {
     return editor;
   }
 
+  void CloseTaskSearch(bool refocus) {
+    if(!task_search_panel_)return;
+    const QSignalBlocker a(task_search_toggle_),b(task_search_query_),c(task_search_group_);
+    task_search_toggle_->setChecked(false);task_search_query_->clear();
+    task_search_group_->setCurrentIndex(0);task_search_list_->clear();
+    task_search_status_->clear();task_search_select_->setEnabled(false);task_search_panel_->hide();
+    if(refocus&&source_)source_->setFocus();
+  }
+  void SetTaskSearch(bool show) {
+    if(!show){CloseTaskSearch(true);return;}
+    if(job_||microphone_.recording()||!CheckPrivacy()){CloseTaskSearch(false);return;}
+    task_search_panel_->show();RefreshTaskSearch();task_search_query_->setFocus();
+  }
+  void RefreshTaskSearch() {
+    if(!task_search_panel_||!task_search_panel_->isVisible())return;
+    if(!CheckPrivacy()){CloseTaskSearch(false);return;}
+    QString previous=action_->currentData().toString();
+    if(auto* selected=task_search_list_->currentItem())previous=selected->data(Qt::UserRole).toString();
+    const QSignalBlocker block(task_search_list_);
+    task_search_list_->clear();int row=-1,total=0;
+    for(int i=0;i<action_->count();++i){
+      const auto id=action_->itemData(i).toString(),label=action_->itemText(i);
+      if(!AssistantTaskMatches(id,label,task_search_query_->text(),task_search_group_->currentIndex()))continue;
+      auto* item=new QListWidgetItem(label,task_search_list_);item->setData(Qt::UserRole,id);
+      if(id==previous)row=total;
+      ++total;
+    }
+    // A filtered result is never chosen automatically; only list focus.
+    if(row<0&&total>0)row=0;
+    if(row>=0)task_search_list_->setCurrentRow(row);
+    task_search_select_->setEnabled(total>0&&!job_&&!microphone_.recording());
+    task_search_status_->setText(total?QStringLiteral("%1件・選ぶまで処理しません").arg(total):QStringLiteral("該当なし"));
+  }
+  void ChooseTaskSearch() {
+    if(!task_search_panel_||!task_search_panel_->isVisible()||job_||microphone_.recording())return;
+    if(!CheckPrivacy()){CloseTaskSearch(false);return;}
+    const auto* selected=task_search_list_->currentItem();if(!selected)return;
+    const int index=action_->findData(selected->data(Qt::UserRole));
+    if(index<0)return;
+    // The normal action change signal clears stale candidates only when
+    // the actual action changes; opening/searching/closing is read-only.
+    CloseTaskSearch(true);
+    action_->setCurrentIndex(index);
+  }
+
   void Controls() {
     const bool recording = microphone_.recording();
     const bool free = !recording && !job_;
@@ -517,7 +645,12 @@ class DraftDialog final : public QDialog {
     protected_quoted_->setEnabled(free&&!source_->toPlainText().isEmpty());
     reply_template_->setEnabled(free);
     reply_fill_->setEnabled(free&&source_->toPlainText().isEmpty());
+    memo_clear_empty_->setEnabled(free&&!source_->toPlainText().isEmpty()&&!source_->textCursor().hasSelection());
+    memo_append_->setEnabled(free&&!source_->toPlainText().isEmpty()&&!source_->textCursor().hasSelection());
+    memo_import_table_->setEnabled(free&&source_->toPlainText().contains(QChar('\t'))&&!source_->textCursor().hasSelection());
     action_->setEnabled(free);
+    task_search_toggle_->setEnabled(free);
+    if(!free&&task_search_panel_->isVisible())CloseTaskSearch(false);
     cancel_->setEnabled(!free && (valid_||discovering_));
     RefreshHold();
     if (mic_) {
@@ -641,7 +774,10 @@ class DraftDialog final : public QDialog {
     protected_picker_->setVisible(OllamaTaskAcceptsLiteralTerms(literal_task));
     protected_names_->setPlaceholderText(english_literal?QStringLiteral("伏せたい英語の人名・社名（1行1件、16件まで）\n例：Acme Corp"):QStringLiteral("保護したい日本語の固有名詞・語句（1行1件、16件まで）\n例：東日本拠点"));
     protected_names_->setToolTip(english_literal?QStringLiteral("半角英字と単語間の半角スペース。完全一致する語句だけ保護。"):QStringLiteral("日本語・CJK文字を含む完全一致の語句。翻訳時もそのまま保持。未一致・重複・重なりは処理を中止。保存しません。"));
-    reply_panel_->setVisible(action_->currentData().toString()=="quick-reply");
+    const auto memo_action=action_->currentData().toString();
+    const bool quick=memo_action=="quick-reply",record=structured_notes::RegisterMemoTask(memo_action.toStdString());
+    reply_panel_->setVisible(quick||structured_notes::StructuredMemoTemplate(memo_action.toStdString()).has_value());
+    reply_template_->setVisible(quick);memo_clear_empty_->setVisible(record);memo_append_->setVisible(record);memo_import_table_->setVisible(record);
     if(auto* label=findChild<QLabel*>("assistTargetLabel"))
       label->setText(report?QStringLiteral("確認結果 / 読み取り専用"):QStringLiteral("候補  /  編集できます"));
     target_->setAccessibleName(report?QStringLiteral("確認結果"):QStringLiteral("候補"));
@@ -1104,9 +1240,10 @@ class DraftDialog final : public QDialog {
       return;
     }
     if(task_=="task-register"||task_=="verification-register"){
-      if(candidates.size()!=2){Invalidate();return;}
+      if(candidates.size()!=2&&!(task_=="verification-register"&&candidates.size()==3)){Invalidate();return;}
       variations_->addItem(QStringLiteral("Excel用TSV"),candidates.at(0));
       variations_->addItem(task_=="verification-register"?QStringLiteral("検証結果報告文"):QStringLiteral("チャット共有文"),candidates.at(1));
+      if(task_=="verification-register"&&candidates.size()==3)variations_->addItem(QStringLiteral("再確認候補のみ"),candidates.at(2));
       variations_->show();
       target_->setReadOnly(true);
       target_->setPlainText(candidates.front());
@@ -1210,6 +1347,8 @@ class DraftDialog final : public QDialog {
   QWidget* reply_panel_=nullptr;
   QComboBox* reply_template_=nullptr;
   QPushButton* reply_fill_=nullptr;
+  QPushButton *memo_clear_empty_=nullptr,*memo_append_=nullptr;
+  QPushButton* memo_import_table_=nullptr;
   QWidget* ollama_panel_=nullptr;
   QComboBox* ollama_models_=nullptr;
   QComboBox* ollama_preset_=nullptr;
@@ -1225,6 +1364,13 @@ class DraftDialog final : public QDialog {
   QPlainTextEdit* glossary_rules_ = nullptr;
   QCheckBox* glossary_hold_=nullptr;
   QComboBox* action_ = nullptr;
+  QWidget* task_search_panel_=nullptr;
+  QLineEdit* task_search_query_=nullptr;
+  QComboBox* task_search_group_=nullptr;
+  QListWidget* task_search_list_=nullptr;
+  QLabel* task_search_status_=nullptr;
+  QPushButton* task_search_toggle_=nullptr,*task_search_select_=nullptr;
+
   QComboBox* variations_ = nullptr;
   QPushButton* cancel_ = nullptr;
   QPushButton* preview_ = nullptr;

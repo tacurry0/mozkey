@@ -1,11 +1,24 @@
 // Copyright 2026. SPDX-License-Identifier: BSD-3-Clause
 #include "gui/rekey_assist/draft.h"
 #include "gui/rekey_assist/draft_diff.h"
+#include "gui/rekey_assist/structured_notes.h"
 
 #include "gtest/gtest.h"
 
 namespace mozc::gui::assist {
 namespace {
+TEST(DraftTest, AssistantTaskSearchUsesOnlyActionMetadata) {
+  EXPECT_TRUE(AssistantTaskMatches("verification-register","ラベル付き検証記録→チェックシート・報告","検証　合否",1));
+  EXPECT_TRUE(AssistantTaskMatches("quick-reply","ラベル付きメモ→業務チャット返信","ＱＵＩＣＫ　ＲＥＰＬＹ",0));
+  EXPECT_FALSE(AssistantTaskMatches("quick-reply","業務チャット返信","quick reply",3));
+  EXPECT_TRUE(AssistantTaskMatches("ollama-en","Ollama / 翻訳 English","英語 ollama",3));
+  EXPECT_FALSE(AssistantTaskMatches("ollama-en","Ollama / 翻訳 English","英語 ollama",1));
+  EXPECT_TRUE(AssistantTaskMatches("proof","AI / 誤字・脱字","誤字",2));
+  EXPECT_FALSE(AssistantTaskMatches("proof","AI / 誤字・脱字","無関係",0));
+  EXPECT_FALSE(AssistantTaskMatches("proof","AI / 誤字・脱字",QString(81,'x'),0));
+  EXPECT_FALSE(AssistantTaskMatches("","","",0));
+}
+
 TEST(DraftTest, ExplicitRequestVariants) {
   const auto options = Suggestions("request", "確認お願いします。");
   ASSERT_EQ(options.size(), 3);
@@ -541,6 +554,40 @@ TEST(DraftTest, StructuredQuickReplyPreservesExplicitScheduleAndValues) {
   EXPECT_TRUE(Suggestions("quick-reply",QStringLiteral("種類：日程\n第一希望：7日\n期限：8日")).isEmpty());
   EXPECT_TRUE(Suggestions("quick-reply",QStringLiteral("種類：受領\n受領物：パスワード")).isEmpty());
 }
+TEST(DraftTest, StructuredMemoTemplatesAndExplicitEmptyOptionalCleanup) {
+  using namespace structured_notes;
+  ASSERT_TRUE(StructuredMemoTemplate("work-report"));ASSERT_TRUE(StructuredMemoTemplate("meeting-notes"));
+  ASSERT_TRUE(StructuredMemoTemplate("task-register"));ASSERT_TRUE(StructuredMemoTemplate("verification-register"));
+  EXPECT_FALSE(StructuredMemoTemplate("proof"));
+  const auto task=RemoveEmptyMemoOptionalFields("課題：PC-001\r\n担当：\r\n期限：0017\r\n状態：\r\n対応：確認","task-register");
+  ASSERT_TRUE(task);EXPECT_EQ(task->removed,2);EXPECT_EQ(task->text,"課題：PC-001\r\n期限：0017\r\n対応：確認");
+  EXPECT_TRUE(CanAppendMemoRecord(task->text,"task-register"));
+  EXPECT_FALSE(RemoveEmptyMemoOptionalFields("課題：確認\n状態：\n状態：未着手","task-register"));
+  EXPECT_FALSE(RemoveEmptyMemoOptionalFields("課題：\n担当：","task-register"));
+  EXPECT_FALSE(RemoveEmptyMemoOptionalFields("課題：確認\n期限：=1+2\n状態：","task-register"));
+  EXPECT_FALSE(RemoveEmptyMemoOptionalFields("課題：確認\n担当：　","task-register"));
+  const auto check=RemoveEmptyMemoOptionalFields("検証項目：端末\n対象：PC-001\n判定：\n根拠：","verification-register");
+  ASSERT_TRUE(check);const auto result=BuildVerificationRegister(check->text);ASSERT_TRUE(result);
+  EXPECT_EQ(result->counts[5],1);EXPECT_EQ(result->judged_without_evidence,0);
+  EXPECT_FALSE(Suggestions("task-register",QStringLiteral("課題：確認\n状態：")).size());
+}
+TEST(DraftTest, RegisterTableImportPreservesExplicitCellsAndRejectsUnknownColumns) {
+  using namespace structured_notes;
+  const auto task=RegisterTableToMemo("期限\t課題\t状態\t補足\r\n0017\tPC-001\t\t  原文\r\n\tPC-002\t完了\t","task-register");
+  ASSERT_TRUE(task);EXPECT_EQ(task->rows,2);
+  const auto out=BuildTaskRegister(task->text);ASSERT_TRUE(out);
+  EXPECT_EQ(out->rows[0][0],"PC-001");EXPECT_EQ(out->rows[0][2],"0017");
+  EXPECT_EQ(out->rows[0][5],"  原文");EXPECT_EQ(out->rows[1][3],"完了");
+  EXPECT_EQ(out->rows[1][2],"");
+  const auto check=RegisterTableToMemo("No.\t根拠\t判定\t検証項目\n1\t0001\tNG\t端末\n2\t\t\t端末","verification-register");
+  ASSERT_TRUE(check);const auto result=BuildVerificationRegister(check->text);ASSERT_TRUE(result);
+  EXPECT_EQ(result->counts[1],1);EXPECT_EQ(result->counts[5],1);
+  EXPECT_EQ(result->rows[0][6],"0001");
+  for(const auto bad:{"課題\t課題\nA\tB","不明\t課題\nA\tB","課題\t期限\n\t0001","課題\t期限\nA\t=1+2","課題\t期限\nA","課題\t期限\nA\tB\n\n"})
+    EXPECT_FALSE(RegisterTableToMemo(bad,"task-register"));
+  EXPECT_FALSE(RegisterTableToMemo("No.\t検証項目\n7\t端末","verification-register"));
+  EXPECT_FALSE(RegisterTableToMemo("検証項目\t判定\n端末\tたぶん成功","verification-register"));
+}
 TEST(DraftTest, TaskRegisterProducesTwoReadOnlyExportFormats) {
   const auto source=QStringLiteral("課題：FW-01設定確認\n期限：2026/12/29\n担当：田中\n状態：未着手\n課題：NAS-002\n対応：設定の確認");
   const auto r=Suggestions("task-register",source);
@@ -558,7 +605,7 @@ TEST(DraftTest, TaskRegisterProducesTwoReadOnlyExportFormats) {
 TEST(DraftTest, VerificationRegisterDoesNotInferVerdictsOrOverwriteSource) {
   const auto source=QStringLiteral("検証項目：VPN接続\n対象：PC-001\n検証条件：社内\n期待結果：接続可能\n実際の結果：接続できた\n判定：OK\n根拠：記録0001\n検証項目：VPN接続\n対象：PC-002\n判定：NG\n検証項目：復元\n判定：未実施\n検証項目：別環境\n判定：要確認\n検証項目：保留案件\n判定：保留\n検証項目：追加項目\n実際の結果：動作した");
   const auto r=Suggestions("verification-register",source);
-  ASSERT_EQ(r.size(),2);
+  ASSERT_EQ(r.size(),3);
   EXPECT_TRUE(r[0].startsWith(QStringLiteral("No.\t検証項目\t対象\t検証条件\t期待結果\t実際の結果\t判定\t根拠\t次の対応\t備考")));
   EXPECT_TRUE(r[0].contains(QStringLiteral("1\tVPN接続\tPC-001\t社内\t接続可能\t接続できた\tOK\t記録0001\t\t")));
   EXPECT_TRUE(r[0].contains(QStringLiteral("2\tVPN接続\tPC-002\t\t\t\tNG\t\t\t")));
@@ -566,6 +613,12 @@ TEST(DraftTest, VerificationRegisterDoesNotInferVerdictsOrOverwriteSource) {
   EXPECT_TRUE(r[1].contains(QStringLiteral("実際の結果未記入 1件")));
   EXPECT_TRUE(r[1].contains(QStringLiteral("根拠未記入 1件")));
   EXPECT_TRUE(r[1].contains(QStringLiteral("実際の結果：動作した\n判定：未記入")));
+  EXPECT_TRUE(r[2].contains(QStringLiteral("再確認候補：5件 / 全6件")));
+  EXPECT_FALSE(r[2].contains(QStringLiteral("No.1 VPN接続")));
+  EXPECT_TRUE(r[2].contains(QStringLiteral("No.2 VPN接続")));
+  EXPECT_TRUE(r[2].contains(QStringLiteral("入力判定：NG")));
+  EXPECT_TRUE(r[2].contains(QStringLiteral("判定未記入")));
+  EXPECT_TRUE(r[2].contains(QStringLiteral("根拠未記入")));
   for(const auto& bad:{
       QStringLiteral("対象：PC-001\n検証項目：VPN"),
       QStringLiteral("検証項目：確認\n判定：成功だと思う"),

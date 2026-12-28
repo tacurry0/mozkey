@@ -7,6 +7,10 @@
 namespace mozc::gui::assist {
 bool SafeSelection(const QString& text);
 bool IsLocalRule(const QString& task);
+// Search only fixed action metadata, never source/candidate text. Group:
+// 0 all, 1 deterministic rules, 2 installed AI pack, 3 local Ollama.
+bool AssistantTaskMatches(const QString& id,const QString& label,
+                          const QString& query,int group);
 bool SafeRuleSelection(const QString& task, const QString& text, const QString& private_terms = {});
 bool SafePreview(const QString& task, const QString& result);
 // Cross-language protected names are permitted only as exact ordered source literals.

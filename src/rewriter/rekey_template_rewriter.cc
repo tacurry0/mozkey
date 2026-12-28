@@ -439,11 +439,27 @@ void OfferNativeInnerPredicate(const ConversionRequest& request,
       lexical_key,lexical_value,tail,witness->profile,evidence,picks,suffix_key_at!=0);
 }
 
+// Keep all registered readings, even picker-only/invalid bodies, so
+// explicit user choices block competing guesses in every matching route.
+std::vector<std::string> RegisteredPhraseTypoCandidates(
+    const ConversionRequest& request,std::string_view typed,
+    std::string_view native,std::string_view prefix={}) {
+  if(typed.size()<18||typed.size()>96||
+     request.config().rekey_phrases_size()==0||request.config().rekey_phrases_size()>500||
+     !rekey::FindTerms(typed).empty()||!rekey::FindTermPrefixes(typed).empty())return {};
+  std::vector<rekey_tools::PersonalPhrasePrefix> rows;
+  rows.reserve(request.config().rekey_phrases_size());
+  for(const auto& entry:request.config().rekey_phrases())
+    rows.push_back({entry.reading(),Util::IsValidUtf8(entry.phrase())?std::string_view(entry.phrase()):std::string_view{},entry.favorite()});
+  return rekey_tools::PersonalPhraseCorrectionsWithNativePrefix(typed,native,prefix,rows);
+}
+
 // The candidate's own inner segment metadata is the only source of the
 // exact typed prefix. No lookbehind into committed application text.
 void OfferNativeBoundaryPrefix(const ConversionRequest& request,
     const converter::Candidate& native,rekey_tools::InlinePhraseCollector* picks,
-    std::vector<std::string>* typo_fallback) {
+    std::vector<std::string>* typo_fallback,
+    std::vector<std::string>* personal_typo_fallback) {
   if(!picks||native.inner_segment_boundary.size()<2||native.inner_segment_boundary.size()>8||
      native.key!=request.key())return;
   constexpr uint32_t unsafe=converter::Attribute::USER_DICTIONARY|
@@ -494,6 +510,9 @@ void OfferNativeBoundaryPrefix(const ConversionRequest& request,
         if(entry.favorite()==favorite)offer(entry.reading(),entry.phrase());
     for(const auto& seed:rekey_tools::kInlinePhrases)
       if(std::string_view(seed.category)!="挨拶")offer(seed.key,seed.value);
+    if(personal_typo_fallback&&picks->values().empty())
+      *personal_typo_fallback=RegisteredPhraseTypoCandidates(
+          request,clause->typed_suffix,native.value,clause->value_prefix);
   }
   if(request.config().enable_rekey_lexicon()&&picks->values().size()<3)
     for(const auto& prediction:rekey::FindEmbeddedITPredictions(units))
@@ -539,7 +558,7 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
   }
   if (prior_predictions >= kPredictionLimit) return false;
 
-  std::vector<std::string> predictions,embedded_typo;
+  std::vector<std::string> predictions,embedded_typo,embedded_personal_typo;
   // New typo rescue is subordinate to all exact/native/personal predictions.
   // Only an ordinary fully typed phonetic witness is eligible. Never
   // compete with personal dictionaries, even when not the first candidate.
@@ -563,15 +582,8 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
   // Keep full readings even if their body is picker-only/invalid so those
   // explicit registrations still block a competing typo guess.
   const auto personal_typo=[&](std::string_view typed,std::string_view surface){
-    if(!allow_personal_typo||typed!=surface||typed.size()<18||typed.size()>96||
-       request.config().rekey_phrases_size()==0||request.config().rekey_phrases_size()>500||
-       !rekey::FindTerms(typed).empty()||!rekey::FindTermPrefixes(typed).empty())
-      return std::vector<std::string>{};
-    std::vector<rekey_tools::PersonalPhrasePrefix> rows;
-    rows.reserve(request.config().rekey_phrases_size());
-    for(const auto& entry:request.config().rekey_phrases())
-      rows.push_back({entry.reading(),Util::IsValidUtf8(entry.phrase())?std::string_view(entry.phrase()):std::string_view{},entry.favorite()});
-    return rekey_tools::PersonalTypoPhrasePredictions(typed,surface,rows);
+    if(!allow_personal_typo)return std::vector<std::string>{};
+    return RegisteredPhraseTypoCandidates(request,typed,surface);
   };
   const bool long_punctuated=request.key().size()>192;
   const size_t key_limit=long_punctuated?rekey_tools::kLongInlineKeyBytes:192;
@@ -586,7 +598,8 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
        !Util::IsValidUtf8(native.value)||native.value.empty())return false;
     for(ConstChar32Iterator it(native.value);!it.Done();it.Next()){
       const auto cp=it.Get();
-      if(cp==0x3001||cp==0x3002||cp==0xff01||cp==0xff1f)continue;
+      if(cp==0x3001||cp==0x3002||cp==0xff01||cp==0xff1f||
+         cp==0x2c||cp==0xff0c||cp==0x2e||cp==0xff0e||cp==0x3f||cp==0x21)continue;
       const auto script=Util::GetScriptType(cp);
       if(script!=Util::HIRAGANA&&script!=Util::KATAKANA&&script!=Util::KANJI)return false;
     }
@@ -737,7 +750,8 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
   }
   if(request.request().rekey_app_style()!=2&&
      picks.values().size()<3&&(!pos||(!pos->IsUniqueNoun(native.lid)&&!pos->IsUniqueNoun(native.rid))))
-    OfferNativeBoundaryPrefix(request,native,&picks,allow_it_typo?&embedded_typo:nullptr);
+    OfferNativeBoundaryPrefix(request,native,&picks,allow_it_typo?&embedded_typo:nullptr,
+                              allow_personal_typo?&embedded_personal_typo:nullptr);
   // Re-use the real IT/business catalog for prefix suggestions, rather than
   // waiting until the full reading and Space. Never learn from this path.
   if (request.config().enable_rekey_lexicon() &&
@@ -764,6 +778,7 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
         predictions.emplace_back(t->text);
     }
     if(predictions.empty())predictions=personal_typo(request.key(),native.value);
+    if(predictions.empty())predictions=std::move(embedded_personal_typo);
   }
   const auto lid = native.lid;
   const auto rid = native.rid;

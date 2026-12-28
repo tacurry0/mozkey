@@ -134,6 +134,35 @@ bool IsLocalRule(const QString& task) {
          task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "verification-register";
 }
 
+bool AssistantTaskMatches(const QString& id,const QString& label,
+                          const QString& query,int group) {
+  if(id.isEmpty()||id.size()>100||label.isEmpty()||label.size()>240||
+     query.size()>80||group<0||group>3)return false;
+  const int lane=IsLocalRule(id)?1:(id.startsWith("ollama-")?3:2);
+  if(group!=0&&group!=lane)return false;
+  QString alias;
+  if(id=="fix")alias=QStringLiteral("誤字 脱字 表記 校正");
+  else if(id=="request")alias=QStringLiteral("敬語 丁寧 依頼 お願い");
+  else if(id=="meeting-notes")alias=QStringLiteral("会議 議事録 決定事項 議題");
+  else if(id=="work-report")alias=QStringLiteral("作業 報告 進捗");
+  else if(id=="quick-reply")alias=QStringLiteral("返信 チャット 受領 日程調整");
+  else if(id=="task-register")alias=QStringLiteral("チケット タスク 課題 台帳 管理");
+  else if(id=="verification-register")alias=QStringLiteral("検証 合否 チェックシート 証拠 点検");
+  else if(id=="draft-audit")alias=QStringLiteral("点検 チェック 原文");
+  else if(id=="glossary")alias=QStringLiteral("用語 辞書 表記 統一 置換");
+  else if(id=="unique-lines")alias=QStringLiteral("重複 削除 一覧");
+  else if(id=="list"||id=="numbered"||id=="checklist")alias=QStringLiteral("リスト 手順 箇条書き");
+  else if(id=="en"||id.endsWith("-en"))alias=QStringLiteral("英語 英文 英訳 English");
+  else if(id=="ja"||id.endsWith("-ja"))alias=QStringLiteral("日本語 和訳 Japanese");
+  else if(id=="tw"||id.endsWith("-tw"))alias=QStringLiteral("台湾 華語 繁体字 中国語 臺灣");
+  else if(id=="ko"||id.endsWith("-ko"))alias=QStringLiteral("韓国語 ハングル Korean");
+  const auto fold=[](const QString& s){return s.normalized(QString::NormalizationForm_KC).toCaseFolded().simplified();};
+  const QString haystack=fold(id+" "+label+" "+alias);
+  for(const auto& token:fold(query).split(' ',Qt::SkipEmptyParts))
+    if(!haystack.contains(token))return false;
+  return true;
+}
+
 bool SafeRuleSelection(const QString& task, const QString& text, const QString& private_terms) {
   if(!private_terms.isEmpty()&&!OllamaTaskAcceptsLiteralTerms(task.toStdString()))return false;
   if(OllamaTaskProtectsValues(task.toStdString())){
@@ -260,7 +289,15 @@ QStringList Suggestions(const QString& task, const QString& source) {
     }
     return answers;
     };
-    if(task=="verification-register")return render(structured_notes::BuildVerificationRegister(text));
+    if(task=="verification-register"){
+      const auto result=structured_notes::BuildVerificationRegister(text);
+      auto answers=render(result);
+      if(result&&!answers.isEmpty())if(const auto follow=structured_notes::VerificationFollowupReport(*result);follow){
+        const auto candidate=QString::fromUtf8(follow->text.data(),static_cast<qsizetype>(follow->text.size()));
+        if(SafePreview(task,candidate)&&candidate.toUtf8().toStdString()==follow->text)answers<<candidate;
+      }
+      return answers;
+    }
     return render(structured_notes::BuildTaskRegister(text));
   }
   if(task=="quick-reply"){

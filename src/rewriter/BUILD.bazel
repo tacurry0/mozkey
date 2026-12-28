@@ -1702,6 +1702,8 @@ mozc_cc_test(
     deps = [
         ":rekey_template_rewriter",
         ":rekey_tools",
+        "//composer:composer",
+        "//composer:table",
         "//dictionary:dictionary_interface",
         "//dictionary:dictionary_token",
         "//dictionary:pos_matcher",

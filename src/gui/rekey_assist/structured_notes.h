@@ -106,6 +106,16 @@ inline std::optional<View> QuickReplyTemplate(View kind) {
   if(kind=="依頼")return "種類：依頼\n依頼事項：";
   return std::nullopt;
 }
+inline std::optional<View> StructuredMemoTemplate(View task) {
+  if(task=="work-report")return "日時：\n対象：\n作業内容：\n結果：\n課題・影響：\n次の対応：\n補足：";
+  if(task=="meeting-notes")return "日時：\n参加者：\n議題：\n確認・共有事項：\n決定事項：\n対応事項：\n補足：";
+  if(task=="task-register")return "課題：\n担当：\n期限：\n状態：\n対応：\n補足：";
+  if(task=="verification-register")return "検証項目：\n対象：\n検証条件：\n期待結果：\n実際の結果：\n判定：\n根拠：\n次の対応：\n備考：";
+  return std::nullopt;
+}
+inline bool RegisterMemoTask(View task) {
+  return task=="task-register"||task=="verification-register";
+}
 inline bool ReplyFragment(View value) {
   if(value.empty()||value.size()>320)return false;
   for(View ending:{"。","！","？","!","?","です","ます","でした","ました","ません","ください","でしょうか","お願いいたします"})
@@ -363,5 +373,150 @@ inline std::optional<VerificationRegister> BuildVerificationRegister(View source
   if(result.tsv.size()>32768||result.summary.size()>32768)return std::nullopt;
   return result;
 }
+// A focused handoff view for incomplete/failed checks. No inferred
+// verdict, priority, owner, or deadline. Keep the original row number;
+// repeated test names on different targets never merge.
+struct VerificationFollowup {std::string text;size_t rows=0;};
+inline std::optional<VerificationFollowup> VerificationFollowupReport(const VerificationRegister& source) {
+  VerificationFollowup out;
+  std::string details;
+  for(size_t i=0;i<source.rows.size();++i){
+    const auto& row=source.rows[i];
+    const bool passed=row[5]=="OK"||row[5]=="合格";
+    const bool failed=row[5]=="NG"||row[5]=="不合格";
+    std::vector<std::string> why;
+    if(!passed)why.push_back(row[5].empty()?"判定未記入":"入力判定："+row[5]);
+    if(row[3].empty())why.emplace_back("期待結果未記入");
+    if((passed||failed)&&row[4].empty())why.emplace_back("実際の結果未記入");
+    if((passed||failed)&&row[6].empty())why.emplace_back("根拠未記入");
+    if(why.empty())continue;
+    ++out.rows;
+    details+="\n\n■ No."+std::to_string(i+1)+" "+row[0];
+    details+="\n確認項目：";
+    for(size_t j=0;j<why.size();++j){if(j)details+=" / ";details+=why[j];}
+    for(size_t j=1;j<row.size();++j){
+      if(row[j].empty())continue;
+      details+='\n';details+=kVerificationLabels[j];details+="：";details+=row[j];
+    }
+  }
+  out.text="再確認候補："+std::to_string(out.rows)+"件 / 全"+std::to_string(source.rows.size())+"件";
+  out.text+="\n※ 入力された判定と必須確認項目の空欄のみから抽出。合否・対応要否は判断しません。";
+  out.text+=details;
+  if(out.text.size()>32768)return std::nullopt;
+  return out;
+}
+
+// Explicit editor action, not a relaxation of the existing strict
+// conversion. Delete only optional label lines whose payload is exactly
+// empty; all nonempty values and line terminators are copied untouched.
+// Reject duplicate (including blank), unknown, missing required or unsafe
+// data atomically. No invented status or verdict.
+struct MemoEmptyCleanup {std::string text;size_t removed=0;};
+inline std::optional<MemoEmptyCleanup> RemoveEmptyMemoOptionalFields(View source,View task) {
+  if(!RegisterMemoTask(task)||source.empty()||source.size()>32768)return std::nullopt;
+  const bool verification=task=="verification-register";
+  std::array<bool,9> seen{};bool started=false;size_t lines=0;
+  MemoEmptyCleanup out;
+  while(!source.empty()){
+    if(++lines>1000)return std::nullopt;
+    const auto e=source.find('\n');const auto complete=source.substr(0,e==View::npos?source.size():e+1);
+    View line=source.substr(0,e);source.remove_prefix(complete.size());
+    if(line.ends_with('\r'))line.remove_suffix(1);
+    if(line.empty()){out.text+=complete;continue;}
+    int field=-1;View value;
+    const size_t count=verification?kVerificationLabels.size():kTaskLabels.size();
+    for(size_t i=0;i<count;++i){
+      const auto label=verification?kVerificationLabels[i]:kTaskLabels[i];
+      if(!line.starts_with(label))continue;
+      const auto rest=line.substr(label.size());
+      if(rest.starts_with("：")){field=static_cast<int>(i);value=rest.substr(View("：").size());}
+      else if(rest.starts_with(":")){field=static_cast<int>(i);value=rest.substr(1);}
+    }
+    if(field<0)return std::nullopt;
+    if(field==0){started=true;seen.fill(false);if(value.empty())return std::nullopt;}
+    else if(!started||seen[field])return std::nullopt;
+    seen[field]=true;
+    if(field!=0&&value.empty()){++out.removed;continue;}
+    out.text+=complete;
+  }
+  if(verification?!BuildVerificationRegister(out.text):!BuildTaskRegister(out.text))return std::nullopt;
+  return out;
+}
+// Explicit reverse conversion from a plain-text Excel TSV. Only known
+// literal headers are mapped, never column positions or inferred values.
+// Verification No. is allowed only when it exactly matches the generated
+// sequence; arbitrary identifiers cannot be silently discarded.
+struct RegisterTableMemo {std::string text;size_t rows=0;};
+inline std::vector<View> RegisterTSVCells(View line) {
+  std::vector<View> cells;
+  for(;;){const auto p=line.find('\t');cells.push_back(line.substr(0,p));
+    if(p==View::npos)break;line.remove_prefix(p+1);}
+  return cells;
+}
+inline std::optional<RegisterTableMemo> RegisterTableToMemo(View source,View task) {
+  if(!RegisterMemoTask(task)||source.empty()||source.size()>32768)return std::nullopt;
+  const bool verification=task=="verification-register";
+  const size_t count=verification?kVerificationLabels.size():kTaskLabels.size();
+  auto label=[&](size_t i){return verification?kVerificationLabels[i]:kTaskLabels[i];};
+  auto next=[&](){const auto end=source.find('\n');View line=source.substr(0,end);
+    source.remove_prefix(end==View::npos?source.size():end+1);
+    if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+  const auto heads=RegisterTSVCells(next());
+  if(heads.size()<2||heads.size()>count+1)return std::nullopt;
+  std::array<bool,10> seen{};std::vector<size_t> map;
+  for(View h:heads){
+    size_t field=count+1;
+    for(size_t i=0;i<count;++i)if(h==label(i))field=i;
+    if(verification&&h=="No.")field=count;
+    if(field>count||seen[field])return std::nullopt;
+    seen[field]=true;map.push_back(field);
+  }
+  if(!seen[0])return std::nullopt;
+  RegisterTableMemo out;
+  std::vector<std::array<std::string,9>> expected;
+  while(!source.empty()){
+    const auto line=next();
+    if(line.empty()||out.rows>=100)return std::nullopt;
+    const auto cells=RegisterTSVCells(line);
+    if(cells.size()!=map.size())return std::nullopt;
+    std::array<std::string,9> values;
+    for(size_t i=0;i<map.size();++i){
+      const auto field=map[i];const View value=cells[i];
+      if(field==count){if(value!=std::to_string(out.rows+1))return std::nullopt;continue;}
+      if(value.empty())continue;
+      if(!TaskCellSafe(value))return std::nullopt;
+      values[field]=std::string(value);
+    }
+    if(values[0].empty())return std::nullopt;
+    if(out.rows++)out.text+="\n\n";
+    bool first=true;
+    for(size_t i=0;i<count;++i){
+      if(values[i].empty())continue;
+      if(!first)out.text+='\n';first=false;
+      // The parser strips exactly one leading ASCII space after the label.
+      // Insert that separator even if the original cell starts with spaces.
+      out.text+=label(i);out.text+="： ";out.text+=values[i];
+    }
+    if(out.text.size()>32768)return std::nullopt;
+    expected.push_back(std::move(values));
+  }
+  if(!out.rows)return std::nullopt;
+  // Use the existing strict register parser and compare every populated
+  // and empty cell before returning an editable memo.
+  const auto exact=[&](const auto& built){
+    if(!built||built->rows.size()!=expected.size())return false;
+    for(size_t i=0;i<expected.size();++i)for(size_t j=0;j<count;++j)
+      if(built->rows[i][j]!=expected[i][j])return false;
+    return true;
+  };
+  if(verification?!exact(BuildVerificationRegister(out.text)):!exact(BuildTaskRegister(out.text)))return std::nullopt;
+  return out;
+}
+inline bool CanAppendMemoRecord(View text,View task) {
+  if(task=="task-register")if(const auto report=BuildTaskRegister(text);report)return report->rows.size()<100;
+  if(task=="verification-register")if(const auto report=BuildVerificationRegister(text);report)return report->rows.size()<100;
+  return false;
+}
+
 }  // namespace mozc::gui::assist::structured_notes
 #endif

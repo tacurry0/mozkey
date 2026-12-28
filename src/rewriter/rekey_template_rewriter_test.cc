@@ -1,6 +1,7 @@
 #include "rewriter/rekey_template_rewriter.h"
 
 #include <chrono>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -8,6 +9,8 @@
 #include "rewriter/rekey_tools.h"
 #include "rewriter/rekey_network_match.h"
 
+#include "composer/composer.h"
+#include "composer/table.h"
 #include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/inner_segment.h"
@@ -265,6 +268,90 @@ TEST(RekeyTemplateRewriterTest, PersonalPhraseModifierFallbackRemainsExplicit) {
   context.set_is_private_input(true);run(typed,typed,false);context.Clear();
   auto* exact=cfg.add_rekey_phrases();exact->set_reading(typed+"です");exact->set_phrase("明示登録を優先。");
   run(typed,typed,false);
+}
+
+TEST(RekeyTemplateRewriterTest, PersonalCompletePhraseRepairIsExplicitAndUnique) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  cfg.set_use_spelling_correction(true);cfg.set_enable_rekey_lexicon(false);
+  auto* phrase=cfg.add_rekey_phrases();
+  phrase->set_reading("ていきれんらくかくにんしました");phrase->set_phrase("定期連絡を確認しました。");
+  commands::Context context;commands::Request style;
+  const std::string typed="ていきれんらくがくにんしました";
+  auto run=[&](std::string key,std::string native,bool expect,std::string prefix=""){
+    Segments segments;AddSegment(&segments,key);
+    auto* part=segments.mutable_conversion_segment(0);part->mutable_candidate(0)->value=native;
+    const auto request=ConversionRequestBuilder().SetConfig(cfg).SetContext(context).SetRequest(style)
+      .SetRequestType(ConversionRequest::SUGGESTION).SetKey(key).Build();
+    rewriter.Rewrite(request,&segments);EXPECT_EQ(part->candidate(0).value,native);
+    size_t found=0;
+    for(size_t i=1;i<part->candidates_size();++i){
+      const auto& c=part->candidate(i);if(c.value!=prefix+"定期連絡を確認しました。")continue;
+      ++found;EXPECT_EQ(c.key,key);EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+      EXPECT_FALSE(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    }
+    EXPECT_EQ(found,expect?1:0);
+    if(expect)EXPECT_FALSE(rewriter.Rewrite(request,&segments));
+  };
+  run(typed,typed,true);
+  run("けんしょう。"+typed,"検証。"+typed,true,"検証。");
+  run(typed,"定期連絡を確認しました",false);
+  cfg.set_rekey_correction_level(3);run(typed,typed,false);cfg.set_rekey_correction_level(4);
+  cfg.set_use_spelling_correction(false);run(typed,typed,false);cfg.set_use_spelling_correction(true);
+  context.set_is_private_input(true);run(typed,typed,false);context.Clear();
+  auto* conflicting=cfg.add_rekey_phrases();conflicting->set_reading("ていきれんらくかくにんしましたです");conflicting->set_phrase("別の定型文。");
+  run(typed,typed,false);cfg.mutable_rekey_phrases()->RemoveLast();
+  auto* override=cfg.add_rekey_typo_rules();override->set_typed("がくにん");override->set_corrected("かくにん");
+  run(typed,typed,false);
+}
+
+TEST(RekeyTemplateRewriterTest, PersonalPhraseTypoAfterWitnessedNativeConnector) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  cfg.set_use_spelling_correction(true);cfg.set_enable_rekey_lexicon(false);
+  auto* phrase=cfg.add_rekey_phrases();
+  phrase->set_reading("ていきれんらくかくにんしました");phrase->set_phrase("定期連絡を確認しました。");
+  commands::Context context;commands::Request style;
+  auto run=[&](std::string connector,std::string typed,bool marked,bool expect,
+               bool converted=false,uint32_t attributes=0){
+    const std::string head_key="かくにんした"+connector,head="確認した"+connector;
+    const std::string key=head_key+typed,value=head+(converted?"別の意味":typed);
+    Segments s;AddSegment(&s,key);auto* top=s.mutable_conversion_segment(0)->mutable_candidate(0);
+    top->value=top->content_value=value;top->attributes|=attributes;
+    if(marked){
+      const auto a=converter::EncodeLengths(head_key.size(),head.size(),
+          head_key.size()-connector.size(),head.size()-connector.size());
+      const auto b=converter::EncodeLengths(typed.size(),value.size()-head.size(),typed.size(),value.size()-head.size());
+      ASSERT_TRUE(a&&b);top->inner_segment_boundary={*a,*b};
+    }
+    const auto req=ConversionRequestBuilder().SetConfig(cfg).SetContext(context).SetRequest(style)
+      .SetRequestType(ConversionRequest::SUGGESTION).SetKey(key).Build();
+    rewriter.Rewrite(req,&s);
+    EXPECT_EQ(s.conversion_segment(0).candidate(0).value,value);
+    size_t found=0;
+    for(size_t i=1;i<s.conversion_segment(0).candidates_size();++i){
+      const auto& c=s.conversion_segment(0).candidate(i);
+      if(c.value!=head+"定期連絡を確認しました。")continue;
+      ++found;EXPECT_EQ(c.key,key);EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+    }
+    EXPECT_EQ(found,expect?1:0);
+  };
+  const std::string incomplete="ていきれんらくがくにん",complete=incomplete+"しました";
+  for(const auto* connector:{"ので","けれども","したら"}){
+    run(connector,incomplete,true,true);
+    run(connector,complete,true,true);
+  }
+  run("ので",incomplete,false,false);run("ので",complete,false,false);
+  run("を",complete,true,false);run("ので",complete,true,false,true);
+  run("ので",complete,true,false,false,converter::Attribute::NO_MODIFICATION);
+  cfg.set_rekey_correction_level(3);run("ので",complete,true,false);cfg.set_rekey_correction_level(4);
+  cfg.set_use_spelling_correction(false);run("ので",complete,true,false);cfg.set_use_spelling_correction(true);
+  context.set_is_private_input(true);run("ので",complete,true,false);context.Clear();
+  style.set_rekey_app_style(2);run("ので",complete,true,false);style.set_rekey_app_style(0);
+  auto* conflicting=cfg.add_rekey_phrases();conflicting->set_reading(complete);conflicting->set_phrase("別の明示登録。");
+  run("ので",complete,true,false);
 }
 
 TEST(RekeyTemplateRewriterTest, SharedBudgetKeepsExistingPredictionOrder) {
@@ -926,7 +1013,7 @@ TEST(RekeyTemplateRewriterTest, PunctuatedLastClauseKeepsExactNativePrefix) {
   dict.tokens.emplace_back("おくり","送り",500,polite,polite,dictionary::Token::NONE);
   RekeyTemplateRewriter rewriter(pos,dict);
   config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
-  for(const char* mark:{"、","。","！","？"}){
+  for(const char* mark:{"、","。","！","？",",","，",".","．","?","!"}){
     for(bool object:{false,true}){
       const std::string prefix_key=std::string("かくにんしました")+mark;
       const std::string prefix=std::string("確認しました")+mark;
@@ -1003,6 +1090,43 @@ TEST(RekeyTemplateRewriterTest, PunctuatedLastClauseKeepsExactNativePrefix) {
   const auto bad=converter::EncodeLengths(9,9,9,6);
   ASSERT_TRUE(a&&bad);top->inner_segment_boundary={*a,*bad};
   EXPECT_FALSE(rewriter.Rewrite(req,&s));
+}
+
+TEST(RekeyTemplateRewriterTest, PhysicalComposerPunctuationKeepsExactNativePrefix) {
+  config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  cfg.set_preedit_method(config::Config::ROMAN);cfg.set_punctuation_method(config::Config::TOUTEN_KUTEN);
+  cfg.set_auto_switch_composition_mode(false);cfg.set_shift_key_mode_switch(config::Config::OFF);
+  commands::Request style;commands::Context context;
+  const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(style,cfg));
+  composer::Composer composer(table,style,cfg);
+  for(char ch:std::string_view("kakuninshimashita,")){
+    commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));
+  }
+  const std::string prefix=composer.GetQueryForConversion();
+  const std::string prefix_key="かくにんしました";
+  ASSERT_TRUE(prefix.starts_with(prefix_key));
+  const std::string mark=prefix.substr(prefix_key.size());
+  ASSERT_TRUE(rekey_tools::InlineClauseMark(mark))<<mark;
+  for(char ch:std::string_view("setteiwohenkoushiteima")){
+    commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));
+  }
+  const std::string key=composer.GetQueryForConversion();
+  ASSERT_EQ(key,prefix+"せっていをへんこうしていま");
+  const std::string native="確認しました"+mark+"設定を変更していま";
+  Segments segs;AddSegment(&segs,key);
+  segs.mutable_conversion_segment(0)->mutable_candidate(0)->value=native;
+  RekeyTemplateRewriter rewriter;
+  auto run=[&]{return rewriter.Rewrite(ConversionRequestBuilder().SetComposer(composer)
+      .SetConfig(cfg).SetRequest(style).SetContext(context)
+      .SetRequestType(ConversionRequest::SUGGESTION).Build(),&segs);};
+  context.set_is_private_input(true);EXPECT_FALSE(run());context.set_is_private_input(false);
+  ASSERT_TRUE(run());
+  const auto& seg=segs.conversion_segment(0);
+  ASSERT_EQ(seg.candidates_size(),3);EXPECT_EQ(seg.candidate(0).value,native);
+  EXPECT_EQ(seg.candidate(1).value,native+"す。");EXPECT_EQ(seg.candidate(2).value,native+"した。");
+  EXPECT_TRUE(seg.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(run());
 }
 
 TEST(RekeyTemplateRewriterTest, ConvertedConnectorUsesIndependentNativeNoun) {
@@ -1090,10 +1214,10 @@ TEST(RekeyTemplateRewriterTest, LongPunctuatedPredictionKeepsEveryNativeClause) 
   for(int i=0;i<7;++i){
     const std::string k=i%2?"せっていをかくにんしました":"しりょうをかくにんしました";
     const std::string v=i%2?"設定を確認しました":"資料を確認しました";
-    const std::string mark=i%2?"、":"。";
+    const std::string mark=i%3==0?"。":i%3==1?",":"，";
     pk+=k+mark;pv+=v+mark;
     const auto a=converter::EncodeLengths(k.size(),v.size(),k.size(),v.size());
-    const auto b=converter::EncodeLengths(3,3,3,3);
+    const auto b=converter::EncodeLengths(mark.size(),mark.size(),mark.size(),mark.size());
     ASSERT_TRUE(a&&b);prefix.push_back(*a);prefix.push_back(*b);
   }
   const std::string tail="せっていをへんこうしていま",surface="設定を変更していま";
