@@ -1127,8 +1127,12 @@ std::vector<EmbeddedITMatch> FindEmbeddedStructuredTechnical(
   // punctuation. An ASCII dot may belong to an address or version, so
   // only a physically explicit ideographic full stop is a sentence boundary.
   auto punctuation=[](std::string_view native,std::string_view raw){
-    return (native=="、"&&(raw==","||raw=="、"||raw=="，"))||
-           (native=="。"&&raw=="。");
+    // The actual Composer::GetQueryForConversion normalizes Japanese
+    // numeric-list punctuation to ASCII comma. Width normalization can
+    // also leave a fullwidth comma in a native segment. Require the same
+    // explicit physical comma class and preserve the exact native suffix.
+    const auto comma=[](std::string_view s){return s==","||s=="、"||s=="，";};
+    return (comma(native)&&comma(raw))||(native=="。"&&raw=="。");
   };
   auto separate=[&](const EmbeddedRawITUnit& u){
     return u.native.eligible&&u.native.key==u.native.value&&
