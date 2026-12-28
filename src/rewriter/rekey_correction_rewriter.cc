@@ -204,7 +204,7 @@ bool SafeTop(const converter::Candidate& candidate,
 std::optional<rekey::Suggestion> RepairCollapsedTop(
     const converter::Candidate& top,std::string_view reading,
     const DictionaryInterface& dictionary,dictionary::PosMatcher pos,
-    ConversionOptions options,std::pair<size_t,size_t> mixed_prefix={}){
+    ConversionOptions options,std::pair<size_t,size_t> mixed_prefix={},bool allow_raw_grammar=true){
   if(top.key!=reading||top.inner_segment_boundary.size()<2||
      top.inner_segment_boundary.size()>rekey::kShortClauseUnits)return std::nullopt;
   size_t ka=0,va=0;
@@ -248,6 +248,10 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
       }
     }
   }
+  // The independently witnessed mixed prefix also admits complete repeated
+  // lexical phrases with the finite ending attached to the last inner unit.
+  // Do not broaden the older raw auxiliary-tail lane when that witness fails.
+  if(!allow_raw_grammar)return std::nullopt;
   size_t end=units.size();
   while(end>0&&units[end-1].reading==units[end-1].surface&&
       Util::GetScriptType(units[end-1].reading)==Util::HIRAGANA)--end;
@@ -577,10 +581,13 @@ bool TryMixedCollapsedCorrection(const ConversionRequest& request,Segments* segm
       if((term.domain==rekey::kIT||term.domain==rekey::kWeb)&&term.text==v)return true;
     return false;
   };
-  const auto mixed=rekey_tools::MixedCollapsedGrammarWitness(request.key(),top.value,units,lookup,
+  auto mixed=rekey_tools::MixedCollapsedGrammarWitness(request.key(),top.value,units,lookup,
+      request.config().enable_rekey_lexicon());
+  const bool allow_raw_grammar=mixed.has_value();
+  if(!mixed)mixed=rekey_tools::UnpunctuatedMixedSuffix(request.key(),top.value,units,lookup,
       request.config().enable_rekey_lexicon());
   if(!mixed)return false;
-  auto repair=RepairCollapsedTop(top,request.key(),dictionary,pos,request.options(),*mixed);
+  auto repair=RepairCollapsedTop(top,request.key(),dictionary,pos,request.options(),*mixed,allow_raw_grammar);
   if(!repair||repair->kind!=rekey::Kind::kReading||repair->value==top.value)return false;
   for(const auto& c:segment->candidates())if(c->value==repair->value)return false;
   const auto lid=top.lid,rid=top.rid;const auto cost=top.cost;
