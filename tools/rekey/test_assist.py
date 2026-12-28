@@ -69,7 +69,10 @@ class AssistantContractTest(unittest.TestCase):
             'if(!SafeSelection(text)||!ValidOllamaInputSize(*preset,static_cast<size_t>(text.toUtf8().size())))',
             'QJsonObject{{"role","user"},{"content",text}}',
             'RestoreOllamaEnglishValues(*protected_plan,output):RestoreOllamaValues(*protected_plan,output)',
-            'if(SafePreview(task_,candidate))result_=candidate;',
+            'if(OllamaTaskIsProtectedTranslation(task_.toStdString())&&!protected_plan->literal_terms.empty()){',
+            'const auto prose=OllamaMarkerProse(*protected_plan,output);',
+            'if(!prose||!SafePreview(task_,QString::fromUtf8(prose->data(),static_cast<qsizetype>(prose->size()))))',
+            'if(SafeResultPreview(task_,candidate,original,private_terms))result_=candidate;',
             '{"num_ctx",preset->context},{"num_predict",preset->predict}',
             'const int timeout_ms=model_.isEmpty()?90000:preset->timeout_ms;',
             'const auto reply=JsonObject(OllamaHttp("/api/chat",&body,65536,*this,timer,timeout_ms));',
@@ -94,7 +97,7 @@ class AssistantContractTest(unittest.TestCase):
         for forbidden in ('private_terms', 'protected_plan', 'original', 'data_.'):
             self.assertNotIn(forbidden, body)
         self.assertLess(post, local.index('RestoreOllamaEnglishValues(*protected_plan,output)'))
-        self.assertLess(local.index('RestoreOllamaValues(*protected_plan,output)'), local.index('if(SafePreview(task_,candidate))result_=candidate;'))
+        self.assertLess(local.index('RestoreOllamaValues(*protected_plan,output)'), local.index('if(SafeResultPreview(task_,candidate,original,private_terms))result_=candidate;'))
 
         for forbidden in ('--location', '--location-trusted', '--connect-to',
                           '--resolve', '--config', '--proxy-user', '--user',
@@ -106,6 +109,9 @@ class AssistantContractTest(unittest.TestCase):
     def test_protected_dispatch_retains_both_strict_paths(self):
         mask = (GUI / "draft_diff.h").read_text(encoding="utf-8")
         self.assertIn('if(OllamaTaskEnglishSource(id))return MaskOllamaEnglishSource(source,private_terms);', mask)
+        self.assertIn('if(OllamaTaskCjkLiteralTerms(id)&&!private_terms.empty()){', mask)
+        self.assertIn('const auto terms=ParseOllamaCjkTerms(private_terms);if(!terms)return std::nullopt;', mask)
+        self.assertIn('return MaskOllamaCjkTerms(source,*terms);', mask)
         self.assertIn('if(!private_terms.empty())return std::nullopt;', mask)
         self.assertIn('return MaskOllamaValues(source);', mask)
         self.assertIn('if(words<3||out.values.empty()||out.masked.size()>4096)return std::nullopt;', mask)
@@ -129,7 +135,9 @@ class AssistantContractTest(unittest.TestCase):
             local.replace('if(!SafeSelection(text)||!ValidOllamaInputSize', 'if(false||!ValidOllamaInputSize'),
             local.replace('QJsonObject{{"role","user"},{"content",text}}', 'QJsonObject{{"role","user"},{"content",original}}'),
             local.replace('RestoreOllamaEnglishValues(*protected_plan,output):RestoreOllamaValues(*protected_plan,output)', 'output'),
-            local.replace('if(SafePreview(task_,candidate))result_=candidate;', 'result_=candidate;'),
+            local.replace('if(SafeResultPreview(task_,candidate,original,private_terms))result_=candidate;', 'result_=candidate;'),
+            local.replace('if(SafeResultPreview(task_,candidate,original,private_terms))result_=candidate;', 'if(SafePreview(task_,candidate))result_=candidate;'),
+            local.replace('const auto prose=OllamaMarkerProse(*protected_plan,output);', 'const auto prose=output;'),
 
         ):
             with self.assertRaises(AssertionError):
@@ -147,15 +155,22 @@ class AssistantContractTest(unittest.TestCase):
             (local.replace(approved_callsite, "", 1) if p == GUI / "local_job.cc"
              else p.read_text(encoding="utf-8"))
             for root in (GUI, HERE) for p in root.glob("*.cc")
-            if not p.name.endswith("test.cc"))
+            if not p.name.endswith("test.cc") and p != GUI / "assistant_loopback_probe.cc")
         # Explicit, user-clicked copy of a valid preview is the sole clipboard
         # exception. No clipboard reads, background writes or stale output.
         copy_callback = (
             'connect(copy_, &QPushButton::clicked, this, [this] {\n'
             '      const QString result = target_->toPlainText();\n'
-            '      if (!Matches() || !SafePreview(task_, result)) return;\n'
+            '      if (!Matches() || !ValidResult(result)||!CheckPrivacy()) return;\n'
             '      QApplication::clipboard()->setText(result, QClipboard::Clipboard);'
         )
+        # The test-only fixture is excluded by exact path, not a broad name
+        # convention. It must have a separate target and never be included
+        # in the production assistant library.
+        build = (GUI / "BUILD.bazel").read_text(encoding="utf-8")
+        self.assertEqual(build.count('"assistant_loopback_probe.cc"'), 1)
+        self.assertIn('name = "assistant_loopback_probe",\n    srcs = ["assistant_loopback_probe.cc"],', build)
+        self.assertIn('return SafeResultPreview(task_,text,original_,terms);', source)
         self.assertEqual(source.count(copy_callback), 1)
         self.assertEqual(source.count('#include <QClipboard>'), 1)
         source = source.replace(copy_callback, '').replace('#include <QClipboard>', '')
