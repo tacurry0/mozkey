@@ -294,13 +294,33 @@ struct CollapsedGrammarUnit {
   std::string_view reading,surface,content_reading,content_surface;
   uint32_t flags=0;
 };
+// A complete repeated lexical action in real collapsed inner units.
+// Both native surfaces must agree with the unique system verbal-noun
+// witness, finite ending must already be present, always explicit-only.
+std::optional<Suggestion> RepairCollapsedRepeatedAction(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary);
+enum class CollapsedCaseRole {kNominal,kParticle,kPredicate};
+class CollapsedCaseWitness {
+ public:
+  virtual ~CollapsedCaseWitness()=default;
+  virtual bool Confirms(std::string_view reading,std::string_view surface,
+                        CollapsedCaseRole role) const=0;
+};
+// Only identical complete noun+particle repetitions with independent
+// exact noun, particle, and predicate witnesses.
+std::optional<Suggestion> RepairCollapsedRepeatedCasePhrase(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,const CollapsedCaseWitness& witness);
 // The optional reversible-marker path is only for ordinary native kana
 // input with the exact independent marker proof. Mixed prefixes retain
 // explicit selection; the default deliberately preserves that behavior.
 std::optional<Suggestion> RepairCollapsedNativeGrammar(
     std::string_view typed,std::string_view native,
     std::span<const CollapsedGrammarUnit> units,
-    bool allow_reversible_marker=false);
+    bool allow_reversible_marker=false,
+    // Explicit maximum-level conversion only; never an automatic preview.
+    bool allow_repeated_completed=false);
 // Only the last complete, independently witnessed native object boundary
 // may scope an existing repair in a composition containing several を.
 // The returned candidate consumes only the last action, never earlier clauses.

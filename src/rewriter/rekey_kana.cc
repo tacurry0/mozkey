@@ -4864,8 +4864,128 @@ std::optional<NativeClauseRepair> RepairLongNativeObjectTail(
   return NativeClauseRepair{target,result->value};
 }
 
+std::optional<Suggestion> RepairCollapsedRepeatedAction(View typed,View native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary){
+  if(units.size()<2||units.size()>kShortClauseUnits||typed.size()>kShortClauseReadingBytes||
+     native.empty()||native.size()>kShortClauseSurfaceBytes||!IsKana(typed))return std::nullopt;
+  size_t ka=0,va=0;
+  std::array<NativeParticleUnit,kShortClauseUnits> exact{};
+  std::array<size_t,kShortClauseUnits> key_offsets{},value_offsets{};
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||!IsKana(u.reading)||u.surface.empty()||
+       u.reading.size()>typed.size()-ka||u.surface.size()>native.size()-va||
+       typed.substr(ka,u.reading.size())!=u.reading||native.substr(va,u.surface.size())!=u.surface||
+       !u.reading.starts_with(u.content_reading)||!u.surface.starts_with(u.content_surface)||
+       u.content_reading.empty()!=u.content_surface.empty()||
+       (u.content_reading.empty()&&u.reading!=u.surface))return std::nullopt;
+    key_offsets[i]=ka;value_offsets[i]=va;
+    exact[i]={u.reading,u.surface,u.content_reading,u.content_surface};
+    ka+=u.reading.size();va+=u.surface.size();
+  }
+  if(ka!=typed.size()||va!=native.size())return std::nullopt;
+  for(size_t i=0;i+1<units.size();++i){
+    auto& first=exact[i];auto& second=exact[i+1];
+    if(first.reading!=first.content_key||first.surface!=first.content_value||
+       first.reading.size()<6||first.reading.size()>27||!IsActionSurface(first.surface)||
+       second.content_key!=first.reading||second.content_value!=first.surface)continue;
+    if(i>0&&exact[i-1].reading==first.reading&&exact[i-1].surface==first.surface)continue;
+    const auto stem=dictionary.Lookup(first.reading);
+    if(stem.surface!=first.surface||stem.cost>4200)continue;
+    first.noun_left=first.noun_right=first.confirmed_action=true;
+    second.noun_left=true;
+    if(second.reading==second.content_key&&second.surface==second.content_value)second.noun_right=true;
+  }
+  const auto repaired=RepairNativeRepeatedAction(
+      std::span<const NativeParticleUnit>(exact.data(),units.size()));
+  if(!repaired)return std::nullopt;
+  for(size_t i=0;i<units.size();++i)if(key_offsets[i]==repaired->offset){
+    std::string out(native.substr(0,value_offsets[i]));out+=repaired->suggestion.value;
+    if(out==native||out.size()>kShortClauseSurfaceBytes)return std::nullopt;
+    return Suggestion{Kind::kReading,std::move(out),false,false};
+  }
+  return std::nullopt;
+}
+
+std::optional<Suggestion> RepairCollapsedRepeatedCasePhrase(View typed,View native,
+    std::span<const CollapsedGrammarUnit> units,const CollapsedCaseWitness& witness){
+  if(units.size()<3||units.size()>kShortClauseUnits||typed.size()>kShortClauseReadingBytes||
+     native.empty()||native.size()>kShortClauseSurfaceBytes||!IsKana(typed))return std::nullopt;
+  size_t ka=0,va=0;
+  std::array<NativeParticleUnit,kShortClauseUnits> exact{};
+  std::array<size_t,kShortClauseUnits> key_offsets{},value_offsets{};
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||!IsKana(u.reading)||u.surface.empty()||
+       u.reading.size()>typed.size()-ka||u.surface.size()>native.size()-va||
+       typed.substr(ka,u.reading.size())!=u.reading||native.substr(va,u.surface.size())!=u.surface||
+       !u.reading.starts_with(u.content_reading)||!u.surface.starts_with(u.content_surface)||
+       u.content_reading.empty()!=u.content_surface.empty()||
+       (u.content_reading.empty()&&u.reading!=u.surface))return std::nullopt;
+    key_offsets[i]=ka;value_offsets[i]=va;
+    exact[i]={u.reading,u.surface,u.content_reading,u.content_surface};
+    ka+=u.reading.size();va+=u.surface.size();
+  }
+  if(ka!=typed.size()||va!=native.size())return std::nullopt;
+  struct Phrase {View key,value,particle;size_t start,end;};
+  auto phrase=[&](size_t i)->std::optional<Phrase>{
+    if(i>=units.size())return std::nullopt;
+    const auto& n=exact[i];
+    if(n.content_key.size()<6||n.content_key.size()>27||!IsActionSurface(n.content_value)||
+       n.content_key==n.content_value)return std::nullopt;
+    constexpr View particles[]={"を","に","で","へ","が"};
+    for(auto particle:particles){
+      if(n.reading==std::string(n.content_key)+std::string(particle)&&
+         n.surface==std::string(n.content_value)+std::string(particle))
+        return Phrase{n.content_key,n.content_value,particle,i,i+1};
+      if(i+1<units.size()&&n.reading==n.content_key&&n.surface==n.content_value){
+        const auto& p=exact[i+1];
+        if(p.reading==particle&&p.surface==particle&&
+           (p.content_key.empty()||(p.content_key==p.reading&&p.content_value==p.surface)))
+          return Phrase{n.content_key,n.content_value,particle,i,i+2};
+      }
+    }
+    return std::nullopt;
+  };
+  auto same=[](const Phrase& a,const Phrase& b){return a.key==b.key&&a.value==b.value&&a.particle==b.particle;};
+  std::optional<std::pair<Phrase,Phrase>> pair;
+  for(size_t i=0;i<units.size();++i){
+    const auto a=phrase(i);if(!a)continue;
+    const auto b=phrase(a->end);if(!b||!same(*a,*b))continue;
+    if(pair)return std::nullopt;
+    if(const auto third=phrase(b->end);third&&same(*a,*third))return std::nullopt;
+    pair=std::pair{*a,*b};
+  }
+  if(!pair)return std::nullopt;
+  const auto& [a,b]=*pair;
+  if(b.end>=units.size()||!witness.Confirms(a.key,a.value,CollapsedCaseRole::kNominal)||
+     !witness.Confirms(a.particle,a.particle,CollapsedCaseRole::kParticle))return std::nullopt;
+  auto& head=exact[b.end];
+  if(head.content_key.empty()||head.content_key==head.content_value||
+     !witness.Confirms(head.content_key,head.content_value,CollapsedCaseRole::kPredicate))return std::nullopt;
+  for(const auto& part:{a,b}){
+    auto& noun=exact[part.start];noun.noun_left=true;
+    if(part.end==part.start+1)noun.particle_right=true;
+    else{
+      noun.noun_right=true;
+      auto& particle=exact[part.start+1];particle.particle_left=particle.particle_right=true;
+    }
+  }
+  head.predicate_left=head.predicate_right=true;
+  const auto repaired=RepairNativeRepeatedCasePhrase(
+      std::span<const NativeParticleUnit>(exact.data(),units.size()));
+  if(!repaired)return std::nullopt;
+  for(size_t i=0;i<units.size();++i)if(key_offsets[i]==repaired->offset){
+    std::string out(native.substr(0,value_offsets[i]));out+=repaired->suggestion.value;
+    if(out==native||out.size()>kShortClauseSurfaceBytes)return std::nullopt;
+    return Suggestion{Kind::kReading,std::move(out),false,false};
+  }
+  return std::nullopt;
+}
+
 std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
-    std::span<const CollapsedGrammarUnit> units,bool allow_reversible_marker){
+    std::span<const CollapsedGrammarUnit> units,bool allow_reversible_marker,
+    bool allow_repeated_completed){
   if(units.size()<2||units.size()>kShortClauseUnits||typed.size()>kShortClauseReadingBytes||
      native.empty()||native.size()>kShortClauseSurfaceBytes||!IsKana(typed))return std::nullopt;
   size_t ka=0,va=0;
@@ -4925,6 +5045,12 @@ std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
     if(!marker.empty()&&tail.starts_with(marker)){
       bool reversible=false;
       const auto auxiliary=tail.substr(marker.size());
+      if(allow_repeated_completed){
+        auto duplicate=RepairRepeatedCompletedAuxiliary(auxiliary,auxiliary,kClauseTe);
+        if(duplicate)offer([&](bool* p)->std::optional<std::string>{
+          *p=false;return std::string(marker)+*duplicate;
+        });
+      }
       if(flags&kClauseAspect){
         const size_t index=end+(rk.empty()?1:0);
         if(index+1<units.size()){
@@ -4986,14 +5112,19 @@ std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
     }
   }
   const NativeTeUnit nominal{u.reading,u.surface,u.content_reading,u.content_surface};
-  if((flags&kClauseCopula)&&NativeCopulaBoundary(nominal,true,true))
+  uint32_t repeated_flags=flags&kClausePolite;
+  if((flags&kClauseCopula)&&NativeCopulaBoundary(nominal,true,true)){
     offer([&](bool* p){return RepairNativeCopulaAuxiliary(tail,tail,p);});
+    repeated_flags|=kClauseCopula;
+  }
   if((flags&kClauseNounReport)&&NativeCopulaBoundary(nominal,true,true))
     offer([&](bool* p){return RepairNativeNounReportConnector(tail,tail,p);});
   if(flags&kClauseMergedHonorific){
     const NativeTeUnit witness{u.reading,u.surface,u.content_reading,u.content_surface,true,true};
-    if(NativeHonorificVerbBoundary(witness,true,false))
+    if(NativeHonorificVerbBoundary(witness,true,false)){
       offer([&](bool* p){return RepairNativeHonorificAuxiliary(tail,tail,p);});
+      repeated_flags|=kClauseHonorific;
+    }
   }
   if((flags&kClauseHonorific)&&end>=2){
     const auto& prefix=units[end-2];
@@ -5001,9 +5132,15 @@ std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
     if(prefix.reading=="お"&&prefix.surface=="お"&&
        (prefix.content_reading.empty()||
         (prefix.content_reading==prefix.reading&&prefix.content_surface==prefix.surface))&&
-       NativeHonorificVerbBoundary(witness,false,true))
+       NativeHonorificVerbBoundary(witness,false,true)){
       offer([&](bool* p){return RepairNativeHonorificAuxiliary(tail,tail,p);});
+      repeated_flags|=kClauseHonorific;
+    }
   }
+  // Only a whole byte-identical duplication of a complete ending, not
+  // ますます, triple repetitions, changed tense, or a converted tail.
+  if(allow_repeated_completed&&repeated_flags)
+    offer([&](bool* p){*p=false;return RepairRepeatedCompletedAuxiliary(tail,tail,repeated_flags);});
   if(flags&kClausePolite)offer([&](bool* p){return RepairNativePoliteAuxiliary(tail,tail,p);});
   if(flags&kClauseNegative)offer([&](bool* p){return RepairNativeNegativeAuxiliary(tail,tail,p);});
   if(flags&kClauseDesire)offer([&](bool* p){return RepairNativeDesireAuxiliary(tail,tail,p);});

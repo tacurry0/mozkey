@@ -816,7 +816,7 @@ class DraftDialog final : public QDialog {
     } else if(action_->currentData().toString()=="task-reference-date"){
       status_->setText(QStringLiteral("1行目に「基準日：2026/12/28」など年・月・日を記入し、次の行から課題メモまたは見出し付きTSVを貼り付けてください。基準日より前、同日、翌日～7日、8日以降、未確定、空欄、完了表記を分けます。実際の完了や営業日は推定しません。"));
     } else if(action_->currentData().toString()=="task-compare"){
-      status_->setText(QStringLiteral("【前回】【今回】の各行の下に課題メモまたは見出し付きTSVを貼り付けてください。課題名が完全一致して双方で一意の行だけを比較。変更・片側・重複だけでなく、完了表記が付いた／なくなった行も元No.付きTSVで抽出できます。"));
+      status_->setText(QStringLiteral("【前回】【今回】の各行の下に課題メモまたは見出し付きTSVを貼り付けてください。課題名が完全一致して双方で一意の行だけを比較。変更・片側・重複に加え、担当・期限・状態・対応・補足の変更、担当／期限が空欄または記入された行、完了表記の変化を元No.付きTSVで抽出できます。"));
     } else if(action_->currentData().toString()=="verification-extract"){
       status_->setText(QStringLiteral("検証メモまたは見出し付きTSVを貼り付けます。必要なら先頭の行に「抽出対象：PC-001」「抽出検証条件：社内接続」「抽出検証項目：確認」など、完全一致の条件を指定します。判定・記録漏れ・次の対応から抽出種類を選べます。元No.と全項目を保持し、合否は推定しません。"));
     } else if(action_->currentData().toString()=="verification-target"){
@@ -824,7 +824,7 @@ class DraftDialog final : public QDialog {
     } else if(action_->currentData().toString()=="verification-handoff"){
       status_->setText(QStringLiteral("検証メモまたは見出し付き検証TSVを貼り付けます。「次の対応」が明記された行だけを課題メモ・Excel用課題表に転記。元の検証番号、対象、条件、入力判定を保持し、担当・期限・状態は推定しません。"));
     } else if(action_->currentData().toString()=="verification-compare"){
-      status_->setText(QStringLiteral("【前回】と【今回】をそれぞれ行頭に書き、直後に検証用TSV（列見出しを含む）またはラベル付き検証メモを貼り付けてください。検証項目・対象・検証条件が完全一致する行だけを比較。変更あり・片側のみ・重複キーに加え、明記された合否の変化を個別のTSVとして抽出できます。原文は変更しません。"));
+      status_->setText(QStringLiteral("【前回】と【今回】をそれぞれ行頭に書き、直後に検証用TSV（列見出しを含む）またはラベル付き検証メモを貼り付けてください。検証項目・対象・検証条件が完全一致する行だけを比較。変更あり・片側のみ・重複キーに加え、合否・期待結果・実際の結果・根拠・次の対応・備考の変更、結果／根拠の空欄・記入の変化、新たな記録漏れ候補を個別TSVで抽出し、対象・検証条件別の前回／今回集計もできます。原文は変更しません。"));
     } else if(action_->currentData().toString()=="verification-register") {
       status_->setText(QStringLiteral("例：検証項目：SMB接続確認\n対象：PC-001\n検証条件：社内接続\n期待結果：接続可能\n実際の結果：接続可能\n判定：合格\n根拠：確認記録01\n次の対応：別環境で確認\n次の項目は再び「検証項目：」から。判定は合格・OK／不合格・NG／未実施／要確認／保留（任意）を明記。結果・根拠の未記入を集計し、合否は推定しません。Excel用TSVと報告文を選んでコピーできます。"));
     } else if(action_->currentData().toString()=="work-report") {
@@ -1356,7 +1356,8 @@ class DraftDialog final : public QDialog {
     if(task_=="verification-compare"||task_=="task-compare"){
       const bool verification=task_=="verification-compare";
       const size_t categories=verification?structured_notes::kVerificationComparisonLabels.size():structured_notes::kTaskComparisonLabels.size();
-      if(candidates.size()!=2+static_cast<int>(categories)){Invalidate();return;}
+      const size_t rollups=verification?structured_notes::kVerificationRollupLabels.size():0;
+      if(candidates.size()!=2+static_cast<int>(categories+rollups)){Invalidate();return;}
       variations_->addItem(QStringLiteral("比較結果（変更・片側・重複）"),candidates.at(0));
       variations_->addItem(QStringLiteral("全件比較TSV"),candidates.at(1));
       for(size_t i=0;i<categories;++i){
@@ -1364,10 +1365,15 @@ class DraftDialog final : public QDialog {
         const auto& value=candidates.at(static_cast<qsizetype>(i)+2);
         variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size()))+QStringLiteral(" TSV（%1行）").arg(value.count(QChar('\n'))),value);
       }
+      for(size_t i=0;i<rollups;++i){
+        const auto label=structured_notes::kVerificationRollupLabels[i];
+        const auto& value=candidates.at(static_cast<qsizetype>(categories+i)+2);
+        variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size()))+QStringLiteral(" TSV（%1区分）").arg(value.count(QChar('\n'))),value);
+      }
       variations_->show();
       target_->setReadOnly(true);target_->setPlainText(candidates.front());
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
-      status_->setText(verification?QStringLiteral("完全一致キーのみ比較。判定欄の変化は変更ありの内訳で、実際の合否は推定しません。Excel用は文字列形式へ。原文は変更しません。"):QStringLiteral("完全一致キーのみ比較しました。重複は未対応。Excel用は貼り付け先を先に文字列形式へ。原文は変更しません。"));return;
+      status_->setText(verification?QStringLiteral("完全一致キーのみ比較。項目別変更は重複あり。合否表記ありで結果・根拠が空欄になった組合せを記録漏れ候補として表示し、実際の合否は推定しません。Excel用は文字列形式へ。原文は変更しません。"):QStringLiteral("完全一致キーのみ比較。項目別の変更は重複して含まれます。空欄の変化を事実の未割当・期限廃止とは断定しません。Excel用は文字列形式へ。原文は変更しません。"));return;
     }
     if(task_=="task-register"||task_=="verification-register"){
       if(candidates.size()!=2&&candidates.size()!=3&&!(task_=="task-register"&&candidates.size()==4)){Invalidate();return;}

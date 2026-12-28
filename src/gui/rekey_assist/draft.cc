@@ -493,6 +493,11 @@ QStringList Suggestions(const QString& task, const QString& source) {
       if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
       answers<<candidate;
     }
+    for(const auto& value:result->rollups){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
     return answers;
   }
   if(task=="task-register"||task=="verification-register"){

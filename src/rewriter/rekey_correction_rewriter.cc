@@ -109,6 +109,47 @@ class MozcStems final : public rekey::StemDictionary {
   ConversionOptions options_;
 };
 
+// Exact independent inner lexical/particle witnesses. Inner segment lengths
+// do not include POS, so spelling by itself is never sufficient.
+class MozcCollapsedCaseWitness final : public rekey::CollapsedCaseWitness {
+ public:
+  MozcCollapsedCaseWitness(const DictionaryInterface& dictionary,dictionary::PosMatcher pos,
+                           ConversionOptions options):dictionary_(dictionary),pos_(pos),options_(options){
+    options_.kana_modifier_insensitive_conversion=false;
+    options_.enable_hyphenless_zipcode_alias=false;
+  }
+  bool Confirms(std::string_view reading,std::string_view surface,rekey::CollapsedCaseRole role) const override {
+    size_t seen=0;bool matched=false,blocked=false;
+    auto suitable=[&](uint16_t id){
+      switch(role){
+        case rekey::CollapsedCaseRole::kNominal:return pos_.IsRekeyCopulaNominal(id);
+        case rekey::CollapsedCaseRole::kParticle:return pos_.IsAdverbSegmentSuffix(id)||pos_.IsAcceptableParticleAtBeginOfSegment(id);
+        case rekey::CollapsedCaseRole::kPredicate:return pos_.IsUnknown(id)||pos_.IsRekeyDesireVerbStem(id)||pos_.IsRekeyTeVerbStem(id)||pos_.IsRekeyTerminalVerb(id);
+      }
+      return false;
+    };
+    dictionary::InlineCallback callback;
+    callback.OnToken([&](absl::string_view key,absl::string_view actual,const dictionary::Token& token){
+      if(++seen>48){blocked=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
+      if(key!=reading||actual!=reading||token.key!=reading)return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+      if((token.attributes&dictionary::Token::USER_DICTIONARY)||
+         (token.value==surface&&(pos_.IsUniqueNoun(token.lid)||pos_.IsUniqueNoun(token.rid)))){
+        blocked=true;return DictionaryInterface::Callback::TRAVERSE_DONE;
+      }
+      if(token.value!=surface)return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+      if(token.attributes==dictionary::Token::NONE&&token.lid==token.rid&&suitable(token.lid))matched=true;
+      else if(role!=rekey::CollapsedCaseRole::kParticle){blocked=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
+      return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+    });
+    dictionary_.LookupExact(reading,options_,&callback);
+    return matched&&!blocked;
+  }
+ private:
+  const DictionaryInterface& dictionary_;
+  dictionary::PosMatcher pos_;
+  ConversionOptions options_;
+};
+
 // A completed, independently converted sentence mark is not part of the
 // lexical repair. Only exact unchanged Japanese terminal marks are admitted;
 // never inspect or alter surrounding text or punctuation inside a clause.
@@ -182,6 +223,31 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
     units.push_back({key,value,ck,cv,0});ka+=len.key_len;va+=len.value_len;
   }
   if(ka!=top.key.size()||va!=top.value.size())return std::nullopt;
+  // This function is entered only for maximum explicit conversion. The
+  // mixed prefix was independently validated by the dedicated caller.
+  // Repeated actions may have both copies merged into the outer segment:
+  // look up only the actual equal inner lexical pair, never every word.
+  if((!mixed_prefix.first&&!mixed_prefix.second&&Util::GetScriptType(reading)==Util::HIRAGANA)||
+     (mixed_prefix.first&&mixed_prefix.second)){
+    size_t k=0,v=0,start=0;
+    while(start<units.size()&&(k<mixed_prefix.first||v<mixed_prefix.second)){
+      k+=units[start].reading.size();v+=units[start].surface.size();++start;
+    }
+    if(k==mixed_prefix.first&&v==mixed_prefix.second&&start<units.size()){
+      const MozcStems stems(dictionary,pos,options);
+      const MozcCollapsedCaseWitness cases(dictionary,pos,options);
+      const auto suffix_units=std::span<const rekey::CollapsedGrammarUnit>(units).subspan(start);
+      const auto native_suffix=std::string_view(top.value).substr(v);
+      auto duplicate=rekey::RepairCollapsedRepeatedAction(reading.substr(k),native_suffix,suffix_units,stems);
+      auto phrase=rekey::RepairCollapsedRepeatedCasePhrase(reading.substr(k),native_suffix,suffix_units,cases);
+      if(duplicate&&phrase&&duplicate->value!=phrase->value)return std::nullopt;
+      if(!duplicate)duplicate=std::move(phrase);
+      if(duplicate&&v+duplicate->value.size()<=rekey::kShortClauseSurfaceBytes){
+        duplicate->value=std::string(top.value.substr(0,v))+duplicate->value;
+        return duplicate;
+      }
+    }
+  }
   size_t end=units.size();
   while(end>0&&units[end-1].reading==units[end-1].surface&&
       Util::GetScriptType(units[end-1].reading)==Util::HIRAGANA)--end;
@@ -441,7 +507,7 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
   stem.flags=*flags;
   if(!mixed_prefix.first&&!mixed_prefix.second)
     return rekey::RepairCollapsedNativeGrammar(reading,top.value,units,
-        Util::GetScriptType(reading)==Util::HIRAGANA);
+        Util::GetScriptType(reading)==Util::HIRAGANA,true);
   // The mixed prefix was independently validated beforehand. Give the
   // original grammar repair only the ordinary Japanese suffix; a known
   // technical reading may contain ー, which is not an ordinary verb kana.
@@ -451,7 +517,7 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
   }
   if(k!=mixed_prefix.first||v!=mixed_prefix.second||start>=end)return std::nullopt;
   auto repaired=rekey::RepairCollapsedNativeGrammar(reading.substr(k),std::string_view(top.value).substr(v),
-      std::span<const rekey::CollapsedGrammarUnit>(units).subspan(start));
+      std::span<const rekey::CollapsedGrammarUnit>(units).subspan(start),false,true);
   if(!repaired||v+repaired->value.size()>rekey::kShortClauseSurfaceBytes)return std::nullopt;
   repaired->value=std::string(top.value.substr(0,v))+repaired->value;
   repaired->reversible_live_preview=false;
