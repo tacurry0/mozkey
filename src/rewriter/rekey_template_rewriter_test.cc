@@ -2760,6 +2760,43 @@ TEST(RekeyToolsTest, SelectTextDiffUsesWholeBlocksAndKeepsOriginalSpelling) {
   EXPECT_EQ(SelectTextDiff("重複\n重複\nA","重複\nA","none").text,"重複\n重複\nA");
   EXPECT_FALSE(SelectTextDiff(std::string("\xff",1),"A","all").error.empty());
 }
+TEST(RekeyToolsTest, RecentNavigationAndFullWidthSearch) {
+  using namespace rekey_tools;
+  EXPECT_EQ(NavigationFold("ＣＩＤＲ　ＳＰＬＩＴ １２３"),"cidr split 123");
+  EXPECT_EQ(FindToolNavigation(4,"ＣＩＤＲ　ＳＰＬＩＴ"),(std::vector<int>{17}));
+  EXPECT_EQ(FindToolNavigation(-1,"ＤＮＳ 正逆引き"),FindToolNavigation(-1,"dns 正逆引き"));
+  std::vector<int> recent={17,0,17,-1,500};
+  EXPECT_EQ(NormalizeRecentTools(recent),(std::vector<int>{17,0}));
+  EXPECT_FALSE(RememberRecentTool(-1,&recent));EXPECT_TRUE(RememberRecentTool(0,&recent));
+  EXPECT_EQ(recent,(std::vector<int>{0,17}));
+  for(int i=1;i<=10;++i)EXPECT_TRUE(RememberRecentTool(i,&recent));
+  EXPECT_EQ(recent,(std::vector<int>{10,9,8,7,6,5,4,3}));
+  EXPECT_EQ(FindRecentToolNavigation(recent,"ＣＩＤＲ"),(std::vector<int>{10}));
+  EXPECT_EQ(recent.size(),8);
+}
+
+TEST(RekeyToolsTest, TextDiffUnicodeAlignmentKeepsOriginalSelectableBlocks) {
+  using namespace rekey_tools;
+  const std::string a="ＩＤ００１　確認\u00a0済み\u200b\n旧\n👩\u200d💻\n";
+  const std::string b="ID001 確認 済み\n新\n👩\u200d💻\n";
+  TextDiffOptions o;
+  auto r=ComparePastedText(a,b,o);
+  EXPECT_EQ(r.unicode_only,0);EXPECT_EQ(r.removed,2);EXPECT_EQ(r.added,2);
+  o.ignore_ascii_width=o.ignore_space_width=o.ignore_zero_width=true;
+  r=ComparePastedText(a,b,o);
+  EXPECT_EQ(r.unicode_only,1);EXPECT_EQ(r.equal,1);EXPECT_EQ(r.removed,1);EXPECT_EQ(r.added,1);
+  ASSERT_EQ(r.blocks.size(),2);EXPECT_TRUE(r.blocks[0].unicode_only);
+  EXPECT_NE(r.changes.find("ＩＤ００１　確認\u00a0済み\u200b"),std::string::npos);
+  EXPECT_NE(r.changed_spans.find("文字表記差"),std::string::npos);
+  EXPECT_EQ(SelectTextDiff(a,b,"2",o).text,"ＩＤ００１　確認\u00a0済み\u200b\n新\n👩\u200d💻\n");
+  EXPECT_EQ(SelectTextDiff(a,b,"none",o).text,a);EXPECT_EQ(SelectTextDiff(a,b,"all",o).text,b);
+  for(std::string_view guarded:{"A\u200d\n","A\ufe0f\n","A\u202e\n"}){
+    r=ComparePastedText(guarded,"A\n",o);
+    EXPECT_EQ(r.unicode_only,0);EXPECT_EQ(r.removed,1);EXPECT_EQ(r.added,1);
+  }
+  r=ComparePastedText("Ａ","A\n",o);EXPECT_EQ(r.removed,1);EXPECT_EQ(r.added,1);
+}
+
 TEST(RekeyToolsTest, SelectedColumnMaskingPreservesOtherCellsAndRejectsAmbiguity) {
   using namespace rekey_tools;
   ColumnMaskOptions o;o.columns="1,2";o.mode=ColumnMaskMode::kPseudonym;

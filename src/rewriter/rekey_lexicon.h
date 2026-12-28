@@ -90,6 +90,12 @@ std::vector<EmbeddedITMatch> FindEmbeddedRawIT(
     std::span<const EmbeddedRawITUnit> units,
     std::span<const std::string_view> reserved_spellings,
     bool allow_typo=false,bool allow_fused_object=false);
+// Exact physical structured token in a witnessed Japanese clause. Number
+// segments are allowed for this path only; the user-entered digits and
+// punctuation are never corrected or inferred. Explicit secondary candidate.
+std::vector<EmbeddedITMatch> FindEmbeddedStructuredTechnical(
+    std::span<const EmbeddedRawITUnit> units,
+    std::span<const std::string_view> reserved_spellings);
 // Prefix completion in an exact, uncommitted native context. All candidates
 // are strictly longer than the typed suffix; only fixed IT catalog entries.
 std::vector<const Term*> FindITPrefixCandidates(std::string_view suffix);

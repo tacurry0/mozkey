@@ -173,7 +173,7 @@ bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
   for(const auto& rule:request.config().rekey_typo_rules())
     if(!rule.typed().empty()&&reading.find(rule.typed())!=std::string_view::npos)allow_typo=false;
   auto matches = rekey::FindEmbeddedIT(units,allow_typo);
-  bool raw_embedded=false;
+  bool raw_embedded=false,structured_embedded=false;
   // Only when the established phonetic catalog has no candidate. Exact
   // composer offsets and raw reconstruction must prove every unit.
   const auto& composer=request.composer();
@@ -219,6 +219,22 @@ bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
       }
       matches=rekey::FindEmbeddedRawIT(physical,reserved,allow_typo,allow_typo);
       raw_embedded=!matches.empty();
+      if(matches.empty()&&allow_typo){
+        // Numbers are not eligible for approximate spelling; an exact
+        // physical token may retain them, provided native ownership is clear.
+        for(size_t i=0;i<count;++i){
+          const auto& segment=segments->conversion_segment(i);
+          const auto& top=segment.candidate(0);
+          auto safe=units[i];
+          safe.eligible=safe.eligible&&top.proper_noun_spans.empty()&&
+             !(top.attributes&(Attribute::NO_LEARNING|Attribute::DISABLE_RESCORING));
+          for(const auto& c:segment.candidates())
+            if(c->attributes&Attribute::NO_MODIFICATION)safe.eligible=false;
+          physical[i].native=safe;
+        }
+        matches=rekey::FindEmbeddedStructuredTechnical(physical,reserved);
+        structured_embedded=!matches.empty();
+      }
     }
   }
   bool changed = false;
@@ -248,7 +264,7 @@ bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
     added->lid = lid;
     added->rid = rid;
     added->cost = cost;
-    added->description = raw_embedded?(match.fused_object?"Rekey 英字復元（助詞）":(match.typo?"Rekey 英字補正（文中）":"Rekey 英字復元（文中）")):
+    added->description = structured_embedded?"Rekey 技術表記（文中）":raw_embedded?(match.fused_object?"Rekey 英字復元（助詞）":(match.typo?"Rekey 英字補正（文中）":"Rekey 英字復元（文中）")):
         (match.typo ? "Rekey IT（読み補正）" : "Rekey IT（文中）");
     added->attributes |= kTermAttributes;
     added->ranking_constraints |= RankingConstraint::NO_TOP;

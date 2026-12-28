@@ -128,6 +128,7 @@
 #include "gui/base/util.h"
 #include "gui/base/external_dictionary_settings_dialog.h"
 #include "gui/config_dialog/keymap_editor.h"
+#include "gui/config_dialog/rekey_english_batch.h"
 #include "gui/config_dialog/rekey_lexicon_settings.h"
 #include "gui/config_dialog/rekey_settings.h"
 #include "gui/config_dialog/rekey_theme.h"
@@ -1015,15 +1016,18 @@ ConfigDialog::ConfigDialog()
   actions.assistant = [this] {
     // Settings may be open while another client toggles private mode.
     // A failed refresh must never be taken as permission.
-    config::Config live;
-    if (incognitoModeCheckBox->isChecked() || !server_config_snapshot_ ||
-        !GetConfig(&live) || live.incognito_mode()) {
+    const auto allowed=[this] {
+      config::Config live;
+      return !incognitoModeCheckBox->isChecked()&&server_config_snapshot_&&
+             GetConfig(&live)&&!live.incognito_mode();
+    };
+    if (!allowed()) {
       QMessageBox::information(this, windowTitle(), QStringLiteral(
           "シークレットモード中、または設定を確認できないときは"
           "文章アシスタントを開けません。"));
       return;
     }
-    ShowRekeyAssistant(this);
+    ShowRekeyAssistant(this,allowed);
   };
   actions.tools = [this](int page) { OpenRekeyTools(rekeyPhrasesEdit, page); };
   actions.export_theme = [this] { ExportRekeyTheme(); };
@@ -8998,9 +9002,12 @@ void ConfigDialog::EditEnglishInputExceptions() {
   auto* remove = new QPushButton(QString::fromUtf8("選択行を削除"), &dialog);
   remove->setToolTip(QString::fromUtf8(
       "Ctrl / Shift で複数行を選択できます。Ctrl+A で全行選択できます。"));
+  auto* batch_button = new QPushButton(QString::fromUtf8("選択行を一括設定"), &dialog);
+  batch_button->setObjectName(QStringLiteral("rekeyEnglishBatch"));
+  batch_button->setToolTip(QString::fromUtf8("検索で表示され、選択中の行だけ変更します。設定は親画面で［適用］するまで保存されません。"));
   auto* import_button = new QPushButton(QString::fromUtf8("インポート"), &dialog);
   auto* export_button = new QPushButton(QString::fromUtf8("エクスポート"), &dialog);
-  for (auto* button : {add, recommended, remove, import_button,
+  for (auto* button : {add, recommended, remove, batch_button, import_button,
                        export_button}) {
     buttons->addWidget(button);
   }
@@ -9251,8 +9258,47 @@ void ConfigDialog::EditEnglishInputExceptions() {
     }
   });
   QObject::connect(remove, &QPushButton::clicked, &dialog, remove_selected);
+  QObject::connect(batch_button,&QPushButton::clicked,&dialog,
+      [table,batch_button,refresh_search,&dialog,&sorted_column](){
+    const auto rows=SelectedVisibleEnglishRows(table);
+    if(rows.empty()){
+      QMessageBox::information(&dialog,dialog.windowTitle(),QString::fromUtf8("変更したい表示行を選択してください。"));
+      return;
+    }
+    QMenu menu(batch_button);
+    auto* candidate=menu.addAction(QString::fromUtf8("候補のみにする"));
+    auto* automatic=menu.addAction(QString::fromUtf8("自動英字化にする"));
+    menu.addSeparator();
+    auto* enable=menu.addAction(QString::fromUtf8("有効にする"));
+    auto* disable=menu.addAction(QString::fromUtf8("無効にする"));
+    QAction* choice=menu.exec(batch_button->mapToGlobal(QPoint(0,batch_button->height())));
+    if(!choice)return;
+    if(QMessageBox::question(&dialog,dialog.windowTitle(),
+        QString::fromUtf8("表示中の選択%1行を「%2」に変更しますか？\n辞書は親画面の［適用］まで保存されません。")
+          .arg(static_cast<int>(rows.size())).arg(choice->text()),
+        QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+    std::optional<int> behavior;std::optional<bool> enabled;
+    if(choice==candidate)behavior=1;
+    else if(choice==automatic)behavior=0;
+    else if(choice==enable)enabled=true;
+    else if(choice==disable)enabled=false;
+    else return;
+    const auto count=english_batch::ApplySelection(table,rows,behavior,enabled,
+        [table](int row){UpdateEnglishRowManagement(table,row);});
+    if(!count){
+      QMessageBox::warning(&dialog,dialog.windowTitle(),QString::fromUtf8("選択行を確認できませんでした。変更していません。"));
+      return;
+    }
+    if(*count>0&&(sorted_column==2||sorted_column==3||sorted_column==4)){
+      sorted_column=-1;table->horizontalHeader()->setSortIndicator(-1,Qt::AscendingOrder);
+    }
+    refresh_search();
+    QMessageBox::information(&dialog,dialog.windowTitle(),
+        QString::fromUtf8("%1行を変更しました。").arg(static_cast<qulonglong>(*count)));
+  });
+
   QObject::connect(import_button, &QPushButton::clicked, &dialog,
-                   [&dialog, table, search, refresh_search]() {
+                   [&dialog, table, search, refresh_search, &sorted_column]() {
     const QString path = QFileDialog::getOpenFileName(
         &dialog, QString::fromUtf8("例外規則をインポート"), {},
         QStringLiteral("JSON (*.json);;TSV (*.tsv)"));
@@ -9272,39 +9318,62 @@ void ConfigDialog::EditEnglishInputExceptions() {
       QMessageBox::warning(&dialog, dialog.windowTitle(), error);
       return;
     }
-    const auto choice = QMessageBox::question(
-        &dialog, dialog.windowTitle(),
-        QString::fromUtf8("［はい］は入力列が同じ登録を更新し、その他を追加します。"
-                          "［いいえ］は全件置換します。"),
-        QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel);
-    if (choice == QMessageBox::Cancel) return;
-    std::vector<EnglishEntry> merged;
-    if (choice == QMessageBox::Yes) {
-      if (!ReadEnglishExceptionRows(table, &merged, &error)) {
-        QMessageBox::warning(&dialog, dialog.windowTitle(), error);
-        return;
-      }
-      for (const auto& entry : incoming) {
-        auto it = std::find_if(merged.begin(), merged.end(),
-            [&entry](const EnglishEntry& old) {
-              return old.input() == entry.input();
-            });
-        if (it != merged.end()) *it = entry;
-        else merged.push_back(entry);
-      }
-    } else {
-      merged = std::move(incoming);
+    QMessageBox select_policy(QMessageBox::Question,dialog.windowTitle(),
+        QString::fromUtf8("インポートする%1件をどう扱いますか？").arg(static_cast<qulonglong>(incoming.size())),
+        QMessageBox::NoButton,&dialog);
+    auto* keep=select_policy.addButton(QString::fromUtf8("追加のみ（既存を維持）"),QMessageBox::AcceptRole);
+    auto* update=select_policy.addButton(QString::fromUtf8("同じ入力を更新"),QMessageBox::ActionRole);
+    auto* replace=select_policy.addButton(QString::fromUtf8("全件置換"),QMessageBox::DestructiveRole);
+    select_policy.addButton(QMessageBox::Cancel);
+    select_policy.setDefaultButton(keep);
+    select_policy.exec();
+    const auto* choice=select_policy.clickedButton();
+    if(choice!=keep&&choice!=update&&choice!=replace)return;
+    using Policy=english_batch::ImportPolicy;
+    const auto policy=choice==keep?Policy::kKeepExisting:
+                     choice==update?Policy::kUpdateMatching:Policy::kReplaceAll;
+    std::vector<EnglishEntry> existing;
+    // Replacement deliberately remains possible even if the current draft
+    // contains incomplete rows; the explicit count is still shown.
+    if(policy!=Policy::kReplaceAll&&!ReadEnglishExceptionRows(table,&existing,&error)){
+      QMessageBox::warning(&dialog,dialog.windowTitle(),error);return;
     }
-    if (merged.size() > 4096) {
-      QMessageBox::warning(&dialog, dialog.windowTitle(),
-                           QString::fromUtf8("登録数の上限は4096件です。"));
+    auto plan=english_batch::PlanImport(existing,incoming,policy);
+    if(!plan){
+      QMessageBox::warning(&dialog,dialog.windowTitle(),
+          QString::fromUtf8("登録上限4096件または入力の重複を確認してください。変更していません。"));
       return;
     }
-    {
-      QSignalBlocker blocker(table);
-      table->setRowCount(0);
-      for (const auto& entry : merged) AddEnglishExceptionRow(table, entry);
+    if(policy==Policy::kReplaceAll)plan->removed=static_cast<size_t>(table->rowCount());
+    const auto summary=QString::fromUtf8("追加 %1件 / 更新 %2件 / 同一 %3件 / 既存優先 %4件 / 置換で削除 %5件\n反映後 %6件。画面内の変更だけです。")
+        .arg(static_cast<qulonglong>(plan->added)).arg(static_cast<qulonglong>(plan->updated))
+        .arg(static_cast<qulonglong>(plan->unchanged)).arg(static_cast<qulonglong>(plan->conflicts_kept))
+        .arg(static_cast<qulonglong>(plan->removed)).arg(static_cast<qulonglong>(plan->rows.size()));
+    if(QMessageBox::question(&dialog,dialog.windowTitle(),summary,QMessageBox::Yes|QMessageBox::No,
+                            QMessageBox::No)!=QMessageBox::Yes)return;
+    if(policy!=Policy::kReplaceAll&&plan->added==0&&plan->updated==0)return;
+    // Preserve the complete unsaved row state (including the original
+    // managed specification used by the existing revert logic). Replacing
+    // a conflicting row is explicit; identical/import-skipped rows stay
+    // byte-for-byte as they appeared before the import.
+    const auto captured=CaptureEnglishTableRows(table);
+    std::vector<EnglishTableRowState> states;
+    states.reserve(plan->rows.size());
+    for(size_t i=0;i<plan->rows.size();++i){
+      const auto& entry=plan->rows[i];
+      if(policy!=Policy::kReplaceAll&&i<existing.size()&&
+          SameEnglishRuleContent(existing[i],entry)){
+        states.push_back(captured[i]);continue;
+      }
+      EnglishTableRowState state;
+      state.input=QString::fromStdString(entry.input());
+      state.preferred=QString::fromStdString(entry.preferred());
+      state.behavior=entry.behavior()==EnglishEntry::CANDIDATE_ONLY?1:0;
+      state.enabled=entry.enabled();
+      states.push_back(std::move(state));
     }
+    RestoreEnglishTableRows(table,states);
+    sorted_column=-1;table->horizontalHeader()->setSortIndicator(-1,Qt::AscendingOrder);
     if (!search->text().isEmpty()) search->clear();
     refresh_search();
   });

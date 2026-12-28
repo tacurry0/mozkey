@@ -73,6 +73,7 @@ int RunErrorMessageDialog(int argc, char *argv[]);
 #ifdef _WIN32
 // (PostInstall|RunAdministartion)Dialog are used for Windows only.
 int RunPostInstallDialog(int argc, char *argv[]);
+int RunRekeyAssistant(int argc,char* argv[]);
 int RunAdministrationDialog(int argc, char *argv[]);
 #endif  // _WIN32
 
@@ -218,6 +219,10 @@ int RunMozcTool(int argc, char *argv[]) {
 
   if (absl::GetFlag(FLAGS_mode) == "config_dialog") {
     return RunConfigDialog(argc, argv);
+#ifdef _WIN32
+  } else if (absl::GetFlag(FLAGS_mode) == "rekey_assistant") {
+    return RunRekeyAssistant(argc,argv);
+#endif
   } else if (absl::GetFlag(FLAGS_mode) == "dictionary_tool") {
     return RunDictionaryTool(argc, argv);
   } else if (absl::GetFlag(FLAGS_mode) == "dictionary_cost_inspector") {

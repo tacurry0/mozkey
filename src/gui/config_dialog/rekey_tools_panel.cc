@@ -27,6 +27,7 @@
 #include <QScreen>
 #include <QSet>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QSpinBox>
 #include <QTabBar>
 #include <QSignalBlocker>
@@ -885,11 +886,21 @@ class Tools final : public QDialog {
     category->addItem(QStringLiteral("表・台帳"),3);
     category->addItem(QStringLiteral("ネットワーク"),4);
     category->addItem(QStringLiteral("お気に入り"),-2);
+    const bool track_recent=!Private()&&Learning();
+    auto recent=std::make_shared<std::vector<int>>();
+    if(track_recent)category->addItem(QStringLiteral("最近使った機能"),-3);
+    category->setToolTip(QStringLiteral("最近使った機能はこの画面内だけ。入力内容や検索語は記録しません。"));
+
     auto* search=new QLineEdit;search->setObjectName("rekeyToolSearch");
     search->setAccessibleName(QStringLiteral("機能名を検索"));
     search->setPlaceholderText(QStringLiteral("機能検索（CIDR、集計など）"));
     search->setClearButtonEnabled(true);search->setMaxLength(100);search->setMinimumWidth(100);
     search->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    search->setToolTip(QStringLiteral("Ctrl+Kで機能検索へ。全角英数字でも検索できます。"));
+    auto* focus_search=new QShortcut(QKeySequence(QStringLiteral("Ctrl+K")),this);
+    focus_search->setObjectName("rekeyToolSearchShortcut");
+    focus_search->setContext(Qt::WindowShortcut);
+    connect(focus_search,&QShortcut::activated,this,[search]{search->setFocus();search->selectAll();});
     auto* choose=new QComboBox;choose->setObjectName("rekeyToolSelect");
     choose->setAccessibleName(QStringLiteral("機能を選択"));
     choose->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -989,9 +1000,11 @@ class Tools final : public QDialog {
       // Filtering does not open a page. Only an explicit selection does.
       const auto bytes=search->text().toUtf8();
       const auto pins=ToolPinVector(draft_.pinned_tools);
+      if(Private()||!Learning())recent->clear();
       const std::string_view query(bytes.constData(),bytes.size());
       const int group=category->currentData().toInt();
       const auto matches=group==-2?rekey_tools::FindPinnedToolNavigation(pins,query):
+          group==-3?rekey_tools::FindRecentToolNavigation(*recent,query):
           rekey_tools::FindToolNavigation(group,query);
       const bool starred=std::find(pins.begin(),pins.end(),tabs->currentIndex())!=pins.end();
       pin->setText(starred?QStringLiteral("★"):QStringLiteral("☆"));
@@ -1027,8 +1040,16 @@ class Tools final : public QDialog {
     connect(search,&QLineEdit::returnPressed,this,[=]{
       if(choose->count()==2){const int index=choose->itemData(1).toInt();if(index>=0)tabs->setCurrentIndex(index);}
     });
-    connect(tabs,&QTabWidget::currentChanged,this,[=](int){refresh_navigation();});
+    connect(tabs,&QTabWidget::currentChanged,this,[=](int index){
+      if(track_recent&&!Private()&&Learning())rekey_tools::RememberRecentTool(index,recent.get());
+      refresh_navigation();
+    });
+    if(auto* privacy=edit_->window()->findChild<QCheckBox*>("incognitoModeCheckBox"))
+      connect(privacy,&QCheckBox::toggled,this,[=](bool){refresh_navigation();});
+    if(auto* learning=edit_->window()->findChild<QComboBox*>("historyLearningLevelComboBox"))
+      connect(learning,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){refresh_navigation();});
     tabs->setCurrentIndex(initial_tab);
+    if(track_recent&&!Private()&&Learning())rekey_tools::RememberRecentTool(tabs->currentIndex(),recent.get());
     refresh_navigation();
     info_ = Hint(learn ? QStringLiteral("設定変更は「設定に戻る」の後、元の画面で適用してください。")
                        : QStringLiteral("シークレットまたは学習停止中：使用履歴・統計は追加しません。"));
@@ -2385,6 +2406,11 @@ class Tools final : public QDialog {
     auto* a=make("rekeyTextDiffA",QStringLiteral("A：変更前"));
     auto* b=make("rekeyTextDiffB",QStringLiteral("B：変更後"));v->addLayout(input,1);
     auto* trim=new QCheckBox(QStringLiteral("行の前後の半角空白・タブを照合時のみ無視"));trim->setObjectName("rekeyTextDiffTrim");v->addWidget(trim);
+    auto* width=new QCheckBox(QStringLiteral("全角ASCIIと半角ASCIIの違いを照合時のみ無視"));width->setObjectName("rekeyTextDiffAsciiWidth");v->addWidget(width);
+    auto* spaces=new QCheckBox(QStringLiteral("全角空白・改行しない空白を半角空白と照合"));spaces->setObjectName("rekeyTextDiffSpaceWidth");v->addWidget(spaces);
+    auto* zero=new QCheckBox(QStringLiteral("ゼロ幅空白・BOMの違いを照合時のみ無視"));zero->setObjectName("rekeyTextDiffZeroWidth");v->addWidget(zero);
+    auto raw=[](QPlainTextEdit* edit){auto t=edit->document()->toRawText();t.replace(QChar::ParagraphSeparator,QChar('\n'));return t;};
+    auto options=[=]{rekey_tools::TextDiffOptions o;o.ignore_edge_space=trim->isChecked();o.ignore_ascii_width=width->isChecked();o.ignore_space_width=spaces->isChecked();o.ignore_zero_width=zero->isChecked();return o;};
     auto* view=new QComboBox;view->setObjectName("rekeyTextDiffView");view->addItems({QStringLiteral("差分のみ"),QStringLiteral("すべての行を並べる"),QStringLiteral("行内の変化範囲"),QStringLiteral("変更ブロック（選択用）"),QStringLiteral("選択反映後の本文")});v->addWidget(view);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyTextDiffOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(155);
     auto* status=Hint(QString());status->setTextFormat(Qt::PlainText);
@@ -2409,24 +2435,22 @@ class Tools final : public QDialog {
       output->setPlainText(QString::fromUtf8(t.data(),t.size()));
     };
     auto* run=Action(v,QStringLiteral("差分を比較する"),[=]{
-      rekey_tools::TextDiffOptions o;o.ignore_edge_space=trim->isChecked();
-      *result=rekey_tools::ComparePastedText(a->toPlainText().toUtf8().toStdString(),b->toPlainText().toUtf8().toStdString(),o);
+      *result=rekey_tools::ComparePastedText(raw(a).toUtf8().toStdString(),raw(b).toUtf8().toStdString(),options());
       *selected={};*ready=false;
       {const QSignalBlocker block(selection);selection->clear();}
       *compared=result->error.empty()&&!result->block_over_limit;
       selection->setEnabled(*compared);apply->setEnabled(*compared);
       auto n=[](size_t x){return static_cast<qulonglong>(x);};const auto& r=*result;
       if(!r.error.empty())status->setText(QStringLiteral("比較できません。制御文字または入力・出力上限を確認してください（各2048行）。"));
-      else{QString msg=QStringLiteral("A %1行 / B %2行 / 一致 %3 / 前後空白差 %4 / 削除 %5 / 追加 %6").arg(n(r.a_rows)).arg(n(r.b_rows)).arg(n(r.equal)).arg(n(r.space_only)).arg(n(r.removed)).arg(n(r.added));msg+=QStringLiteral("\n1対1の範囲 %1行 / 対応付けなし %2行").arg(n(r.span_pairs)).arg(n(r.span_unpaired));if(r.span_over_limit)msg+=QStringLiteral("\n行内の変化範囲は容量上限を超えたため表示不可。他の表示は使用できます。");if(r.span_invalid)msg+=QStringLiteral("\n文字位置を判定できない行があります。");if(r.formula_like||r.span_formula_like)msg+=QStringLiteral("\n表計算へ貼る場合は文字列として取り込んでください。");msg+=QStringLiteral("\n変更ブロック %1件（番号を指定した変更だけを反映可能）").arg(n(r.blocks.size()));if(r.block_over_limit)msg+=QStringLiteral("\nブロック一覧は容量上限のため反映不可。");status->setText(msg);}if(view->currentIndex()==4)view->setCurrentIndex(3);show();
+      else{QString msg=QStringLiteral("A %1行 / B %2行 / 一致 %3 / 前後空白差 %4 / 文字表記差 %5 / 削除 %6 / 追加 %7").arg(n(r.a_rows)).arg(n(r.b_rows)).arg(n(r.equal)).arg(n(r.space_only)).arg(n(r.unicode_only)).arg(n(r.removed)).arg(n(r.added));msg+=QStringLiteral("\n1対1の範囲 %1行 / 対応付けなし %2行").arg(n(r.span_pairs)).arg(n(r.span_unpaired));if(r.span_over_limit)msg+=QStringLiteral("\n行内の変化範囲は容量上限を超えたため表示不可。他の表示は使用できます。");if(r.span_invalid)msg+=QStringLiteral("\n文字位置を判定できない行があります。");if(r.formula_like||r.span_formula_like)msg+=QStringLiteral("\n表計算へ貼る場合は文字列として取り込んでください。");msg+=QStringLiteral("\n変更ブロック %1件（番号を指定した変更だけを反映可能）").arg(n(r.blocks.size()));if(r.block_over_limit)msg+=QStringLiteral("\nブロック一覧は容量上限のため反映不可。");status->setText(msg);}if(view->currentIndex()==4)view->setCurrentIndex(3);show();
     });run->setObjectName("rekeyTextDiffRun");v->addWidget(status);v->addWidget(output,1);
-    auto* copy=Action(v,QStringLiteral("表示内容をコピー（表・本文）"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyTextDiffCopy");copy->setEnabled(false);
+    auto* copy=Action(v,QStringLiteral("表示内容をコピー（表・本文）"),[this,output,raw]{if(!raw(output).isEmpty())CopyText(raw(output));});copy->setObjectName("rekeyTextDiffCopy");copy->setEnabled(false);
     auto refresh_copy=[=]{copy->setEnabled(!output->toPlainText().isEmpty()&&(view->currentIndex()!=4||*ready));};
     connect(output,&QPlainTextEdit::textChanged,copy,refresh_copy);
     connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();refresh_copy();});
     connect(apply,&QPushButton::clicked,this,[=]{
       if(!*compared)return;
-      rekey_tools::TextDiffOptions o;o.ignore_edge_space=trim->isChecked();
-      *selected=rekey_tools::SelectTextDiff(a->toPlainText().toUtf8().toStdString(),b->toPlainText().toUtf8().toStdString(),selection->text().toUtf8().toStdString(),o);
+      *selected=rekey_tools::SelectTextDiff(raw(a).toUtf8().toStdString(),raw(b).toUtf8().toStdString(),selection->text().toUtf8().toStdString(),options());
       *ready=selected->error.empty();
       view->setCurrentIndex(4);show();refresh_copy();
       if(!*ready)status->setText(QStringLiteral("変更番号を確認してください（1,3-5 / 全て / なし）。原文は変更していません。"));
@@ -2443,8 +2467,8 @@ class Tools final : public QDialog {
       selection->setEnabled(false);apply->setEnabled(false);output->clear();status->clear();refresh_copy();
     };
     for(auto* e:{a,b})connect(e,&QPlainTextEdit::textChanged,this,clear);
-    connect(trim,&QCheckBox::toggled,this,[=](bool){clear();});
-    v->addWidget(Hint(QStringLiteral("貼り付け後の本文を比較するため、改行コードの種類自体は比較しません。最終行の改行有無・元の空欄・重複行は保持。複数の最短差分がある場合はA側の削除を先に表示します。行内の変化範囲は1対1の変更行だけ、共通の先頭・末尾を除いた範囲を表示します。複数行の変更は対応付けません。位置はUnicode文字（コードポイント）を1から数えます。範囲内に未変更の文字を含むことがあります。選択反映は「変更ブロック」の番号単位（連続する複数行の変更は一括）でBの行を採用し、指定外はAを保持します。空欄は保持・「全て」は全変更を反映します。元のA・B、ファイルは書き換えません。通信・自動保存なし。")));
+    for(auto* box:{trim,width,spaces,zero})connect(box,&QCheckBox::toggled,this,[=](bool){clear();});
+    v->addWidget(Hint(QStringLiteral("照合オプションは行の対応付けだけに使用し、元の表記を「文字表記差」として残します。結合文字・異体字・方向制御は無視しません。貼り付け後の本文を比較するため、改行コードの種類自体は比較しません。最終行の改行有無・元の空欄・重複行は保持。複数の最短差分がある場合はA側の削除を先に表示します。行内の変化範囲は1対1の変更行だけ、共通の先頭・末尾を除いた範囲を表示します。複数行の変更は対応付けません。位置はUnicode文字（コードポイント）を1から数えます。範囲内に未変更の文字を含むことがあります。選択反映は「変更ブロック」の番号単位（連続する複数行の変更は一括）でBの行を採用し、指定外はAを保持します。空欄は保持・「全て」は全変更を反映します。元のA・B、ファイルは書き換えません。通信・自動保存なし。")));
     v->addStretch();
   }
 

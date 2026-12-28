@@ -38,7 +38,8 @@ namespace assist {
 namespace {
 class DraftDialog final : public QDialog {
  public:
-  explicit DraftDialog(QWidget* parent) : QDialog(parent) {
+  explicit DraftDialog(QWidget* parent,std::function<bool()> allowed)
+      : QDialog(parent),allowed_(std::move(allowed)) {
     setWindowTitle(QStringLiteral("Rekey  /  文章アシスタント"));
     const auto available = screen()->availableGeometry().size();
     resize(QSize(820, 550).boundedTo(available * 0.9));
@@ -201,7 +202,7 @@ class DraftDialog final : public QDialog {
     ol->addWidget(ollama_preset_info_);
     protected_names_=new QPlainTextEdit;
     protected_names_->setObjectName("assistProtectedNames");
-    protected_names_->setAccessibleName(QStringLiteral("英文翻訳で伏せる固有名詞（任意）"));
+    protected_names_->setAccessibleName(QStringLiteral("指定語句を保護（任意）"));
     protected_names_->setPlaceholderText(QStringLiteral("伏せたい英語の人名・社名（1行1件、16件まで）\n例：Acme Corp"));
     protected_names_->setToolTip(QStringLiteral("半角英字と単語間の半角スペース。大文字小文字まで完全一致する語句のみ保護。未一致・重複は処理を中止します。指定外の固有名詞は保護されません。保存しません。"));
     protected_names_->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
@@ -351,6 +352,7 @@ class DraftDialog final : public QDialog {
     connect(glossary_hold_,&QCheckBox::toggled,this,[this](bool){Invalidate();});
     connect(reply_fill_,&QPushButton::clicked,this,[this]{
       if(job_||microphone_.recording()||action_->currentData().toString()!="quick-reply"||!source_->toPlainText().isEmpty())return;
+      if(!CheckPrivacy())return;
       const auto kind=reply_template_->currentData().toString().toStdString();
       const auto skeleton=structured_notes::QuickReplyTemplate(kind);
       if(!skeleton)return;
@@ -375,12 +377,12 @@ class DraftDialog final : public QDialog {
     connect(apply_, &QPushButton::clicked, this, [this] { Apply(); });
     connect(copy_, &QPushButton::clicked, this, [this] {
       const QString result = target_->toPlainText();
-      if (!Matches() || !SafePreview(task_, result)) return;
+      if (!Matches() || !ValidResult(result)||!CheckPrivacy()) return;
       QApplication::clipboard()->setText(result, QClipboard::Clipboard);
       status_->setText(ReportOnly(task_)?QStringLiteral("確認結果をコピーしました。下書きは変更していません。"):QStringLiteral("候補をコピーしました。下書きは変更していません。"));
     });
     connect(target_, &QPlainTextEdit::textChanged, this, [this] {
-      const bool good = Matches() && SafePreview(task_, target_->toPlainText());
+      const bool good = Matches() && ValidResult(target_->toPlainText());
       const bool writable=good&&!ReportOnly(task_);
       apply_->setEnabled(writable);
       copy_->setEnabled(good);
@@ -506,7 +508,11 @@ class DraftDialog final : public QDialog {
     const bool report=ReportOnly(action_->currentData().toString());
     glossary_->setVisible(action_->currentData().toString()=="glossary");
     ollama_panel_->setVisible(IsOllama());
-    protected_names_->setVisible(OllamaTaskEnglishSource(action_->currentData().toString().toStdString()));
+    const auto literal_task=action_->currentData().toString().toStdString();
+    const bool english_literal=OllamaTaskEnglishSource(literal_task);
+    protected_names_->setVisible(OllamaTaskAcceptsLiteralTerms(literal_task));
+    protected_names_->setPlaceholderText(english_literal?QStringLiteral("伏せたい英語の人名・社名（1行1件、16件まで）\n例：Acme Corp"):QStringLiteral("保護したい日本語の固有名詞・語句（1行1件、16件まで）\n例：東日本拠点"));
+    protected_names_->setToolTip(english_literal?QStringLiteral("半角英字と単語間の半角スペース。完全一致する語句だけ保護。"):QStringLiteral("日本語・CJK文字を含む完全一致の語句。翻訳時もそのまま保持。未一致・重複・重なりは処理を中止。保存しません。"));
     reply_panel_->setVisible(action_->currentData().toString()=="quick-reply");
     if(auto* label=findChild<QLabel*>("assistTargetLabel"))
       label->setText(report?QStringLiteral("確認結果 / 読み取り専用"):QStringLiteral("候補  /  編集できます"));
@@ -562,6 +568,11 @@ class DraftDialog final : public QDialog {
     valid_ = true;
   }
 
+  bool ValidResult(const QString& text) const {
+    const auto terms=OllamaTaskAcceptsLiteralTerms(task_.toStdString())?protected_names_->toPlainText():QString();
+    return SafeResultPreview(task_,text,original_,terms);
+  }
+
   bool Matches() const {
     return valid_ && isActiveWindow() && isVisible() &&
            source_->document()->revision() == revision_ &&
@@ -570,10 +581,18 @@ class DraftDialog final : public QDialog {
            source_->toPlainText().mid(start_, end_ - start_) == original_;
   }
 
+  bool CheckPrivacy() {
+    if(allowed_&&allowed_())return true;
+    Invalidate();
+    status_->setText(QStringLiteral("シークレットモード中、または設定を確認できません。処理は中止しました。下書きは変更していません。"));
+    return false;
+  }
+
   void Preview() {
     if (job_ || microphone_.recording() || !isActiveWindow()) return;
+    if(!CheckPrivacy())return;
     Capture(false);
-    const auto private_terms=OllamaTaskEnglishSource(task_.toStdString())?protected_names_->toPlainText():QString();
+    const auto private_terms=OllamaTaskAcceptsLiteralTerms(task_.toStdString())?protected_names_->toPlainText():QString();
     if (!SafeRuleSelection(task_, original_,private_terms)) {
       Invalidate();
       if(!private_terms.isEmpty()){
@@ -595,7 +614,7 @@ class DraftDialog final : public QDialog {
         Invalidate();status_->setText(QStringLiteral("設定の入力上限を超えています。短い範囲を選ぶか、設定を変更してください。文章は送信していません。"));return;
       }
       status_->setText((OllamaTaskProtectsValues(task_.toStdString())?
-          (OllamaTaskEnglishSource(task_.toStdString())?QStringLiteral("数値・略語・識別子を伏せて英文を翻訳します。指定した固有名詞も伏せます。指定外の普通の英単語や人名はモデルに渡ります。"):QStringLiteral("英数字を伏せてローカルモデルで文章を整えます。値を保持できない候補は破棄します。")):
+          (OllamaTaskEnglishSource(task_.toStdString())?QStringLiteral("数値・略語・識別子を伏せて英文を翻訳します。指定した固有名詞も伏せます。指定外の普通の英単語や人名はモデルに渡ります。"):QStringLiteral("英数字と指定語句を伏せてローカルモデルで文章を整えます。値や語句を保持できない候補は破棄します。")):
           QStringLiteral("ローカル専用状態を再確認し、既存モデルで処理します。"))+
           QStringLiteral(" 最長%1秒です。").arg(preset->timeout_ms/1000));
       StartJob(new LocalJob(model,task_,original_.toUtf8(),preset_id,private_terms.toUtf8()));
@@ -625,7 +644,7 @@ class DraftDialog final : public QDialog {
         return;
       }
       const auto candidate=QString::fromUtf8(result->text.data(),result->text.size());
-      if(!SafePreview(task_,candidate)){
+      if(!ValidResult(candidate)){
         Invalidate();
         status_->setText(QStringLiteral("結果が処理上限または入力条件に合いません。下書きは変更していません。"));
         return;
@@ -663,6 +682,7 @@ class DraftDialog final : public QDialog {
 
   void DiscoverOllama(){
     if(job_||microphone_.recording()||!IsOllama()||!isActiveWindow())return;
+    if(!CheckPrivacy())return;
     Invalidate();
     discovering_=true;
     status_->setText(QStringLiteral("ローカルモデルを確認しています。文章は送信しません。"));
@@ -675,7 +695,7 @@ class DraftDialog final : public QDialog {
       done->deleteLater();
       const bool active=discovering_&&IsOllama()&&isVisible()&&isActiveWindow();
       discovering_=false;
-      if(active){
+      if(active&&CheckPrivacy()){
         const auto old=ollama_models_->currentText();
         const QSignalBlocker blocker(ollama_models_);
         ollama_models_->clear();
@@ -696,9 +716,9 @@ class DraftDialog final : public QDialog {
       auto* done = std::exchange(job_, nullptr);
       done->deleteLater();
       Controls();
-      if (!Matches()) return;
+      if (!Matches()||!CheckPrivacy()) return;
       auto text = done->result();
-      if (!SafePreview(task_, text)) {
+      if (!ValidResult(text)) {
         Invalidate();
         status_->setText(task_.startsWith("ollama-")?
             (done->error().isEmpty()?QStringLiteral("ローカルモデルから有効な候補を取得できませんでした。"):done->error()):
@@ -707,7 +727,7 @@ class DraftDialog final : public QDialog {
       }
       if (OllamaTaskProtectsValues(task_.toStdString())) {
         ShowSuggestions({text});
-        if(Matches())status_->setText((OllamaTaskEnglishSource(task_.toStdString())?QStringLiteral("保護対象の数値・略語・識別子は復元済みです。指定した固有名詞も復元済みです。指定外の普通の英単語や人名は保護されません。意味・単位・固有名詞を確認して反映してください。 "):QStringLiteral("保護した英数字は原文どおりに復元済みです。単位・数値の対象・意味・事実を確認して反映してください。手動編集は自由です。 "))+done->performance());
+        if(Matches())status_->setText((OllamaTaskEnglishSource(task_.toStdString())?QStringLiteral("保護対象の数値・略語・識別子は復元済みです。指定した固有名詞も復元済みです。指定外の普通の英単語や人名は保護されません。意味・単位・固有名詞を確認して反映してください。 "):QStringLiteral("保護した英数字と指定語句は原文どおりに復元済みです。単位・数値の対象・意味・事実を確認して反映してください。翻訳で指定した固有名詞はそのまま保持してください。 "))+done->performance());
         return;
       }
       if (task_ == "bullets" && text.contains('\n')) {
@@ -803,7 +823,7 @@ class DraftDialog final : public QDialog {
     UpdateReviewSelection();
   }
   void ApplyReview() {
-    if(!review_plan_||!Matches()||ReportOnly(task_)||job_||microphone_.recording())return;
+    if(!review_plan_||!Matches()||ReportOnly(task_)||job_||microphone_.recording()||!CheckPrivacy())return;
     const auto before=original_.toUtf8();
     const auto after=target_->toPlainText().toUtf8();
     std::vector<bool> checked;
@@ -815,7 +835,7 @@ class DraftDialog final : public QDialog {
         std::string_view(after.constData(),after.size()),checked);
     if(!result)return;
     const auto replacement=QString::fromUtf8(result->data(),result->size());
-    if(!SafePreview(task_,replacement)){
+    if(!ValidResult(replacement)){
       status_->setText(QStringLiteral("選択した結果は処理上限または入力条件に合いません。候補は変更していません。"));
       return;
     }
@@ -828,7 +848,7 @@ class DraftDialog final : public QDialog {
 
   void RefreshDifference() {
     const bool visible=!ReportOnly(task_) && diff_toggle_->isChecked() && Matches() &&
-                       SafePreview(task_,target_->toPlainText());
+                       ValidResult(target_->toPlainText());
     diff_view_->setVisible(visible);
     diff_summary_->setVisible(visible);
     diff_context_->setVisible(visible);
@@ -952,7 +972,7 @@ class DraftDialog final : public QDialog {
   void Apply() {
     const auto replacement = target_->toPlainText();
     if (ReportOnly(task_) || job_ || microphone_.recording() || !Matches() ||
-        !SafePreview(task_, replacement))
+        !ValidResult(replacement)||!CheckPrivacy())
       return;
     auto cursor = source_->textCursor();
     cursor.setPosition(start_);
@@ -970,7 +990,7 @@ class DraftDialog final : public QDialog {
   }
 
   void StartRecording() {
-    if (job_ || !isActiveWindow() || !isVisible()) return;
+    if (job_ || !isActiveWindow() || !isVisible()||!CheckPrivacy()) return;
     Capture(true);
     if (!microphone_.Start()) {
       Invalidate();
@@ -993,6 +1013,7 @@ class DraftDialog final : public QDialog {
   }
 
   void StopRecording() {
+    if(!CheckPrivacy())return;
     timer_.stop();
     auto pcm = microphone_.Stop(Matches());
     if (pcm.size() < 16000) {
@@ -1004,6 +1025,7 @@ class DraftDialog final : public QDialog {
     Run(speech_, std::move(pcm));
   }
 
+  std::function<bool()> allowed_;
   const Addon writer_ = InstalledAddon(false);
   const Addon speech_ = InstalledAddon(true);
   QPlainTextEdit* source_ = nullptr;
@@ -1057,8 +1079,9 @@ class DraftDialog final : public QDialog {
 }  // namespace
 }  // namespace assist
 
-void ShowRekeyAssistant(QWidget* parent) {
-  assist::DraftDialog dialog(parent);
+void ShowRekeyAssistant(QWidget* parent,std::function<bool()> allowed) {
+  if(!allowed||!allowed())return;
+  assist::DraftDialog dialog(parent,std::move(allowed));
   dialog.exec();
 }
 }  // namespace mozc::gui

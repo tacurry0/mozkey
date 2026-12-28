@@ -98,6 +98,22 @@ bool SafePreview(const QString& task, const QString& result) {
   return true;
 }
 
+bool SafeResultPreview(const QString& task,const QString& result,
+                       const QString& original,const QString& private_terms){
+  if(!OllamaTaskIsProtectedTranslation(task.toStdString())||private_terms.isEmpty())
+    return SafePreview(task,result);
+  // The ordinary script gate still applies, but not to exact protected names
+  // restored locally. Deliberate user edits must retain this ordered set.
+  if(result.size()>16384||!Plain(result)||result.contains(QStringLiteral("【"))||
+     result.contains(QStringLiteral("】")))return false;
+  const auto src=original.toUtf8(),terms=private_terms.toUtf8(),out=result.toUtf8();
+  auto plan=MaskOllamaTaskValues(task.toStdString(),std::string_view(src.constData(),src.size()),
+                                std::string_view(terms.constData(),terms.size()));
+  if(!plan||plan->literal_terms.empty())return false;
+  const auto prose=OllamaLiteralProse(*plan,std::string_view(out.constData(),out.size()));
+  return prose&&SafePreview(task,QString::fromUtf8(prose->data(),static_cast<qsizetype>(prose->size())));
+}
+
 bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
@@ -106,7 +122,7 @@ bool IsLocalRule(const QString& task) {
 }
 
 bool SafeRuleSelection(const QString& task, const QString& text, const QString& private_terms) {
-  if(!private_terms.isEmpty()&&!OllamaTaskEnglishSource(task.toStdString()))return false;
+  if(!private_terms.isEmpty()&&!OllamaTaskAcceptsLiteralTerms(task.toStdString()))return false;
   if(OllamaTaskProtectsValues(task.toStdString())){
     // Explicit separate opt-in. Source is never passed to the local daemon
     // in its original form. Refuse secrets, command/code, URLs and paths
@@ -134,6 +150,11 @@ bool SafeRuleSelection(const QString& task, const QString& text, const QString& 
     auto plan=MaskOllamaTaskValues(task.toStdString(),std::string_view(bytes.constData(),bytes.size()),
                                   std::string_view(terms.constData(),terms.size()));
     if(!plan)return false;
+    if(OllamaTaskIsProtectedTranslation(task.toStdString())&&!plan->literal_terms.empty()){
+      const auto prose=OllamaMarkerProse(*plan,plan->masked);
+      static const QRegularExpression cjk(QStringLiteral("[ぁ-ゖァ-ヺ一-龯가-힣]"));
+      if(!prose||!QString::fromUtf8(prose->data(),static_cast<qsizetype>(prose->size())).contains(cjk))return false;
+    }
     return SafeSelection(QString::fromUtf8(plan->masked.data(),static_cast<qsizetype>(plan->masked.size())));
   }
   if(task.startsWith("ollama-"))return FindOllamaTask(task.toStdString())&&SafeSelection(text);

@@ -459,6 +459,67 @@ TEST_F(RekeyLexiconRewriterTest, RawStructuredTechnicalTokenIsSecondary) {
   }
 }
 
+TEST_F(RekeyLexiconRewriterTest, StructuredTechnicalClauseRetainsEveryTypedDigit) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_enable_english_input_exceptions(true);
+  config_.set_preedit_method(config::Config::ROMAN);
+  config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);
+  config_.set_use_spelling_correction(true);
+  config_.set_rekey_correction_level(4);
+  const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
+  for(const auto& [raw,want]:{std::pair{"kb5143579","KB5143579"},
+       {"ipv6","IPv6"},{"sha256","SHA256"},{"192.0.2.8","192.0.2.8"},
+       {"v7.6.9","v7.6.9"}}){
+    composer::Composer composer(table,request_,config_);
+    for(char ch:std::string_view(raw)){
+      commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));
+    }
+    const std::string term=composer.GetQueryForConversion();
+    const size_t length=composer.GetLength();
+    for(char ch:std::string("wokakuninnsimasu")){
+      commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));
+    }
+    ASSERT_EQ(composer.GetQueryForConversion(),term+"をかくにんします");
+    ASSERT_EQ(composer.GetRawSubString(0,length),raw);
+    ASSERT_EQ(composer.GetRawSubString(length,1),"wo");
+    for(bool attached:{false,true}){
+      Segments segs;
+      auto* first=Add(segs,term+(attached?"を":""));
+      auto* native=first->mutable_candidate(0);
+      native->value=term+(attached?"を":"");
+      native->content_key=native->content_value=term;
+      native->attributes|=converter::Attribute::NUMBER;
+      if(!attached)Add(segs,"を")->mutable_candidate(0)->value="を";
+      auto* tail=Add(segs,"かくにんします");
+      tail->mutable_candidate(0)->value="確認します";
+      auto run=[&](){
+        auto req=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_)
+          .SetContext(context_).SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+        return rewriter_.Rewrite(req,&segs);
+      };
+      config_.set_rekey_correction_level(3);EXPECT_FALSE(run());
+      config_.set_rekey_correction_level(4);
+      context_.set_is_private_input(true);EXPECT_FALSE(run());context_.Clear();
+      auto* entry=config_.add_english_input_exceptions();
+      entry->set_input(raw);entry->set_preferred(want);entry->set_enabled(false);
+      EXPECT_FALSE(run());config_.clear_english_input_exceptions();
+      first->mutable_candidate(1)->attributes|=converter::Attribute::NO_MODIFICATION;
+      EXPECT_FALSE(run());first->mutable_candidate(1)->attributes=0;
+      ASSERT_TRUE(run())<<raw;
+      EXPECT_EQ(first->candidate(0).value,term+(attached?"を":""));
+      EXPECT_EQ(first->candidate(2).value,std::string(want)+(attached?"を":""));
+      EXPECT_EQ(first->candidate(2).content_value,want);
+      EXPECT_EQ(first->candidate(2).description,"Rekey 技術表記（文中）");
+      EXPECT_TRUE(first->candidate(2).ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(first->candidate(2).attributes&converter::Attribute::NO_LEARNING);
+      EXPECT_EQ(tail->candidate(0).value,"確認します");
+      EXPECT_FALSE(run());
+    }
+  }
+}
+
 TEST_F(RekeyLexiconRewriterTest, PhysicalEmbeddedTechnicalTokenKeepsJapaneseParticle) {
   config_.set_enable_rekey_lexicon(true);
   config_.set_enable_english_input_exceptions(true);

@@ -167,6 +167,24 @@ jobs:
           $env:PATH = $qtBin + [IO.Path]::PathSeparator + $env:PATH
           bazelisk test --config oss_windows --config release_build --test_env=PATH --test_output=errors //gui/rekey_assist:draft_test //gui/config_dialog:rekey_typo_backup_test //gui/config_dialog:rekey_network_match_test
 
+      - name: Exercise protected assistant against disposable synthetic loopback (Qt dialog, not installed TSF)
+        working-directory: src
+        shell: pwsh
+        run: |
+          $qt = (Resolve-Path -LiteralPath 'third_party/qt' -ErrorAction Stop).Path
+          $platform = Join-Path $qt 'plugins/platforms'
+          if (!(Test-Path -LiteralPath (Join-Path $platform 'qoffscreen.dll') -PathType Leaf)) {
+            Write-Warning 'Qt offscreen unavailable; synthetic dialog integration not verified.'
+            return
+          }
+          $env:PATH = (Join-Path $qt 'bin') + [IO.Path]::PathSeparator + $env:PATH
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_QPA_PLATFORM_PLUGIN_PATH = $platform
+          bazelisk build --config oss_windows --config release_build //gui/rekey_assist:assistant_loopback_probe
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic assistant probe build failed' }
+          python ../tools/rekey/test_assistant_loopback.py bazel-bin/gui/rekey_assist/assistant_loopback_probe.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic assistant loopback verification failed' }
+
       - name: Verify session and client privacy boundaries
         working-directory: src
         run: >-
@@ -253,12 +271,12 @@ jobs:
           - scenario: UpgradeFrom0515
             run: '51349195792'
             artifact: '17678022451'
-          - scenario: UpgradeFrom0828
-            run: '52171601663'
-            artifact: '18003794037'
           - scenario: UpgradeFrom0840
             run: '52189546138'
             artifact: '18010354837'
+          - scenario: UpgradeFrom0850
+            run: '52199425737'
+            artifact: '18015854283'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -434,6 +452,8 @@ jobs:
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-0e58dbccbc2a.msi'
           } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0840') {
             Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-2744517669d6.msi'
+          } elseif ($env:REKEY_CASE -ceq 'UpgradeFrom0850') {
+            Join-Path $env:RUNNER_TEMP 'history/Rekey-DRAFT-VM-only-x64-e48f64905685.msi'
           } else {
             Join-Path $env:RUNNER_TEMP 'history/Mozc64.msi'
           }

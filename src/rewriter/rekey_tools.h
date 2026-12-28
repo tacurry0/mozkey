@@ -114,6 +114,15 @@ inline std::string NavigationFold(std::string_view text) {
   for(size_t i=0;i<text.size();++i){
     if(text.substr(i,3)=="\xe3\x80\x80"){result+=' ';i+=2;continue;}
     char c=text[i];
+    // Japanese IME often leaves ASCII search terms at full width. Only
+    // those exact characters are folded; kana/kanji/other Unicode stay.
+    if(i+2<text.size()&&static_cast<unsigned char>(c)==0xef){
+      const auto b=static_cast<unsigned char>(text[i+1]),x=static_cast<unsigned char>(text[i+2]);
+      int ascii=-1;
+      if(b==0xbc&&x>=0x81&&x<=0xbf)ascii=0x20+x-0x80;
+      else if(b==0xbd&&x>=0x80&&x<=0x9e)ascii=0x60+x-0x80;
+      if(ascii>=0){c=static_cast<char>(ascii);i+=2;}
+    }
     if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
     if(c=='\t'||c=='\n'||c=='\r')c=' ';
     result+=c;
@@ -141,6 +150,33 @@ inline std::vector<int> FindToolNavigation(int group,std::string_view query) {
     }))result.push_back(static_cast<int>(i));
   }
   return result;
+}
+// Only stable page IDs visited in this open dialog, not searches,
+// field text, timestamps, counts, file or clipboard contents.
+inline constexpr size_t kMaxRecentTools=8;
+inline std::vector<int> NormalizeRecentTools(std::span<const int> source){
+  std::vector<int> out;
+  for(int id:source){
+    if(id<0||static_cast<size_t>(id)>=std::size(kToolNavigation)||
+       std::find(out.begin(),out.end(),id)!=out.end())continue;
+    out.push_back(id);if(out.size()>=kMaxRecentTools)break;
+  }
+  return out;
+}
+inline bool RememberRecentTool(int id,std::vector<int>* recent){
+  if(!recent||id<0||static_cast<size_t>(id)>=std::size(kToolNavigation))return false;
+  auto next=NormalizeRecentTools(*recent);
+  next.erase(std::remove(next.begin(),next.end(),id),next.end());
+  next.insert(next.begin(),id);
+  if(next.size()>kMaxRecentTools)next.resize(kMaxRecentTools);
+  *recent=std::move(next);return true;
+}
+inline std::vector<int> FindRecentToolNavigation(std::span<const int> recent,std::string_view query){
+  const auto matching=FindToolNavigation(-1,query);
+  auto rows=NormalizeRecentTools(recent);
+  rows.erase(std::remove_if(rows.begin(),rows.end(),[&](int id){
+    return std::find(matching.begin(),matching.end(),id)==matching.end();}),rows.end());
+  return rows;
 }
 inline std::vector<int> FindPinnedToolNavigation(std::span<const int> pins,std::string_view query) {
   const auto matching=FindToolNavigation(-1,query);
@@ -4109,10 +4145,13 @@ inline ColumnMaskResult MaskTableColumns(std::string_view input,const ColumnMask
 // Keep repeated lines, original text, line numbers and final-newline
 // distinction. CRLF/LF/CR are logical line boundaries (Qt paste also
 // normalizes them). Whitespace folding is explicit and affects matching only.
-struct TextDiffOptions {bool ignore_edge_space=false;};
+struct TextDiffOptions {
+  bool ignore_edge_space=false;
+  bool ignore_ascii_width=false,ignore_space_width=false,ignore_zero_width=false;
+};
 struct TextDiffBlock {
   size_t a_begin=0,a_end=0,b_begin=0,b_end=0; // zero-based half-open
-  bool edge_only=false;
+  bool edge_only=false,unicode_only=false;
 };
 struct TextDiffResult {
   std::string full,changes,changed_spans,block_list,error;
@@ -4120,7 +4159,7 @@ struct TextDiffResult {
   bool block_over_limit=false;
   size_t span_pairs=0,span_unpaired=0,span_invalid=0;
   bool span_over_limit=false,span_formula_like=false;
-  size_t a_rows=0,b_rows=0,equal=0,space_only=0,removed=0,added=0;
+  size_t a_rows=0,b_rows=0,equal=0,space_only=0,unicode_only=0,removed=0,added=0;
   bool formula_like=false;
 };
 struct TextDiffLine {std::string_view value;bool ended=false;};
@@ -4316,16 +4355,35 @@ inline TerminologyResult NormalizeTerminology(std::string_view source,std::strin
     std::to_string(i+2),rule.from,rule.to,rule.method,std::to_string(rule.applied),std::to_string(rule.held),std::to_string(rule.unchanged)}))return fail("limit");}
   return r;
 }
+// Match-only normalization, identical explicit low-risk classes as the
+// Unicode audit. No NFKC, case fold, Japanese kana fold, joiner/bidi removal
+// or change to source data. Invalid UTF-8 remains byte-exact.
+inline std::string TextDiffCompareKey(std::string_view value,const TextDiffOptions& o){
+  if(!o.ignore_ascii_width&&!o.ignore_space_width&&!o.ignore_zero_width)
+    return std::string(TextDiffKey(value,o.ignore_edge_space));
+  const auto offsets=DiffScalarOffsets(value);
+  if(!offsets)return std::string(value);
+  std::string out;out.reserve(value.size());
+  for(size_t i=0;i+1<offsets->size();++i){
+    const auto glyph=value.substr((*offsets)[i],(*offsets)[i+1]-(*offsets)[i]);
+    const auto cp=TermScalar(glyph);
+    if(o.ignore_ascii_width&&cp>=0xff01&&cp<=0xff5e)out+=static_cast<char>(cp-0xfee0);
+    else if(o.ignore_space_width&&(cp==0x3000||cp==0xa0||cp==0x202f||cp==0x2007))out+=' ';
+    else if(o.ignore_zero_width&&(cp==0x200b||cp==0xfeff)){}
+    else out+=glyph;
+  }
+  return std::string(TextDiffKey(out,o.ignore_edge_space));
+}
 inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,const TextDiffOptions& o={}){
   auto fail=[](std::string e){TextDiffResult r;r.error=std::move(e);return r;};
   const auto left=TextDiffLines(a),right=TextDiffLines(b);
   if(!left||!right)return fail("input_limit_or_control");
   TextDiffResult r;r.a_rows=left->size();r.b_rows=right->size();
-  std::map<std::pair<std::string_view,bool>,size_t> intern;
+  std::map<std::pair<std::string,bool>,size_t> intern;
   auto ids=[&](const auto& rows){
     std::vector<size_t> result;result.reserve(rows.size());
     for(const auto& line:rows){
-      auto [it,added]=intern.try_emplace(std::make_pair(TextDiffKey(line.value,o.ignore_edge_space),line.ended),intern.size()+1);
+      auto [it,added]=intern.try_emplace(std::make_pair(TextDiffCompareKey(line.value,o),line.ended),intern.size()+1);
       result.push_back(it->second);
     }return result;
   };
@@ -4362,7 +4420,7 @@ inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,co
   auto add_block=[&](TextDiffBlock item){
     r.blocks.push_back(item);
     if(!r.block_over_limit&&!append(r.block_list,{
-      std::to_string(r.blocks.size()),item.edge_only?"前後空白差":"変更ブロック",
+      std::to_string(r.blocks.size()),item.unicode_only?"文字表記差":item.edge_only?"前後空白差":"変更ブロック",
       std::to_string(item.a_begin+1),std::to_string(item.a_end-item.a_begin),
       block_text(*left,item.a_begin,item.a_end),
       std::to_string(item.b_begin+1),std::to_string(item.b_end-item.b_begin),
@@ -4400,7 +4458,7 @@ inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,co
       while(prefix<std::min(ln,rn)&&same(prefix,prefix))++prefix;
       while(suffix<std::min(ln-prefix,rn-prefix)&&same(ln-suffix-1,rn-suffix-1))++suffix;
       size_t lc=ln-prefix-suffix,rc=rn-prefix-suffix;
-      row[0]=lc==0&&rc==0?"行末改行差":(l==rr?"前後空白差":"1対1の変化範囲");
+      row[0]=lc==0&&rc==0?"行末改行差":(l==rr?(*l)[0]:"1対1の変化範囲");
       row[2]=std::to_string(prefix+1);row[3]=std::to_string(lc);
       row[7]=std::to_string(prefix+1);row[8]=std::to_string(rc);
       // Substrings are copied before mutating the backing original strings.
@@ -4433,7 +4491,11 @@ inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,co
     auto set_right=[&]{row[4]=std::to_string(j+1);row[5]=std::string((*right)[j].value);row[6]=(*right)[j].ended?"あり":"なし";++j;};
     if(i<n&&j<m&&x[i]==y[j]){
       changed=(*left)[i].value!=(*right)[j].value;
-      if(changed){++r.space_only;row[0]="前後空白差";}else{++r.equal;row[0]="一致";}
+      if(changed){
+        if(o.ignore_edge_space&&TextDiffKey((*left)[i].value,true)==TextDiffKey((*right)[j].value,true)){
+          ++r.space_only;row[0]="前後空白差";
+        }else{++r.unicode_only;row[0]="文字表記差";}
+      }else{++r.equal;row[0]="一致";}
       set_left();set_right();
     }else if(i<n&&(j==m||lcs[(i+1)*stride+j]>=lcs[i*stride+j+1])){
       row[0]="削除";changed=true;++r.removed;set_left();
@@ -4445,7 +4507,7 @@ inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,co
       block.push_back(std::move(row));
     }else{
       flush();
-      if(changed){span_row(&row,&row,true);add_block({a_start,i,b_start,j,true});}
+      if(changed){span_row(&row,&row,true);add_block({a_start,i,b_start,j,row[0]=="前後空白差",row[0]=="文字表記差"});}
     }
   }
   flush();

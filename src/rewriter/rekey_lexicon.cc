@@ -1052,6 +1052,86 @@ std::vector<EmbeddedITMatch> FindEmbeddedRawIT(
   return answer;
 }
 
+std::vector<EmbeddedITMatch> FindEmbeddedStructuredTechnical(
+    std::span<const EmbeddedRawITUnit> units,
+    std::span<const std::string_view> reserved) {
+  if (units.size()<2 || units.size()>16 || reserved.size()>8192) return {};
+  auto particle=[](std::string_view x){
+    for(std::string_view p:{"を","に","が","で","へ","の","は","も","と","から","まで","では","には","にも"})
+      if(x==p)return true;
+    return false;
+  };
+  auto separate=[&](const EmbeddedRawITUnit& u){
+    return u.native.eligible&&u.native.key==u.native.value&&particle(u.native.key);
+  };
+  auto attached=[&](const EmbeddedRawITUnit& u)->std::string_view{
+    const auto& n=u.native;
+    if(!n.eligible||!u.content_split_verified||u.raw_content.empty()||
+       u.raw_content.size()>=u.raw.size()||!u.raw.starts_with(u.raw_content)||
+       n.content_key.empty()||n.content_value.empty()||!n.key.starts_with(n.content_key)||
+       !n.value.starts_with(n.content_value))return {};
+    const auto tail=n.key.substr(n.content_key.size());
+    return particle(tail)&&n.value.substr(n.content_value.size())==tail?tail:std::string_view{};
+  };
+  auto left_boundary=[&](size_t i){
+    if(i==0)return true;
+    const auto& u=units[i-1];
+    return separate(u)||!attached(u).empty()||
+        (u.native.eligible&&u.native.key==u.native.value&&
+         (u.native.key=="、"||u.native.key=="。"));
+  };
+  auto valid_chars=[](std::string_view x){
+    return !x.empty()&&x.size()<=64&&
+        x.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:.-/")==x.npos;
+  };
+  auto held=[&](std::string_view raw,std::string_view canonical){
+    for(auto h:reserved)if(RawCaseEqual(h,raw)||RawCaseEqual(h,canonical))return true;
+    return false;
+  };
+  size_t bytes=0;
+  for(const auto& u:units){
+    if(u.raw.empty()||u.native.key.empty()||u.native.value.empty()||
+       u.raw.size()>96||u.native.key.size()>96||u.native.value.size()>256)return {};
+    bytes+=u.raw.size();if(bytes>384)return {};
+  }
+  std::vector<EmbeddedITMatch> proposals;
+  for(size_t first=0;first<units.size();++first){
+    if(!left_boundary(first))continue;
+    std::string physical,reading,original;
+    for(size_t i=first;i<units.size()&&i<first+8;++i){
+      const auto& u=units[i];const auto& n=u.native;
+      if(!n.eligible)break;
+      const auto suffix=attached(u);
+      auto offer=[&](std::string raw,std::string key,std::string end){
+        if(!valid_chars(raw))return;
+        // Only the same validator as the standalone exact-token feature.
+        // A near-match, malformed address, date, URL or socket never passes.
+        auto value=FindRawStructuredTechnicalToken(raw);
+        if(value.empty()||held(raw,value)||value+end==original+std::string(n.value))return;
+        proposals.push_back({first,i-first+1,key+end,value+end,key,value,false,false});
+      };
+      if(!suffix.empty()){
+        offer(physical+std::string(u.raw_content),reading+std::string(n.content_key),std::string(suffix));
+        break;
+      }
+      if(i+1<units.size()&&separate(units[i+1]))
+        offer(physical+std::string(u.raw),reading+std::string(n.key),"");
+      physical+=u.raw;reading+=n.key;original+=n.value;
+      if(!valid_chars(physical)||reading.size()>192)break;
+    }
+  }
+  std::vector<EmbeddedITMatch> answer;
+  for(size_t i=0;i<proposals.size();++i){
+    const auto& a=proposals[i];bool conflict=false;
+    for(size_t j=0;j<proposals.size();++j){
+      if(j==i)continue;const auto& b=proposals[j];
+      if(a.first<b.first+b.count&&b.first<a.first+a.count){conflict=true;break;}
+    }
+    if(!conflict){answer.push_back(a);if(answer.size()==3)break;}
+  }
+  return answer;
+}
+
 std::vector<const Term*> FindITPrefixCandidates(std::string_view suffix) {
   std::vector<const Term*> out;
   for(const auto& term:FindTermPrefixes(suffix)) {

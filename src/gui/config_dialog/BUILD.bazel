@@ -228,6 +228,7 @@ mozc_cc_qt_library(
         "keybinding_editor.h",
         "keybinding_editor_delegate.h",
         "keymap_editor.h",
+        "rekey_english_batch.h",
         "rekey_lexicon_settings.h",
         "rekey_settings.h",
         "rekey_theme.h",

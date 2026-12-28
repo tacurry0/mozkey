@@ -9,6 +9,9 @@ bool SafeSelection(const QString& text);
 bool IsLocalRule(const QString& task);
 bool SafeRuleSelection(const QString& task, const QString& text, const QString& private_terms = {});
 bool SafePreview(const QString& task, const QString& result);
+// Cross-language protected names are permitted only as exact ordered source literals.
+bool SafeResultPreview(const QString& task,const QString& result,
+                       const QString& original,const QString& private_terms);
 QStringList Suggestions(const QString& task, const QString& source);
 }  // namespace mozc::gui::assist
 #endif

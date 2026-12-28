@@ -284,13 +284,19 @@ void LocalJob::RunOllama() {
       error_=QStringLiteral("保護した項目または入力条件を維持できない候補は破棄しました。");return;
     }
     const auto output=std::string_view(bytes.constData(),bytes.size());
+    if(OllamaTaskIsProtectedTranslation(task_.toStdString())&&!protected_plan->literal_terms.empty()){
+      const auto prose=OllamaMarkerProse(*protected_plan,output);
+      if(!prose||!SafePreview(task_,QString::fromUtf8(prose->data(),static_cast<qsizetype>(prose->size())))){
+        error_=QStringLiteral("保護語句を除いた翻訳本文が指定言語に合わないため候補を破棄しました。");return;
+      }
+    }
     const auto restored=OllamaProtectedAllowsEnglish(task_.toStdString())?
       RestoreOllamaEnglishValues(*protected_plan,output):RestoreOllamaValues(*protected_plan,output);
     if(!restored){
-      error_=QStringLiteral("英数字の保護マーカーが変更されたため、候補を破棄しました。原文は変更していません。");return;
+      error_=QStringLiteral("保護マーカーまたは指定語句を維持できなかったため、候補を破棄しました。原文は変更していません。");return;
     }
     const auto candidate=QString::fromUtf8(restored->data(),static_cast<qsizetype>(restored->size()));
-    if(SafePreview(task_,candidate))result_=candidate;
+    if(SafeResultPreview(task_,candidate,original,private_terms))result_=candidate;
   }else if(!content.isEmpty()&&content.toUtf8().size()<=16384)result_=content;
   if(!result_.isEmpty()){
     const auto count=reply->value("eval_count"),duration=reply->value("eval_duration");

@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <span>
 #include <vector>
 #include <utility>
 
@@ -399,6 +400,8 @@ inline std::optional<DraftGlossaryResult> ReplaceDraftGlossary(
 struct OllamaProtectedDraft {
   std::string masked;
   std::vector<std::string> values;
+  // Only for explicitly selected CJK literal terms. Never sent to model.
+  std::vector<std::string> literal_terms;
 };
 inline bool OllamaValueGlyph(std::string_view glyph){
   return DraftIdentifierGlyph(glyph)||glyph=="%"||glyph=="％";
@@ -437,6 +440,136 @@ inline std::optional<OllamaProtectedDraft> MaskOllamaValues(std::string_view sou
   if(out.masked.size()>4096)return std::nullopt;
   return out;
 }
+// Exact, user-selected Japanese/CJK business terms. No case/width
+// folding, name inference, paths, punctuation expressions or secrets.
+inline bool OllamaCjkNameGlyph(std::string_view glyph){
+  if(glyph.empty()||glyph.size()<3)return false;
+  uint32_t cp=static_cast<unsigned char>(glyph.front())&((1u<<(7-glyph.size()))-1u);
+  for(size_t j=1;j<glyph.size();++j)cp=(cp<<6)|(static_cast<unsigned char>(glyph[j])&63);
+  return (cp>=0x3400&&cp<=0x9fff)||(cp>=0xf900&&cp<=0xfaff)||
+      (cp>=0x20000&&cp<=0x2fa1f)||(cp>=0x3041&&cp<=0x3096)||
+      (cp>=0x30a1&&cp<=0x30fa)||(cp>=0xac00&&cp<=0xd7a3);
+}
+inline std::optional<std::vector<std::string>> ParseOllamaCjkTerms(std::string_view text){
+  if(text.size()>2048)return std::nullopt;
+  std::vector<std::string> out;
+  while(!text.empty()){
+    const auto n=text.find('\n');auto line=text.substr(0,n);
+    if(!line.empty()&&line.back()=='\r')line.remove_suffix(1);
+    if(!line.empty()){
+      const auto glyphs=DraftGlyphs(line);
+      if(!glyphs||glyphs->size()<2||glyphs->size()>48||line.size()>128||out.size()>=16||
+         line.front()==' '||line.back()==' '||line.find("  ")!=line.npos||
+         std::find(out.begin(),out.end(),line)!=out.end())return std::nullopt;
+      bool cjk=false;
+      for(auto glyph:*glyphs){
+        if(OllamaCjkNameGlyph(glyph)){cjk=true;continue;}
+        if(glyph==" "||glyph=="・"||glyph=="ー"||glyph=="々")continue;
+        if(!OllamaValueAlnum(glyph))return std::nullopt;
+      }
+      if(!cjk)return std::nullopt;
+      out.emplace_back(line);
+    }
+    if(n==text.npos)break;
+    text.remove_prefix(n+1);
+  }
+  return out;
+}
+inline std::optional<OllamaProtectedDraft> MaskOllamaCjkTerms(
+    std::string_view source,std::span<const std::string> terms){
+  if(terms.empty())return MaskOllamaValues(source);
+  if(source.empty()||source.size()>4096||source.find("【")!=source.npos||
+     source.find("】")!=source.npos||terms.size()>16)return std::nullopt;
+  const auto glyphs=DraftGlyphs(source);if(!glyphs)return std::nullopt;
+  std::vector<size_t> marked(glyphs->size(),0);
+  for(const auto& term:terms){
+    const auto key=DraftGlyphs(term);if(!key||key->empty())return std::nullopt;
+    size_t hits=0;
+    for(size_t i=0;i+key->size()<=glyphs->size();++i){
+      const size_t at=static_cast<size_t>((*glyphs)[i].data()-source.data());
+      if(source.substr(at,term.size())!=term)continue;
+      const size_t end=i+key->size();
+      // Never split a larger ASCII/identifier token at a mixed-name edge.
+      if(i&&OllamaValueGlyph(key->front())&&OllamaValueGlyph((*glyphs)[i-1]))return std::nullopt;
+      if(end<glyphs->size()&&OllamaValueGlyph(key->back())&&OllamaValueGlyph((*glyphs)[end]))return std::nullopt;
+      for(size_t j=i;j<end;++j)if(marked[j])return std::nullopt;
+      marked[i]=key->size();
+      for(size_t j=i+1;j<end;++j)marked[j]=static_cast<size_t>(-1);
+      ++hits;
+    }
+    if(!hits)return std::nullopt;
+  }
+  OllamaProtectedDraft out;out.literal_terms.assign(terms.begin(),terms.end());
+  for(size_t i=0;i<glyphs->size();){
+    if(marked[i]){
+      const size_t len=marked[i];if(len==static_cast<size_t>(-1)||out.values.size()>=64)return std::nullopt;
+      std::string value;for(size_t j=i;j<i+len;++j)value+=(*glyphs)[j];
+      out.masked+=OllamaValueMarker(out.values.size());out.values.push_back(std::move(value));i+=len;continue;
+    }
+    if(!OllamaValueGlyph((*glyphs)[i])){out.masked+=(*glyphs)[i++];continue;}
+    std::string token;bool alnum=false;
+    do{alnum=alnum||OllamaValueAlnum((*glyphs)[i]);token+=(*glyphs)[i++];}
+    while(i<glyphs->size()&&!marked[i]&&OllamaValueGlyph((*glyphs)[i]));
+    if(!alnum){out.masked+=token;continue;}
+    if(out.values.size()>=64||token.size()>128)return std::nullopt;
+    out.masked+=OllamaValueMarker(out.values.size());out.values.push_back(std::move(token));
+  }
+  if(out.masked.size()>4096)return std::nullopt;
+  return out;
+}
+
+// Remove exact selected literal occurrences without masking ordinary prose.
+// Recheck every selected occurrence and reject overlapping matches or a
+// larger identifier touching a protected mixed-name edge.
+inline std::optional<std::string> OllamaLiteralProse(
+    const OllamaProtectedDraft& plan,std::string_view result){
+  if(result.empty()||result.size()>16384||plan.literal_terms.empty())return std::nullopt;
+  const auto glyphs=DraftGlyphs(result);if(!glyphs)return std::nullopt;
+  std::vector<size_t> marked(glyphs->size(),0);
+  for(const auto& term:plan.literal_terms){
+    const auto key=DraftGlyphs(term);if(!key||key->empty())return std::nullopt;
+    for(size_t i=0;i+key->size()<=glyphs->size();++i){
+      const size_t at=static_cast<size_t>((*glyphs)[i].data()-result.data());
+      if(result.substr(at,term.size())!=term)continue;
+      const size_t end=i+key->size();
+      if(i&&OllamaValueGlyph(key->front())&&OllamaValueGlyph((*glyphs)[i-1]))return std::nullopt;
+      if(end<glyphs->size()&&OllamaValueGlyph(key->back())&&OllamaValueGlyph((*glyphs)[end]))return std::nullopt;
+      for(size_t j=i;j<end;++j)if(marked[j])return std::nullopt;
+      marked[i]=key->size();
+      for(size_t j=i+1;j<end;++j)marked[j]=static_cast<size_t>(-1);
+    }
+  }
+  std::vector<std::string> expected;
+  for(const auto& v:plan.values)
+    if(std::find(plan.literal_terms.begin(),plan.literal_terms.end(),v)!=plan.literal_terms.end())expected.push_back(v);
+  size_t seen=0;std::string prose;
+  for(size_t i=0;i<glyphs->size();){
+    if(!marked[i]){prose+=(*glyphs)[i++];continue;}
+    if(marked[i]==static_cast<size_t>(-1)||seen>=expected.size())return std::nullopt;
+    std::string term;const auto len=marked[i];
+    for(size_t j=i;j<i+len;++j)term+=(*glyphs)[j];
+    if(term!=expected[seen++])return std::nullopt;
+    prose+=' ';i+=len;
+  }
+  if(seen!=expected.size())return std::nullopt;
+  return prose;
+}
+// Strip only the exact ordered markers before a target-script check. The
+// marker's Latin letters must never substitute for actual English prose.
+inline std::optional<std::string> OllamaMarkerProse(
+    const OllamaProtectedDraft& plan,std::string_view result){
+  if(result.empty()||result.size()>16384||!DraftGlyphs(result))return std::nullopt;
+  auto plain=[](std::string_view s){return s.find("【")==s.npos&&s.find("】")==s.npos;};
+  std::string prose;size_t at=0;
+  for(size_t i=0;i<plan.values.size();++i){
+    const auto marker=OllamaValueMarker(i);const auto found=result.find(marker,at);
+    if(found==result.npos||!plain(result.substr(at,found-at)))return std::nullopt;
+    prose.append(result.substr(at,found-at));prose+=' ';at=found+marker.size();
+  }
+  if(!plain(result.substr(at)))return std::nullopt;
+  prose.append(result.substr(at));return prose;
+}
+
 // English-source translation is a separate explicit mode. Ordinary short
 // English words remain visible; digits, acronyms and identifier-like tokens
 // are masked. Proper names written as ordinary words are NOT guaranteed to
@@ -527,8 +660,10 @@ inline std::optional<std::string> RestoreOllamaValues(const OllamaProtectedDraft
   // Every marker must appear once, in exactly the same order. Reject newly
   // invented Latin words/figures in this Japanese-only task, even if the
   // sentinel count is right. Non-Latin numeric scripts are checked in Qt.
-  auto plain=[](std::string_view segment){
+  auto plain=[&](std::string_view segment){
     if(segment.find("【")!=segment.npos||segment.find("】")!=segment.npos)return false;
+    for(const auto& term:plan.literal_terms)
+      if(segment.find(term)!=segment.npos)return false;
     auto glyphs=DraftGlyphs(segment);
     return glyphs&&std::none_of(glyphs->begin(),glyphs->end(),OllamaValueAlnum);
   };
@@ -545,6 +680,11 @@ inline std::optional<std::string> RestoreOllamaValues(const OllamaProtectedDraft
   if(restored.size()>16384)return std::nullopt;
   // Reparse the output, so a model cannot introduce punctuation adjacent
   // to a protected token and silently concatenate it with another value.
+  if(!plan.literal_terms.empty()){
+    const auto remasked=MaskOllamaCjkTerms(restored,plan.literal_terms);
+    if(!remasked||remasked->values!=plan.values)return std::nullopt;
+    return restored;
+  }
   const auto remasked=MaskOllamaValues(restored);
   if(!remasked)return std::nullopt;
   std::vector<std::string> expected;
@@ -562,8 +702,9 @@ inline std::optional<std::string> RestoreOllamaValues(const OllamaProtectedDraft
 inline std::optional<std::string> RestoreOllamaEnglishValues(
     const OllamaProtectedDraft& plan,std::string_view result) {
   if(result.empty()||result.size()>16384||plan.values.size()>64||!DraftGlyphs(result))return std::nullopt;
-  auto english_plain=[](std::string_view segment)->bool {
+  auto english_plain=[&](std::string_view segment)->bool {
     if(segment.find("【")!=segment.npos||segment.find("】")!=segment.npos)return false;
+    for(const auto& term:plan.literal_terms)if(segment.find(term)!=segment.npos)return false;
     const auto glyphs=DraftGlyphs(segment);if(!glyphs)return false;
     return std::all_of(glyphs->begin(),glyphs->end(),[](std::string_view glyph){
       if(!OllamaValueAlnum(glyph))return true;
@@ -665,9 +806,21 @@ inline bool OllamaTaskIsProtectedTranslation(std::string_view id) {
 inline bool OllamaTaskEnglishSource(std::string_view id){
   return id.starts_with("ollama-protected-from-en-")&&OllamaTaskProtectsValues(id);
 }
+inline bool OllamaTaskCjkLiteralTerms(std::string_view id){
+  return id=="ollama-protected"||id=="ollama-protected-summary"||
+         id=="ollama-protected-mail"||id=="ollama-protected-bullets"||
+         OllamaTaskIsProtectedTranslation(id);
+}
+inline bool OllamaTaskAcceptsLiteralTerms(std::string_view id){
+  return OllamaTaskEnglishSource(id)||OllamaTaskCjkLiteralTerms(id);
+}
 inline std::optional<OllamaProtectedDraft> MaskOllamaTaskValues(std::string_view id,std::string_view source,
                                                                 std::string_view private_terms={}){
   if(OllamaTaskEnglishSource(id))return MaskOllamaEnglishSource(source,private_terms);
+  if(OllamaTaskCjkLiteralTerms(id)&&!private_terms.empty()){
+    const auto terms=ParseOllamaCjkTerms(private_terms);if(!terms)return std::nullopt;
+    return MaskOllamaCjkTerms(source,*terms);
+  }
   if(!private_terms.empty())return std::nullopt;
   return MaskOllamaValues(source);
 }

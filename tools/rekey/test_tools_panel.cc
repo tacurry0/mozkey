@@ -15,6 +15,7 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -434,6 +435,18 @@ int main(int argc, char** argv) {
     REQUIRE(!nav_choose->isEnabled()&&tabs->currentIndex()==17);
     nav_search->clear();category->setCurrentIndex(0);
     REQUIRE(nav_choose->count()==63&&nav_choose->currentData().toInt()==17);
+    REQUIRE(category->findData(-3)>=0);
+    category->setCurrentIndex(category->findData(-3));
+    REQUIRE(nav_choose->count()==3&&nav_choose->itemData(1).toInt()==17&&nav_choose->itemData(2).toInt()==0);
+    nav_search->setText(QStringLiteral("ＣＩＤＲ　ＳＰＬＩＴ"));
+    REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==17&&tabs->currentIndex()==17);
+    auto* search_hotkey=w->findChild<QShortcut*>("rekeyToolSearchShortcut");REQUIRE(search_hotkey);
+    search_hotkey->activated();REQUIRE(nav_search->selectedText()==nav_search->text());
+    nav_search->setText("no result");REQUIRE(!nav_choose->isEnabled()&&tabs->currentIndex()==17);
+    nav_search->clear();private_box->setChecked(true);
+    REQUIRE(nav_choose->count()==1&&!nav_choose->isEnabled());
+    private_box->setChecked(false);REQUIRE(nav_choose->count()==1&&!nav_choose->isEnabled());
+    category->setCurrentIndex(category->findData(-1));
     nav_search->setText(QStringLiteral("検証対象抽出"));REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==55);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==55);
     auto* sample_src=w->findChild<QPlainTextEdit*>("rekeyInspectionSource");
@@ -1080,6 +1093,25 @@ int main(int argc, char** argv) {
     td_pick->setText("全て");td_apply->click();REQUIRE(td_out->toPlainText()=="A\nB\nD");
     td_pick->setText("3");td_apply->click();REQUIRE(!td_copy->isEnabled()&&td_out->toPlainText().isEmpty());
     td_b->clear();REQUIRE(!td_copy->isEnabled()&&td_out->toPlainText().isEmpty()&&!td_apply->isEnabled()&&td_pick->text().isEmpty());
+    auto* td_width=w->findChild<QCheckBox*>("rekeyTextDiffAsciiWidth");
+    auto* td_space=w->findChild<QCheckBox*>("rekeyTextDiffSpaceWidth");
+    auto* td_zero=w->findChild<QCheckBox*>("rekeyTextDiffZeroWidth");
+    REQUIRE(td_width&&td_space&&td_zero&&!td_width->isChecked()&&!td_space->isChecked()&&!td_zero->isChecked());
+    const QString unicode_a=QStringLiteral("ＩＤ００１　確認\u00a0済み\u200b\n旧\n👩\u200d💻");
+    const QString unicode_b=QStringLiteral("ID001 確認 済み\n新\n👩\u200d💻");
+    auto raw_text=[](QPlainTextEdit* e){auto t=e->document()->toRawText();t.replace(QChar::ParagraphSeparator,QChar('\n'));return t;};
+    td_a->setPlainText(unicode_a);td_b->setPlainText(unicode_b);td_trim->setChecked(false);td_view->setCurrentIndex(0);td_run->click();
+    REQUIRE(td_out->toPlainText().contains(QStringLiteral("削除"))&&!td_out->toPlainText().contains(QStringLiteral("文字表記差")));
+    td_width->setChecked(true);td_space->setChecked(true);td_zero->setChecked(true);
+    REQUIRE(td_out->toPlainText().isEmpty()&&!td_apply->isEnabled()&&!td_copy->isEnabled());
+    td_run->click();td_view->setCurrentIndex(3);
+    REQUIRE(raw_text(td_out).contains(QStringLiteral("文字表記差"))&&raw_text(td_out).contains(QStringLiteral("確認\u00a0済み\u200b")));
+    td_pick->setText("2");td_apply->click();
+    REQUIRE(raw_text(td_out)==QStringLiteral("ＩＤ００１　確認\u00a0済み\u200b\n新\n👩\u200d💻"));
+    REQUIRE(raw_text(td_a)==unicode_a&&raw_text(td_b)==unicode_b);
+    td_pick->setText("全て");td_apply->click();REQUIRE(raw_text(td_out)==unicode_b);
+    td_zero->setChecked(false);REQUIRE(td_out->toPlainText().isEmpty()&&!td_apply->isEnabled()&&!td_copy->isEnabled());
+    td_width->setChecked(false);td_space->setChecked(false);td_a->clear();td_b->clear();
     nav_search->setText("measurement tolerance");REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==43);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==43);
     auto* na_src=w->findChild<QPlainTextEdit*>("rekeyNumericAuditSource");auto* na_tol=w->findChild<QLineEdit*>("rekeyNumericAuditTolerance");

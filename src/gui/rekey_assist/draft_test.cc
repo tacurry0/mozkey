@@ -424,6 +424,54 @@ TEST(DraftTest, ProtectedEnglishSourceTranslationMasksIdentifiers) {
     EXPECT_FALSE(RestoreOllamaValues(*plan,"【REKEYAB】と【REKEYAA】、【REKEYAC】件。"));
   }
 }
+TEST(DraftTest, ProtectedJapaneseBusinessExplicitCjkTerms) {
+  const std::string source="東日本拠点の山田太郎さんがNAS検証を120件確認。東日本拠点へ報告する。";
+  const std::string terms="東日本拠点\n山田太郎\nNAS検証";
+  for(const auto id:{"ollama-protected","ollama-protected-summary","ollama-protected-mail","ollama-protected-bullets"}){
+    EXPECT_TRUE(OllamaTaskAcceptsLiteralTerms(id));
+    const auto plan=MaskOllamaTaskValues(id,source,terms);ASSERT_TRUE(plan);
+    EXPECT_EQ(plan->values,(std::vector<std::string>{"東日本拠点","山田太郎","NAS検証","120","東日本拠点"}));
+    EXPECT_EQ(plan->masked,"【REKEYAA】の【REKEYAB】さんが【REKEYAC】を【REKEYAD】件確認。【REKEYAE】へ報告する。");
+    EXPECT_EQ(RestoreOllamaValues(*plan,plan->masked),source);
+    const std::string revised="【REKEYAA】の【REKEYAB】さんは、【REKEYAC】を【REKEYAD】件確認しました。【REKEYAE】へ報告します。";
+    EXPECT_EQ(RestoreOllamaValues(*plan,revised),"東日本拠点の山田太郎さんは、NAS検証を120件確認しました。東日本拠点へ報告します。");
+    EXPECT_FALSE(RestoreOllamaValues(*plan,revised+"東日本拠点"));
+    EXPECT_FALSE(RestoreOllamaValues(*plan,revised+" 99"));
+    EXPECT_FALSE(MaskOllamaTaskValues(id,source,"東日本\n東日本拠点"));
+    EXPECT_FALSE(MaskOllamaTaskValues(id,source,"山田太郎\n山田太郎"));
+    EXPECT_FALSE(MaskOllamaTaskValues(id,source,"未登録名称"));
+    EXPECT_TRUE(SafeRuleSelection(QString::fromUtf8(id),QString::fromStdString(source),QString::fromStdString(terms)));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("パスワードは1234です。"),QStringLiteral("パスワード")));
+    EXPECT_FALSE(SafeRuleSelection(QString::fromUtf8(id),QStringLiteral("https://example.invalidを確認。"),QStringLiteral("確認")));
+  }
+  EXPECT_FALSE(MaskOllamaTaskValues("ollama-protected","XNAS検証を行った。","NAS検証"));
+  EXPECT_TRUE(SafeRuleSelection("ollama-protected-translate-en",QString::fromStdString(source),QString::fromStdString(terms)));
+  EXPECT_FALSE(SafeRuleSelection("ollama-proof",QString::fromStdString(source),QString::fromStdString(terms)));
+}
+
+TEST(DraftTest, ProtectedCjkLiteralTranslationPreview) {
+  const QString source=QStringLiteral("サーバー運用部の山田太郎さんがNAS検証を120件確認。サーバー運用部に報告する。");
+  const QString terms=QStringLiteral("サーバー運用部\n山田太郎\nNAS検証");
+  const QString en=QStringLiteral("The サーバー運用部 team member 山田太郎 verified NAS検証 for 120 items. Report to サーバー運用部 next.");
+  const QString tw=QStringLiteral("サーバー運用部的山田太郎已確認NAS検証共120件，接著向サーバー運用部報告。");
+  const QString ko=QStringLiteral("サーバー運用部의 山田太郎님이 NAS検証을 120건 확인했습니다. サーバー運用部에 보고합니다.");
+  const QString ja=QStringLiteral("サーバー運用部の山田太郎さんがNAS検証を120件確認しました。サーバー運用部に報告します。");
+  for(const auto& [id,output]:std::array<std::pair<QString,QString>,4>{{
+      {"ollama-protected-translate-en",en},{"ollama-protected-translate-tw",tw},
+      {"ollama-protected-translate-ko",ko},{"ollama-protected-translate-ja",ja}}}){
+    EXPECT_TRUE(SafeRuleSelection(id,source,terms));
+    EXPECT_TRUE(SafeResultPreview(id,output,source,terms));
+    EXPECT_FALSE(SafeResultPreview(id,output+QStringLiteral("山田太郎"),source,terms));
+    auto changed=output;changed.replace(QStringLiteral("山田太郎"),QStringLiteral("山田次郎"));
+    EXPECT_FALSE(SafeResultPreview(id,changed,source,terms));
+    EXPECT_FALSE(SafeResultPreview(id,QStringLiteral("サーバー運用部 山田太郎 NAS検証 120 サーバー運用部"),source,terms));
+    EXPECT_FALSE(SafeRuleSelection(id,QStringLiteral("山田太郎120"),QStringLiteral("山田太郎")));
+  }
+  EXPECT_FALSE(SafeResultPreview("ollama-protected-translate-en",en+QStringLiteral("未確認"),source,terms));
+  EXPECT_FALSE(SafePreview("ollama-protected-translate-en",en));
+  EXPECT_FALSE(SafeResultPreview("ollama-protected-translate-en",en,source,{}));
+  EXPECT_FALSE(SafeRuleSelection("ollama-protected-translate-en",QStringLiteral("https://example.invalidを山田太郎が確認。"),QStringLiteral("山田太郎")));
+}
 TEST(DraftTest, ProtectedEnglishSourceExplicitNames) {
   const std::string source="Please send the report to Acme Corp and Alice at 08:15. Contact Acme Corp.";
   const auto plan=MaskOllamaEnglishSource(source,"Acme Corp\nAlice");
