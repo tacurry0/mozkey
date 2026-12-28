@@ -4983,6 +4983,220 @@ std::optional<Suggestion> RepairCollapsedRepeatedCasePhrase(View typed,View nati
   return std::nullopt;
 }
 
+std::optional<Suggestion> RepairCollapsedDuplicateParticle(View typed,View native,
+    std::span<const CollapsedGrammarUnit> units,const CollapsedCaseWitness& witness,bool allow_reversible_preview){
+  if(units.size()<2||units.size()>kShortClauseUnits||typed.size()>kShortClauseReadingBytes||
+     native.empty()||native.size()>kShortClauseSurfaceBytes||!IsKana(typed))return std::nullopt;
+  size_t ka=0,va=0;
+  std::array<size_t,kShortClauseUnits> key_offsets{},value_offsets{};
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||!IsKana(u.reading)||u.surface.empty()||
+       u.reading.size()>typed.size()-ka||u.surface.size()>native.size()-va||
+       typed.substr(ka,u.reading.size())!=u.reading||native.substr(va,u.surface.size())!=u.surface||
+       !u.reading.starts_with(u.content_reading)||!u.surface.starts_with(u.content_surface)||
+       u.content_reading.empty()!=u.content_surface.empty()||
+       (u.content_reading.empty()&&u.reading!=u.surface))return std::nullopt;
+    key_offsets[i]=ka;value_offsets[i]=va;ka+=u.reading.size();va+=u.surface.size();
+  }
+  if(ka!=typed.size()||va!=native.size())return std::nullopt;
+  // A marker-only unit may have no lexical content or equal exact content.
+  auto raw=[&](size_t j,View text){
+    if(j>=units.size())return false;
+    const auto& u=units[j];
+    return u.reading==text&&u.surface==text&&
+           (u.content_reading.empty()||(u.content_reading==text&&u.content_surface==text));
+  };
+  struct Edit {size_t noun,end,erase,erase_key;View marker;};
+  std::optional<Edit> edit;
+  constexpr View markers[]={"を","に","で","へ","が"};
+  for(size_t i=0;i<units.size();++i){
+    const auto& n=units[i];
+    if(n.content_reading.size()<6||n.content_reading.size()>27||
+       n.content_reading==n.content_surface||!IsActionSurface(n.content_surface))continue;
+    const auto nk=n.reading.substr(n.content_reading.size());
+    const auto nv=n.surface.substr(n.content_surface.size());
+    for(View marker:markers){
+      const std::string twice=std::string(marker)+std::string(marker);
+      size_t end=0,erase=0,erase_key=0;
+      if(nk==twice&&nv==twice){end=i+1;erase=value_offsets[i]+n.surface.size()-marker.size();erase_key=key_offsets[i]+n.reading.size()-marker.size();}
+      else if(nk==marker&&nv==marker&&raw(i+1,marker)){end=i+2;erase=value_offsets[i+1];erase_key=key_offsets[i+1];}
+      else if(nk.empty()&&nv.empty()&&raw(i+1,twice)){end=i+2;erase=value_offsets[i+1]+marker.size();erase_key=key_offsets[i+1]+marker.size();}
+      else if(nk.empty()&&nv.empty()&&raw(i+1,marker)&&raw(i+2,marker)){end=i+3;erase=value_offsets[i+2];erase_key=key_offsets[i+2];}
+      else continue;
+      // A third marker or any independent duplicate is not a single edit.
+      if(end<units.size()&&units[end].reading.starts_with(marker)&&units[end].surface.starts_with(marker))return std::nullopt;
+      if(edit)return std::nullopt;
+      edit=Edit{i,end,erase,erase_key,marker};
+    }
+  }
+  if(!edit||edit->end>=units.size())return std::nullopt;
+  const auto& n=units[edit->noun];const auto& head=units[edit->end];
+  if(head.content_reading.empty()||head.content_reading==head.content_surface||
+     !witness.Confirms(n.content_reading,n.content_surface,CollapsedCaseRole::kNominal)||
+     !witness.Confirms(edit->marker,edit->marker,CollapsedCaseRole::kParticle)||
+     !witness.Confirms(head.content_reading,head.content_surface,CollapsedCaseRole::kPredicate))return std::nullopt;
+  constexpr View endings[]={"ます","ました","ません","ませんでした","ましょう",
+    "ますか","ましたか","ませんか","ませんでしたか","ください",
+    "いただけますか","いただけませんか","いただけましたか","いただけませんでした"};
+  std::string tail_key,tail_value;
+  for(size_t j=edit->end;j<units.size();++j){tail_key+=units[j].reading;tail_value+=units[j].surface;}
+  bool complete=false;
+  for(View ending:endings)if(tail_key.size()>=head.content_reading.size()+ending.size()&&
+    tail_value.size()>=head.content_surface.size()+ending.size()&&tail_key.ends_with(ending)&&tail_value.ends_with(ending))complete=true;
+  if(!complete||native.substr(edit->erase,edit->marker.size())!=edit->marker)return std::nullopt;
+  std::string out(native);out.erase(edit->erase,edit->marker.size());
+  if(out==native||out.empty()||out.size()>kShortClauseSurfaceBytes)return std::nullopt;
+  // The corrected reading is NOT inferred from the converted surface.
+  // It must be reconstructed by removing the same independently proven
+  // second marker from the original reading, with all other bytes intact.
+  bool preview=false;
+  if(allow_reversible_preview&&typed.substr(edit->erase_key,edit->marker.size())==edit->marker){
+    std::string corrected(typed);corrected.erase(edit->erase_key,edit->marker.size());
+    preview=IsReversibleLiveReadingEdit(typed,corrected);
+  }
+  return Suggestion{Kind::kReading,std::move(out),false,preview};
+}
+
+std::optional<Suggestion> RepairCollapsedDuplicateConnective(View typed,View native,
+    std::span<const CollapsedGrammarUnit> units,const CollapsedCaseWitness& witness){
+  if(units.size()<2||units.size()>kShortClauseUnits||typed.size()>kShortClauseReadingBytes||
+     native.empty()||native.size()>kShortClauseSurfaceBytes||!IsKana(typed))return std::nullopt;
+  size_t ka=0,va=0;
+  std::array<size_t,kShortClauseUnits> value_offsets{};
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||!IsKana(u.reading)||u.surface.empty()||
+       u.reading.size()>typed.size()-ka||u.surface.size()>native.size()-va||
+       typed.substr(ka,u.reading.size())!=u.reading||native.substr(va,u.surface.size())!=u.surface||
+       !u.reading.starts_with(u.content_reading)||!u.surface.starts_with(u.content_surface)||
+       u.content_reading.empty()!=u.content_surface.empty()||
+       (u.content_reading.empty()&&u.reading!=u.surface))return std::nullopt;
+    value_offsets[i]=va;ka+=u.reading.size();va+=u.surface.size();
+  }
+  if(ka!=typed.size()||va!=native.size())return std::nullopt;
+  auto raw=[&](size_t j,View text){
+    if(j>=units.size())return false;
+    const auto& u=units[j];
+    return u.reading==text&&u.surface==text&&
+      (u.content_reading.empty()||(u.content_reading==text&&u.content_surface==text));
+  };
+  auto predicate=[&](const CollapsedGrammarUnit& u){
+    return u.content_reading.size()>=2*kKana&&u.content_reading!=u.content_surface&&
+      witness.Confirms(u.content_reading,u.content_surface,CollapsedCaseRole::kPredicate);
+  };
+  auto nominal=[&](const CollapsedGrammarUnit& u){
+    return u.content_reading.size()>=2*kKana&&u.content_reading.size()<=27&&
+      u.content_reading!=u.content_surface&&IsActionSurface(u.content_surface)&&
+      witness.Confirms(u.content_reading,u.content_surface,CollapsedCaseRole::kNominal);
+  };
+  constexpr View prior_endings[]={"しました","しませんでした","します","しません",
+      "ました","ませんでした","ます","ません","した","た","だ",
+      "したいです","したくないです","できません","できませんでした",
+      "です","でした","ではありません","ではありませんでした","でございます"};
+  constexpr View prior_copulas[]={"です","でした","ではありません","ではありませんでした","でございます"};
+  constexpr View markers[]={"ので","から","けれど","けど","のに","けれども","けども"};
+  struct Edit{size_t index,end,erase;View marker;bool copula;};
+  std::optional<Edit> edit;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.content_reading.empty()||u.content_reading==u.content_surface)continue;
+    const auto rk=u.reading.substr(u.content_reading.size()),rv=u.surface.substr(u.content_surface.size());
+    if(rk!=rv)continue;
+    for(View ending:prior_endings)for(View marker:markers){
+      const std::string one=std::string(ending)+std::string(marker),two=one+std::string(marker),
+          twice=std::string(marker)+std::string(marker);
+      size_t end=0,erase=0;
+      if(rk==two){end=i+1;erase=value_offsets[i]+u.surface.size()-marker.size();}
+      else if(rk==one&&raw(i+1,marker)){end=i+2;erase=value_offsets[i+1];}
+      else if(rk==ending&&raw(i+1,twice)){end=i+2;erase=value_offsets[i+1]+marker.size();}
+      else if(rk==ending&&raw(i+1,marker)&&raw(i+2,marker)){end=i+3;erase=value_offsets[i+2];}
+      else if(rk.empty()&&raw(i+1,two)){end=i+2;erase=value_offsets[i+1]+one.size();}
+      else if(rk.empty()&&raw(i+1,one)&&raw(i+2,marker)){end=i+3;erase=value_offsets[i+2];}
+      else if(rk.empty()&&raw(i+1,ending)&&raw(i+2,twice)){end=i+3;erase=value_offsets[i+2]+marker.size();}
+      else if(rk.empty()&&raw(i+1,ending)&&raw(i+2,marker)&&raw(i+3,marker)){end=i+4;erase=value_offsets[i+3];}
+      else continue;
+      if(end<units.size()&&units[end].reading.starts_with(marker)&&units[end].surface.starts_with(marker))return std::nullopt;
+      if(edit)return std::nullopt;
+      edit=Edit{i,end,erase,marker,std::find(std::begin(prior_copulas),std::end(prior_copulas),ending)!=std::end(prior_copulas)};
+    }
+  }
+  if(!edit||edit->end>=units.size()||!(edit->copula?nominal(units[edit->index]):predicate(units[edit->index]))||
+     !witness.Confirms(edit->marker,edit->marker,CollapsedCaseRole::kConnective))return std::nullopt;
+  // A real following clause often starts with an object or location.
+  // Admit at most two complete, independently witnessed ordinary
+  // noun+case-particle phrases before the final predicate. The intervening
+  // text is copied exactly, never generated or inferred from its reading.
+  auto case_phrase=[&](size_t i)->std::optional<size_t>{
+    if(i>=units.size())return std::nullopt;
+    const auto& n=units[i];
+    if(n.content_reading.size()<2*kKana||n.content_reading.size()>27||
+       n.content_reading==n.content_surface||!IsActionSurface(n.content_surface))return std::nullopt;
+    const auto k=n.reading.substr(n.content_reading.size()),v=n.surface.substr(n.content_surface.size());
+    if(k!=v)return std::nullopt;
+    constexpr View particles[]={"を","に","で","へ","が","は","も"};
+    for(View particle:particles){
+      size_t end=0;
+      if(k==particle)end=i+1;
+      else if(k.empty()&&raw(i+1,particle))end=i+2;
+      else continue;
+      if(!witness.Confirms(n.content_reading,n.content_surface,CollapsedCaseRole::kNominal)||
+         !witness.Confirms(particle,particle,CollapsedCaseRole::kParticle))return std::nullopt;
+      return end;
+    }
+    return std::nullopt;
+  };
+  size_t next_index=edit->end;
+  for(size_t count=0;count<2;++count){
+    const auto phrase=case_phrase(next_index);
+    if(!phrase)break;
+    next_index=*phrase;
+  }
+  if(next_index>=units.size()||case_phrase(next_index))return std::nullopt;
+  const auto& next=units[next_index];
+
+  auto nk=next.reading.substr(next.content_reading.size()),nv=next.surface.substr(next.content_surface.size());
+  if(nk!=nv)return std::nullopt;
+  std::string continuation(nk);
+  for(size_t j=next_index+1;j<units.size();++j){
+    if(!raw(j,units[j].reading))return std::nullopt;
+    continuation+=units[j].reading;
+  }
+  // Require a complete finite second predicate, not an open composition
+  // or a raw homograph. No other text is regenerated.
+  constexpr View final_endings[]={"します","しました","しません","しませんでした","してください","していただけますか",
+     "ます","ました","ません","ませんでした","てください","ていただけますか","ますか","しますか","しましたか",
+     "したいです","したくないです","できません","できました","できませんでした","していただけませんか",
+     "していただけましたか","してもらえますか","してもらえませんか","しておきます","しております",
+     "していません","していませんでした","しなければなりません","ていただけませんか","てもらえますか"};
+  constexpr View final_copulas[]={"です","でした","ではありません","ではありませんでした","でございます",
+     "ですか","でしたか","ではありませんか","でしょう","でしょうか"};
+  const bool verbal=std::find(std::begin(final_endings),std::end(final_endings),continuation)!=std::end(final_endings);
+  const bool copula=std::find(std::begin(final_copulas),std::end(final_copulas),continuation)!=std::end(final_copulas);
+  const bool complete=(verbal&&predicate(next))||(copula&&nominal(next));
+  if(!complete||native.substr(edit->erase,edit->marker.size())!=edit->marker)return std::nullopt;
+  std::string out(native);out.erase(edit->erase,edit->marker.size());
+  return Suggestion{Kind::kReading,std::move(out),false,false};
+}
+
+std::optional<Suggestion> RepairNativeBoundaryWindow(View typed,View native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
+    const CollapsedCaseWitness& witness){
+  std::optional<Suggestion> chosen;bool conflict=false;
+  auto offer=[&](std::optional<Suggestion> value){
+    if(!value)return;
+    if(chosen&&chosen->value!=value->value){conflict=true;return;}
+    if(!chosen)chosen=std::move(value);
+  };
+  offer(RepairCollapsedRepeatedAction(typed,native,units,dictionary));
+  offer(RepairCollapsedRepeatedCasePhrase(typed,native,units,witness));
+  offer(RepairCollapsedDuplicateParticle(typed,native,units,witness,false));
+  offer(RepairCollapsedDuplicateConnective(typed,native,units,witness));
+  if(conflict||!chosen)return std::nullopt;
+  chosen->reversible_live_preview=false;
+  return chosen;
+}
+
 std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
     std::span<const CollapsedGrammarUnit> units,bool allow_reversible_marker,
     bool allow_repeated_completed){

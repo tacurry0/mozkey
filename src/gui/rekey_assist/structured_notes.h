@@ -670,7 +670,13 @@ inline bool VerificationMatchesFilters(const std::array<std::string,9>& row,cons
 }
 // Compact target-by-target matrix. Each row is counted once; missing
 // target is a separate group and no status or validity is inferred.
-struct VerificationTargetSummary {std::string summary,tsv;size_t rows=0,targets=0;};
+inline constexpr std::array<View,3> kVerificationMatrixLabels={
+    "検証条件別集計","対象・検証条件別集計","検証項目・検証条件別集計"};
+struct VerificationTargetSummary {
+  std::string summary,tsv;
+  size_t rows=0,targets=0;
+  std::array<std::string,kVerificationMatrixLabels.size()> matrices;
+};
 inline std::optional<VerificationTargetSummary> VerificationTargetReport(const VerificationRegister& source){
   if(source.rows.empty()||source.rows.size()>100)return std::nullopt;
   struct Group {
@@ -678,6 +684,11 @@ inline std::optional<VerificationTargetSummary> VerificationTargetReport(const V
     size_t expected=0,result=0,evidence=0,actions=0;
   };
   std::vector<Group> groups;
+  struct MatrixGroup {
+    std::string first,second;std::vector<size_t> indices;std::array<size_t,6> counts{};
+    size_t expected=0,result=0,evidence=0,actions=0;
+  };
+  std::array<std::vector<MatrixGroup>,kVerificationMatrixLabels.size()> matrix_groups;
   for(size_t i=0;i<source.rows.size();++i){
     const auto& row=source.rows[i];if(row[0].empty())return std::nullopt;
     for(const auto& field:row)if(!field.empty()&&!TaskCellSafe(field))return std::nullopt;
@@ -693,6 +704,16 @@ inline std::optional<VerificationTargetSummary> VerificationTargetReport(const V
     g->indices.push_back(i+1);++g->counts[category];
     g->expected+=row[3].empty();g->result+=category<=1&&row[4].empty();
     g->evidence+=category<=1&&row[6].empty();g->actions+=!row[7].empty();
+    for(size_t kind=0;kind<matrix_groups.size();++kind){
+      auto& matrix=matrix_groups[kind];
+      const auto& first=kind==0?row[2]:kind==1?row[1]:row[0];
+      const std::string second=kind==0?std::string():row[2];
+      auto group=std::find_if(matrix.begin(),matrix.end(),[&](const MatrixGroup& x){return x.first==first&&x.second==second;});
+      if(group==matrix.end()){matrix.emplace_back();group=matrix.end()-1;group->first=first;group->second=second;}
+      group->indices.push_back(i+1);++group->counts[category];
+      group->expected+=row[3].empty();group->result+=category<=1&&row[4].empty();
+      group->evidence+=category<=1&&row[6].empty();group->actions+=!row[7].empty();
+    }
   }
   VerificationTargetSummary out;out.rows=source.rows.size();out.targets=groups.size();
   out.summary="検証表の対象別集計\n入力 "+std::to_string(out.rows)+"行 / 対象の分類 "+std::to_string(out.targets)+"組（空欄含む）";
@@ -714,7 +735,79 @@ inline std::optional<VerificationTargetSummary> VerificationTargetReport(const V
     for(size_t value:{g.expected,g.result,g.evidence,g.actions}){out.tsv+='\t';out.tsv+=std::to_string(value);}
     out.tsv+='\t';out.tsv+=numbers;
   }
+  out.summary+="\n\n条件別、対象・条件別、項目・条件別のTSVも作成します。実際に入力された組合せだけを数え、未記載の組合せや未検証を作り出しません。";
+  for(size_t kind=0;kind<matrix_groups.size();++kind){
+    auto& table=out.matrices[kind];
+    table=kind==0?"検証条件":kind==1?"対象":"検証項目";
+    table+="\tキー状態";
+    if(kind!=0)table+="\t検証条件\t条件キー状態";
+    table+="\t入力行数";
+    for(View label:labels){table+='\t';table+=label;}
+    table+="\t期待結果空欄\t合否表記あり・実際の結果空欄\t合否表記あり・根拠空欄\t次の対応記載\t元No.";
+    for(const auto& g:matrix_groups[kind]){
+      table+='\n';table+=g.first;table+='\t';table+=g.first.empty()?"空欄":"記入";
+      if(kind!=0){table+='\t';table+=g.second;table+='\t';table+=g.second.empty()?"空欄":"記入";}
+      table+='\t';table+=std::to_string(g.indices.size());
+      for(auto n:g.counts){table+='\t';table+=std::to_string(n);}
+      for(size_t n:{g.expected,g.result,g.evidence,g.actions}){table+='\t';table+=std::to_string(n);}
+      table+='\t';bool first=true;for(size_t n:g.indices){if(!first)table+=',';first=false;table+=std::to_string(n);}
+    }
+    if(table.size()>32768)return std::nullopt;
+  }
   if(out.summary.size()>32768||out.tsv.size()>32768)return std::nullopt;
+  return out;
+}
+
+// Next-run input sheets copy only the four original test-definition
+// fields. No previous result, verdict, evidence, action or note becomes
+// a new observation. A separate cross-reference preserves the original
+// source row and the precise reason for inclusion in the follow-up sheet.
+inline constexpr std::array<View,3> kVerificationRetestLabels={
+  "全件・次回検証用","再確認候補・次回検証用","再確認候補・元記録対応表"};
+struct VerificationRetestPlan {
+  std::array<std::string,3> tables;
+  size_t all=0,followup=0;
+};
+// A single exact follow-up predicate shared by the next-run sheet and
+// the longitudinal follow-up view. Empty means no recording gap under
+// these particular rules, not a guarantee of actual passing.
+inline std::optional<std::string> VerificationRetestReason(const std::array<std::string,9>& row){
+  const auto& v=row[5];bool passed=v=="OK"||v=="合格",failed=v=="NG"||v=="不合格";
+  if(!passed&&!failed&&v!="未実施"&&v!="要確認"&&v!="保留"&&!v.empty())return std::nullopt;
+  std::string why;
+  auto reason=[&](View text){if(!why.empty())why+=" / ";why+=text;};
+  if(!passed)reason(v.empty()?std::string("判定未記入"):"入力判定："+v);
+  if(row[3].empty())reason("期待結果未記入");
+  if((passed||failed)&&row[4].empty())reason("実際の結果未記入");
+  if((passed||failed)&&row[6].empty())reason("根拠未記入");
+  return why;
+}
+inline std::optional<VerificationRetestPlan> VerificationRetestReport(const VerificationRegister& source){
+  if(source.rows.empty()||source.rows.size()>100)return std::nullopt;
+  VerificationRetestPlan out;
+  out.tables[0]="No.";
+  for(View label:kVerificationLabels){out.tables[0]+='\t';out.tables[0]+=label;}
+  out.tables[1]=out.tables[0];
+  out.tables[2]="次回No.\t元No.\t抽出根拠";
+  for(View label:kVerificationLabels){out.tables[2]+="\t前回";out.tables[2]+=label;}
+  auto template_row=[](std::string& table,const auto& row,size_t number){
+    table+='\n';table+=std::to_string(number);
+    for(size_t i=0;i<row.size();++i){table+='\t';if(i<4)table+=row[i];}
+  };
+  for(size_t i=0;i<source.rows.size();++i){
+    const auto& row=source.rows[i];
+    if(row[0].empty())return std::nullopt;
+    for(const auto& value:row)if(!value.empty()&&!TaskCellSafe(value))return std::nullopt;
+    const auto why=VerificationRetestReason(row);if(!why)return std::nullopt;
+    template_row(out.tables[0],row,++out.all);
+    if(!why->empty()){
+      template_row(out.tables[1],row,++out.followup);
+      auto& mapping=out.tables[2];mapping+='\n';mapping+=std::to_string(out.followup);
+      mapping+='\t';mapping+=std::to_string(i+1);mapping+='\t';mapping+=*why;
+      for(const auto& value:row){mapping+='\t';mapping+=value;}
+    }
+    for(const auto& table:out.tables)if(table.size()>32768)return std::nullopt;
+  }
   return out;
 }
 
@@ -827,6 +920,72 @@ inline std::optional<VerificationComparisonInput> ParseVerificationComparison(Vi
   if(!previous||!current)return std::nullopt;
   return VerificationComparisonInput{std::move(*previous),std::move(*current)};
 }
+// Track previous follow-up candidates using exact unique composite keys.
+ // Changed expected results are never declared resolved. A current-only
+ // row is merely an input appearance, not necessarily a newly run test.
+inline constexpr std::array<View,5> kVerificationFollowupTrackingLabels={
+  "前回再確認・今回合格記録あり","前回再確認・継続確認候補",
+  "前回再確認・対応保留","今回のみ再確認候補","今回再確認・対応保留"};
+struct VerificationFollowupTracking {
+  std::array<std::string,5> tables;
+  std::array<size_t,5> counts{};
+};
+inline std::optional<VerificationFollowupTracking> TrackVerificationFollowup(const VerificationComparisonInput& input){
+  using Row=std::array<std::string,9>;
+  const auto& old=input.previous.rows;const auto& now=input.current.rows;
+  if(old.empty()||now.empty()||old.size()>100||now.size()>100)return std::nullopt;
+  std::array<std::vector<std::string>,2> reasons;
+  for(size_t side=0;side<2;++side){
+    for(const auto& row:side?now:old){
+      if(row[0].empty())return std::nullopt;
+      for(const auto& value:row)if(!value.empty()&&!TaskCellSafe(value))return std::nullopt;
+      auto why=VerificationRetestReason(row);if(!why)return std::nullopt;
+      reasons[side].push_back(std::move(*why));
+    }
+  }
+  const auto same=[](const Row& a,const Row& b){
+    return a[0]==b[0]&&a[1]==b[1]&&a[2]==b[2];
+  };
+  const auto matches=[&](const auto& rows,const Row& key){
+    std::vector<size_t> hits;for(size_t i=0;i<rows.size();++i)if(same(rows[i],key))hits.push_back(i);return hits;
+  };
+  VerificationFollowupTracking out;
+  std::string header="分類\t前回No.\t今回No.\t対応根拠\t前回の再確認理由\t今回の再確認理由";
+  for(const auto& prefix:{View("前回"),View("今回")})for(auto label:kVerificationLabels){header+='\t';header+=prefix;header+=label;}
+  for(auto& table:out.tables)table=header;
+  const auto append=[&](size_t category,int a,int b,View rationale){
+    auto& table=out.tables[category];table+='\n';table+=kVerificationFollowupTrackingLabels[category];
+    table+='\t';if(a>=0)table+=std::to_string(a+1);table+='\t';if(b>=0)table+=std::to_string(b+1);
+    table+='\t';table+=rationale;table+='\t';if(a>=0)table+=reasons[0][a];table+='\t';if(b>=0)table+=reasons[1][b];
+    for(size_t side=0;side<2;++side){int n=side?b:a;const auto& rows=side?now:old;
+      for(size_t field=0;field<kVerificationLabels.size();++field){table+='\t';if(n>=0)table+=rows[n][field];}}
+    ++out.counts[category];
+  };
+  std::vector<bool> used(now.size(),false);
+  for(size_t i=0;i<old.size();++i){
+    if(reasons[0][i].empty())continue;
+    const auto before=matches(old,old[i]),after=matches(now,old[i]);
+    if(before.size()!=1||after.size()!=1){
+      append(2,int(i),-1,before.size()!=1||after.size()>1?"重複キー・対応保留":"今回に一致行なし");continue;
+    }
+    const size_t j=after[0];used[j]=true;
+    if(!reasons[1][j].empty())append(1,int(i),int(j),"今回も記録上の再確認候補");
+    else if(old[i][3]!=now[j][3])append(1,int(i),int(j),"期待結果変更・継続確認");
+    else append(0,int(i),int(j),"期待結果一致・今回合格表記と結果・根拠あり");
+  }
+  for(size_t j=0;j<now.size();++j){
+    if(used[j]||reasons[1][j].empty())continue;
+    const auto before=matches(old,now[j]),after=matches(now,now[j]);
+    if(before.size()>1||after.size()!=1){append(4,-1,int(j),"重複キー・対応保留");continue;}
+    if(before.empty()){append(3,-1,int(j),"前回に一致行なし");continue;}
+    const size_t i=before[0];
+    if(!reasons[0][i].empty())return std::nullopt; // would already be used
+    append(3,int(i),int(j),"前回は記録上の再確認対象外");
+  }
+  for(const auto& table:out.tables)if(table.size()>32768)return std::nullopt;
+  return out;
+}
+
 inline constexpr std::array<View,23> kVerificationComparisonLabels={
   "一致","変更あり","前回のみ","今回のみ","重複キー・比較保留",
   "合格表記から不合格表記","不合格表記から合格表記",
@@ -1050,7 +1209,7 @@ inline TaskReferenceChoice ClassifyTaskReferenceRow(const std::array<std::string
   return {4,std::nullopt};
 }
 struct TaskReferenceReport {
-  std::string summary,tsv;
+  std::string summary,tsv,owner_tsv,priority_tsv;
   // Past, same day, 1–7 days, later, unconfirmed, blank, explicitly complete.
   std::array<size_t,7> counts{};
 };
@@ -1063,9 +1222,17 @@ inline std::optional<TaskReferenceReport> TaskReferenceDateReport(const TaskRefe
   std::array<std::vector<Row>,7> groups;
   constexpr auto& labels=kTaskDeadlineLabels;
   TaskReferenceReport out;
+  struct Owner {std::string key;std::array<size_t,7> counts{};size_t total=0,blank_status=0;};
+  std::vector<Owner> owners;
+  auto owner=[&](View key)->Owner& {
+    auto it=std::find_if(owners.begin(),owners.end(),[&](const Owner& o){return o.key==key;});
+    if(it!=owners.end())return *it;
+    owners.push_back(Owner{std::string(key)});return owners.back();
+  };
   for(size_t i=0;i<input.tasks.rows.size();++i){
     const auto choice=ClassifyTaskReferenceRow(input.tasks.rows[i],base);
     groups[choice.category].push_back({i,choice.days});++out.counts[choice.category];
+    auto& o=owner(input.tasks.rows[i][1]);++o.total;++o.counts[choice.category];o.blank_status+=input.tasks.rows[i][3].empty();
   }
   for(size_t g=0;g<4;++g)std::stable_sort(groups[g].begin(),groups[g].end(),
     [](const Row& a,const Row& b){return a.days.value()<b.days.value();});
@@ -1091,7 +1258,28 @@ inline std::optional<TaskReferenceReport> TaskReferenceDateReport(const TaskRefe
       }
     }
   }
-  if(out.summary.size()>32768||out.tsv.size()>32768)return std::nullopt;
+  out.summary+="\n\n担当別期限集計では全入力行を担当の完全一致で集計。優先確認表は完了・対応済み表記がなく、入力期限が基準日以前または翌日から7日以内の行だけを担当別・期限順で表示します。";
+  out.owner_tsv="基準日\t担当\t担当キー状態\t入力行数\t状態空欄";
+  for(View label:labels){out.owner_tsv+='\t';out.owner_tsv+=label;}
+  out.owner_tsv+="\t優先確認候補";
+  out.priority_tsv="基準日\t担当キー状態\t期限の分類\t基準日からの日数\t元No.";
+  for(View field:kTaskLabels){out.priority_tsv+='\t';out.priority_tsv+=field;}
+  for(const auto& o:owners){
+    auto& table=out.owner_tsv;table+='\n';table+=canonical;table+='\t';table+=o.key;table+='\t';
+    table+=o.key.empty()?"空欄":"記入";table+='\t';table+=std::to_string(o.total);table+='\t';table+=std::to_string(o.blank_status);
+    for(auto count:o.counts){table+='\t';table+=std::to_string(count);}
+    table+='\t';table+=std::to_string(o.counts[0]+o.counts[1]+o.counts[2]);
+    for(size_t g=0;g<3;++g)for(const auto& item:groups[g]){
+      const auto& row=input.tasks.rows[item.pos];if(row[1]!=o.key)continue;
+      auto& priority=out.priority_tsv;priority+='\n';priority+=canonical;priority+='\t';priority+=o.key.empty()?"空欄":"記入";
+      priority+='\t';priority+=labels[g];priority+='\t';
+      const int days=item.days.value();
+      priority+=days<0?std::to_string(-days)+"日前":days==0?"同日":std::to_string(days)+"日後";
+      priority+='\t';priority+=std::to_string(item.pos+1);
+      for(const auto& field:row){priority+='\t';priority+=field;}
+    }
+  }
+  if(out.summary.size()>32768||out.tsv.size()>32768||out.owner_tsv.size()>32768||out.priority_tsv.size()>32768)return std::nullopt;
   return out;
 }
 
@@ -1280,6 +1468,56 @@ inline std::optional<TaskProgress> TaskProgressReport(const TaskRegister& source
   return out;
 }
 
+// Carry forward every row except the two exact explicit completion labels.
+// No task is removed from the supplied input and no owner, date, status or
+// action is inferred. Both output tables use the importable task schema.
+// Mapping is a separate audit table so duplicate titles are never conflated.
+inline constexpr std::array<View,3> kTaskCarryForwardLabels={
+  "次回用・完了表記なし","別保管用・完了表記あり","全行・元記録対応表"};
+struct TaskCarryForward {
+  std::array<std::string,3> tables;
+  size_t carry=0,archive=0;
+};
+inline std::optional<TaskCarryForward> TaskCarryForwardReport(const TaskRegister& source){
+  if(source.rows.empty()||source.rows.size()>100)return std::nullopt;
+  TaskCarryForward out;
+  for(auto label:kTaskLabels){if(!out.tables[0].empty())out.tables[0]+='\t';out.tables[0]+=label;}
+  out.tables[1]=out.tables[0];
+  out.tables[2]="区分\t新表行No.\t元行No.";
+  for(auto label:kTaskLabels){out.tables[2]+='\t';out.tables[2]+=label;}
+  auto append_cells=[](std::string& table,const auto& row,bool leading){
+    for(size_t j=0;j<row.size();++j){if(j||leading)table+='\t';table+=row[j];}
+  };
+  for(size_t i=0;i<source.rows.size();++i){
+    const auto& row=source.rows[i];
+    if(row[0].empty())return std::nullopt;
+    for(const auto& cell:row)if(!cell.empty()&&!TaskCellSafe(cell))return std::nullopt;
+    const bool complete=row[3]=="完了"||row[3]=="対応済み";
+    auto& table=out.tables[complete?1:0];
+    const auto number=complete?++out.archive:++out.carry;
+    table+='\n';append_cells(table,row,false);
+    auto& mapping=out.tables[2];mapping+='\n';
+    mapping+=complete?"完了表記あり":"完了表記なし";
+    mapping+='\t';mapping+=std::to_string(number);mapping+='\t';mapping+=std::to_string(i+1);
+    append_cells(mapping,row,true);
+    for(const auto& value:out.tables)if(value.size()>32768)return std::nullopt;
+  }
+  // An empty subset intentionally has only its header; every nonempty
+  // subset must round-trip through the *existing* strict task importer.
+  for(size_t k=0;k<2;++k){
+    const size_t expected=k?out.archive:out.carry;
+    if(!expected)continue;
+    const auto parsed=ParseTaskMemoOrTable(out.tables[k]);
+    if(!parsed||parsed->rows.size()!=expected)return std::nullopt;
+    size_t j=0;
+    for(const auto& row:source.rows){
+      const bool complete=row[3]=="完了"||row[3]=="対応済み";
+      if(complete==(k==1)&&parsed->rows[j++]!=row)return std::nullopt;
+    }
+  }
+  return out;
+}
+
 // A separate task comparison. A title must be unique on both sides;
 // mutable owner/deadline/status are never used as identities or guessed.
 struct TaskComparisonInput {TaskRegister previous,current;};
@@ -1313,12 +1551,14 @@ inline constexpr std::array<View,16> kTaskComparisonLabels={
   "担当変更","期限変更","状態変更","対応変更","補足変更",
   "担当が空欄になった","期限が空欄になった","担当が記入された","期限が記入された"
 };
+inline constexpr std::array<View,2> kTaskRollupLabels={"担当別比較集計","期限別比較集計"};
 struct TaskComparison {
   std::string summary,tsv;
   std::array<std::string,kTaskComparisonLabels.size()> tables;
   std::array<size_t,5> counts{};
   size_t newly_completed=0,completion_removed=0;
   std::array<size_t,9> field_changes{};
+  std::array<std::string,kTaskRollupLabels.size()> rollups;
 };
 inline std::optional<TaskComparison> CompareTaskRegisters(const TaskComparisonInput& input) {
   const auto& before=input.previous.rows;const auto& after=input.current.rows;
@@ -1330,6 +1570,28 @@ inline std::optional<TaskComparison> CompareTaskRegisters(const TaskComparisonIn
   auto complete=[](View status){return status=="完了"||status=="対応済み";};
   constexpr auto& states=kTaskComparisonLabels;
   TaskComparison out;
+  // Owner and deadline are mutable, not identities. Count each side separately;
+  // only an exact unique matched title can contribute to movement columns.
+  struct Group {
+    std::string key;
+    // rows, explicit completion, blank status, blank owner, blank deadline,
+    // exact match, changed, this side only, duplicate held.
+    std::array<std::array<size_t,9>,2> side{};
+    size_t entered=0,left=0,completed_here=0,completion_removed_here=0;
+  };
+  std::array<std::vector<Group>,2> groups;
+  auto group=[&](size_t kind,View key)->Group&{
+    auto& rows=groups[kind];
+    auto it=std::find_if(rows.begin(),rows.end(),[&](const Group& g){return g.key==key;});
+    if(it!=rows.end())return *it;
+    rows.push_back(Group{std::string(key)});return rows.back();
+  };
+  for(size_t kind=0;kind<groups.size();++kind){
+    for(size_t side=0;side<2;++side)for(const auto& row:side==0?before:after){
+      auto& v=group(kind,row[kind+1]).side[side];
+      ++v[0];v[1]+=complete(row[3]);v[2]+=row[3].empty();v[3]+=row[1].empty();v[4]+=row[2].empty();
+    }
+  }
   out.tsv="比較状態\t前回No.\t今回No.\t課題\t完了表記の変化\t変更項目";
   for(size_t j=1;j<kTaskLabels.size();++j){
     out.tsv+="\t前回";out.tsv+=kTaskLabels[j];out.tsv+="\t今回";out.tsv+=kTaskLabels[j];
@@ -1342,6 +1604,20 @@ inline std::optional<TaskComparison> CompareTaskRegisters(const TaskComparisonIn
     const Row* old=a>=0?&before[a]:nullptr;
     const Row* now=b>=0?&after[b]:nullptr;
     const Row& row=old?*old:*now;
+    for(size_t kind=0;kind<groups.size();++kind){
+      const size_t idx=category==0?5:category==1?6:category==4?8:7;
+      if(old)++group(kind,(*old)[kind+1]).side[0][idx];
+      if(now)++group(kind,(*now)[kind+1]).side[1][idx];
+      if(old&&now){
+        if((*old)[kind+1]!=(*now)[kind+1]){
+          ++group(kind,(*old)[kind+1]).left;
+          ++group(kind,(*now)[kind+1]).entered;
+        }
+        auto& current=group(kind,(*now)[kind+1]);
+        if(!complete((*old)[3])&&complete((*now)[3]))++current.completed_here;
+        if(complete((*old)[3])&&!complete((*now)[3]))++current.completion_removed_here;
+      }
+    }
     std::string transition,changed;
     if(old&&now){
       if(!complete((*old)[3])&&complete((*now)[3])){++out.newly_completed;transition="完了表記あり";}
@@ -1402,7 +1678,23 @@ inline std::optional<TaskComparison> CompareTaskRegisters(const TaskComparisonIn
     out.summary+='\n';out.summary+=states[7+i];out.summary+=" "+std::to_string(out.field_changes[i])+"件";
   }
   out.summary+="\n※ 課題名の完全一致かつ双方で一意の行のみ比較。重複、改名、片側のみの行は自動対応付けしません。完了表記は入力値だけを比較し、実際の完了や削除は断定しません。";
+  out.summary+="\n担当別・期限別集計は前回側／今回側の入力行を分け、双方一意の課題だけが集計区分間の移動として数えられます。期限は入力文字列の完全一致で、日付の解釈はしません。";
   out.summary+=details;
+  constexpr std::array<View,9> labels={"入力行数","完了表記","状態空欄","担当空欄","期限空欄","一致行数","変更行数","片側のみ行数","重複保留行数"};
+  for(size_t kind=0;kind<groups.size();++kind){
+    auto& table=out.rollups[kind];
+    table=kind==0?"担当":"期限";table+="\tキー状態";
+    for(size_t side=0;side<2;++side)for(auto label:labels){
+      table+='\t';table+=side==0?"前回":"今回";table+=label;
+    }
+    table+="\t区分に入った一意課題\t区分から出た一意課題\t今回区分で完了表記に変更\t今回区分で完了表記がなくなった";
+    for(const auto& g:groups[kind]){
+      table+='\n';table+=g.key;table+='\t';table+=g.key.empty()?"空欄":"記入";
+      for(const auto& side:g.side)for(auto count:side){table+='\t';table+=std::to_string(count);}
+      for(auto count:{g.entered,g.left,g.completed_here,g.completion_removed_here}){table+='\t';table+=std::to_string(count);}
+    }
+    if(table.size()>32768)return std::nullopt;
+  }
   if(out.summary.size()>32768||out.tsv.size()>32768)return std::nullopt;
   for(const auto& table:out.tables)if(table.size()>32768)return std::nullopt;
   return out;

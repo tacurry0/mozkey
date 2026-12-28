@@ -29,6 +29,8 @@
 #include <QVariant>
 #include <QSignalBlocker>
 #include <utility>
+#include <algorithm>
+#include <vector>
 
 #include "gui/rekey_assist/draft.h"
 #include "gui/rekey_assist/draft_diff.h"
@@ -99,13 +101,13 @@ class DraftDialog final : public QDialog {
     add("task-register", "ラベル付きメモ→課題管理表・共有文");
     add("task-compare", "課題管理表の前回・今回比較");
     add("task-scope", "課題管理表・担当／状態／期限で抽出");
-    add("task-progress", "課題管理表・担当と状態の件数集計");
+    add("task-progress", "課題管理表・担当と状態の件数集計／次回引継ぎ");
     add("task-deadline-extract", "課題管理表・基準日から期限別の行を抽出");
     add("task-reference-date", "課題管理表・基準日で期限を確認");
     add("verification-register", "ラベル付き検証記録→チェックシート・報告");
-    add("verification-compare", "検証表の前回・今回比較");
+    add("verification-compare", "検証表の前回・今回比較／再確認の追跡");
     add("verification-extract", "検証表・判定や記録漏れで行を抽出");
-    add("verification-target", "検証表・対象別の判定と記録漏れ集計");
+    add("verification-target", "検証表・判定集計／次回検証シート");
     add("verification-handoff", "検証記録→対応課題の引継ぎ");
     add("draft-audit", "文章チェック（原文を変更しない）");
     add("glossary", "用語・表記ゆれを一括修正");
@@ -173,7 +175,9 @@ class DraftDialog final : public QDialog {
     task_search_query_->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
     task_search_query_->setMaxLength(80);search_bar->addWidget(task_search_query_,1);
     task_search_group_=new QComboBox;task_search_group_->setObjectName("assistTaskSearchGroup");
-    task_search_group_->addItems({QStringLiteral("すべて"),QStringLiteral("標準ルール"),QStringLiteral("AI追加パック"),QStringLiteral("Ollama")});
+    task_search_group_->addItems({QStringLiteral("すべて"),QStringLiteral("標準ルール"),QStringLiteral("AI追加パック"),QStringLiteral("Ollama"),
+      QStringLiteral("文章整形"),QStringLiteral("業務メモ・報告"),QStringLiteral("課題管理"),QStringLiteral("検証記録"),QStringLiteral("翻訳"),QStringLiteral("数値・ID保護")});
+    task_search_group_->setAccessibleName(QStringLiteral("処理の種類・目的"));
     search_bar->addWidget(task_search_group_);search_layout->addLayout(search_bar);
     task_search_list_=new QListWidget;task_search_list_->setObjectName("assistTaskSearchList");
     task_search_list_->setAccessibleName(QStringLiteral("検索した処理方法"));task_search_list_->setMaximumHeight(170);
@@ -616,11 +620,24 @@ class DraftDialog final : public QDialog {
     if(auto* selected=task_search_list_->currentItem())previous=selected->data(Qt::UserRole).toString();
     const QSignalBlocker block(task_search_list_);
     task_search_list_->clear();int row=-1,total=0;
+    struct Hit {QString id,label;int score;};
+    std::vector<Hit> hits;
+    const auto fold=[](const QString& value){return value.normalized(QString::NormalizationForm_KC).toCaseFolded().simplified();};
+    const QString q=fold(task_search_query_->text());
     for(int i=0;i<action_->count();++i){
       const auto id=action_->itemData(i).toString(),label=action_->itemText(i);
       if(!AssistantTaskMatches(id,label,task_search_query_->text(),task_search_group_->currentIndex()))continue;
-      auto* item=new QListWidgetItem(label,task_search_list_);item->setData(Qt::UserRole,id);
-      if(id==previous)row=total;
+      int score=0;
+      if(!q.isEmpty()){
+        const QString name=fold(label),key=fold(id);
+        score=q==key||q==name?4:name.startsWith(q)?3:name.contains(q)?2:key.contains(q)?1:0;
+      }
+      hits.push_back({id,label,score});
+    }
+    std::stable_sort(hits.begin(),hits.end(),[](const Hit& a,const Hit& b){return a.score>b.score;});
+    for(const auto& hit:hits){
+      auto* item=new QListWidgetItem(hit.label,task_search_list_);item->setData(Qt::UserRole,hit.id);
+      if(hit.id==previous)row=total;
       ++total;
     }
     // A filtered result is never chosen automatically; only list focus.
@@ -810,17 +827,17 @@ class DraftDialog final : public QDialog {
     } else if(action_->currentData().toString()=="task-scope"){
       status_->setText(QStringLiteral("先頭に「抽出担当：高橋」「抽出状態：未着手」など指定する欄だけ記入。抽出課題・抽出担当・抽出期限・抽出状態に対応し、指定欄が空なら実際の空欄を抽出します。次の行から課題メモまたは見出し付きTSVを貼り付けます。"));
     } else if(action_->currentData().toString()=="task-progress"){
-      status_->setText(QStringLiteral("課題メモまたは見出し付きTSVを貼り付けてください。入力された担当・状態の完全一致で行数を集計します。空欄・完了表記・その他の状態を分け、元の行番号も表示します。課題名の重複も別行のまま数えます。"));
+      status_->setText(QStringLiteral("課題メモまたは見出し付きTSVを貼り付けてください。入力された担当・状態の完全一致で行数を集計します。空欄・完了表記・その他の状態を分け、元の行番号も表示します。課題名の重複も別行のまま数えます。次回引継ぎ用・完了表記ありの保管用・元行対応表も作成できます。"));
     } else if(action_->currentData().toString()=="task-deadline-extract"){
       status_->setText(QStringLiteral("先頭に「基準日：2026/12/28」のように年月日を記入。必要なら続く行に「抽出担当：高橋」「抽出状態：未着手」など完全一致の条件を指定し、その下に課題メモまたは見出し付きTSVを貼り付けます。条件指定なしは全件。期限分類から元No.と全項目を抽出します。"));
     } else if(action_->currentData().toString()=="task-reference-date"){
-      status_->setText(QStringLiteral("1行目に「基準日：2026/12/28」など年・月・日を記入し、次の行から課題メモまたは見出し付きTSVを貼り付けてください。基準日より前、同日、翌日～7日、8日以降、未確定、空欄、完了表記を分けます。実際の完了や営業日は推定しません。"));
+      status_->setText(QStringLiteral("1行目に「基準日：2026/12/28」など年・月・日を記入し、次の行から課題メモまたは見出し付きTSVを貼り付けてください。基準日より前、同日、翌日～7日、8日以降、未確定、空欄、完了表記を分けます。担当別の期限集計と優先確認候補表も作成します。実際の完了や営業日は推定しません。"));
     } else if(action_->currentData().toString()=="task-compare"){
-      status_->setText(QStringLiteral("【前回】【今回】の各行の下に課題メモまたは見出し付きTSVを貼り付けてください。課題名が完全一致して双方で一意の行だけを比較。変更・片側・重複に加え、担当・期限・状態・対応・補足の変更、担当／期限が空欄または記入された行、完了表記の変化を元No.付きTSVで抽出できます。"));
+      status_->setText(QStringLiteral("【前回】【今回】の各行の下に課題メモまたは見出し付きTSVを貼り付けてください。課題名が完全一致して双方で一意の行だけを比較。変更・片側・重複に加え、担当・期限・状態・対応・補足の変更、担当／期限が空欄または記入された行、完了表記の変化を元No.付きTSVで抽出できます。担当・期限別の前回／今回集計と一意課題の移動も確認できます。"));
     } else if(action_->currentData().toString()=="verification-extract"){
       status_->setText(QStringLiteral("検証メモまたは見出し付きTSVを貼り付けます。必要なら先頭の行に「抽出対象：PC-001」「抽出検証条件：社内接続」「抽出検証項目：確認」など、完全一致の条件を指定します。判定・記録漏れ・次の対応から抽出種類を選べます。元No.と全項目を保持し、合否は推定しません。"));
     } else if(action_->currentData().toString()=="verification-target"){
-      status_->setText(QStringLiteral("検証メモまたは見出し付き検証TSVを貼り付けます。対象が完全一致する行ごとに6種類の判定・期待結果空欄・合否表記ありで結果や根拠空欄・次の対応の記載件数を集計し、元行番号を残します。合否は推定しません。"));
+      status_->setText(QStringLiteral("検証メモまたは見出し付き検証TSVを貼り付けます。対象や検証条件ごとの判定・記録漏れを集計します。全件または再確認候補だけの次回検証シートと、元記録の対応表も選べます。前回の結果・判定・根拠・対応・備考は次回へ引き継ぎません。"));
     } else if(action_->currentData().toString()=="verification-handoff"){
       status_->setText(QStringLiteral("検証メモまたは見出し付き検証TSVを貼り付けます。「次の対応」が明記された行だけを課題メモ・Excel用課題表に転記。元の検証番号、対象、条件、入力判定を保持し、担当・期限・状態は推定しません。"));
     } else if(action_->currentData().toString()=="verification-compare"){
@@ -1299,12 +1316,23 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("入力値だけで抽出しました。各分類は重複する場合があります。元No.を保持し、0行の場合は見出しのみです。Excelは貼り付け先を文字列形式にしてください。"));return;
     }
     if(task_=="verification-target"){
-      if(candidates.size()!=2){Invalidate();return;}
+      const int base=2+static_cast<int>(structured_notes::kVerificationMatrixLabels.size());
+      if(candidates.size()!=base&&candidates.size()!=base+static_cast<int>(structured_notes::kVerificationRetestLabels.size())){Invalidate();return;}
       variations_->addItem(QStringLiteral("対象別の検証集計（共有文）"),candidates.at(0));
-      variations_->addItem(QStringLiteral("対象別の検証集計TSV"),candidates.at(1));variations_->show();
+      variations_->addItem(QStringLiteral("対象別の検証集計TSV"),candidates.at(1));
+      for(size_t i=0;i<structured_notes::kVerificationMatrixLabels.size();++i){
+        const auto label=structured_notes::kVerificationMatrixLabels[i];
+        const auto& value=candidates.at(static_cast<qsizetype>(i)+2);
+        variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size()))+QStringLiteral(" TSV（%1区分）").arg(value.count(QChar('\n'))),value);
+      }
+      for(int i=base;i<candidates.size();++i){
+        const auto label=structured_notes::kVerificationRetestLabels[i-base];const auto& value=candidates.at(i);
+        variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size()))+QStringLiteral(" TSV（%1行）").arg(value.count(QChar('\n'))),value);
+      }
+      variations_->show();
       target_->setReadOnly(true);target_->setPlainText(candidates.front());
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
-      status_->setText(QStringLiteral("入力値だけを集計しました。原文の合否は判断しません。コピー用です。Excelは貼り付け先を文字列形式にしてください。"));return;
+      status_->setText(candidates.size()==base?QStringLiteral("集計を作成しました。次回検証用TSVは出力上限または安全条件により表示していません。Excelは貼り付け先を文字列形式にしてください。"):QStringLiteral("対象・条件の入力値で集計。次回検証用TSVには項目・対象・条件・期待結果だけを転記し、結果・判定・根拠・対応・備考は空欄にします。元記録は別の対応表です。Excelは貼り付け先を文字列形式にしてください。"));return;
     }
     if(task_=="verification-handoff"){
       if(candidates.size()!=1&&candidates.size()!=3){Invalidate();return;}
@@ -1327,12 +1355,17 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("入力値の完全一致で抽出しました。元No.を保持し、0行は見出しだけです。Excelは貼り付け先を文字列形式にしてください。"));return;
     }
     if(task_=="task-progress"){
-      if(candidates.size()!=2){Invalidate();return;}
+      if(candidates.size()!=2&&candidates.size()!=2+static_cast<int>(structured_notes::kTaskCarryForwardLabels.size())){Invalidate();return;}
       variations_->addItem(QStringLiteral("担当・状態別の件数（共有文）"),candidates.at(0));
-      variations_->addItem(QStringLiteral("担当・状態別集計TSV"),candidates.at(1));variations_->show();
+      variations_->addItem(QStringLiteral("担当・状態別集計TSV"),candidates.at(1));
+      for(int i=2;i<candidates.size();++i){
+        const auto label=structured_notes::kTaskCarryForwardLabels[i-2];const auto& value=candidates.at(i);
+        variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size()))+QStringLiteral(" TSV（%1行）").arg(value.count(QChar('\n'))),value);
+      }
+      variations_->show();
       target_->setReadOnly(true);target_->setPlainText(candidates.front());
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
-      status_->setText(QStringLiteral("入力行の件数を集計しました。実際の完了状態は推定しません。原文は変更しません。Excelは貼り付け先を文字列形式にしてください。"));return;
+      status_->setText(candidates.size()==2?QStringLiteral("入力行の件数を集計しました。次回引継ぎTSVは出力上限または安全条件により表示していません。原文は変更しません。"):QStringLiteral("状態が完全一致で「完了」「対応済み」の行だけ別保管用へ分け、その他は次回用へ全項目を保持します。実際の完了は推定しません。原文は変更しません。Excelは文字列形式にしてください。"));return;
     }
     if(task_=="task-deadline-extract"){
       if(candidates.size()!=static_cast<int>(structured_notes::kTaskDeadlineLabels.size())){Invalidate();return;}
@@ -1346,18 +1379,22 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("指定された抽出条件と年月日で分類しました。完了表記は別分類、0行は見出しのみ。Excelは貼り付け先を文字列形式にしてください。"));return;
     }
     if(task_=="task-reference-date"){
-      if(candidates.size()!=2){Invalidate();return;}
+      if(candidates.size()!=4){Invalidate();return;}
       variations_->addItem(QStringLiteral("基準日別の期限確認（共有文）"),candidates.at(0));
-      variations_->addItem(QStringLiteral("全件期限確認TSV"),candidates.at(1));variations_->show();
+      variations_->addItem(QStringLiteral("全件期限確認TSV"),candidates.at(1));
+      variations_->addItem(QStringLiteral("担当別期限集計TSV（%1区分）").arg(candidates.at(2).count(QChar('\n'))),candidates.at(2));
+      variations_->addItem(QStringLiteral("担当別優先確認候補TSV（%1行）").arg(candidates.at(3).count(QChar('\n'))),candidates.at(3));variations_->show();
       target_->setReadOnly(true);target_->setPlainText(candidates.front());
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
-      status_->setText(QStringLiteral("明記した基準日から暦日で比較しました。完了表記・未確定を区別します。原文は変更しません。Excelは貼り付け先を文字列形式にしてください。"));return;
+      status_->setText(QStringLiteral("明記した基準日から暦日で比較しました。担当別集計と基準日以前・翌日～7日の候補を確認できます。実際の未完了は断定しません。原文は変更しません。Excelは貼り付け先を文字列形式にしてください。"));return;
     }
     if(task_=="verification-compare"||task_=="task-compare"){
       const bool verification=task_=="verification-compare";
       const size_t categories=verification?structured_notes::kVerificationComparisonLabels.size():structured_notes::kTaskComparisonLabels.size();
-      const size_t rollups=verification?structured_notes::kVerificationRollupLabels.size():0;
-      if(candidates.size()!=2+static_cast<int>(categories+rollups)){Invalidate();return;}
+      const size_t rollups=verification?structured_notes::kVerificationRollupLabels.size():structured_notes::kTaskRollupLabels.size();
+      const int base=2+static_cast<int>(categories+rollups);
+      const int follow_count=verification?static_cast<int>(structured_notes::kVerificationFollowupTrackingLabels.size()):0;
+      if(candidates.size()!=base&&candidates.size()!=base+follow_count){Invalidate();return;}
       variations_->addItem(QStringLiteral("比較結果（変更・片側・重複）"),candidates.at(0));
       variations_->addItem(QStringLiteral("全件比較TSV"),candidates.at(1));
       for(size_t i=0;i<categories;++i){
@@ -1366,14 +1403,18 @@ class DraftDialog final : public QDialog {
         variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size()))+QStringLiteral(" TSV（%1行）").arg(value.count(QChar('\n'))),value);
       }
       for(size_t i=0;i<rollups;++i){
-        const auto label=structured_notes::kVerificationRollupLabels[i];
+        const auto label=verification?structured_notes::kVerificationRollupLabels[i]:structured_notes::kTaskRollupLabels[i];
         const auto& value=candidates.at(static_cast<qsizetype>(categories+i)+2);
         variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size()))+QStringLiteral(" TSV（%1区分）").arg(value.count(QChar('\n'))),value);
+      }
+      for(int i=base;i<candidates.size();++i){
+        const auto label=structured_notes::kVerificationFollowupTrackingLabels[i-base];const auto& value=candidates.at(i);
+        variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size()))+QStringLiteral(" TSV（%1行）").arg(value.count(QChar('\n'))),value);
       }
       variations_->show();
       target_->setReadOnly(true);target_->setPlainText(candidates.front());
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
-      status_->setText(verification?QStringLiteral("完全一致キーのみ比較。項目別変更は重複あり。合否表記ありで結果・根拠が空欄になった組合せを記録漏れ候補として表示し、実際の合否は推定しません。Excel用は文字列形式へ。原文は変更しません。"):QStringLiteral("完全一致キーのみ比較。項目別の変更は重複して含まれます。空欄の変化を事実の未割当・期限廃止とは断定しません。Excel用は文字列形式へ。原文は変更しません。"));return;
+      status_->setText(verification?QStringLiteral("完全一致キーのみ比較。項目別変更は重複あり。合否表記ありで結果・根拠が空欄になった組合せを記録漏れ候補として表示し、実際の合否は推定しません。Excel用は文字列形式へ。原文は変更しません。")+(candidates.size()==base?QStringLiteral(" 再確認追跡TSVは出力上限または安全条件により表示していません。"):QStringLiteral(" 再確認追跡では期待結果変更・記録漏れ・重複／片側を区別します。")):QStringLiteral("完全一致キーのみ比較。項目別の変更は重複して含まれます。担当・期限別集計は各側の入力行を分離します。空欄や移動は実際の割当・期限廃止とは断定しません。Excel用は文字列形式へ。原文は変更しません。"));return;
     }
     if(task_=="task-register"||task_=="verification-register"){
       if(candidates.size()!=2&&candidates.size()!=3&&!(task_=="task-register"&&candidates.size()==4)){Invalidate();return;}

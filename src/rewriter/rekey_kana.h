@@ -300,7 +300,7 @@ struct CollapsedGrammarUnit {
 std::optional<Suggestion> RepairCollapsedRepeatedAction(
     std::string_view typed,std::string_view native,
     std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary);
-enum class CollapsedCaseRole {kNominal,kParticle,kPredicate};
+enum class CollapsedCaseRole {kNominal,kParticle,kPredicate,kConnective};
 class CollapsedCaseWitness {
  public:
   virtual ~CollapsedCaseWitness()=default;
@@ -312,6 +312,27 @@ class CollapsedCaseWitness {
 std::optional<Suggestion> RepairCollapsedRepeatedCasePhrase(
     std::string_view typed,std::string_view native,
     std::span<const CollapsedGrammarUnit> units,const CollapsedCaseWitness& witness);
+// One exact duplicated case marker, including marked suffixes inside a
+// single native conversion boundary. Complete predicate and independent
+// noun, marker, predicate witnesses are required. Reversible preview is
+// opt-in, and only a proven single reading deletion can qualify.
+std::optional<Suggestion> RepairCollapsedDuplicateParticle(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,const CollapsedCaseWitness& witness,
+    bool allow_reversible_preview=false);
+// A repeated inter-clause connective between independently witnessed
+// completed predicates, optionally with one or two exact noun+case phrases
+// before the second predicate. Preserve all other units; explicit only.
+std::optional<Suggestion> RepairCollapsedDuplicateConnective(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,const CollapsedCaseWitness& witness);
+// Compare the independently witnessed duplicate repairs over a full
+// native multi-segment window. All output is explicit; conflicting repairs
+// are declined rather than picking one.
+std::optional<Suggestion> RepairNativeBoundaryWindow(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,
+    const StemDictionary& dictionary,const CollapsedCaseWitness& witness);
 // The optional reversible-marker path is only for ordinary native kana
 // input with the exact independent marker proof. Mixed prefixes retain
 // explicit selection; the default deliberately preserves that behavior.

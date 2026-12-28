@@ -137,9 +137,20 @@ bool IsLocalRule(const QString& task) {
 bool AssistantTaskMatches(const QString& id,const QString& label,
                           const QString& query,int group) {
   if(id.isEmpty()||id.size()>100||label.isEmpty()||label.size()>240||
-     query.size()>80||group<0||group>3)return false;
+     query.size()>80||group<0||group>9)return false;
   const int lane=IsLocalRule(id)?1:(id.startsWith("ollama-")?3:2);
-  if(group!=0&&group!=lane)return false;
+  if(group>=1&&group<=3&&group!=lane)return false;
+  const bool translation=id=="ja"||id=="en"||id=="tw"||id=="ko"||
+      (FindOllamaTask(id.toStdString())&&(id.endsWith("-ja")||id.endsWith("-en")||id.endsWith("-tw")||id.endsWith("-ko")));
+  const bool notes=id=="work-report"||id=="meeting-notes"||id=="quick-reply"||id=="mail"||
+      id=="ollama-mail"||id=="ollama-protected-mail"||id=="ollama-protected-bullets";
+  const bool tasks=id.startsWith("task-")&&IsLocalRule(id);
+  const bool checks=id.startsWith("verification-")&&IsLocalRule(id);
+  const bool prose=!translation&&!notes&&!tasks&&!checks&&
+      (IsLocalRule(id)||FindOllamaTask(id.toStdString())||
+       QStringList{"proof","grammar","polish","polite","honor","casual","short","summary","expand","continue","bullets"}.contains(id));
+  if((group==4&&!prose)||(group==5&&!notes)||(group==6&&!tasks)||(group==7&&!checks)||
+     (group==8&&!translation)||(group==9&&!OllamaTaskProtectsValues(id.toStdString())))return false;
   QString alias;
   if(id=="fix")alias=QStringLiteral("誤字 脱字 表記 校正");
   else if(id=="request")alias=QStringLiteral("敬語 丁寧 依頼 お願い");
@@ -148,14 +159,14 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   else if(id=="quick-reply")alias=QStringLiteral("返信 チャット 受領 日程調整");
   else if(id=="task-deadline-extract")alias=QStringLiteral("課題 タスク 台帳 期限 基準日 期日 抽出 今日 期限別");
   else if(id=="task-scope")alias=QStringLiteral("課題 タスク 台帳 担当 状態 期限 条件 抽出 絞り込み 引継ぎ");
-  else if(id=="task-progress")alias=QStringLiteral("課題 タスク チケット 台帳 担当 状態 件数 進捗 集計");
+  else if(id=="task-progress")alias=QStringLiteral("課題 タスク チケット 台帳 担当 状態 件数 進捗 集計 引継ぎ 次回 完了 保管 アーカイブ");
   else if(id=="task-reference-date")alias=QStringLiteral("課題 タスク チケット 台帳 期限 基準日 日数 期日 進捗");
   else if(id=="task-compare")alias=QStringLiteral("課題 タスク チケット 台帳 前回 今回 差分 比較 進捗 完了");
   else if(id=="task-register")alias=QStringLiteral("チケット タスク 課題 台帳 管理");
   else if(id=="verification-extract")alias=QStringLiteral("検証 不合格 未実施 判定 抽出 記録漏れ 証跡 対応");
-  else if(id=="verification-target")alias=QStringLiteral("検証 対象 判定 件数 集計 結果 根拠 チェックシート");
+  else if(id=="verification-target")alias=QStringLiteral("検証 対象 判定 件数 集計 結果 根拠 チェックシート 再検証 次回検証 ひな形");
   else if(id=="verification-handoff")alias=QStringLiteral("検証 対応 課題 台帳 引継ぎ 転記 作業 チェックシート");
-  else if(id=="verification-compare")alias=QStringLiteral("検証 前回 今回 比較 差分 再検証 チェックシート");
+  else if(id=="verification-compare")alias=QStringLiteral("検証 前回 今回 比較 差分 再検証 チェックシート 再確認 追跡 基準変更");
   else if(id=="verification-register")alias=QStringLiteral("検証 合否 チェックシート 証拠 点検");
   else if(id=="draft-audit")alias=QStringLiteral("点検 チェック 原文");
   else if(id=="glossary")alias=QStringLiteral("用語 辞書 表記 統一 置換");
@@ -166,6 +177,8 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   else if(id=="tw"||id.endsWith("-tw"))alias=QStringLiteral("台湾 華語 繁体字 中国語 臺灣");
   else if(id=="ko"||id.endsWith("-ko"))alias=QStringLiteral("韓国語 ハングル Korean");
   const auto fold=[](const QString& s){return s.normalized(QString::NormalizationForm_KC).toCaseFolded().simplified();};
+  if(translation)alias+=QStringLiteral(" 翻訳 言語");
+  if(OllamaTaskProtectsValues(id.toStdString()))alias+=QStringLiteral(" 保護 英数字 識別子 数値 ID 業務");
   const QString haystack=fold(id+" "+label+" "+alias);
   for(const auto& token:fold(query).split(' ',Qt::SkipEmptyParts))
     if(!haystack.contains(token))return false;
@@ -322,6 +335,22 @@ QStringList Suggestions(const QString& task, const QString& source) {
       if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
       answers<<candidate;
     }
+    for(const auto& value:result->matrices){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
+    // The existing matrices remain available if an additional export
+    // would exceed the established size or preview-safety policy.
+    if(const auto retest=structured_notes::VerificationRetestReport(*parsed);retest){
+      QStringList extra;
+      for(const auto& value:retest->tables){
+        const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+        if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value){extra.clear();break;}
+        extra<<candidate;
+      }
+      if(extra.size()==static_cast<qsizetype>(structured_notes::kVerificationRetestLabels.size()))answers.append(extra);
+    }
     return answers;
   }
   if(task=="verification-handoff"){
@@ -392,6 +421,15 @@ QStringList Suggestions(const QString& task, const QString& source) {
       if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
       answers<<candidate;
     }
+    if(const auto carry=structured_notes::TaskCarryForwardReport(*parsed);carry){
+      QStringList extra;
+      for(const auto& value:carry->tables){
+        const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+        if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value){extra.clear();break;}
+        extra<<candidate;
+      }
+      if(extra.size()==static_cast<qsizetype>(structured_notes::kTaskCarryForwardLabels.size()))answers.append(extra);
+    }
     return answers;
   }
   if(task=="task-deadline-extract"){
@@ -436,7 +474,7 @@ QStringList Suggestions(const QString& task, const QString& source) {
     const auto result=structured_notes::TaskReferenceDateReport(*parsed);
     if(!result)return {};
     QStringList answers;
-    for(const auto& value:{result->summary,result->tsv}){
+    for(const auto& value:{result->summary,result->tsv,result->owner_tsv,result->priority_tsv}){
       const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
       if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
       answers<<candidate;
@@ -463,6 +501,11 @@ QStringList Suggestions(const QString& task, const QString& source) {
       answers<<candidate;
     }
     for(const auto& value:result->tables){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
+    for(const auto& value:result->rollups){
       const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
       if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
       answers<<candidate;
@@ -497,6 +540,15 @@ QStringList Suggestions(const QString& task, const QString& source) {
       const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
       if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
       answers<<candidate;
+    }
+    if(const auto follow=structured_notes::TrackVerificationFollowup(*parsed);follow){
+      QStringList extra;
+      for(const auto& value:follow->tables){
+        const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+        if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value){extra.clear();break;}
+        extra<<candidate;
+      }
+      if(extra.size()==static_cast<qsizetype>(structured_notes::kVerificationFollowupTrackingLabels.size()))answers.append(extra);
     }
     return answers;
   }

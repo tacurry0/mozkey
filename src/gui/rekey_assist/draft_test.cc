@@ -19,6 +19,30 @@ TEST(DraftTest, AssistantTaskSearchUsesOnlyActionMetadata) {
   EXPECT_FALSE(AssistantTaskMatches("","","",0));
 }
 
+TEST(DraftTest, AssistantPurposeFiltersRealTasksAndBusinessTerms) {
+  EXPECT_TRUE(AssistantTaskMatches("fix","表記・誤字の確認","",4));
+  EXPECT_TRUE(AssistantTaskMatches("ollama-protected","業務文校正","英数字",4));
+  EXPECT_TRUE(AssistantTaskMatches("quick-reply","業務チャット返信","",5));
+  EXPECT_TRUE(AssistantTaskMatches("ollama-protected-mail","業務メール","ID",5));
+  EXPECT_TRUE(AssistantTaskMatches("task-progress","課題管理表","次回　保管",6));
+  EXPECT_FALSE(AssistantTaskMatches("verification-handoff","検証→課題引継ぎ","",6));
+  EXPECT_TRUE(AssistantTaskMatches("verification-compare","検証表","再確認 追跡",7));
+  EXPECT_FALSE(AssistantTaskMatches("task-progress","課題管理表","",7));
+  EXPECT_TRUE(AssistantTaskMatches("ollama-protected-from-en-tw","英文業務翻訳","台湾 ID",8));
+  EXPECT_TRUE(AssistantTaskMatches("en","翻訳 / English","英語",8));
+  EXPECT_FALSE(AssistantTaskMatches("ollama-summary","要約","",8));
+  EXPECT_TRUE(AssistantTaskMatches("ollama-protected-mail","業務メール","識別子",9));
+  EXPECT_FALSE(AssistantTaskMatches("ollama-mail","業務メール","",9));
+  EXPECT_FALSE(AssistantTaskMatches("invented-task","検証","",7));
+  EXPECT_FALSE(AssistantTaskMatches("fix","誤字","",10));
+  for(const auto& task:kOllamaTasks){
+    const auto id=QString::fromUtf8(task.id.data(),static_cast<qsizetype>(task.id.size()));
+    const auto label=QString::fromUtf8(task.label.data(),static_cast<qsizetype>(task.label.size()));
+    EXPECT_EQ(AssistantTaskMatches(id,label,"",9),task.protect_values);
+    EXPECT_EQ(AssistantTaskMatches(id,label,"",8),label.contains("翻訳"));
+  }
+}
+
 TEST(DraftTest, ExplicitRequestVariants) {
   const auto options = Suggestions("request", "確認お願いします。");
   ASSERT_EQ(options.size(), 3);
@@ -701,7 +725,7 @@ TEST(DraftTest, VerificationRunComparisonIsExactAndReadOnlyData) {
   ASSERT_TRUE(IsLocalRule("verification-compare"));
   EXPECT_TRUE(AssistantTaskMatches("verification-compare","検証表の前回・今回比較","差分",1));
   const auto out=Suggestions("verification-compare",input);
-  ASSERT_EQ(out.size(),27);
+  ASSERT_EQ(out.size(),32);
   EXPECT_TRUE(out[0].contains("変更あり 1件"));
   EXPECT_TRUE(out[0].contains("比較保留 3行"));
   EXPECT_TRUE(out[0].contains("判定：前回「NG」 → 今回「OK」"));
@@ -724,7 +748,7 @@ TEST(DraftTest, VerificationRunComparisonIsExactAndReadOnlyData) {
 
 TEST(DraftTest, VerificationComparisonExtractsEveryExactCategory) {
   const auto input=QStringLiteral("【前回】\n検証項目\t対象\t判定\t根拠\n一致\t001\tOK\t007\n変更\t001\tNG\t008\n前回のみ\t002\t保留\t\n重複\t001\tOK\t\n重複\t001\tNG\t\n【今回】\n検証項目\t対象\t判定\t根拠\n変更\t001\tOK\t009\n今回のみ\t003\t未実施\t\n重複\t001\tOK\t\n一致\t001\tOK\t007");
-  const auto out=Suggestions("verification-compare",input);ASSERT_EQ(out.size(),27);
+  const auto out=Suggestions("verification-compare",input);ASSERT_EQ(out.size(),32);
   EXPECT_TRUE(out[2].contains("一致\t1\t4\t一致\t001"));
   EXPECT_TRUE(out[3].contains("変更あり\t2\t1\t変更\t001"));
   EXPECT_TRUE(out[4].contains("前回のみ\t3\t\t前回のみ\t002"));
@@ -735,7 +759,7 @@ TEST(DraftTest, VerificationComparisonExtractsEveryExactCategory) {
 
 TEST(DraftTest, VerificationComparisonClassifiesExplicitVerdictTransitions) {
   const auto input=QStringLiteral("【前回】\n検証項目\t判定\nA\t合格\nB\tNG\nC\t未実施\nD\t\nE\tOK\nF\t保留\nG\tOK\n不変\tNG\n重複\tNG\n重複\tOK\n【今回】\n検証項目\t判定\nA\tNG\nB\t合格\nC\tOK\nD\t不合格\nE\t要確認\nF\t未実施\nG\t合格\n不変\tNG\n重複\t合格");
-  const auto out=Suggestions("verification-compare",input);ASSERT_EQ(out.size(),27);
+  const auto out=Suggestions("verification-compare",input);ASSERT_EQ(out.size(),32);
   for(int i=7;i<14;++i){
     EXPECT_EQ(out[i].count(QChar('\n')),1);
     EXPECT_TRUE(out[i].contains(QStringLiteral("変更あり\t%1\t%1\t%2").arg(i-6).arg(QChar(static_cast<char>('A'+i-7)))));
@@ -749,7 +773,7 @@ TEST(DraftTest, VerificationComparisonClassifiesExplicitVerdictTransitions) {
 
 TEST(DraftTest, VerificationComparisonExtractsNewEvidenceGapsAndFilledCells) {
   const auto input=QStringLiteral("【前回】\n検証項目\t対象\t期待結果\t実際の結果\t判定\t根拠\t次の対応\t備考\n消えた\t001\t可\t可\tOK\t007\t確認\t旧\n初めての判定\t002\t可\t\t未実施\t\t\t\n記入\t003\t可\t\tNG\t\t\t\n保留\t004\t可\t\tOK\t\t\t\n重複\t005\t可\t可\tOK\t007\t\t\n重複\t005\t可\t可\tOK\t007\t\t\n【今回】\n検証項目\t対象\t期待結果\t実際の結果\t判定\t根拠\t次の対応\t備考\n初めての判定\t002\t可\t\tNG\t\t\t\n消えた\t001\t接続可\t\tOK\t\t再確認\t新\n記入\t003\t可\t不可\tNG\t009\t\t\n保留\t004\t可\t\t保留\t\t\t\n重複\t005\t可\t\tOK\t\t\t");
-  const auto out=Suggestions("verification-compare",input);ASSERT_EQ(out.size(),27);
+  const auto out=Suggestions("verification-compare",input);ASSERT_EQ(out.size(),32);
   EXPECT_TRUE(out[0].contains("合否表記あり・結果空欄が新規発生 2件"));
   EXPECT_TRUE(out[0].contains("合否表記あり・根拠空欄が新規発生 2件"));
   EXPECT_EQ(out[14].count(QChar('\n')),1);
@@ -773,7 +797,7 @@ TEST(DraftTest, VerificationComparisonExtractsNewEvidenceGapsAndFilledCells) {
 
 TEST(DraftTest, VerificationComparisonRollupRetainsExactGroupIdentityAndRows) {
   const auto input=QStringLiteral("【前回】\n検証項目\t対象\t検証条件\t実際の結果\t判定\t根拠\n接続\t001\t社内\t可\tOK\t007\n接続\t001\t社外\t\tNG\t\n重複\t001\t社内\t可\tOK\t007\n重複\t001\t社内\t可\tOK\t007\n空欄\t\t\t\t\t\n文字\t（空欄）\t\t\t要確認\t\n【今回】\n検証項目\t対象\t検証条件\t実際の結果\t判定\t根拠\n接続\t001\t社内\t不可\tNG\t\n接続\t001\t社外\t可\tOK\t009\n重複\t001\t社内\t可\tOK\t007\n新規\t002\t社外\t\t未実施\t\n空欄\t\t\t\t\t\n文字\t（空欄）\t\t\t要確認\t");
-  const auto out=Suggestions("verification-compare",input);ASSERT_EQ(out.size(),27);
+  const auto out=Suggestions("verification-compare",input);ASSERT_EQ(out.size(),32);
   EXPECT_TRUE(out[25].startsWith("対象\tキー状態\t前回入力行数"));
   EXPECT_TRUE(out[26].startsWith("検証条件\tキー状態\t前回入力行数"));
   EXPECT_TRUE(out[25].contains("\n001\t記入\t4\t3\t1\t0\t0\t1\t1\t3\t2\t1\t0\t0\t0\t1\t0\t2\t0\t0\t3\t1\t1\t0\t1"));
@@ -783,11 +807,28 @@ TEST(DraftTest, VerificationComparisonRollupRetainsExactGroupIdentityAndRows) {
 }
 
 
+TEST(DraftTest, VerificationFollowupTrackingRespectsEvidenceAndAmbiguousKeys) {
+  const auto input=QStringLiteral("【前回】\n検証項目\t対象\t検証条件\t期待結果\t実際の結果\t判定\t根拠\n解消表記\t001\t社内\t可\t不可\tNG\t007\n基準変更\t001\t社内\t旧\t\t要確認\t\n継続\t001\t社内\t可\t不可\tNG\t008\n欠落\t002\t社内\t可\t\t未実施\t\n重複\t003\t社内\t可\t不可\tNG\t007\n重複\t003\t社内\t可\t不可\tNG\t008\n新規候補\t004\t社内\t可\t可\tOK\t009\n【今回】\n検証項目\t対象\t検証条件\t期待結果\t実際の結果\t判定\t根拠\n継続\t001\t社内\t可\t可\tOK\t\n解消表記\t001\t社内\t可\t可\tOK\t009\n基準変更\t001\t社内\t新\t可\tOK\t009\n重複\t003\t社内\t可\t不可\tNG\t009\n新規候補\t004\t社内\t可\t不可\tNG\t009\n今回のみ\t005\t社外\t可\t\t未実施\t");
+  const auto out=Suggestions("verification-compare",input);ASSERT_EQ(out.size(),32);
+  EXPECT_TRUE(out[27].contains("前回再確認・今回合格記録あり\t1\t2\t期待結果一致"));
+  EXPECT_FALSE(out[27].contains("基準変更"));EXPECT_FALSE(out[27].contains("継続"));
+  EXPECT_TRUE(out[28].contains("前回再確認・継続確認候補\t2\t3\t期待結果変更"));
+  EXPECT_TRUE(out[28].contains("前回再確認・継続確認候補\t3\t1\t今回も記録上の再確認候補"));
+  EXPECT_TRUE(out[28].contains("根拠未記入"));
+  EXPECT_TRUE(out[29].contains("前回再確認・対応保留\t4\t\t今回に一致行なし"));
+  EXPECT_TRUE(out[29].contains("前回再確認・対応保留\t5\t\t重複キー"));
+  EXPECT_TRUE(out[29].contains("前回再確認・対応保留\t6\t\t重複キー"));
+  EXPECT_TRUE(out[30].contains("今回のみ再確認候補\t7\t5\t前回は記録上の再確認対象外"));
+  EXPECT_TRUE(out[30].contains("今回のみ再確認候補\t\t6\t前回に一致行なし"));
+  EXPECT_TRUE(out[31].contains("今回再確認・対応保留\t\t4\t重複キー"));
+  EXPECT_TRUE(out[27].contains("\t007\t")&&out[27].contains("\t009\t"));
+}
+
 TEST(DraftTest, TaskRegisterComparisonPreservesExactValuesAndAmbiguity) {
   const auto input=QStringLiteral("【前回】\n課題\t担当\t期限\t状態\n端末確認\t001\t2026/12/29\t未着手\n重複\t001\t\t完了\n重複\t002\t\t未着手\n【今回】\n課題：端末確認\n担当：003\n期限：2027/1/4\n状態：完了\n課題：重複\n状態：完了");
   ASSERT_TRUE(IsLocalRule("task-compare"));
   EXPECT_TRUE(AssistantTaskMatches("task-compare","課題管理表の前回・今回比較","差分",1));
-  const auto out=Suggestions("task-compare",input);ASSERT_EQ(out.size(),18);
+  const auto out=Suggestions("task-compare",input);ASSERT_EQ(out.size(),20);
   EXPECT_TRUE(out[0].contains("変更あり 1件"));
   EXPECT_TRUE(out[0].contains("重複課題・比較保留 3行"));
   EXPECT_TRUE(out[0].contains("完了表記に変更 1件"));
@@ -802,7 +843,7 @@ TEST(DraftTest, TaskRegisterComparisonPreservesExactValuesAndAmbiguity) {
 
 TEST(DraftTest, TaskComparisonExtractsCompletionTransitionsAndOriginalRows) {
   const auto input=QStringLiteral("【前回】\n課題\t担当\t期限\t状態\n確認\t001\t2026/12/29\t未着手\n再確認\t002\t\t完了\n同じ\t007\t\t保留\n前回のみ\t001\t\t\n重複\t001\t\t完了\n重複\t002\t\t未着手\n【今回】\n課題\t担当\t期限\t状態\n再確認\t002\t\t未着手\n確認\t001\t2026/12/29\t対応済み\n同じ\t007\t\t保留\n今回のみ\t003\t\t完了\n重複\t001\t\t完了");
-  const auto out=Suggestions("task-compare",input);ASSERT_EQ(out.size(),18);
+  const auto out=Suggestions("task-compare",input);ASSERT_EQ(out.size(),20);
   EXPECT_TRUE(out[2].contains("一致\t3\t3\t同じ"));
   EXPECT_TRUE(out[4].contains("前回のみ\t4\t\t前回のみ"));
   EXPECT_TRUE(out[5].contains("今回のみ\t\t4\t今回のみ"));
@@ -814,7 +855,7 @@ TEST(DraftTest, TaskComparisonExtractsCompletionTransitionsAndOriginalRows) {
 
 TEST(DraftTest, TaskComparisonExtractsFieldAndBlankChanges) {
   const auto input=QStringLiteral("【前回】\n課題\t担当\t期限\t状態\t対応\t補足\n端末\t001\t2026/12/29\t保留\t確認\t007\n追加記入\t\t\t未着手\t\t\n重複\t001\t\t\t\t\n重複\t002\t\t\t\t\n【今回】\n課題\t担当\t期限\t状態\t対応\t補足\n追加記入\t003\t2027/1/4\t未着手\t\t\n端末\t\t\t完了\t共有\t008\n重複\t003\t\t\t\t");
-  const auto out=Suggestions("task-compare",input);ASSERT_EQ(out.size(),18);
+  const auto out=Suggestions("task-compare",input);ASSERT_EQ(out.size(),20);
   EXPECT_TRUE(out[0].contains("担当変更 2件"));
   EXPECT_TRUE(out[0].contains("期限が空欄になった 1件"));
   for(int i=9;i<=10;++i)EXPECT_EQ(out[i].count(QChar('\n')),2);
@@ -828,6 +869,19 @@ TEST(DraftTest, TaskComparisonExtractsFieldAndBlankChanges) {
     EXPECT_TRUE(out[i].contains("変更あり\t2\t1\t追加記入"));
   }
   EXPECT_TRUE(out[14].contains("001\t\t2026/12/29\t\t保留\t完了"));
+}
+
+TEST(DraftTest, TaskComparisonGroupsMutableFieldsByEachSideWithoutGuessing) {
+  const auto in=QStringLiteral("【前回】\n課題\t担当\t期限\t状態\n移動\t001\t2026/12/29\t未着手\n空欄移動\t\t\t完了\n重複\t001\t\t\n重複\t002\t\t\n文字\t（空欄）\t未確定\t保留\n【今回】\n課題\t担当\t期限\t状態\n空欄移動\t002\t2026/12/30\t未着手\n移動\t\t\t完了\n重複\t003\t\t\n文字\t（空欄）\t未確定\t保留");
+  const auto out=Suggestions("task-compare",in);ASSERT_EQ(out.size(),20);
+  EXPECT_TRUE(out[18].startsWith("担当\tキー状態"));
+  EXPECT_TRUE(out[19].startsWith("期限\tキー状態"));
+  EXPECT_TRUE(out[18].contains("\n001\t記入\t2\t0\t1\t0\t1\t0\t1\t0\t1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t1\t0\t0"));
+  EXPECT_TRUE(out[18].contains("\n\t空欄\t1\t1\t0\t1\t1\t0\t1\t0\t0\t1\t1\t0\t1\t1\t0\t1\t0\t0\t1\t1\t1\t0"));
+  EXPECT_TRUE(out[18].contains("\n（空欄）\t記入\t1"));
+  EXPECT_TRUE(out[19].contains("\n2026/12/30\t記入\t0"));
+  EXPECT_TRUE(out[0].contains("日付の解釈はしません"));
+  EXPECT_TRUE(Suggestions("task-compare",in+"\n補足：＝1").isEmpty());
 }
 
 TEST(DraftTest, VerificationExtractPreservesEverySelectedSourceCellAndIdentity) {
@@ -865,15 +919,43 @@ TEST(DraftTest, VerificationTargetMatrixCountsExactInputRowsAndMissingEvidence) 
   const auto input=QStringLiteral("検証項目\t対象\t期待結果\t実際の結果\t判定\t根拠\t次の対応\n確認\t001\t可\t\tOK\t\t再確認\n確認\t001\t可\t不可\tNG\t証跡\t\n確認\t001\t\t\t未実施\t\t\n確認\t\t\t\t\t\t\n確認\t（空欄）\t可\t\t保留\t\t確認");
   ASSERT_TRUE(IsLocalRule("verification-target"));
   EXPECT_TRUE(AssistantTaskMatches("verification-target","検証表・対象別の判定と記録漏れ集計","根拠",1));
-  const auto out=Suggestions("verification-target",input);ASSERT_EQ(out.size(),2);
+  EXPECT_TRUE(AssistantTaskMatches("verification-target","検証表・判定集計／次回検証シート","次回検証",1));
+  const auto out=Suggestions("verification-target",input);ASSERT_EQ(out.size(),8);
   EXPECT_TRUE(out[0].contains("入力 5行 / 対象の分類 3組"));
   EXPECT_TRUE(out[1].contains("001\t3\t1\t1\t1\t0\t0\t0\t1\t1\t1\t1\t1,2,3"));
   EXPECT_TRUE(out[1].contains("\n\t1\t0\t0\t0\t0\t0\t1\t1\t0\t0\t0\t4"));
   EXPECT_TRUE(out[1].contains("（空欄）\t1\t0\t0\t0\t0\t1\t0\t0\t0\t0\t1\t5"));
   const auto memo=Suggestions("verification-target",QStringLiteral("検証項目：確認\n対象：002\n判定：合格"));
-  ASSERT_EQ(memo.size(),2);EXPECT_TRUE(memo[1].contains("002\t1\t1\t0\t0\t0\t0\t0\t1\t1\t1\t0\t1"));
+  ASSERT_EQ(memo.size(),8);EXPECT_TRUE(memo[1].contains("002\t1\t1\t0\t0\t0\t0\t0\t1\t1\t1\t0\t1"));
   EXPECT_TRUE(Suggestions("verification-target","検証項目：確認\n判定：多分OK").isEmpty());
   EXPECT_TRUE(Suggestions("verification-target","検証項目：確認\n備考：＝1").isEmpty());
+}
+
+TEST(DraftTest, VerificationConditionMatricesPreserveExactObservedCombinations) {
+  const auto input=QStringLiteral("検証項目\t対象\t検証条件\t期待結果\t実際の結果\t判定\t根拠\t次の対応\n接続\t001\t社内\t可\t\tOK\t\t再確認\n復元\t001\t社内\t可\t不可\tNG\t007\t\n接続\t001\t社外\t\t\t未実施\t\t\n接続\t\t\t\t\t\t\t\n接続\t（空欄）\t（空欄）\t可\t\t保留\t\t確認\n接続\t002\t社内\t可\t可\t合格\t009\t");
+  const auto out=Suggestions("verification-target",input);ASSERT_EQ(out.size(),8);
+  EXPECT_TRUE(out[2].contains("\n社内\t記入\t3\t2\t1\t0\t0\t0\t0\t0\t1\t1\t1\t1,2,6"));
+  EXPECT_TRUE(out[3].contains("\n001\t記入\t社内\t記入\t2\t1\t1\t0\t0\t0\t0\t0\t1\t1\t1\t1,2"));
+  EXPECT_TRUE(out[4].contains("\n接続\t記入\t社内\t記入\t2\t2\t0\t0\t0\t0\t0\t0\t1\t1\t1\t1,6"));
+  EXPECT_TRUE(out[3].contains("\n\t空欄\t\t空欄\t1"));
+  EXPECT_TRUE(out[3].contains("\n（空欄）\t記入\t（空欄）\t記入\t1"));
+  EXPECT_FALSE(out[3].contains("\n002\t記入\t社外"));
+  EXPECT_EQ(out[3].count(QChar('\n')),5);
+}
+
+TEST(DraftTest, VerificationRetestSheetsNeverCarryPreviousOutcome) {
+  const auto input=QStringLiteral("検証項目\t対象\t検証条件\t期待結果\t実際の結果\t判定\t根拠\t次の対応\t備考\n合格済\t001\t社内\t復元可\t可\tOK\t007\t旧対応\t旧備考\n再確認\t001\t社外\t接続可\t不可\tNG\t008\t再試行\t旧備考\n根拠不足\t002\t社内\t接続可\t可\t合格\t\t\t\n未判定\t\t\t\t\t\t\t\t");
+  const auto out=Suggestions("verification-target",input);ASSERT_EQ(out.size(),8);
+  EXPECT_EQ(out[5].count(QChar('\n')),4);EXPECT_EQ(out[6].count(QChar('\n')),3);
+  EXPECT_TRUE(out[5].contains("\n1\t合格済\t001\t社内\t復元可\t\t\t\t\t"));
+  EXPECT_TRUE(out[6].contains("\n1\t再確認\t001\t社外\t接続可\t\t\t\t\t"));
+  EXPECT_TRUE(out[6].contains("\n2\t根拠不足\t002\t社内\t接続可\t\t\t\t\t"));
+  EXPECT_FALSE(out[6].contains("合格済"));EXPECT_FALSE(out[5].contains("旧対応"));
+  EXPECT_TRUE(out[7].contains("\n1\t2\t入力判定：NG\t再確認\t001\t社外\t接続可\t不可\tNG\t008\t再試行\t旧備考"));
+  EXPECT_TRUE(out[7].contains("\n2\t3\t根拠未記入"));
+  EXPECT_TRUE(out[7].contains("\n3\t4\t判定未記入 / 期待結果未記入"));
+  const auto empty=Suggestions("verification-target",QStringLiteral("検証項目：接続\n期待結果：可\n実際の結果：可\n判定：OK\n根拠：証跡"));
+  ASSERT_EQ(empty.size(),8);EXPECT_EQ(empty[6].count(QChar('\n')),0);EXPECT_EQ(empty[7].count(QChar('\n')),0);
 }
 
 TEST(DraftTest, TaskDeadlineExtractionUsesExplicitDateAndRetainsSourceFields) {
@@ -930,7 +1012,7 @@ TEST(DraftTest, TaskProgressCountsExactOwnerAndStateWithoutInference) {
   const auto input=QStringLiteral("課題\t担当\t期限\t状態\n確認\t001\t\t完了\n確認\t001\t12/29\t完了\n別件\t001\t\t完了予定\n確認\t\t\t\n確認\t（空欄）\t\t取消\n確認\t001\t\t対応済み");
   ASSERT_TRUE(IsLocalRule("task-progress"));
   EXPECT_TRUE(AssistantTaskMatches("task-progress","課題管理表・担当と状態の件数集計","担当",1));
-  const auto out=Suggestions("task-progress",input);ASSERT_EQ(out.size(),2);
+  const auto out=Suggestions("task-progress",input);ASSERT_EQ(out.size(),5);
   EXPECT_TRUE(out[0].contains("入力 6行 / 完了・対応済み表記 3行 / その他 3行"));
   EXPECT_TRUE(out[0].contains("担当 1行 / 期限 5行 / 状態 1行"));
   EXPECT_TRUE(out[0].contains("状態 「完了」：2行（No.1,2）"));
@@ -939,7 +1021,18 @@ TEST(DraftTest, TaskProgressCountsExactOwnerAndStateWithoutInference) {
   EXPECT_TRUE(out[1].contains("\n\t\t1\tなし\t4"));
   EXPECT_TRUE(out[1].contains("（空欄）\t取消\t1\tなし\t5"));
   const auto memo=Suggestions("task-progress",QStringLiteral("課題：確認\n担当：001\n状態：完了"));
-  ASSERT_EQ(memo.size(),2);EXPECT_TRUE(memo[1].contains("001\t完了\t1\tあり\t1"));
+  ASSERT_EQ(memo.size(),5);EXPECT_TRUE(memo[1].contains("001\t完了\t1\tあり\t1"));
+  EXPECT_TRUE(out[2].contains("\n別件\t001\t\t完了予定\t\t"));
+  EXPECT_TRUE(out[2].contains("\n確認\t\t\t\t\t"));
+  EXPECT_TRUE(out[2].contains("\n確認\t（空欄）\t\t取消\t\t"));
+  EXPECT_FALSE(out[2].contains("\t対応済み\t"));
+  EXPECT_TRUE(out[3].contains("\n確認\t001\t12/29\t完了\t\t"));
+  EXPECT_TRUE(out[3].contains("\n確認\t001\t\t対応済み\t\t"));
+  EXPECT_TRUE(out[4].contains("\n完了表記なし\t1\t3\t別件"));
+  EXPECT_TRUE(out[4].contains("\n完了表記あり\t3\t6\t確認"));
+  EXPECT_FALSE(memo[2].contains(QChar('\n')));
+  const auto again=Suggestions("task-progress",out[2]);
+  ASSERT_EQ(again.size(),5);EXPECT_EQ(again[2],out[2]);EXPECT_FALSE(again[3].contains(QChar('\n')));
   EXPECT_TRUE(Suggestions("task-progress","課題\t担当\t状態\n確認\t001").isEmpty());
   EXPECT_TRUE(Suggestions("task-progress","課題：確認\n補足：＝1").isEmpty());
 }
@@ -948,17 +1041,31 @@ TEST(DraftTest, TaskReferenceDateUsesOnlyExplicitCalendarAndKeepsEveryRow) {
   const auto input=QStringLiteral("基準日：2026/12/28\n課題\t担当\t期限\t状態\n一\t001\t2026/12/27\t未着手\n二\t002\t2026-12-28\t\n三\t003\t2027年1月4日\t取消\n四\t004\t2027/1/5\t\n五\t005\t来週\t\n六\t006\t\t\n七\t007\t2026/12/27\t完了");
   ASSERT_TRUE(IsLocalRule("task-reference-date"));
   EXPECT_TRUE(AssistantTaskMatches("task-reference-date","課題管理表・基準日で期限を確認","基準日",1));
-  const auto out=Suggestions("task-reference-date",input);ASSERT_EQ(out.size(),2);
+  const auto out=Suggestions("task-reference-date",input);ASSERT_EQ(out.size(),4);
   for(const auto* label:{"期限が基準日より前 1件","基準日が期限 1件","翌日～7日以内 1件","8日以降 1件",
       "日付未確定 1件","期限空欄 1件","完了・対応済み表記あり 1件"})
     EXPECT_TRUE(out[0].contains(QString::fromUtf8(label)));
   EXPECT_TRUE(out[1].contains("2026/12/28\t翌日～7日以内\t7日後\t3\t三\t003\t2027年1月4日\t取消\t\t"));
   EXPECT_TRUE(out[1].contains("2026/12/28\t完了・対応済み表記あり\t\t7\t七\t007\t2026/12/27\t完了\t\t"));
   const auto leap=Suggestions("task-reference-date",QStringLiteral("基準日：2024/2/28\n課題：確認\n期限：2024/3/1"));
-  ASSERT_EQ(leap.size(),2);EXPECT_TRUE(leap[0].contains("2日後"));
+  ASSERT_EQ(leap.size(),4);EXPECT_TRUE(leap[0].contains("2日後"));
   EXPECT_TRUE(Suggestions("task-reference-date","基準日：2026/2/30\n課題：確認").isEmpty());
   EXPECT_TRUE(Suggestions("task-reference-date","基準日：今日\n課題：確認").isEmpty());
   EXPECT_TRUE(Suggestions("task-reference-date","基準日：2026/12/28\n課題：確認\n補足：＝1").isEmpty());
+}
+
+TEST(DraftTest, TaskReferenceOwnerPriorityPreservesExactDateAndSourceRows) {
+  const auto input=QStringLiteral("基準日：2024/2/28\n課題\t担当\t期限\t状態\n七日\t001\t2024/3/6\t\n別担当\t002\t2024/2/27\t未着手\n完了\t001\t2024/2/28\t完了\n優先\t001\t2024/2/27\t未着手\n未記入\t\t2024/2/28\t\n文字\t（空欄）\t2024/2/28\t保留\n八日\t001\t2024/3/7\t保留\n未定\t001\t\t");
+  const auto out=Suggestions("task-reference-date",input);ASSERT_EQ(out.size(),4);
+  EXPECT_TRUE(out[2].contains("\n2024/02/28\t001\t記入\t5\t2\t1\t0\t1\t1\t0\t1\t1\t2"));
+  EXPECT_TRUE(out[2].contains("\n2024/02/28\t\t空欄\t1"));
+  EXPECT_TRUE(out[2].contains("\n2024/02/28\t（空欄）\t記入\t1"));
+  EXPECT_EQ(out[3].count(QChar('\n')),5);
+  EXPECT_TRUE(out[3].indexOf("\t4\t優先")<out[3].indexOf("\t1\t七日"));
+  EXPECT_TRUE(out[3].contains("\t1\t七日\t001\t2024/3/6\t\t\t"));
+  EXPECT_FALSE(out[3].contains("\t3\t完了"));
+  EXPECT_FALSE(out[3].contains("\t7\t八日"));
+  EXPECT_FALSE(out[3].contains("\t8\t未定"));
 }
 
 }  // namespace

@@ -124,6 +124,7 @@ class MozcCollapsedCaseWitness final : public rekey::CollapsedCaseWitness {
       switch(role){
         case rekey::CollapsedCaseRole::kNominal:return pos_.IsRekeyCopulaNominal(id);
         case rekey::CollapsedCaseRole::kParticle:return pos_.IsAdverbSegmentSuffix(id)||pos_.IsAcceptableParticleAtBeginOfSegment(id);
+        case rekey::CollapsedCaseRole::kConnective:return pos_.IsFunctional(id);
         case rekey::CollapsedCaseRole::kPredicate:return pos_.IsUnknown(id)||pos_.IsRekeyDesireVerbStem(id)||pos_.IsRekeyTeVerbStem(id)||pos_.IsRekeyTerminalVerb(id);
       }
       return false;
@@ -138,7 +139,7 @@ class MozcCollapsedCaseWitness final : public rekey::CollapsedCaseWitness {
       }
       if(token.value!=surface)return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
       if(token.attributes==dictionary::Token::NONE&&token.lid==token.rid&&suitable(token.lid))matched=true;
-      else if(role!=rekey::CollapsedCaseRole::kParticle){blocked=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
+      else if(role!=rekey::CollapsedCaseRole::kParticle&&role!=rekey::CollapsedCaseRole::kConnective){blocked=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
       return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
     });
     dictionary_.LookupExact(reading,options_,&callback);
@@ -240,8 +241,15 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
       const auto native_suffix=std::string_view(top.value).substr(v);
       auto duplicate=rekey::RepairCollapsedRepeatedAction(reading.substr(k),native_suffix,suffix_units,stems);
       auto phrase=rekey::RepairCollapsedRepeatedCasePhrase(reading.substr(k),native_suffix,suffix_units,cases);
+      auto particle=rekey::RepairCollapsedDuplicateParticle(reading.substr(k),native_suffix,suffix_units,cases,
+          !mixed_prefix.first&&!mixed_prefix.second&&Util::GetScriptType(reading)==Util::HIRAGANA);
       if(duplicate&&phrase&&duplicate->value!=phrase->value)return std::nullopt;
       if(!duplicate)duplicate=std::move(phrase);
+      if(duplicate&&particle&&duplicate->value!=particle->value)return std::nullopt;
+      if(!duplicate)duplicate=std::move(particle);
+      auto connective=rekey::RepairCollapsedDuplicateConnective(reading.substr(k),native_suffix,suffix_units,cases);
+      if(duplicate&&connective&&duplicate->value!=connective->value)return std::nullopt;
+      if(!duplicate)duplicate=std::move(connective);
       if(duplicate&&v+duplicate->value.size()<=rekey::kShortClauseSurfaceBytes){
         duplicate->value=std::string(top.value.substr(0,v))+duplicate->value;
         return duplicate;
@@ -530,6 +538,59 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
 
 // Separate strongest explicit conversion lane. Never weaken SafeTop or
 // allow a mixed form to participate in the ordinary whole-reading rules.
+// Independent outer segments may themselves contain collapsed native
+// boundaries. Flatten only the verified actual lengths, not guessed kana
+// boundaries, so the same dictionary-proven grammar applies across them.
+std::optional<rekey::Suggestion> RepairNativeMultiBoundary(
+    const Segments& segments,size_t last,std::string_view reading,
+    const DictionaryInterface& dictionary,dictionary::PosMatcher pos,
+    ConversionOptions options){
+  if(last==0||last>=rekey::kShortClauseUnits||Util::GetScriptType(reading)!=Util::HIRAGANA)
+    return std::nullopt;
+  std::vector<rekey::CollapsedGrammarUnit> units;
+  std::string native,keys;
+  auto append=[&](std::string_view key,std::string_view value,std::string_view ck,std::string_view cv){
+    if(units.size()>=rekey::kShortClauseUnits||key.empty()||value.empty()||
+       !Util::IsValidUtf8(key)||!Util::IsValidUtf8(value)||ck.empty()!=cv.empty()||
+       (!ck.empty()&&(!Util::IsValidUtf8(ck)||!Util::IsValidUtf8(cv)))||
+       !key.starts_with(ck)||!value.starts_with(cv)||(ck.empty()&&key!=value))return false;
+    units.push_back({key,value,ck,cv,0});
+    return true;
+  };
+  for(size_t i=0;i<=last;++i){
+    const auto& part=segments.conversion_segment(i);
+    if(part.segment_type()!=Segment::FREE||part.candidates_size()==0||
+       !SafeTop(part.candidate(0),pos))return std::nullopt;
+    for(const auto& candidate:part.candidates())
+      if(candidate->attributes&(Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION|Attribute::COMMAND_CANDIDATE))
+        return std::nullopt;
+    const auto& top=part.candidate(0);
+    if(top.key!=part.key())return std::nullopt;
+    keys+=top.key;native+=top.value;
+    if(keys.size()>rekey::kShortClauseReadingBytes||native.size()>rekey::kShortClauseSurfaceBytes)return std::nullopt;
+    if(top.inner_segment_boundary.empty()){
+      if(!append(top.key,top.value,top.content_key,top.content_value))return std::nullopt;
+      continue;
+    }
+    size_t ka=0,va=0;
+    for(auto encoded:top.inner_segment_boundary){
+      const auto len=converter::DecodeLengths(encoded);
+      if(!len.key_len||!len.value_len||len.content_key_len>len.key_len||
+         len.content_value_len>len.value_len||ka+len.key_len>top.key.size()||
+         va+len.value_len>top.value.size())return std::nullopt;
+      const auto key=std::string_view(top.key).substr(ka,len.key_len);
+      const auto value=std::string_view(top.value).substr(va,len.value_len);
+      if(!append(key,value,key.substr(0,len.content_key_len),value.substr(0,len.content_value_len)))return std::nullopt;
+      ka+=len.key_len;va+=len.value_len;
+    }
+    if(ka!=top.key.size()||va!=top.value.size())return std::nullopt;
+  }
+  if(keys!=reading)return std::nullopt;
+  const MozcStems stems(dictionary,pos,options);
+  const MozcCollapsedCaseWitness witness(dictionary,pos,options);
+  return rekey::RepairNativeBoundaryWindow(reading,native,units,stems,witness);
+}
+
 bool TryMixedCollapsedCorrection(const ConversionRequest& request,Segments* segments,
     const DictionaryInterface& dictionary,dictionary::PosMatcher pos) {
   if(request.request_type()!=ConversionRequest::CONVERSION||
@@ -958,8 +1019,15 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
          polite, action_top}, action_offset, dictionary);
   }
   if(!suggestion&&!punctuated&&aggressive&&last==0&&exact_native_keys){
-    suggestion=RepairCollapsedTop(segments->conversion_segment(0).candidate(0),
-        reading,dictionary_,pos_,request.options());
+    const auto& segment=segments->conversion_segment(0);
+    suggestion=RepairCollapsedTop(segment.candidate(0),reading,dictionary_,pos_,request.options());
+    if(suggestion&&suggestion->reversible_live_preview){
+      for(size_t j=0;j<segment.candidates_size();++j){
+        if(segment.candidate(j).attributes&(Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION)){
+          suggestion->reversible_live_preview=false;break;
+        }
+      }
+    }
   }
   bool after_subject = false;
   if (!suggestion && !punctuated && subject_start != 0) {
@@ -1035,6 +1103,12 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       native_te=true;te_start=static_cast<size_t>(it-native_offsets.begin());te_offset=match->offset;
       suggestion=std::move(match->suggestion);
     }
+  }
+  if(!suggestion&&aggressive&&exact_native_keys&&last>0){
+    // The entire witnessed native window is copied except one independently
+    // proven repeated span. Explicit selection consumes exactly these segments.
+    suggestion=RepairNativeMultiBoundary(*segments,last,reading,dictionary_,pos_,request.options());
+    if(suggestion){native_te=true;te_start=0;te_offset=0;}
   }
   if (!suggestion && aggressive && exact_native_keys &&
       Util::GetScriptType(reading)==Util::HIRAGANA) {
