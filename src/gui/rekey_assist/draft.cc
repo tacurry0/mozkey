@@ -462,6 +462,11 @@ QStringList Suggestions(const QString& task, const QString& source) {
       if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
       answers<<candidate;
     }
+    for(const auto& value:result->tables){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
     return answers;
   }
   if(task=="verification-compare"){
@@ -479,6 +484,11 @@ QStringList Suggestions(const QString& task, const QString& source) {
     if(!result)return {};
     QStringList answers;
     for(const auto& value:{result->summary,result->tsv}){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
+    for(const auto& value:result->tables){
       const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
       if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
       answers<<candidate;

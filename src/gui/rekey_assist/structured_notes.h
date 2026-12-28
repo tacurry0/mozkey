@@ -827,15 +827,46 @@ inline std::optional<VerificationComparisonInput> ParseVerificationComparison(Vi
   if(!previous||!current)return std::nullopt;
   return VerificationComparisonInput{std::move(*previous),std::move(*current)};
 }
+inline constexpr std::array<View,12> kVerificationComparisonLabels={
+  "一致","変更あり","前回のみ","今回のみ","重複キー・比較保留",
+  "合格表記から不合格表記","不合格表記から合格表記",
+  "合否未確定から合格表記","合否未確定から不合格表記",
+  "合否表記から未確定","未確定内の判定変更","同じ合否区分の表記変更"};
+inline std::optional<size_t> VerificationVerdictClass(View v){
+  if(v=="OK"||v=="合格")return 0;
+  if(v=="NG"||v=="不合格")return 1;
+  if(v=="未実施")return 2;
+  if(v=="要確認")return 3;
+  if(v=="保留")return 4;
+  if(v.empty())return 5;
+  return std::nullopt;
+}
+// Seven optional subsets partition changes of the explicit verdict field
+// on exact one-to-one keys. They overlap the overall changed-row subset
+// by design; they never claim the actual outcome or cause changed.
+inline std::optional<size_t> VerificationVerdictTransition(View old,View now){
+  if(old==now)return std::nullopt;
+  const auto a=VerificationVerdictClass(old),b=VerificationVerdictClass(now);
+  if(!a||!b)return std::nullopt;
+  if(*a==0&&*b==1)return 5;
+  if(*a==1&&*b==0)return 6;
+  if(*a>=2&&*b==0)return 7;
+  if(*a>=2&&*b==1)return 8;
+  if(*a<=1&&*b>=2)return 9;
+  if(*a>=2&&*b>=2)return 10;
+  return 11;
+}
 struct VerificationComparison {
   std::string tsv,summary;
-  // Exact same, changed, previous only, current only, ambiguous rows.
-  std::array<size_t,5> counts{};
+  std::array<std::string,kVerificationComparisonLabels.size()> tables;
+  std::array<size_t,kVerificationComparisonLabels.size()> counts{};
 };
 inline std::optional<VerificationComparison> CompareVerificationRuns(const VerificationComparisonInput& input) {
   const auto& before=input.previous.rows;const auto& after=input.current.rows;
   if(before.empty()||after.empty()||before.size()>100||after.size()>100)return std::nullopt;
   using Row=std::array<std::string,9>;
+  for(const auto* rows:{&before,&after})for(const auto& row:*rows)
+    if(!VerificationVerdictClass(row[5]))return std::nullopt;
   auto same_key=[](const Row& a,const Row& b){return a[0]==b[0]&&a[1]==b[1]&&a[2]==b[2];};
   auto count=[&](const auto& rows,const Row& key){return std::count_if(rows.begin(),rows.end(),[&](const Row& row){return same_key(row,key);});};
   VerificationComparison out;
@@ -843,8 +874,9 @@ inline std::optional<VerificationComparison> CompareVerificationRuns(const Verif
   for(size_t i=3;i<kVerificationLabels.size();++i){
     out.tsv+="\t前回";out.tsv+=kVerificationLabels[i];out.tsv+="\t今回";out.tsv+=kVerificationLabels[i];
   }
+  out.tables.fill(out.tsv);
   std::string details;
-  constexpr std::array<View,5> states={"一致","変更あり","前回のみ","今回のみ","重複キー・比較保留"};
+  constexpr auto& states=kVerificationComparisonLabels;
   std::vector<bool> used(after.size(),false);
   auto add_row=[&](size_t category,int old_index,int new_index){
     ++out.counts[category];
@@ -852,15 +884,20 @@ inline std::optional<VerificationComparison> CompareVerificationRuns(const Verif
     const Row* now=new_index>=0?&after[new_index]:nullptr;
     const Row& key=old?*old:*now;
     const std::string old_no=old?std::to_string(old_index+1):"",new_no=now?std::to_string(new_index+1):"";
-    out.tsv+='\n';out.tsv+=states[category];out.tsv+='\t';out.tsv+=old_no;out.tsv+='\t';out.tsv+=new_no;
-    for(size_t i=0;i<3;++i){out.tsv+='\t';out.tsv+=key[i];}
+    std::string line;
+    line+='\n';line+=states[category];line+='\t';line+=old_no;line+='\t';line+=new_no;
+    for(size_t i=0;i<3;++i){line+='\t';line+=key[i];}
     std::string changed;
     if(old&&now)for(size_t i=3;i<key.size();++i)if((*old)[i]!=(*now)[i]){
       if(!changed.empty())changed+=" / ";changed+=kVerificationLabels[i];
     }
-    out.tsv+='\t';out.tsv+=changed;
+    line+='\t';line+=changed;
     for(size_t i=3;i<key.size();++i){
-      out.tsv+='\t';if(old)out.tsv+=(*old)[i];out.tsv+='\t';if(now)out.tsv+=(*now)[i];
+      line+='\t';if(old)line+=(*old)[i];line+='\t';if(now)line+=(*now)[i];
+    }
+    out.tsv+=line;out.tables[category]+=line;
+    if(category==1&&old&&now)if(const auto transition=VerificationVerdictTransition((*old)[5],(*now)[5])){
+      ++out.counts[*transition];out.tables[*transition]+=line;
     }
     if(category==0)return;
     details+="\n\n■ ";details+=states[category];details+="：前回No."+(old?old_no:"なし")+" / 今回No."+(now?new_no:"なし");
@@ -888,10 +925,13 @@ inline std::optional<VerificationComparison> CompareVerificationRuns(const Verif
     const auto& row=after[j];add_row(count(before,row)>1||count(after,row)>1?4:3,-1,int(j));
   }
   out.summary="検証の前回・今回比較\n前回 "+std::to_string(before.size())+"件 / 今回 "+std::to_string(after.size())+"件";
-  for(size_t i=0;i<states.size();++i){out.summary+="\n";out.summary+=states[i];out.summary+=" "+std::to_string(out.counts[i])+(i==4?"行":"件");}
+  for(size_t i=0;i<5;++i){out.summary+="\n";out.summary+=states[i];out.summary+=" "+std::to_string(out.counts[i])+(i==4?"行":"件");}
+  out.summary+="\n\n【判定欄の変化（変更ありの内訳）】";
+  for(size_t i=5;i<states.size();++i){out.summary+="\n";out.summary+=states[i];out.summary+=" "+std::to_string(out.counts[i])+"件";}
   out.summary+="\n※ 検証項目・対象・検証条件の完全一致のみで対応付け。重複キーは比較保留。片側のみは追加・削除と断定せず、判定の正否も判断しません。";
   out.summary+=details;
   if(out.tsv.size()>32768||out.summary.size()>32768)return std::nullopt;
+  for(const auto& table:out.tables)if(table.size()>32768)return std::nullopt;
   return out;
 }
 
@@ -1198,8 +1238,10 @@ inline std::optional<TaskComparisonInput> ParseTaskComparison(View source) {
   if(!previous||!current)return std::nullopt;
   return TaskComparisonInput{std::move(*previous),std::move(*current)};
 }
+inline constexpr std::array<View,7> kTaskComparisonLabels={"一致","変更あり","前回のみ","今回のみ","重複課題・比較保留","完了表記に変更","完了表記がなくなった"};
 struct TaskComparison {
   std::string summary,tsv;
+  std::array<std::string,7> tables;
   std::array<size_t,5> counts{};
   size_t newly_completed=0,completion_removed=0;
 };
@@ -1211,12 +1253,13 @@ inline std::optional<TaskComparison> CompareTaskRegisters(const TaskComparisonIn
     return std::count_if(rows.begin(),rows.end(),[&](const Row& row){return row[0]==key[0];});
   };
   auto complete=[](View status){return status=="完了"||status=="対応済み";};
-  constexpr std::array<View,5> states={"一致","変更あり","前回のみ","今回のみ","重複課題・比較保留"};
+  constexpr auto& states=kTaskComparisonLabels;
   TaskComparison out;
   out.tsv="比較状態\t前回No.\t今回No.\t課題\t完了表記の変化\t変更項目";
   for(size_t j=1;j<kTaskLabels.size();++j){
     out.tsv+="\t前回";out.tsv+=kTaskLabels[j];out.tsv+="\t今回";out.tsv+=kTaskLabels[j];
   }
+  out.tables.fill(out.tsv);
   std::vector<bool> used(after.size(),false);
   std::string details;
   auto add=[&](size_t category,int a,int b){
@@ -1233,11 +1276,15 @@ inline std::optional<TaskComparison> CompareTaskRegisters(const TaskComparisonIn
       }
     }
     const std::string a_no=old?std::to_string(a+1):"",b_no=now?std::to_string(b+1):"";
-    out.tsv+='\n';out.tsv+=states[category];out.tsv+='\t';out.tsv+=a_no;out.tsv+='\t';out.tsv+=b_no;
-    out.tsv+='\t';out.tsv+=row[0];out.tsv+='\t';out.tsv+=transition;out.tsv+='\t';out.tsv+=changed;
+    std::string line;
+    line+='\n';line+=states[category];line+='\t';line+=a_no;line+='\t';line+=b_no;
+    line+='\t';line+=row[0];line+='\t';line+=transition;line+='\t';line+=changed;
     for(size_t j=1;j<row.size();++j){
-      out.tsv+='\t';if(old)out.tsv+=(*old)[j];out.tsv+='\t';if(now)out.tsv+=(*now)[j];
+      line+='\t';if(old)line+=(*old)[j];line+='\t';if(now)line+=(*now)[j];
     }
+    out.tsv+=line;out.tables[category]+=line;
+    if(transition=="完了表記あり")out.tables[5]+=line;
+    if(transition=="完了表記なし")out.tables[6]+=line;
     if(!category)return;
     details+="\n\n■ ";details+=states[category];details+="："+row[0];
     details+="\n前回No."+(old?a_no:"なし")+" / 今回No."+(now?b_no:"なし");
@@ -1263,11 +1310,12 @@ inline std::optional<TaskComparison> CompareTaskRegisters(const TaskComparisonIn
     const auto& row=after[j];add(count(before,row)>1||count(after,row)>1?4:3,-1,int(j));
   }
   out.summary="課題管理表の前回・今回比較\n前回 "+std::to_string(before.size())+"件 / 今回 "+std::to_string(after.size())+"件";
-  for(size_t i=0;i<states.size();++i){out.summary+='\n';out.summary+=states[i];out.summary+=" "+std::to_string(out.counts[i])+(i==4?"行":"件");}
+  for(size_t i=0;i<out.counts.size();++i){out.summary+='\n';out.summary+=states[i];out.summary+=" "+std::to_string(out.counts[i])+(i==4?"行":"件");}
   out.summary+="\n完了表記に変更 "+std::to_string(out.newly_completed)+"件 / 完了表記がなくなった "+std::to_string(out.completion_removed)+"件";
   out.summary+="\n※ 課題名の完全一致かつ双方で一意の行のみ比較。重複、改名、片側のみの行は自動対応付けしません。完了表記は入力値だけを比較し、実際の完了や削除は断定しません。";
   out.summary+=details;
   if(out.summary.size()>32768||out.tsv.size()>32768)return std::nullopt;
+  for(const auto& table:out.tables)if(table.size()>32768)return std::nullopt;
   return out;
 }
 

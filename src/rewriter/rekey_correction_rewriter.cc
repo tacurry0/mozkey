@@ -192,14 +192,16 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
      Util::GetScriptType(stem.content_reading)!=Util::HIRAGANA)return std::nullopt;
   options.kana_modifier_insensitive_conversion=false;
   options.enable_hyphenless_zipcode_alias=false;
-  // A collapsed inner unit has lengths, not POS IDs. For the mixed-only
-  // lane require an independent conjugated verb token AND an exact system
-  // dictionary connective token at the explicitly witnessed boundary.
+  // Both ordinary Japanese and independently verified mixed prefixes
+  // can use collapsed grammar. The inner unit has lengths, not POS IDs:
+  // require an independent conjugated verb token AND the exact connective.
+  const bool native_grammar_context=(mixed_prefix.first&&mixed_prefix.second)||
+      (!mixed_prefix.first&&!mixed_prefix.second&&Util::GetScriptType(reading)==Util::HIRAGANA);
   std::string_view connective;
   auto known_connector=[](std::string_view v){
     return v=="て"||v=="で"||v=="た"||v=="だ"||v=="ば";
   };
-  if(mixed_prefix.first&&mixed_prefix.second){
+  if(native_grammar_context){
     const auto rk=stem.reading.substr(stem.content_reading.size());
     const auto rv=stem.surface.substr(stem.content_surface.size());
     if(rk==rv&&known_connector(rk))connective=rk;
@@ -217,6 +219,10 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
     dictionary::InlineCallback connector_callback;
     connector_callback.OnToken([&](absl::string_view key,absl::string_view actual,const dictionary::Token& token){
       if(++connector_seen>96){exhausted=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
+      if(key==connective&&actual==connective&&token.key==connective&&token.value==connective&&
+         (token.attributes&dictionary::Token::USER_DICTIONARY)){
+        exhausted=true;return DictionaryInterface::Callback::TRAVERSE_DONE;
+      }
       if(key==connective&&actual==connective&&token.key==connective&&token.value==connective&&
          token.attributes==dictionary::Token::NONE&&
          (connective=="て"?(pos.IsTeSuffix(token.lid)&&pos.IsTeSuffix(token.rid)):
@@ -299,7 +305,7 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
   // A split honorific お must be an independently witnessed native
   // prefix, not merely the same kana at the end of an earlier word.
   bool honorific_prefix=false;
-  if(mixed_prefix.first&&mixed_prefix.second&&end>=2){
+  if(native_grammar_context&&end>=2){
     const auto& prefix=units[end-2];
     if(prefix.reading=="お"&&prefix.surface=="お"&&
        (prefix.content_reading.empty()||
@@ -320,6 +326,55 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
       });
       dictionary.LookupExact("お",options,&prefix_callback);
       honorific_prefix=matched&&!uncertain;
+    }
+  }
+  // A common collapsed unit is お読み / お待ち rather than separate
+  // お + stem. Require both the exact fused native prefix/renyo token and
+  // the exact independent stem with that same verb POS. Ordinary noun
+  // homographs of the independent stem are not evidence; the fused token
+  // disambiguates them. Reject protected or conflicting fused entries.
+  bool merged_honorific=false;
+  if(native_grammar_context&&
+     stem.content_reading.starts_with("お")&&stem.content_surface.starts_with("お")){
+    const rekey::NativeTeUnit witness{stem.reading,stem.surface,stem.content_reading,
+        stem.content_surface,true,true};
+    if(rekey::NativeHonorificVerbBoundary(witness,true,false)){
+      size_t merged_seen=0;bool uncertain=false;
+      std::optional<uint16_t> right;
+      dictionary::InlineCallback merged_callback;
+      merged_callback.OnToken([&](absl::string_view key,absl::string_view actual,const dictionary::Token& token){
+        if(++merged_seen>96){uncertain=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
+        if(key!=stem.content_reading||actual!=stem.content_reading||
+           token.key!=stem.content_reading||token.value!=stem.content_surface)
+          return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+        if(token.attributes!=dictionary::Token::NONE||
+           !pos.IsWeakCompoundVerbPrefix(token.lid)||
+           !pos.IsRekeyDesireVerbStem(token.rid)||
+           (right&&*right!=token.rid)){
+          uncertain=true;return DictionaryInterface::Callback::TRAVERSE_DONE;
+        }
+        right=token.rid;
+        return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+      });
+      dictionary.LookupExact(stem.content_reading,options,&merged_callback);
+      if(right&&!uncertain){
+        const auto raw=stem.content_reading.substr(std::string_view("お").size());
+        const auto surface=stem.content_surface.substr(std::string_view("お").size());
+        size_t count=0;bool matched=false;
+        dictionary::InlineCallback base_callback;
+        base_callback.OnToken([&](absl::string_view key,absl::string_view actual,const dictionary::Token& token){
+          if(++count>96){uncertain=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
+          if(key!=raw||actual!=raw||token.key!=raw||token.value!=surface)
+            return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+          if(token.attributes!=dictionary::Token::NONE){
+            uncertain=true;return DictionaryInterface::Callback::TRAVERSE_DONE;
+          }
+          if(token.lid==*right&&token.rid==*right)matched=true;
+          return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+        });
+        dictionary.LookupExact(raw,options,&base_callback);
+        merged_honorific=matched&&!uncertain;
+      }
     }
   }
   size_t seen=0;bool ambiguous=false;std::optional<uint32_t> flags;
@@ -357,8 +412,8 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
        stem.content_reading.ends_with("かっ")&&stem.content_surface.ends_with("かっ"))
       f|=rekey::kClausePast;
     // An unchanged ordinary native noun can anchor a formal report ending.
-    // Keep this lane mixed-only and require the entire nominal unit.
-    if(mixed_prefix.first&&mixed_prefix.second){
+    // Require the entire ordinary nominal lexical unit in either context.
+    if(native_grammar_context){
       const rekey::NativeTeUnit nominal{stem.reading,stem.surface,stem.content_reading,stem.content_surface};
       if(rekey::NativeCopulaBoundary(nominal,pos.IsRekeyCopulaNominal(token.lid),
           pos.IsRekeyCopulaNominal(token.rid)))f|=rekey::kClauseCopula;
@@ -380,11 +435,13 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
     if(flags&&*flags!=f){ambiguous=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
     flags=f;return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
   });
-  dictionary.LookupExact(stem.content_reading,options,&callback);
+  if(merged_honorific)flags=rekey::kClauseMergedHonorific;
+  else dictionary.LookupExact(stem.content_reading,options,&callback);
   if(ambiguous||!flags||!*flags)return std::nullopt;
   stem.flags=*flags;
   if(!mixed_prefix.first&&!mixed_prefix.second)
-    return rekey::RepairCollapsedNativeGrammar(reading,top.value,units);
+    return rekey::RepairCollapsedNativeGrammar(reading,top.value,units,
+        Util::GetScriptType(reading)==Util::HIRAGANA);
   // The mixed prefix was independently validated beforehand. Give the
   // original grammar repair only the ordinary Japanese suffix; a known
   // technical reading may contain ー, which is not an ordinary verb kana.

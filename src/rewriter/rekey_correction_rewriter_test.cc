@@ -1839,6 +1839,87 @@ TEST_F(RekeyCorrectionTest, CollapsedMixedHonorificRequiresIndependentPrefixAndS
   }
 }
 
+TEST_F(RekeyCorrectionTest, CollapsedPureHonorificSupportsReversiblePreview) {
+  for(int form=0;form<2;++form)for(int mode=0;mode<6;++mode){
+    config_.set_rekey_correction_level(4);config_.set_enable_rekey_lexicon(true);
+    context_.set_is_private_input(mode==3);
+    options_.request_type=mode==4?RequestType::SUGGESTION:RequestType::CONVERSION;
+    dictionary_.extra_tokens.clear();segments_.Clear();
+    const std::string prekey="お",sk="よみ",sv="読み";
+    const std::string raw=mode==2?"いただけませんか":"いただけまませんか";
+    const auto pre=pos_.GetWeakCompoundVerbPrefixId(),verb=pos_.GetRekeyDesireVerbStemId();
+    const auto noun=pos_.GetGeneralNounId();
+    dictionary_.extra_tokens.emplace_back(prekey,prekey,100,pre,pre,dictionary::Token::NONE);
+    if(mode!=1)dictionary_.extra_tokens.emplace_back(sk,sv,500,verb,verb,dictionary::Token::NONE);
+    if(form==0)dictionary_.extra_tokens.emplace_back(prekey+sk,prekey+sv,100,pre,verb,dictionary::Token::NONE);
+    if(mode==5)dictionary_.extra_tokens.emplace_back(sk,sv,500,verb,verb,dictionary::Token::USER_DICTIONARY);
+    const std::string pk="しりょうを",pv="資料を",key=pk+prekey+sk+raw,value=pv+prekey+sv+raw;
+    auto* top=Add(key,value);top->lid=noun;top->rid=pos_.GetFunctionalId();
+    auto add=[&](size_t k,size_t v,size_t ck,size_t cv){
+      auto len=converter::EncodeLengths(k,v,ck,cv);EXPECT_TRUE(len);
+      if(len)top->inner_segment_boundary.push_back(*len);
+    };
+    add(pk.size(),pv.size(),pk.size(),pv.size());
+    if(form==0)add(prekey.size()+sk.size(),prekey.size()+sv.size(),prekey.size()+sk.size(),prekey.size()+sv.size());
+    else{add(prekey.size(),prekey.size(),0,0);add(sk.size(),sv.size(),sk.size(),sv.size());}
+    add(raw.size(),raw.size(),0,0);
+    EXPECT_EQ(Run(key),mode==0)<<key<<"/"<<form<<"/"<<mode;
+    const auto& seg=segments_.conversion_segment(0);EXPECT_EQ(seg.candidate(0).value,value);
+    if(mode==0){
+      ASSERT_EQ(seg.candidates_size(),2);const auto& c=seg.candidate(1);
+      EXPECT_EQ(c.value,pv+prekey+sv+"いただけませんか");
+      EXPECT_EQ(c.key,key);
+      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+    }else EXPECT_EQ(seg.candidates_size(),1);
+  }
+}
+
+TEST_F(RekeyCorrectionTest, CollapsedMixedMergedHonorificRequiresExactTwoTokenWitness) {
+  for(int prefix=0;prefix<2;++prefix)for(int form=0;form<2;++form)
+   for(int mode=0;mode<12;++mode){
+    config_.set_rekey_correction_level(4);config_.set_enable_rekey_lexicon(true);
+    context_.set_is_private_input(mode==10);options_.request_type=RequestType::CONVERSION;
+    dictionary_.extra_tokens.clear();segments_.Clear();
+    const std::string pk=prefix==0?"ふぉーてぃげーと":"じゅうにがついつか";
+    const std::string pv=prefix==0?"FortiGate":"12月5日",particle=prefix==0?"を":"までに";
+    const std::string sk="よみ",sv="読み",hon=mode==8?"ご":"お";
+    const std::string mk=hon+sk,mv=hon+sv;
+    const std::string good=form==0?"ください":"いただけませんか";
+    const std::string raw=mode==9?good:form==0?"くたさい":"いただけまませんか";
+    const auto pre=pos_.GetWeakCompoundVerbPrefixId(),verb=pos_.GetRekeyDesireVerbStemId();
+    const auto noun=pos_.GetGeneralNounId();
+    if(mode!=1)dictionary_.extra_tokens.emplace_back(mk,mv,100,mode==2?noun:pre,
+        mode==3?noun:verb,mode==4?dictionary::Token::USER_DICTIONARY:dictionary::Token::NONE);
+    if(mode==5)dictionary_.extra_tokens.emplace_back(mk,mv,100,noun,noun,dictionary::Token::NONE);
+    if(mode!=6)dictionary_.extra_tokens.emplace_back(sk,sv,500,verb,verb,
+        mode==7?dictionary::Token::USER_DICTIONARY:dictionary::Token::NONE);
+    // An ordinary noun homograph of 読み is allowed when the exact fused
+    // prefix/verb entry and its independent verb stem agree.
+    dictionary_.extra_tokens.emplace_back(sk,sv,500,noun,noun,dictionary::Token::NONE);
+    const std::string key=pk+particle+mk+raw,value=pv+particle+mv+raw;
+    auto* top=Add(key,value);top->lid=noun;top->rid=pos_.GetFunctionalId();
+    if(mode==11)top->attributes=converter::Attribute::USER_DICTIONARY;
+    auto add=[&](size_t k,size_t v,size_t ck,size_t cv){
+      const auto len=converter::EncodeLengths(k,v,ck,cv);EXPECT_TRUE(len);
+      if(len)top->inner_segment_boundary.push_back(*len);
+    };
+    add(pk.size()+particle.size(),pv.size()+particle.size(),pk.size(),pv.size());
+    add(mk.size(),mv.size(),mk.size(),mv.size());add(raw.size(),raw.size(),0,0);
+    EXPECT_EQ(Run(key),mode==0)<<key<<" / "<<mode;
+    const auto& seg=segments_.conversion_segment(0);EXPECT_EQ(seg.candidate(0).value,value);
+    if(mode==0){
+      ASSERT_EQ(seg.candidates_size(),2);const auto& c=seg.candidate(1);
+      EXPECT_EQ(c.value,pv+particle+mv+good);EXPECT_EQ(c.key,key);
+      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+      EXPECT_FALSE(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+      EXPECT_FALSE(Run(key));
+    }else EXPECT_EQ(seg.candidates_size(),1);
+  }
+}
+
 TEST_F(RekeyCorrectionTest, CollapsedMixedAdjectivePastPreservesTaMarker) {
   constexpr uint16_t kAdjectivePast=2420;  // data/test/dictionary/id.def
   ASSERT_TRUE(pos_.IsRekeyPastStem(kAdjectivePast));
@@ -2001,6 +2082,55 @@ TEST_F(RekeyCorrectionTest, CollapsedMixedIOnbinRequiresExclusiveTerminalDiction
       EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
       EXPECT_FALSE(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
       EXPECT_FALSE(Run(key));
+    }else EXPECT_EQ(seg.candidates_size(),1);
+  }
+}
+
+TEST_F(RekeyCorrectionTest, CollapsedPureConnectivesPreserveExactNativeMarker) {
+  constexpr uint16_t kMockGodanTaStem=1023;
+  for(int family=0;family<5;++family)for(bool split:{false,true})
+   for(int mode=0;mode<7;++mode){
+    config_.set_rekey_correction_level(4);options_.request_type=RequestType::CONVERSION;
+    context_.set_is_private_input(mode==4);
+    dictionary_.extra_tokens.clear();segments_.Clear();
+    const std::string pk="かいぎ",pv="会議",particle="で";
+    const std::string sk=family==0||family==3?"ぬっ":family==1||family==4?"あん":"たずねれ";
+    const std::string sv=family==0||family==3?"塗っ":family==1||family==4?"編ん":"尋ねれ";
+    const std::string marker=family==0?"て":family==1?"で":family==2?"ば":family==3?"た":"だ";
+    const std::string good=family<=1?"ください":family==2?"よいでしょうか":"かもしれません";
+    const std::string raw=mode==3?good:family<=1?"くたさい":family==2?"よいでしょか":"かもしれまません";
+    const auto stem_id=mode==1?pos_.GetGeneralNounId():
+        family==2?pos_.GetRekeyConditionalStemId():kMockGodanTaStem;
+    const auto marker_id=marker=="ば"?pos_.GetRekeyConditionalMarkerId():
+        marker=="て"?pos_.GetTeSuffixId():marker=="で"?pos_.GetVerbSuffixId():pos_.GetRekeyPastMarkerId();
+    dictionary_.extra_tokens.emplace_back(sk,sv,500,stem_id,stem_id,dictionary::Token::NONE);
+    if(mode!=2)dictionary_.extra_tokens.emplace_back(marker,marker,100,marker_id,marker_id,dictionary::Token::NONE);
+    if(mode==6)dictionary_.extra_tokens.emplace_back(marker,marker,100,marker_id,marker_id,dictionary::Token::USER_DICTIONARY);
+    const std::string key=pk+particle+sk+marker+raw,value=pv+particle+sv+marker+raw;
+    auto* top=Add(key,value);top->lid=pos_.GetGeneralNounId();top->rid=pos_.GetFunctionalId();
+    if(mode==5)top->attributes=converter::Attribute::USER_DICTIONARY;
+    auto add=[&](size_t k,size_t v,size_t ck,size_t cv){
+      auto lengths=converter::EncodeLengths(k,v,ck,cv);EXPECT_TRUE(lengths);
+      if(lengths)top->inner_segment_boundary.push_back(*lengths);
+    };
+    add(pk.size()+particle.size(),pv.size()+particle.size(),pk.size(),pv.size());
+    if(split){add(sk.size(),sv.size(),sk.size(),sv.size());add(marker.size(),marker.size(),0,0);}
+    else add(sk.size()+marker.size(),sv.size()+marker.size(),sk.size(),sv.size());
+    add(raw.size(),raw.size(),0,0);
+    EXPECT_EQ(Run(key),mode==0)<<key<<"/"<<mode;
+    const auto& seg=segments_.conversion_segment(0);EXPECT_EQ(seg.candidate(0).value,value);
+    if(mode==0){
+      ASSERT_EQ(seg.candidates_size(),2);const auto& c=seg.candidate(1);
+      EXPECT_EQ(c.value,pv+particle+sv+marker+good);EXPECT_EQ(c.key,key);
+      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      bool reversible=false;
+      const auto repaired=family<=1?rekey::RepairTeFormAuxiliary(raw,raw,&reversible):
+          family==2?rekey::RepairNativeConditionalClause(raw,raw,&reversible):
+                    rekey::RepairNativePastClause(raw,raw,&reversible);
+      ASSERT_TRUE(repaired);EXPECT_EQ(*repaired,good);
+      EXPECT_EQ(bool(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW),
+                reversible&&rekey::IsReversibleLiveReadingEdit(raw,good));
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
     }else EXPECT_EQ(seg.candidates_size(),1);
   }
 }

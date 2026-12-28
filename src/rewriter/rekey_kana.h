@@ -126,6 +126,7 @@ enum ClauseBoundary : uint32_t {
   kClausePast=128u, kClauseAspect=256u, kClauseConditional=512u,
   kClauseHonorific=1024u,
   kClauseNounReport=2048u, kClauseAdjectiveKu=4096u,
+  kClauseMergedHonorific=8192u,
 };
 // Explicit-only duplicate of a completed grammatical auxiliary. Both
 // complete copies must be present verbatim in the native tail, with a
@@ -293,9 +294,13 @@ struct CollapsedGrammarUnit {
   std::string_view reading,surface,content_reading,content_surface;
   uint32_t flags=0;
 };
+// The optional reversible-marker path is only for ordinary native kana
+// input with the exact independent marker proof. Mixed prefixes retain
+// explicit selection; the default deliberately preserves that behavior.
 std::optional<Suggestion> RepairCollapsedNativeGrammar(
     std::string_view typed,std::string_view native,
-    std::span<const CollapsedGrammarUnit> units);
+    std::span<const CollapsedGrammarUnit> units,
+    bool allow_reversible_marker=false);
 // Only the last complete, independently witnessed native object boundary
 // may scope an existing repair in a composition containing several を.
 // The returned candidate consumes only the last action, never earlier clauses.

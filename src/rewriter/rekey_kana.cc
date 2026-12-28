@@ -4865,7 +4865,7 @@ std::optional<NativeClauseRepair> RepairLongNativeObjectTail(
 }
 
 std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
-    std::span<const CollapsedGrammarUnit> units){
+    std::span<const CollapsedGrammarUnit> units,bool allow_reversible_marker){
   if(units.size()<2||units.size()>kShortClauseUnits||typed.size()>kShortClauseReadingBytes||
      native.empty()||native.size()>kShortClauseSurfaceBytes||!IsKana(typed))return std::nullopt;
   size_t ka=0,va=0;
@@ -4890,7 +4890,7 @@ std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
   if(end==0||end==units.size())return std::nullopt;
   const auto& u=units[end-1];const auto [head_key,head_value]=offsets[end-1];
   constexpr uint32_t allowed=kClausePolite|kClauseNegative|kClauseDesire|
-      kClauseTerminal|kClauseAdjective|kClauseAdjectiveKu|kClauseTe|kClausePast|kClauseConditional|kClauseAspect|kClauseCopula|kClauseNounReport|kClauseHonorific;
+      kClauseTerminal|kClauseAdjective|kClauseAdjectiveKu|kClauseTe|kClausePast|kClauseConditional|kClauseAspect|kClauseCopula|kClauseNounReport|kClauseHonorific|kClauseMergedHonorific;
   const uint32_t flags=u.flags&allowed;
   if(!flags||u.content_reading.size()<2*kKana||u.content_surface.empty()||
      u.content_reading==u.content_surface||!IsKana(u.content_reading))return std::nullopt;
@@ -4936,10 +4936,11 @@ std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
              NativeAspectBoundary(witness,true,true,false,true,false)&&
              auxiliary.starts_with(aux.reading)){
             const auto raw=auxiliary.substr(aux.reading.size());
-            bool ignored=false;
-            auto fixed=RepairNativeAspectClause(raw,raw,&ignored);
+            bool safe=false;
+            auto fixed=RepairNativeAspectClause(raw,raw,&safe);
             if(fixed&&*fixed!=raw)offer([&](bool* p)->std::optional<std::string>{
-              *p=false;return std::string(marker)+std::string(aux.reading)+*fixed;
+              *p=allow_reversible_marker&&safe&&IsReversibleLiveReadingEdit(raw,*fixed);
+              return std::string(marker)+std::string(aux.reading)+*fixed;
             });
           }
         }
@@ -4947,7 +4948,8 @@ std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
       auto repaired=RepairTeFormAuxiliary(auxiliary,auxiliary,&reversible);
       if(repaired&&*repaired!=auxiliary)
         offer([&](bool* p)->std::optional<std::string>{
-          *p=false;return std::string(marker)+*repaired;
+          *p=allow_reversible_marker&&reversible&&IsReversibleLiveReadingEdit(auxiliary,*repaired);
+          return std::string(marker)+*repaired;
         });
     }
   }
@@ -4973,12 +4975,13 @@ std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
       const bool conditional=(flags&kClauseConditional)&&marker=="ば"&&
           NativeConditionalBoundary(next,&prior,false,true,true,true);
       const auto raw=tail.substr(marker.size());
-      bool ignored=false;
-      auto repaired=past?RepairNativePastClause(raw,raw,&ignored):
-                    conditional?RepairNativeConditionalClause(raw,raw,&ignored):
+      bool safe=false;
+      auto repaired=past?RepairNativePastClause(raw,raw,&safe):
+                    conditional?RepairNativeConditionalClause(raw,raw,&safe):
                     std::nullopt;
       if(repaired&&*repaired!=raw)offer([&](bool* p)->std::optional<std::string>{
-        *p=false;return std::string(marker)+*repaired;
+        *p=allow_reversible_marker&&safe&&IsReversibleLiveReadingEdit(raw,*repaired);
+        return std::string(marker)+*repaired;
       });
     }
   }
@@ -4987,6 +4990,11 @@ std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
     offer([&](bool* p){return RepairNativeCopulaAuxiliary(tail,tail,p);});
   if((flags&kClauseNounReport)&&NativeCopulaBoundary(nominal,true,true))
     offer([&](bool* p){return RepairNativeNounReportConnector(tail,tail,p);});
+  if(flags&kClauseMergedHonorific){
+    const NativeTeUnit witness{u.reading,u.surface,u.content_reading,u.content_surface,true,true};
+    if(NativeHonorificVerbBoundary(witness,true,false))
+      offer([&](bool* p){return RepairNativeHonorificAuxiliary(tail,tail,p);});
+  }
   if((flags&kClauseHonorific)&&end>=2){
     const auto& prefix=units[end-2];
     const NativeTeUnit witness{u.reading,u.surface,u.content_reading,u.content_surface,true,true};
