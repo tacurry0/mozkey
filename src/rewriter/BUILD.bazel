@@ -1662,9 +1662,9 @@ mozc_cc_test(
 mozc_cc_library(
     name = "rekey_tools",
     hdrs = [
+        "rekey_network_match.h",
         "rekey_stats.h",
         "rekey_tools.h",
-        "rekey_network_match.h",
     ],
     visibility = ["//gui/config_dialog:__pkg__"],
 )
@@ -1677,9 +1677,6 @@ mozc_cc_library(
         ":rekey_lexicon",
         ":rekey_tools",
         ":rewriter_interface",
-        "//dictionary:dictionary_interface",
-        "//dictionary:dictionary_token",
-        "//dictionary:pos_matcher",
         "//base:config_file_stream",
         "//base:process_mutex",
         "//base:util",
@@ -1687,6 +1684,9 @@ mozc_cc_library(
         "//converter:attribute",
         "//converter:inner_segment",
         "//converter:segments",
+        "//dictionary:dictionary_interface",
+        "//dictionary:dictionary_token",
+        "//dictionary:pos_matcher",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//request:conversion_request",
@@ -1702,15 +1702,15 @@ mozc_cc_test(
     deps = [
         ":rekey_template_rewriter",
         ":rekey_tools",
-        "//composer:composer",
+        "//composer",
         "//composer:table",
-        "//dictionary:dictionary_interface",
-        "//dictionary:dictionary_token",
-        "//dictionary:pos_matcher",
-        "//data_manager/testing:mock_data_manager",
         "//converter:attribute",
         "//converter:inner_segment",
         "//converter:segments",
+        "//data_manager/testing:mock_data_manager",
+        "//dictionary:dictionary_interface",
+        "//dictionary:dictionary_token",
+        "//dictionary:pos_matcher",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//request:conversion_request",
@@ -1970,7 +1970,10 @@ mozc_cc_library(
     name = "rekey_kana",
     srcs = ["rekey_kana.cc"],
     hdrs = ["rekey_kana.h"],
-    visibility = ["//converter:__pkg__", "//rewriter:__pkg__"],
+    visibility = [
+        "//converter:__pkg__",
+        "//rewriter:__pkg__",
+    ],
     deps = ["//request:rekey_policy"],
 )
 

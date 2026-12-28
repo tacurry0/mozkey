@@ -98,6 +98,7 @@ class DraftDialog final : public QDialog {
     add("quick-reply", "ラベル付きメモ→業務チャット返信");
     add("task-register", "ラベル付きメモ→課題管理表・共有文");
     add("verification-register", "ラベル付き検証記録→チェックシート・報告");
+    add("verification-compare", "検証表の前回・今回比較");
     add("draft-audit", "文章チェック（原文を変更しない）");
     add("glossary", "用語・表記ゆれを一括修正");
     const bool writer = writer_.present();
@@ -661,7 +662,7 @@ class DraftDialog final : public QDialog {
   }
 
   static bool ReportOnly(const QString& task){
-    return task=="draft-audit"||task=="task-register"||task=="verification-register";
+    return task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare";
   }
   bool IsOllama()const {return action_->currentData().toString().startsWith("ollama-");}
   void UpdateOllamaPresetInfo(){
@@ -798,6 +799,8 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("例：種類：日程\n第一希望：7日\n調整可能：8日\n同席：田中さん\n日程：第一希望、調整可能・同席（任意）。受領：受領物、次の対応（任意）。確認：確認対象・確認結果、次の対応（任意）。依頼：依頼事項、期限（任意）。宛名・補足も任意です。"));
     } else if(action_->currentData().toString()=="task-register") {
       status_->setText(QStringLiteral("例：課題：設定確認\n担当：田中\n期限：12/29\n状態：未着手\n対応：現行設定を確認\n補足：確認後に共有\n次の課題は再び「課題：」から。担当・期限・状態・対応・補足は任意。Excel用TSVとチャット共有文を作成します。原文は変更しません。Excelは貼り付け先を文字列形式に設定してください。"));
+    } else if(action_->currentData().toString()=="verification-compare"){
+      status_->setText(QStringLiteral("【前回】と【今回】をそれぞれ行頭に書き、直後に検証用TSV（列見出しを含む）またはラベル付き検証メモを貼り付けてください。検証項目・対象・検証条件が完全一致する行だけを比較。重複は保留、片側だけの行も明示します。原文は変更しません。"));
     } else if(action_->currentData().toString()=="verification-register") {
       status_->setText(QStringLiteral("例：検証項目：SMB接続確認\n対象：PC-001\n検証条件：社内接続\n期待結果：接続可能\n実際の結果：接続可能\n判定：合格\n根拠：確認記録01\n次の対応：別環境で確認\n次の項目は再び「検証項目：」から。判定は合格・OK／不合格・NG／未実施／要確認／保留（任意）を明記。結果・根拠の未記入を集計し、合否は推定しません。Excel用TSVと報告文を選んでコピーできます。"));
     } else if(action_->currentData().toString()=="work-report") {
@@ -974,6 +977,9 @@ class DraftDialog final : public QDialog {
       }
     } else if (IsLocalRule(task_)) {
       const auto candidates=Suggestions(task_,original_);
+      if(task_=="verification-compare"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("【前回】【今回】の区切り、列見出し、判定・入力内容、出力上限を確認してください。原文は変更していません。"));return;
+      }
       if(task_=="verification-register"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("「検証項目：」から開始し、判定の表記・重複・空欄ラベル・表計算式となり得る値を確認してください。省略した項目は未記入として扱います。"));return;
       }
@@ -1239,11 +1245,20 @@ class DraftDialog final : public QDialog {
           QStringLiteral("この処理で提案できる変更はありません。"));
       return;
     }
+    if(task_=="verification-compare"){
+      if(candidates.size()!=2){Invalidate();return;}
+      variations_->addItem(QStringLiteral("比較結果（変更・片側・重複）"),candidates.at(0));
+      variations_->addItem(QStringLiteral("全件比較TSV"),candidates.at(1));variations_->show();
+      target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("完全一致キーのみ比較しました。重複は未対応。Excel用は貼り付け先を先に文字列形式へ。原文は変更しません。"));return;
+    }
     if(task_=="task-register"||task_=="verification-register"){
-      if(candidates.size()!=2&&!(task_=="verification-register"&&candidates.size()==3)){Invalidate();return;}
+      if(candidates.size()!=2&&candidates.size()!=3&&!(task_=="task-register"&&candidates.size()==4)){Invalidate();return;}
       variations_->addItem(QStringLiteral("Excel用TSV"),candidates.at(0));
       variations_->addItem(task_=="verification-register"?QStringLiteral("検証結果報告文"):QStringLiteral("チャット共有文"),candidates.at(1));
-      if(task_=="verification-register"&&candidates.size()==3)variations_->addItem(QStringLiteral("再確認候補のみ"),candidates.at(2));
+      if(candidates.size()>=3)variations_->addItem(task_=="verification-register"?QStringLiteral("再確認候補のみ"):QStringLiteral("担当別・引継ぎ対象"),candidates.at(2));
+      if(task_=="task-register"&&candidates.size()==4)variations_->addItem(QStringLiteral("期限日別・引継ぎ対象"),candidates.at(3));
       variations_->show();
       target_->setReadOnly(true);
       target_->setPlainText(candidates.front());

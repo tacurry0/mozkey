@@ -1,12 +1,14 @@
 // Copyright 2026. SPDX-License-Identifier: BSD-3-Clause
 #ifndef MOZC_GUI_REKEY_ASSIST_STRUCTURED_NOTES_H_
 #define MOZC_GUI_REKEY_ASSIST_STRUCTURED_NOTES_H_
+#include <algorithm>
 #include <array>
 #include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+#include <utility>
 namespace mozc::gui::assist::structured_notes {
 using View=std::string_view;
 struct Section {View title;std::array<View,5> labels;};
@@ -289,6 +291,117 @@ inline std::optional<TaskRegister> BuildTaskRegister(View source) {
   if(result.tsv.size()>32768||result.summary.size()>32768)return std::nullopt;
   return result;
 }
+// Read-only handoff grouped by the exact entered owner, retaining each
+// original task number and all entered details. Only expressly completed
+// states are excluded; ambiguous, canceled or empty states remain visible.
+struct TaskHandoff {std::string text;size_t pending=0,completed=0,missing_owner=0,missing_due=0,missing_status=0;};
+inline std::optional<TaskHandoff> TaskHandoffReport(const TaskRegister& source) {
+  struct Group {std::string owner;std::vector<size_t> indices;};
+  std::vector<Group> groups;
+  TaskHandoff result;
+  for(size_t i=0;i<source.rows.size();++i){
+    const auto& row=source.rows[i];
+    if(row[3]=="完了"||row[3]=="対応済み"){++result.completed;continue;}
+    ++result.pending;
+    if(row[1].empty())++result.missing_owner;
+    if(row[2].empty())++result.missing_due;
+    if(row[3].empty())++result.missing_status;
+    size_t group=0;
+    while(group<groups.size()&&groups[group].owner!=row[1])++group;
+    if(group==groups.size())groups.push_back({row[1],{}});
+    groups[group].indices.push_back(i);
+  }
+  result.text="引継ぎ対象："+std::to_string(result.pending)+"件 / 全"+std::to_string(source.rows.size())+"件";
+  result.text+=" / 完了・対応済み："+std::to_string(result.completed)+"件";
+  result.text+="\n対象内の空欄：担当 "+std::to_string(result.missing_owner)+"件 / 期限 "+std::to_string(result.missing_due)+"件 / 状態 "+std::to_string(result.missing_status)+"件";
+  result.text+="\n※ 状態が「完了」「対応済み」の行だけ除外。担当は入力値の完全一致で分類し、期限・優先順位は推定しません。";
+  for(const auto& group:groups){
+    result.text+="\n\n【担当";
+    if(group.owner.empty())result.text+="未記入";
+    else result.text+="："+group.owner;
+    result.text+="】 "+std::to_string(group.indices.size())+"件";
+    for(const auto i:group.indices){
+      const auto& row=source.rows[i];
+      result.text+="\n■ No."+std::to_string(i+1)+" "+row[0];
+      for(size_t j=2;j<row.size();++j){
+        if(row[j].empty()&&j>=4)continue;
+        result.text+='\n';result.text+=kTaskLabels[j];result.text+="：";
+        result.text+=row[j].empty()?"未記入":row[j];
+      }
+    }
+  }
+  if(result.text.size()>32768)return std::nullopt;
+  return result;
+}
+// Only explicit, unambiguous full calendar dates are sortable. No
+// current-year assumption, relative deadline interpretation, or clock.
+inline std::optional<unsigned> ExplicitTaskDate(View text) {
+  auto take=[&](size_t min,size_t max)->std::optional<unsigned>{
+    size_t n=0;unsigned value=0;
+    while(n<text.size()&&text[n]>='0'&&text[n]<='9'){
+      if(n==max)return std::nullopt;
+      value=value*10+static_cast<unsigned>(text[n]-'0');++n;
+    }
+    if(n<min)return std::nullopt;
+    text.remove_prefix(n);return value;
+  };
+  auto eat=[&](View token){if(!text.starts_with(token))return false;text.remove_prefix(token.size());return true;};
+  const auto year=take(4,4);if(!year||*year==0)return std::nullopt;
+  View separator;bool japanese=false;
+  if(eat("年"))japanese=true;
+  else if(eat("/"))separator="/";
+  else if(eat("-"))separator="-";
+  else return std::nullopt;
+  const auto month=take(1,2);
+  if(!month||*month<1||*month>12||!eat(japanese?"月":separator))return std::nullopt;
+  const auto day=take(1,2);
+  if(!day||*day<1||(japanese&&!eat("日"))||!text.empty())return std::nullopt;
+  constexpr unsigned lengths[]={31,28,31,30,31,30,31,31,30,31,30,31};
+  const bool leap=*year%4==0&&(*year%100!=0||*year%400==0);
+  if(*day>lengths[*month-1]+static_cast<unsigned>(*month==2&&leap))return std::nullopt;
+  return *year*10000+*month*100+*day;
+}
+inline std::string TaskDateHeading(unsigned value) {
+  const auto y=value/10000,m=value/100%100,d=value%100;
+  auto pad=[](unsigned v,size_t width){auto s=std::to_string(v);return std::string(width-s.size(),'0')+s;};
+  return pad(y,4)+"/"+pad(m,2)+"/"+pad(d,2);
+}
+struct TaskDeadlineReport {std::string text;size_t dated=0,unknown=0,missing=0,completed=0;};
+inline std::optional<TaskDeadlineReport> TaskDeadlineOrder(const TaskRegister& source) {
+  TaskDeadlineReport out;
+  struct Item{unsigned date;size_t row;};
+  std::vector<Item> dated;std::vector<size_t> unknown,missing;
+  for(size_t i=0;i<source.rows.size();++i){
+    const auto& r=source.rows[i];
+    if(r[3]=="完了"||r[3]=="対応済み"){++out.completed;continue;}
+    if(r[2].empty())missing.push_back(i);
+    else if(const auto date=ExplicitTaskDate(r[2]);date)dated.push_back({*date,i});
+    else unknown.push_back(i);
+  }
+  std::stable_sort(dated.begin(),dated.end(),[](const Item& a,const Item& b){return a.date<b.date;});
+  out.dated=dated.size();out.unknown=unknown.size();out.missing=missing.size();
+  out.text="期限別の引継ぎ対象："+std::to_string(out.dated+out.unknown+out.missing)+"件 / 全"+std::to_string(source.rows.size())+"件";
+  out.text+=" / 完了・対応済み："+std::to_string(out.completed)+"件";
+  out.text+="\n年月日確定："+std::to_string(out.dated)+"件 / 日付未確定："+std::to_string(out.unknown)+"件 / 期限空欄："+std::to_string(out.missing)+"件";
+  out.text+="\n※ 年月日を明示した期限だけ日付順。年のない日付、相対表現、無効な日付は原文を残します。優先度・期限超過は判定しません。";
+  auto append=[&](size_t i){
+    const auto& row=source.rows[i];out.text+="\n■ No."+std::to_string(i+1)+" "+row[0];
+    for(size_t j=1;j<row.size();++j){
+      if(row[j].empty()&&j>=4)continue;
+      out.text+='\n';out.text+=kTaskLabels[j];out.text+="：";out.text+=row[j].empty()?"未記入":row[j];
+    }
+  };
+  unsigned previous=0;
+  for(const auto& item:dated){
+    if(item.date!=previous){out.text+="\n\n【"+TaskDateHeading(item.date)+"】";previous=item.date;}
+    append(item.row);
+  }
+  if(!unknown.empty()){out.text+="\n\n【日付未確定・原文保持】";for(auto i:unknown)append(i);}
+  if(!missing.empty()){out.text+="\n\n【期限空欄】";for(auto i:missing)append(i);}
+  if(out.text.size()>32768)return std::nullopt;
+  return out;
+}
+
 // A distinct verification register, not a task tracker. A test case may
 // have repeated names across targets/conditions; never merge them. All
 // results and judgements must be supplied by the user.
@@ -512,6 +625,107 @@ inline std::optional<RegisterTableMemo> RegisterTableToMemo(View source,View tas
   if(verification?!exact(BuildVerificationRegister(out.text)):!exact(BuildTaskRegister(out.text)))return std::nullopt;
   return out;
 }
+// Compare two explicit verification snapshots. Exact composite keys only;
+// duplicate keys on either side remain separate and never match by row order.
+struct VerificationComparisonInput {
+  VerificationRegister previous,current;
+};
+inline std::optional<VerificationComparisonInput> ParseVerificationComparison(View source) {
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  std::array<std::string,2> parts;
+  int section=-1;
+  while(!source.empty()){
+    const size_t end=source.find('\n');View line=source.substr(0,end);
+    source.remove_prefix(end==View::npos?source.size():end+1);
+    if(line.ends_with("\r"))line.remove_suffix(1);
+    if(line=="【前回】"){if(section!=-1)return std::nullopt;section=0;continue;}
+    if(line=="【今回】"){if(section!=0||parts[0].empty())return std::nullopt;section=1;continue;}
+    if(section<0)return std::nullopt;
+    if(line.empty()&&parts[section].empty())continue;
+    parts[section]+=line;parts[section]+='\n';
+  }
+  if(section!=1||parts[1].empty())return std::nullopt;
+  auto parse=[](std::string& value)->std::optional<VerificationRegister>{
+    // Outer blank separator lines are not rows; all internal TSV blanks
+    // and cells remain subject to the existing strict table parser.
+    while(value.ends_with("\n"))value.pop_back();
+    if(value.starts_with("検証項目：")||value.starts_with("検証項目:"))
+      return BuildVerificationRegister(value);
+    const auto memo=RegisterTableToMemo(value,"verification-register");
+    return memo?BuildVerificationRegister(memo->text):std::nullopt;
+  };
+  auto previous=parse(parts[0]),current=parse(parts[1]);
+  if(!previous||!current)return std::nullopt;
+  return VerificationComparisonInput{std::move(*previous),std::move(*current)};
+}
+struct VerificationComparison {
+  std::string tsv,summary;
+  // Exact same, changed, previous only, current only, ambiguous rows.
+  std::array<size_t,5> counts{};
+};
+inline std::optional<VerificationComparison> CompareVerificationRuns(const VerificationComparisonInput& input) {
+  const auto& before=input.previous.rows;const auto& after=input.current.rows;
+  if(before.empty()||after.empty()||before.size()>100||after.size()>100)return std::nullopt;
+  using Row=std::array<std::string,9>;
+  auto same_key=[](const Row& a,const Row& b){return a[0]==b[0]&&a[1]==b[1]&&a[2]==b[2];};
+  auto count=[&](const auto& rows,const Row& key){return std::count_if(rows.begin(),rows.end(),[&](const Row& row){return same_key(row,key);});};
+  VerificationComparison out;
+  out.tsv="比較状態\t前回No.\t今回No.\t検証項目\t対象\t検証条件\t変更項目";
+  for(size_t i=3;i<kVerificationLabels.size();++i){
+    out.tsv+="\t前回";out.tsv+=kVerificationLabels[i];out.tsv+="\t今回";out.tsv+=kVerificationLabels[i];
+  }
+  std::string details;
+  constexpr std::array<View,5> states={"一致","変更あり","前回のみ","今回のみ","重複キー・比較保留"};
+  std::vector<bool> used(after.size(),false);
+  auto add_row=[&](size_t category,int old_index,int new_index){
+    ++out.counts[category];
+    const Row* old=old_index>=0?&before[old_index]:nullptr;
+    const Row* now=new_index>=0?&after[new_index]:nullptr;
+    const Row& key=old?*old:*now;
+    const std::string old_no=old?std::to_string(old_index+1):"",new_no=now?std::to_string(new_index+1):"";
+    out.tsv+='\n';out.tsv+=states[category];out.tsv+='\t';out.tsv+=old_no;out.tsv+='\t';out.tsv+=new_no;
+    for(size_t i=0;i<3;++i){out.tsv+='\t';out.tsv+=key[i];}
+    std::string changed;
+    if(old&&now)for(size_t i=3;i<key.size();++i)if((*old)[i]!=(*now)[i]){
+      if(!changed.empty())changed+=" / ";changed+=kVerificationLabels[i];
+    }
+    out.tsv+='\t';out.tsv+=changed;
+    for(size_t i=3;i<key.size();++i){
+      out.tsv+='\t';if(old)out.tsv+=(*old)[i];out.tsv+='\t';if(now)out.tsv+=(*now)[i];
+    }
+    if(category==0)return;
+    details+="\n\n■ ";details+=states[category];details+="：前回No."+(old?old_no:"なし")+" / 今回No."+(now?new_no:"なし");
+    for(size_t i=0;i<3;++i){details+='\n';details+=kVerificationLabels[i];details+="：";details+=key[i].empty()?"（空欄）":key[i];}
+    if(old&&now){
+      for(size_t i=3;i<key.size();++i)if((*old)[i]!=(*now)[i]){
+        details+='\n';details+=kVerificationLabels[i];details+="：前回";
+        details+=(*old)[i].empty()?"（空欄）":"「"+(*old)[i]+"」";
+        details+=" → 今回";details+=(*now)[i].empty()?"（空欄）":"「"+(*now)[i]+"」";
+      }
+    }else{
+      const Row& row=old?*old:*now;
+      details+="\n入力判定：";details+=row[5].empty()?"（空欄）":row[5];
+    }
+  };
+  for(size_t i=0;i<before.size();++i){
+    const auto& row=before[i];const auto old_count=count(before,row),new_count=count(after,row);
+    if(old_count>1||new_count>1){add_row(4,int(i),-1);continue;}
+    if(!new_count){add_row(2,int(i),-1);continue;}
+    const auto it=std::find_if(after.begin(),after.end(),[&](const Row& item){return same_key(row,item);});
+    const size_t j=static_cast<size_t>(it-after.begin());used[j]=true;
+    add_row(row==*it?0:1,int(i),int(j));
+  }
+  for(size_t j=0;j<after.size();++j)if(!used[j]){
+    const auto& row=after[j];add_row(count(before,row)>1||count(after,row)>1?4:3,-1,int(j));
+  }
+  out.summary="検証の前回・今回比較\n前回 "+std::to_string(before.size())+"件 / 今回 "+std::to_string(after.size())+"件";
+  for(size_t i=0;i<states.size();++i){out.summary+="\n";out.summary+=states[i];out.summary+=" "+std::to_string(out.counts[i])+(i==4?"行":"件");}
+  out.summary+="\n※ 検証項目・対象・検証条件の完全一致のみで対応付け。重複キーは比較保留。片側のみは追加・削除と断定せず、判定の正否も判断しません。";
+  out.summary+=details;
+  if(out.tsv.size()>32768||out.summary.size()>32768)return std::nullopt;
+  return out;
+}
+
 inline bool CanAppendMemoRecord(View text,View task) {
   if(task=="task-register")if(const auto report=BuildTaskRegister(text);report)return report->rows.size()<100;
   if(task=="verification-register")if(const auto report=BuildVerificationRegister(text);report)return report->rows.size()<100;

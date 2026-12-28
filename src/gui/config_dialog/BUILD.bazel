@@ -238,14 +238,14 @@ mozc_cc_qt_library(
         ":uic_generic_table_editor",
         ":uic_keybinding_editor",
     ],
-    # Windows file-version resource diagnostics use the Version API.
-    linkopts = mozc_select(windows = ["version.lib"]),
     # Add uic generated headers to additional_compiler_inputs to track changes to the .ui files.
     additional_compiler_inputs = [
         ":uic_config_dialog",
         ":uic_generic_table_editor",
         ":uic_keybinding_editor",
     ],
+    # Windows file-version resource diagnostics use the Version API.
+    linkopts = mozc_select(windows = ["version.lib"]),
     deps = [
         ":combobox_delegate",
         ":roman_table_rules",
@@ -366,5 +366,8 @@ mozc_cc_test(
     name = "rekey_network_match_test",
     size = "small",
     srcs = ["rekey_network_match_test.cc"],
-    deps = ["//rewriter:rekey_tools", "//testing:gunit_main"],
+    deps = [
+        "//rewriter:rekey_tools",
+        "//testing:gunit_main",
+    ],
 )

@@ -1181,7 +1181,10 @@ mozc_cc_binary(
     name = "rekey_session_probe",
     testonly = 1,
     srcs = ["rekey_session_probe.cc"],
-    tags = ["manual", "noandroid"],
+    tags = [
+        "manual",
+        "noandroid",
+    ],
     deps = [
         ":session_handler",
         "//base:init_mozc",

@@ -312,11 +312,11 @@ inline constexpr size_t kLongInlineKeyBytes=432;
 inline constexpr size_t kLongInlineValueBytes=576;
 inline constexpr size_t kLongInlineUnits=24;
 struct InlineNativeUnit {
-  std::string_view key,value;
+  std::string_view key,value,content_key={},content_value={};
 };
-inline bool LongPunctuatedWitness(std::string_view typed,std::string_view native,
+inline bool ExactPunctuatedUnitWitness(std::string_view typed,std::string_view native,
     std::span<const InlineNativeUnit> units) {
-  if(typed.size()<=192||typed.size()>kLongInlineKeyBytes||
+  if(typed.size()>kLongInlineKeyBytes||
      native.size()>kLongInlineValueBytes||units.size()<2||units.size()>kLongInlineUnits)
     return false;
   const auto key_suffix=PunctuatedInlineStart(typed,kLongInlineKeyBytes);
@@ -351,6 +351,144 @@ inline bool LongPunctuatedWitness(std::string_view typed,std::string_view native
     ka+=u.key.size();va+=u.value.size();
   }
   return final_boundary&&ka==typed.size()&&va==native.size();
+}
+
+inline bool LongPunctuatedWitness(std::string_view typed,std::string_view native,
+    std::span<const InlineNativeUnit> units){
+  return typed.size()>192&&ExactPunctuatedUnitWitness(typed,native,units);
+}
+// Arabic digits in an already converted native prefix (e.g. 12月5日) are
+// copied, never inferred from a raw numeric/technical key. Require exact
+// fully authored kana reading and complete witness for every native unit.
+inline bool InlineNativeHasDigits(std::string_view s){
+  for(size_t i=0;i<s.size();++i){
+    const auto c=static_cast<unsigned char>(s[i]);
+    if(c>='0'&&c<='9')return true;
+    if(i+3<=s.size()&&c==0xef&&static_cast<unsigned char>(s[i+1])==0xbc&&
+       static_cast<unsigned char>(s[i+2])>=0x90&&static_cast<unsigned char>(s[i+2])<=0x99)return true;
+  }
+  return false;
+}
+inline bool NumericPunctuatedPrefixWitness(std::string_view typed,std::string_view native,
+    std::span<const InlineNativeUnit> units){
+  const auto suffix=PunctuatedNativeStart(typed,native,kLongInlineKeyBytes,kLongInlineValueBytes);
+  if(!suffix||!InlineNativeHasDigits(native.substr(0,*suffix))||
+     InlineNativeHasDigits(native.substr(*suffix))||
+     !ExactPunctuatedUnitWitness(typed,native,units))return false;
+  size_t va=0;
+  for(const auto& u:units){
+    if(InlineNativeHasDigits(u.value)&&(va>=*suffix||u.value.size()>*suffix-va))return false;
+    va+=u.value.size();
+  }
+  return true;
+}
+
+// An already-converted, explicitly authored IT term in an earlier native
+// clause may be retained. Only exact catalog reading/surface pairs qualify;
+// arbitrary Latin text, identifiers, case changes or inferred boundaries
+// are not allowed. Spaces are permitted only inside a witnessed term.
+inline bool InlineNativeHasTechnicalAscii(std::string_view s) {
+  for(unsigned char c:s)if((c>='A'&&c<='Z')||(c>='a'&&c<='z')||c==' ')return true;
+  return false;
+}
+// An exact ordinary native unit, not a name inferred from adjacent text.
+template<class ExactLookup>
+inline bool KnownTechnicalNativeUnit(const InlineNativeUnit& unit,ExactLookup exact_lookup) {
+  constexpr std::string_view particles[]={"","を","が","は","で","に","の","と","へ","から","まで","について","では","にて"};
+  auto without_mark=[](std::string_view s){
+    for(size_t len:{3u,1u})if(s.size()>=len&&InlineClauseMark(s.substr(s.size()-len)))return s.substr(0,s.size()-len);
+    return s;
+  };
+  const auto key=without_mark(unit.key),value=without_mark(unit.value);
+  if(exact_lookup(key,value))return true;
+  if(unit.content_key.empty()||unit.content_value.empty()||
+     !key.starts_with(unit.content_key)||!value.starts_with(unit.content_value)||
+     !exact_lookup(unit.content_key,unit.content_value))return false;
+  const auto rest=key.substr(unit.content_key.size());
+  return rest==value.substr(unit.content_value.size())&&
+     std::find(std::begin(particles),std::end(particles),rest)!=std::end(particles);
+}
+// Same explicit IT witness without punctuation. Require the final native
+// unit to be ordinary Japanese, all bytes accounted for, and the exact
+// authored hiragana reading. Never guess a term boundary or raw Latin text.
+inline bool ExactUnpunctuatedUnits(std::string_view typed,std::string_view native,
+    std::span<const InlineNativeUnit> units) {
+  if(!InlineReading(typed)||native.empty()||native.size()>216||
+     units.size()<2||units.size()>8)return false;
+  size_t ka=0,va=0;
+  for(const auto& unit:units){
+    if(unit.key.empty()||unit.value.empty()||!InlineKanaReading(unit.key,3)||
+       unit.content_key.empty()||unit.content_value.empty()||
+       !unit.key.starts_with(unit.content_key)||!unit.value.starts_with(unit.content_value)||
+       unit.key.size()>typed.size()-ka||unit.value.size()>native.size()-va||
+       typed.substr(ka,unit.key.size())!=unit.key||native.substr(va,unit.value.size())!=unit.value)return false;
+    ka+=unit.key.size();va+=unit.value.size();
+  }
+  return ka==typed.size()&&va==native.size();
+}
+template<class ExactLookup>
+inline bool UnpunctuatedTechnicalWitness(std::string_view typed,std::string_view native,
+    std::span<const InlineNativeUnit> units,ExactLookup exact_lookup) {
+  if(!ExactUnpunctuatedUnits(typed,native,units)||InlineNativeHasTechnicalAscii(units.back().value))return false;
+  bool known=false;
+  for(const auto& unit:units){
+    if(InlineNativeHasTechnicalAscii(unit.value)){
+      if(!KnownTechnicalNativeUnit(unit,exact_lookup))return false;
+      known=true;
+    }
+  }
+  return known;
+}
+// Dates, counts and quantities already converted by the native dictionary
+// can remain in previous units without a comma. The final unit must be
+// separately witnessed and entirely nonnumeric. Never infer a raw number.
+inline bool UnpunctuatedNumericWitness(std::string_view typed,std::string_view native,
+    std::span<const InlineNativeUnit> units) {
+  return ExactUnpunctuatedUnits(typed,native,units)&&
+      InlineNativeHasDigits(native)&&!InlineNativeHasDigits(units.back().value)&&
+      !InlineNativeHasTechnicalAscii(units.back().value);
+}
+
+// A mixed native prefix is already fully authored and exactly witnessed.
+// Identify the first independent ordinary unit after the last mixed one;
+// a dictionary-proven predicate may be extended in that suffix only.
+template<class ExactLookup>
+inline std::optional<std::pair<size_t,size_t>> UnpunctuatedMixedSuffix(
+    std::string_view typed,std::string_view native,
+    std::span<const InlineNativeUnit> units,ExactLookup exact_lookup,bool technical_enabled) {
+  const bool technical=InlineNativeHasTechnicalAscii(native);
+  const bool numeric=InlineNativeHasDigits(native);
+  if((!technical&&!numeric)||(technical&&!technical_enabled)||
+     (technical&&!UnpunctuatedTechnicalWitness(typed,native,units,exact_lookup))||
+     (numeric&&!UnpunctuatedNumericWitness(typed,native,units)))return std::nullopt;
+  size_t ka=0,va=0,last_key=0,last_value=0;
+  for(const auto& unit:units){
+    ka+=unit.key.size();va+=unit.value.size();
+    if(InlineNativeHasTechnicalAscii(unit.value)||InlineNativeHasDigits(unit.value)){
+      last_key=ka;last_value=va;
+    }
+  }
+  if(!last_key||!last_value||last_key>=typed.size()||last_value>=native.size()||
+     !InlineReading(typed.substr(last_key)))return std::nullopt;
+  return std::pair{last_key,last_value};
+}
+template<class ExactLookup>
+inline bool TechnicalPunctuatedPrefixWitness(std::string_view typed,std::string_view native,
+    std::span<const InlineNativeUnit> units,ExactLookup exact_lookup) {
+  const auto suffix=PunctuatedNativeStart(typed,native,kLongInlineKeyBytes,kLongInlineValueBytes);
+  if(!suffix||!InlineNativeHasTechnicalAscii(native.substr(0,*suffix))||
+     InlineNativeHasTechnicalAscii(native.substr(*suffix))||
+     !ExactPunctuatedUnitWitness(typed,native,units))return false;
+  size_t offset=0;bool seen=false;
+  for(const auto& unit:units){
+    if(InlineNativeHasTechnicalAscii(unit.value)){
+      if(offset>=*suffix||unit.value.size()>*suffix-offset)return false;
+      if(!KnownTechnicalNativeUnit(unit,exact_lookup))return false;
+      seen=true;
+    }
+    offset+=unit.value.size();
+  }
+  return seen;
 }
 
 class InlinePhraseCollector {

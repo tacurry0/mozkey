@@ -588,12 +588,16 @@ TEST(DraftTest, RegisterTableImportPreservesExplicitCellsAndRejectsUnknownColumn
   EXPECT_FALSE(RegisterTableToMemo("No.\t検証項目\n7\t端末","verification-register"));
   EXPECT_FALSE(RegisterTableToMemo("検証項目\t判定\n端末\tたぶん成功","verification-register"));
 }
-TEST(DraftTest, TaskRegisterProducesTwoReadOnlyExportFormats) {
+TEST(DraftTest, TaskRegisterProducesFourReadOnlyExportFormats) {
   const auto source=QStringLiteral("課題：FW-01設定確認\n期限：2026/12/29\n担当：田中\n状態：未着手\n課題：NAS-002\n対応：設定の確認");
   const auto r=Suggestions("task-register",source);
-  ASSERT_EQ(r.size(),2);
+  ASSERT_EQ(r.size(),4);
   EXPECT_EQ(r.at(0),QStringLiteral("課題\t担当\t期限\t状態\t対応\t補足\nFW-01設定確認\t田中\t2026/12/29\t未着手\t\t\nNAS-002\t\t\t\t設定の確認\t"));
   EXPECT_EQ(r.at(1),QStringLiteral("■ FW-01設定確認\n担当：田中\n期限：2026/12/29\n状態：未着手\n\n■ NAS-002\n対応：設定の確認"));
+  EXPECT_TRUE(r[2].contains(QStringLiteral("引継ぎ対象：2件 / 全2件")));
+  EXPECT_TRUE(r[2].contains(QStringLiteral("【担当：田中】 1件")));
+  EXPECT_TRUE(r[2].contains(QStringLiteral("【担当未記入】 1件")));
+  EXPECT_TRUE(r[2].contains(QStringLiteral("No.2 NAS-002")));
   EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：設定\n担当：田中\n担当：佐藤")).isEmpty());
   EXPECT_TRUE(Suggestions("task-register",QStringLiteral("担当：田中\n課題：確認")).isEmpty());
   EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：確認\n期限：＝1＋2")).isEmpty());
@@ -602,6 +606,38 @@ TEST(DraftTest, TaskRegisterProducesTwoReadOnlyExportFormats) {
   EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：確認\n状態：")).isEmpty());
   EXPECT_TRUE(Suggestions("task-register",QStringLiteral("課題：パスワード")).isEmpty());
 }
+TEST(DraftTest, TaskHandoffKeepsExactOwnersAndAmbiguousStates) {
+  using namespace structured_notes;
+  const auto source=BuildTaskRegister("課題：確認\n担当：A\n状態：完了\n課題：確認\n担当：A\n期限：0017\n状態：保留\n課題：別件\n担当：B\n状態：中止\n課題：追加\n担当：A\n状態：完了予定\n課題：なし\n担当：未記入\n状態：対応済み\n課題：未割当");
+  ASSERT_TRUE(source);const auto report=TaskHandoffReport(*source);ASSERT_TRUE(report);
+  EXPECT_EQ(report->pending,4);EXPECT_EQ(report->completed,2);
+  EXPECT_EQ(report->missing_owner,1);EXPECT_EQ(report->missing_due,3);EXPECT_EQ(report->missing_status,1);
+  EXPECT_TRUE(report->text.find("【担当：A】 2件")!=std::string::npos);
+  EXPECT_TRUE(report->text.find("期限：0017")!=std::string::npos);
+  EXPECT_TRUE(report->text.find("No.4 追加")!=std::string::npos);
+  EXPECT_TRUE(report->text.find("No.1 確認")==std::string::npos);
+  EXPECT_TRUE(report->text.find("状態：中止")!=std::string::npos);
+  EXPECT_TRUE(report->text.find("状態：完了予定")!=std::string::npos);
+  EXPECT_TRUE(report->text.find("【担当未記入】")!=std::string::npos);
+}
+TEST(DraftTest, TaskDeadlineUsesExactFullCalendarDatesOnly) {
+  using namespace structured_notes;
+  EXPECT_EQ(ExplicitTaskDate("2028年2月29日"),20280229);
+  EXPECT_EQ(ExplicitTaskDate("2026-12-09"),20261209);
+  EXPECT_EQ(ExplicitTaskDate("2026/12/9"),20261209);
+  for(const auto bad:{"2027/2/29","1900/2/29","12/9","2026/12-9","来週","2026年12月","2026/0/1","2026/12/9 午前"})
+    EXPECT_FALSE(ExplicitTaskDate(bad));
+  const auto original=QStringLiteral("課題：後\n期限：2026年12月20日\n状態：保留\n課題：前\n期限：2026-12-09\n担当：田中\n課題：同日\n期限：2026/12/9\n課題：不可\n期限：2027/2/29\n課題：相対\n期限：明日\n課題：空欄\n課題：終\n期限：2026/12/1\n状態：完了");
+  const auto all=Suggestions("task-register",original);
+  ASSERT_EQ(all.size(),4);
+  EXPECT_TRUE(all[3].contains(QStringLiteral("年月日確定：3件 / 日付未確定：2件 / 期限空欄：1件")));
+  EXPECT_LT(all[3].indexOf("No.2 前"),all[3].indexOf("No.3 同日"));
+  EXPECT_LT(all[3].indexOf("No.3 同日"),all[3].indexOf("No.1 後"));
+  EXPECT_TRUE(all[3].contains("期限：2027/2/29"));
+  EXPECT_TRUE(all[3].contains("期限：明日"));
+  EXPECT_FALSE(all[3].contains("No.7 終"));
+}
+
 TEST(DraftTest, VerificationRegisterDoesNotInferVerdictsOrOverwriteSource) {
   const auto source=QStringLiteral("検証項目：VPN接続\n対象：PC-001\n検証条件：社内\n期待結果：接続可能\n実際の結果：接続できた\n判定：OK\n根拠：記録0001\n検証項目：VPN接続\n対象：PC-002\n判定：NG\n検証項目：復元\n判定：未実施\n検証項目：別環境\n判定：要確認\n検証項目：保留案件\n判定：保留\n検証項目：追加項目\n実際の結果：動作した");
   const auto r=Suggestions("verification-register",source);
@@ -643,5 +679,20 @@ TEST(DraftTest, RejectMalformedAndWrongScripts) {
   EXPECT_FALSE(SafePreview("proof", QStringLiteral("foo\u202ebar")));
   EXPECT_FALSE(SafePreview("proof", QStringLiteral("a\0b")));
 }
+TEST(DraftTest, VerificationRunComparisonIsExactAndReadOnlyData) {
+  const auto input=QStringLiteral("【前回】\n検証項目\t対象\t判定\t根拠\n接続\tPC-001\tNG\t001\n重複\t\tOK\n重複\t\tNG\n【今回】\n検証項目：接続\n対象：PC-001\n判定：OK\n根拠：002\n検証項目：重複\n判定：OK");
+  ASSERT_TRUE(IsLocalRule("verification-compare"));
+  EXPECT_TRUE(AssistantTaskMatches("verification-compare","検証表の前回・今回比較","差分",1));
+  const auto out=Suggestions("verification-compare",input);
+  ASSERT_EQ(out.size(),2);
+  EXPECT_TRUE(out[0].contains("変更あり 1件"));
+  EXPECT_TRUE(out[0].contains("比較保留 3行"));
+  EXPECT_TRUE(out[0].contains("判定：前回「NG」 → 今回「OK」"));
+  EXPECT_TRUE(out[1].contains("\t001\t002\t"));
+  EXPECT_TRUE(Suggestions("verification-compare",input+"\n備考：＝1").isEmpty());
+  EXPECT_TRUE(Suggestions("verification-compare",input+"\n備考：パスワード").isEmpty());
+  EXPECT_TRUE(Suggestions("verification-compare","【前回】\n検証項目：端末").isEmpty());
+}
+
 }  // namespace
 }  // namespace mozc::gui::assist

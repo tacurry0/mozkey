@@ -522,6 +522,48 @@ void OfferNativeBoundaryPrefix(const ConversionRequest& request,
       typo_fallback->push_back(prediction.value);
 }
 
+// Earlier native numeric units and exact known catalog terms only.
+// Unrelated ASCII stays protected; top candidate and all authored reading
+// bytes are retained.
+bool KnownNativeMixedContinuation(const ConversionRequest& request,
+    const converter::Candidate& base,std::optional<std::pair<size_t,size_t>>* suffix){
+  const bool technical=rekey_tools::InlineNativeHasTechnicalAscii(base.value);
+  const bool numeric=rekey_tools::InlineNativeHasDigits(base.value);
+  if(request.config().rekey_correction_level()!=4||(!technical&&!numeric)||
+     (technical&&!request.config().enable_rekey_lexicon())||
+     base.key!=request.key()||base.inner_segment_boundary.size()<2||base.inner_segment_boundary.size()>8)return false;
+  for(ConstChar32Iterator it(base.value);!it.Done();it.Next()){
+    const auto cp=it.Get();
+    if((cp>=0x41&&cp<=0x5a)||(cp>=0x61&&cp<=0x7a)||(cp>=0x30&&cp<=0x39)||
+       (cp>=0xff10&&cp<=0xff19)||cp==0x20)continue;
+    const auto script=Util::GetScriptType(cp);
+    if(script!=Util::HIRAGANA&&script!=Util::KATAKANA&&script!=Util::KANJI)return false;
+  }
+  size_t ka=0,va=0;
+  std::vector<rekey_tools::InlineNativeUnit> units;
+  for(auto encoded:base.inner_segment_boundary){
+    const auto len=converter::DecodeLengths(encoded);
+    if(!len.key_len||!len.value_len||!len.content_key_len||!len.content_value_len||
+       len.content_key_len>len.key_len||len.content_value_len>len.value_len||
+       ka+len.key_len>base.key.size()||va+len.value_len>base.value.size())return false;
+    const auto k=std::string_view(base.key).substr(ka,len.key_len),v=std::string_view(base.value).substr(va,len.value_len);
+    const auto ck=k.substr(0,len.content_key_len),cv=v.substr(0,len.content_value_len);
+    if(!Util::IsValidUtf8(k)||!Util::IsValidUtf8(v)||!Util::IsValidUtf8(ck)||!Util::IsValidUtf8(cv))return false;
+    units.push_back({k,v,ck,cv});ka+=len.key_len;va+=len.value_len;
+  }
+  const auto exact=[](std::string_view reading,std::string_view value){
+    if(!rekey_tools::InlineNativeHasTechnicalAscii(value))return false;
+    for(const auto& term:rekey::FindTerms(reading))
+      if((term.domain==rekey::kIT||term.domain==rekey::kWeb)&&term.text==value)return true;
+    return false;
+  };
+  const bool valid=(!technical||rekey_tools::UnpunctuatedTechnicalWitness(request.key(),base.value,units,exact))&&
+      (!numeric||rekey_tools::UnpunctuatedNumericWitness(request.key(),base.value,units));
+  if(valid&&suffix)*suffix=rekey_tools::UnpunctuatedMixedSuffix(request.key(),base.value,units,exact,
+      request.config().enable_rekey_lexicon());
+  return valid;
+}
+
 // Only the current fully resolved reading is replaced, and only when
 // the user picks a visible non-top candidate. Not a zero-query prediction.
 bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
@@ -596,16 +638,27 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
         converter::Attribute::DISABLE_RESCORING;
     if(native.key!=request.key()||(native.attributes&unsafe)||
        !Util::IsValidUtf8(native.value)||native.value.empty())return false;
-    for(ConstChar32Iterator it(native.value);!it.Done();it.Next()){
-      const auto cp=it.Get();
-      if(cp==0x3001||cp==0x3002||cp==0xff01||cp==0xff1f||
-         cp==0x2c||cp==0xff0c||cp==0x2e||cp==0xff0e||cp==0x3f||cp==0x21)continue;
-      const auto script=Util::GetScriptType(cp);
-      if(script!=Util::HIRAGANA&&script!=Util::KATAKANA&&script!=Util::KANJI)return false;
-    }
     const auto suffix_value_at=rekey_tools::PunctuatedNativeStart(request.key(),native.value,key_limit,value_limit);
     if(!suffix_value_at)return false;
-    if(long_punctuated){
+    const auto native_prefix=std::string_view(native.value).substr(0,*suffix_value_at);
+    const auto native_suffix=std::string_view(native.value).substr(*suffix_value_at);
+    const auto ordinary_surface=[](std::string_view text,bool digits,bool technical){
+      for(ConstChar32Iterator it(text);!it.Done();it.Next()){
+        const auto cp=it.Get();
+        if(cp==0x3001||cp==0x3002||cp==0xff01||cp==0xff1f||
+           cp==0x2c||cp==0xff0c||cp==0x2e||cp==0xff0e||cp==0x3f||cp==0x21)continue;
+        if(digits&&((cp>=0x30&&cp<=0x39)||(cp>=0xff10&&cp<=0xff19)))continue;
+        if(technical&&((cp>=0x41&&cp<=0x5a)||(cp>=0x61&&cp<=0x7a)||cp==0x20))continue;
+        const auto script=Util::GetScriptType(cp);
+        if(script!=Util::HIRAGANA&&script!=Util::KATAKANA&&script!=Util::KANJI)return false;
+      }
+      return true;
+    };
+    const bool technical_prefix=rekey_tools::InlineNativeHasTechnicalAscii(native_prefix);
+    if(technical_prefix&&!request.config().enable_rekey_lexicon())return false;
+    if(!ordinary_surface(native_prefix,true,technical_prefix)||!ordinary_surface(native_suffix,false,false))return false;
+    const bool numeric_prefix=rekey_tools::InlineNativeHasDigits(native_prefix);
+    if(long_punctuated||numeric_prefix||technical_prefix){
       if(request.config().rekey_correction_level()!=4||
          native.inner_segment_boundary.size()<2||
          native.inner_segment_boundary.size()>rekey_tools::kLongInlineUnits)return false;
@@ -622,9 +675,19 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
         if(!Util::IsValidUtf8(key)||!Util::IsValidUtf8(value)||
            (!ck.empty()&&!Util::IsValidUtf8(ck))||(!cv.empty()&&!Util::IsValidUtf8(cv))||
            ((ck.empty()||cv.empty())&&!(ck.empty()&&cv.empty()&&key==value&&rekey_tools::InlineClauseMark(key))))return false;
-        units.push_back({key,value});ka+=len.key_len;va+=len.value_len;
+        units.push_back({key,value,ck,cv});ka+=len.key_len;va+=len.value_len;
       }
-      if(!rekey_tools::LongPunctuatedWitness(request.key(),native.value,units))return false;
+      if(long_punctuated&&!rekey_tools::LongPunctuatedWitness(request.key(),native.value,units))return false;
+      if(numeric_prefix&&!rekey_tools::NumericPunctuatedPrefixWitness(request.key(),native.value,units))return false;
+      if(technical_prefix){
+        const auto exact_it=[](std::string_view reading,std::string_view value){
+          if(!rekey_tools::InlineNativeHasTechnicalAscii(value))return false;
+          for(const auto& term:rekey::FindTerms(reading))
+            if((term.domain==rekey::kIT||term.domain==rekey::kWeb)&&term.text==value)return true;
+          return false;
+        };
+        if(!rekey_tools::TechnicalPunctuatedPrefixWitness(request.key(),native.value,units,exact_it))return false;
+      }
     }
     const auto suffix=std::string_view(request.key()).substr(*suffix_key_at);
     const auto value=std::string_view(native.value).substr(*suffix_value_at);
@@ -688,7 +751,33 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
         if (script != Util::HIRAGANA && script != Util::KATAKANA &&
             script != Util::KANJI) { ordinary = false; break; }
       }
-      if (!ordinary) continue;
+      if(!ordinary){
+        std::optional<std::pair<size_t,size_t>> suffix;
+        if(i==0&&KnownNativeMixedContinuation(request,base,&suffix)){
+          const size_t count=picks.values().size();
+          rekey_tools::OfferSentenceContinuations(request.key(),base.value,&picks);
+          // Only the independent Japanese suffix after every mixed unit
+          // can be evaluated with the exact system dictionary. The native
+          // prefix is immutable; no arbitrary mixed POS/typo inference.
+          if(picks.values().size()==count&&suffix&&pos&&dictionary&&
+             !pos->IsUniqueNoun(base.rid)&&pos->IsFunctional(base.rid)){
+            const auto [ka,va]=*suffix;
+            const auto key=std::string_view(base.key),value=std::string_view(base.value);
+            rekey_tools::InlinePhraseCollector tail(key.substr(ka));
+            OfferNativeInnerPredicate(request,base,*pos,dictionary,&tail,ka,va);
+            for(size_t j=0;j<tail.values().size();++j){
+              const std::string candidate=std::string(value.substr(0,va))+tail.values()[j];
+              // Do not even rewrite an already converted suffix. Only
+              // longer candidates preserving the entire native top.
+              if(candidate.starts_with(value)&&candidate.size()>value.size())
+                picks.Offer(std::string(key.substr(0,ka))+tail.readings()[j],candidate);
+            }
+          }
+          // Never reconstruct the witnessed native prefix from an alternative.
+          break;
+        }
+        continue;
+      }
       const size_t before = picks.values().size();
       rekey_tools::OfferSentenceContinuations(request.key(), base.value, &picks);
       if(picks.values().size()==before&&pos&&

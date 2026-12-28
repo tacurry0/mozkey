@@ -1092,6 +1092,189 @@ TEST(RekeyTemplateRewriterTest, PunctuatedLastClauseKeepsExactNativePrefix) {
   EXPECT_FALSE(rewriter.Rewrite(req,&s));
 }
 
+TEST(RekeyTemplateRewriterTest, ConvertedDatePrefixRequiresExactWitness) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
+  const std::string prefix_key="じゅうにがついつかにかくにんしました";
+  const std::string suffix="せっていをへんこうしていま",surface="設定を変更していま";
+  for(const std::string mark:{"、",",","，","。","."}){
+    for(const std::string prefix:{"12月5日に確認しました","１２月５日に確認しました"}){
+      const auto key=prefix_key+mark+suffix,value=prefix+mark+surface;
+      const auto p=converter::EncodeLengths(prefix_key.size()+mark.size(),prefix.size()+mark.size(),prefix_key.size(),prefix.size());
+      const auto t=converter::EncodeLengths(suffix.size(),surface.size(),suffix.size(),surface.size());ASSERT_TRUE(p&&t);
+      for(int mode=0;mode<6;++mode){
+        Segments segs;AddSegment(&segs,key);auto* top=segs.mutable_conversion_segment(0)->mutable_candidate(0);
+        top->value=top->content_value=value;top->inner_segment_boundary={*p,*t};
+        commands::Context context;commands::Request style;
+        if(mode==1)top->inner_segment_boundary.clear();
+        if(mode==2)top->inner_segment_boundary.pop_back();
+        if(mode==3)context.set_is_private_input(true);
+        if(mode==4)style.set_rekey_app_style(2);
+        if(mode==5)top->value=prefix+mark+"設定を変更していま1";
+        const auto req=ConversionRequestBuilder().SetConfig(cfg).SetContext(context).SetRequest(style)
+          .SetKey(key).SetRequestType(ConversionRequest::SUGGESTION).Build();
+        EXPECT_EQ(rewriter.Rewrite(req,&segs),mode==0);
+        const auto& seg=segs.conversion_segment(0);
+        ASSERT_EQ(seg.candidates_size(),mode==0?3:1);
+        if(mode==0){
+          EXPECT_EQ(seg.candidate(0).value,value);
+          EXPECT_EQ(seg.candidate(1).value,value+"す。");
+          EXPECT_EQ(seg.candidate(2).value,value+"した。");
+          EXPECT_TRUE(seg.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+          EXPECT_FALSE(rewriter.Rewrite(req,&segs));
+        }
+      }
+    }
+  }
+}
+
+TEST(RekeyTemplateRewriterTest, KnownTechnicalNativePrefixKeepsExactCatalogTerm) {
+  RekeyTemplateRewriter rewriter;
+  const std::string suffix="せっていをへんこうしていま",surface="設定を変更していま";
+  const std::string connector="を",endkey="かくにんしました",endvalue="確認しました";
+  for(const auto& [reading,term]:std::array<std::pair<std::string,std::string>,4>{{
+      {"ふぉーてぃげーと","FortiGate"},{"あいぴーぶいしっくす","IPv6"},
+      {"はいぱーばっくあっぷ","Hyper Backup"},{"あいぴーあどれす","IPアドレス"}}}){
+    for(const std::string mark:{"、",",","。"})for(int mode=0;mode<9;++mode){
+      config::Config cfg;cfg.set_rekey_correction_level(mode==1?3:4);
+      cfg.set_use_dictionary_suggest(true);cfg.set_enable_rekey_lexicon(mode!=2);
+      const std::string actual=mode==3?"Wrong":term;
+      const auto key=reading+connector+endkey+mark+suffix;
+      const auto value=actual+connector+endvalue+mark+surface;
+      const auto p=converter::EncodeLengths(reading.size()+connector.size(),actual.size()+connector.size(),
+          mode==4?reading.size()+connector.size():reading.size(),mode==4?actual.size()+connector.size():actual.size());
+      const auto q=converter::EncodeLengths(endkey.size()+mark.size(),endvalue.size()+mark.size(),endkey.size(),endvalue.size());
+      const auto t=converter::EncodeLengths(suffix.size(),surface.size(),suffix.size(),surface.size());
+      ASSERT_TRUE(p&&q&&t);
+      Segments segs;AddSegment(&segs,key);auto* top=segs.mutable_conversion_segment(0)->mutable_candidate(0);
+      top->value=top->content_value=value;top->inner_segment_boundary={*p,*q,*t};
+      if(mode==5)top->inner_segment_boundary.clear();
+      if(mode==6)top->attributes=converter::Attribute::USER_DICTIONARY;
+      commands::Context context;commands::Request style;
+      if(mode==7)context.set_is_private_input(true);
+      if(mode==8)style.set_rekey_app_style(2);
+      const auto req=ConversionRequestBuilder().SetConfig(cfg).SetContext(context).SetRequest(style)
+          .SetKey(key).SetRequestType(ConversionRequest::SUGGESTION).Build();
+      EXPECT_EQ(rewriter.Rewrite(req,&segs),mode==0);
+      ASSERT_EQ(segs.conversion_segment(0).candidates_size(),mode==0?3:1);
+      if(mode==0){
+        EXPECT_EQ(segs.conversion_segment(0).candidate(0).value,value);
+        EXPECT_EQ(segs.conversion_segment(0).candidate(1).value,value+"す。");
+        EXPECT_TRUE(segs.conversion_segment(0).candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+      }
+    }
+  }
+}
+
+TEST(RekeyTemplateRewriterTest, KnownTechnicalUnpunctuatedNativeContinuation) {
+  RekeyTemplateRewriter rewriter;
+  const std::string term_read="ふぉーてぃげーと",term="FortiGate",particle="の";
+  const std::string rest_read="せっていをへんこうしていま",rest="設定を変更していま";
+  const auto key=term_read+particle+rest_read;
+  for(int mode=0;mode<7;++mode){
+    config::Config cfg;cfg.set_rekey_correction_level(mode==1?3:4);cfg.set_use_dictionary_suggest(true);
+    cfg.set_enable_rekey_lexicon(mode!=2);
+    const auto selected=mode==3?std::string("Unknown"):term;
+    const auto value=selected+particle+rest;
+    const auto a=converter::EncodeLengths(term_read.size()+particle.size(),selected.size()+particle.size(),term_read.size(),selected.size());
+    const auto b=converter::EncodeLengths(rest_read.size(),rest.size(),rest_read.size(),rest.size());ASSERT_TRUE(a&&b);
+    Segments segs;AddSegment(&segs,key);
+    auto* top=segs.mutable_conversion_segment(0)->mutable_candidate(0);
+    top->value=top->content_value=value;top->inner_segment_boundary={*a,*b};
+    if(mode==4)top->inner_segment_boundary.clear();
+    commands::Context context;if(mode==5)context.set_is_private_input(true);
+    if(mode==6)top->attributes=converter::Attribute::USER_DICTIONARY;
+    const auto req=ConversionRequestBuilder().SetConfig(cfg).SetContext(context).SetKey(key)
+        .SetRequestType(ConversionRequest::SUGGESTION).Build();
+    EXPECT_EQ(rewriter.Rewrite(req,&segs),mode==0);
+    ASSERT_EQ(segs.conversion_segment(0).candidates_size(),mode==0?3:1);
+    if(mode==0){
+      EXPECT_EQ(segs.conversion_segment(0).candidate(0).value,value);
+      EXPECT_EQ(segs.conversion_segment(0).candidate(1).value,value+"す。");
+      EXPECT_TRUE(segs.conversion_segment(0).candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+    }
+  }
+}
+
+TEST(RekeyTemplateRewriterTest, ConvertedDateWithoutPunctuationRequiresFinalUnit) {
+  RekeyTemplateRewriter rewriter;
+  const std::string prefix_key="じゅうにがついつかまでに";
+  const std::string suffix="せっていをへんこうしていま",surface="設定を変更していま";
+  for(const std::string prefix:{"12月5日までに","１２月５日までに"})for(int mode=0;mode<7;++mode){
+    config::Config cfg;cfg.set_rekey_correction_level(mode==1?3:4);
+    cfg.set_use_dictionary_suggest(true);cfg.set_enable_rekey_lexicon(false);
+    const auto key=prefix_key+suffix;
+    const auto val=prefix+(mode==2?"1"+surface:surface);
+    const auto p=converter::EncodeLengths(prefix_key.size(),prefix.size(),prefix_key.size(),prefix.size());
+    const auto t=converter::EncodeLengths(suffix.size(),val.size()-prefix.size(),suffix.size(),val.size()-prefix.size());ASSERT_TRUE(p&&t);
+    Segments segs;AddSegment(&segs,key);auto* top=segs.mutable_conversion_segment(0)->mutable_candidate(0);
+    top->value=top->content_value=val;top->inner_segment_boundary={*p,*t};
+    if(mode==3)top->inner_segment_boundary.clear();
+    if(mode==4)top->attributes=converter::Attribute::NUMBER;
+    commands::Context context;commands::Request style;
+    if(mode==5)context.set_is_private_input(true);
+    if(mode==6)style.set_rekey_app_style(2);
+    const auto req=ConversionRequestBuilder().SetConfig(cfg).SetContext(context).SetRequest(style)
+        .SetKey(key).SetRequestType(ConversionRequest::SUGGESTION).Build();
+    EXPECT_EQ(rewriter.Rewrite(req,&segs),mode==0);
+    ASSERT_EQ(segs.conversion_segment(0).candidates_size(),mode==0?3:1);
+    if(mode==0){
+      EXPECT_EQ(segs.conversion_segment(0).candidate(0).value,val);
+      EXPECT_EQ(segs.conversion_segment(0).candidate(1).value,val+"す。");
+      EXPECT_TRUE(segs.conversion_segment(0).candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+    }
+  }
+}
+
+TEST(RekeyTemplateRewriterTest, MixedNativePrefixProductiveDictionarySuffix) {
+  testing::MockDataManager data;
+  const dictionary::PosMatcher pos(data.GetPosMatcherData());
+  IStemDictionary dict;
+  const auto polite=pos.GetRekeyDesireVerbStemId(),negative=pos.GetRekeyNegativeVerbStemId();
+  const auto terminal=pos.GetRekeyTerminalVerbId();
+  dict.tokens.emplace_back("おくり","送り",500,polite,polite,dictionary::Token::NONE);
+  dict.tokens.emplace_back("おくら","送ら",500,negative,negative,dictionary::Token::NONE);
+  dict.tokens.emplace_back("しらべる","調べる",500,terminal,terminal,dictionary::Token::NONE);
+  RekeyTemplateRewriter rewriter(pos,dict);
+  struct Example{std::string stem,word,tail,result;};
+  for(const Example& ex:{Example{"おくり","送り","たいと","思います。"},
+                       Example{"おくら","送ら","な","いです。"},
+                       Example{"しらべる","調べる","つも","りです。"}})
+   for(int prefix=0;prefix<3;++prefix)for(int mode=0;mode<8;++mode){
+    config::Config cfg;cfg.set_rekey_correction_level(mode==1?3:4);
+    cfg.set_use_dictionary_suggest(true);cfg.set_enable_rekey_lexicon(prefix!=0&&mode!=2);
+    std::string key,value;std::vector<uint32_t> bounds;
+    auto append=[&](std::string k,std::string v,std::string ck,std::string cv){
+      const auto n=converter::EncodeLengths(k.size(),v.size(),ck.size(),cv.size());
+      EXPECT_TRUE(n);if(n)bounds.push_back(*n);key+=k;value+=v;
+    };
+    if(prefix!=0)append("ふぉーてぃげーとの",mode==3?"Unknownの":"FortiGateの","ふぉーてぃげーと",mode==3?"Unknown":"FortiGate");
+    if(prefix!=1)append("じゅうにがついつかまでに","12月5日までに","じゅうにがついつかまでに","12月5日までに");
+    append("せっていを","設定を","せってい","設定");
+    const auto surface=mode==4?std::string("別語"):ex.word;
+    append(ex.stem+ex.tail,surface+ex.tail,ex.stem,surface);
+    Segments segs;AddSegment(&segs,key);
+    auto* top=segs.mutable_conversion_segment(0)->mutable_candidate(0);
+    top->value=top->content_value=value;top->lid=pos.GetGeneralNounId();
+    top->rid=pos.GetFunctionalId();top->inner_segment_boundary=bounds;
+    if(mode==5)top->inner_segment_boundary.pop_back();
+    commands::Context context;if(mode==6)context.set_is_private_input(true);
+    if(mode==7)top->attributes=converter::Attribute::USER_DICTIONARY;
+    (void)rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).SetContext(context)
+       .SetKey(key).SetRequestType(ConversionRequest::SUGGESTION).Build(),&segs);
+    const auto& seg=segs.conversion_segment(0);
+    EXPECT_EQ(seg.candidate(0).value,value);
+    const bool valid=mode==0||(prefix==0&&(mode==2||mode==3));
+    if(valid){
+      ASSERT_GE(seg.candidates_size(),2)<<key;
+      EXPECT_EQ(seg.candidate(1).value,value+ex.result);
+      EXPECT_TRUE(seg.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(seg.candidate(1).attributes&converter::Attribute::NO_LEARNING);
+      for(size_t i=1;i<seg.candidates_size();++i)EXPECT_TRUE(seg.candidate(i).value.starts_with(value));
+    }else EXPECT_EQ(seg.candidates_size(),1)<<key;
+   }
+}
+
 TEST(RekeyTemplateRewriterTest, PhysicalComposerPunctuationKeepsExactNativePrefix) {
   config::Config cfg;cfg.set_rekey_correction_level(4);cfg.set_use_dictionary_suggest(true);
   cfg.set_preedit_method(config::Config::ROMAN);cfg.set_punctuation_method(config::Config::TOUTEN_KUTEN);

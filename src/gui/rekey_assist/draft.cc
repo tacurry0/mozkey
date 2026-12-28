@@ -131,7 +131,7 @@ bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
          task == "checklist" || task == "unique-lines" || task == "tidy-lines" ||
-         task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "verification-register";
+         task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "verification-register" || task == "verification-compare";
 }
 
 bool AssistantTaskMatches(const QString& id,const QString& label,
@@ -147,6 +147,7 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   else if(id=="work-report")alias=QStringLiteral("作業 報告 進捗");
   else if(id=="quick-reply")alias=QStringLiteral("返信 チャット 受領 日程調整");
   else if(id=="task-register")alias=QStringLiteral("チケット タスク 課題 台帳 管理");
+  else if(id=="verification-compare")alias=QStringLiteral("検証 前回 今回 比較 差分 再検証 チェックシート");
   else if(id=="verification-register")alias=QStringLiteral("検証 合否 チェックシート 証拠 点検");
   else if(id=="draft-audit")alias=QStringLiteral("点検 チェック 原文");
   else if(id=="glossary")alias=QStringLiteral("用語 辞書 表記 統一 置換");
@@ -202,7 +203,7 @@ bool SafeRuleSelection(const QString& task, const QString& text, const QString& 
   if(task.startsWith("ollama-"))return FindOllamaTask(task.toStdString())&&SafeSelection(text);
   // Explicit user-supplied glossary rules also support ASCII-only business
   // terms. Keep the existing business secret/URL/code refusal.
-  if(task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register")return SafeBusinessProse(text,false);
+  if(task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare")return SafeBusinessProse(text,false);
   // These four operations only rearrange explicit draft lines in memory.
   // No model invocation, inference, history or automatic clipboard reading.
   // Keep the existing stricter selection gate for all other tasks.
@@ -268,6 +269,27 @@ QStringList QuotedProtectedLiterals(const QString& task,const QString& source,co
 QStringList Suggestions(const QString& task, const QString& source) {
   if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
+  if(task=="verification-compare"){
+    const auto bytes=source.toUtf8();
+    const auto parsed=structured_notes::ParseVerificationComparison(std::string_view(bytes.constData(),bytes.size()));
+    if(!parsed)return {};
+    for(const auto* run:{&parsed->previous,&parsed->current})for(const auto& row:run->rows)for(const auto& value:row){
+      if(value.empty())continue;
+      const auto normalized=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size())).normalized(QString::NormalizationForm_KC);
+      if(normalized.contains(QChar(0x2028))||normalized.contains(QChar(0x2029))||normalized.contains(QChar(0x0085)))return {};
+      const auto normalized_bytes=normalized.trimmed().toUtf8();
+      if(!structured_notes::TaskCellSafe(std::string_view(normalized_bytes.constData(),normalized_bytes.size())))return {};
+    }
+    const auto result=structured_notes::CompareVerificationRuns(*parsed);
+    if(!result)return {};
+    QStringList answers;
+    for(const auto& value:{result->summary,result->tsv}){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
+    return answers;
+  }
   if(task=="task-register"||task=="verification-register"){
     const auto bytes=source.toUtf8();
     const auto text=std::string_view(bytes.constData(),bytes.size());
@@ -298,7 +320,17 @@ QStringList Suggestions(const QString& task, const QString& source) {
       }
       return answers;
     }
-    return render(structured_notes::BuildTaskRegister(text));
+    const auto result=structured_notes::BuildTaskRegister(text);
+    auto answers=render(result);
+    if(result&&!answers.isEmpty())if(const auto handoff=structured_notes::TaskHandoffReport(*result);handoff){
+      const auto candidate=QString::fromUtf8(handoff->text.data(),static_cast<qsizetype>(handoff->text.size()));
+      if(SafePreview(task,candidate)&&candidate.toUtf8().toStdString()==handoff->text)answers<<candidate;
+    }
+    if(result&&answers.size()==3)if(const auto dated=structured_notes::TaskDeadlineOrder(*result);dated){
+      const auto candidate=QString::fromUtf8(dated->text.data(),static_cast<qsizetype>(dated->text.size()));
+      if(SafePreview(task,candidate)&&candidate.toUtf8().toStdString()==dated->text)answers<<candidate;
+    }
+    return answers;
   }
   if(task=="quick-reply"){
     const auto bytes=source.toUtf8();
