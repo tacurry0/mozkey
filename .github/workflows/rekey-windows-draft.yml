@@ -65,6 +65,16 @@ jobs:
         working-directory: src
         run: python build_tools/update_deps.py
 
+      # Isolate the focused converter test before the long Qt/MSI build.
+      # Keep the regular regression suite below unchanged.
+      - name: Validate structured technical conversion early
+        working-directory: src
+        env:
+          ANDROID_NDK_HOME: ''
+        run: >-
+          bazelisk test --config oss_windows --config release_build
+          --test_output=all //rewriter:rekey_lexicon_rewriter_test
+
       - name: Build Qt
         working-directory: src
         run: python build_tools/build_qt.py --release --confirm_license

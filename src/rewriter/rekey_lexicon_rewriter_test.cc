@@ -507,8 +507,33 @@ TEST_F(RekeyLexiconRewriterTest, StructuredTechnicalClauseRetainsEveryTypedDigit
       EXPECT_FALSE(run());config_.clear_english_input_exceptions();
       first->mutable_candidate(1)->attributes|=converter::Attribute::NO_MODIFICATION;
       EXPECT_FALSE(run());first->mutable_candidate(1)->attributes=0;
-      ASSERT_TRUE(run())<<raw;
-      EXPECT_EQ(first->candidate(0).value,term+(attached?"を":""));
+      // Composer conversion queries normalize ASCII numerals and separators.
+      // A technical candidate must not duplicate an already-correct native
+      // surface (e.g. 192.0.2.8). Exercise that case, then use a legitimate
+      // width-variant native surface to require the exact raw restoration.
+      std::string native_surface=term;
+      if(term==want){
+        EXPECT_FALSE(run())<<raw<<" already canonical, attached="<<attached;
+        const size_t digit=term.find_first_of("0123456789");
+        ASSERT_NE(digit,std::string::npos);
+        const std::array<std::string_view,10> wide={
+          "０","１","２","３","４","５","６","７","８","９"};
+        native_surface.replace(digit,1,wide[term[digit]-'0']);
+        native->value=native_surface+(attached?"を":"");
+        native->content_value=native_surface;
+        config_.set_rekey_correction_level(3);EXPECT_FALSE(run());
+        config_.set_rekey_correction_level(4);
+        context_.set_is_private_input(true);EXPECT_FALSE(run());context_.Clear();
+        auto* held=config_.add_english_input_exceptions();
+        held->set_input(raw);held->set_preferred(want);held->set_enabled(false);
+        EXPECT_FALSE(run());config_.clear_english_input_exceptions();
+        first->mutable_candidate(1)->attributes|=converter::Attribute::NO_MODIFICATION;
+        EXPECT_FALSE(run());first->mutable_candidate(1)->attributes=0;
+      }
+      SCOPED_TRACE(::testing::Message()<<"raw="<<raw<<" query="<<term
+                   <<" native="<<native_surface<<" attached="<<attached);
+      ASSERT_TRUE(run());
+      EXPECT_EQ(first->candidate(0).value,native_surface+(attached?"を":""));
       EXPECT_EQ(first->candidate(2).value,std::string(want)+(attached?"を":""));
       EXPECT_EQ(first->candidate(2).content_value,want);
       EXPECT_EQ(first->candidate(2).description,"Rekey 技術表記（文中）");
