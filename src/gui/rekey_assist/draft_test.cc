@@ -680,7 +680,7 @@ TEST(DraftTest, RejectMalformedAndWrongScripts) {
   EXPECT_FALSE(SafePreview("proof", QStringLiteral("a\0b")));
 }
 TEST(DraftTest, VerificationRunComparisonIsExactAndReadOnlyData) {
-  const auto input=QStringLiteral("【前回】\n検証項目\t対象\t判定\t根拠\n接続\tPC-001\tNG\t001\n重複\t\tOK\n重複\t\tNG\n【今回】\n検証項目：接続\n対象：PC-001\n判定：OK\n根拠：002\n検証項目：重複\n判定：OK");
+  const auto input=QStringLiteral("【前回】\n検証項目\t対象\t判定\t根拠\n接続\tPC-001\tNG\t001\n重複\t\tOK\t\n重複\t\tNG\t\n【今回】\n検証項目：接続\n対象：PC-001\n判定：OK\n根拠：002\n検証項目：重複\n判定：OK");
   ASSERT_TRUE(IsLocalRule("verification-compare"));
   EXPECT_TRUE(AssistantTaskMatches("verification-compare","検証表の前回・今回比較","差分",1));
   const auto out=Suggestions("verification-compare",input);
@@ -689,6 +689,10 @@ TEST(DraftTest, VerificationRunComparisonIsExactAndReadOnlyData) {
   EXPECT_TRUE(out[0].contains("比較保留 3行"));
   EXPECT_TRUE(out[0].contains("判定：前回「NG」 → 今回「OK」"));
   EXPECT_TRUE(out[1].contains("\t001\t002\t"));
+  auto missing_cell=input;
+  missing_cell.replace(QStringLiteral("重複\t\tOK\t\n"),QStringLiteral("重複\t\tOK\n"));
+  EXPECT_TRUE(Suggestions("verification-compare",missing_cell).isEmpty());
+
   EXPECT_TRUE(Suggestions("verification-compare",input+"\n備考：＝1").isEmpty());
   EXPECT_TRUE(Suggestions("verification-compare",input+"\n備考：パスワード").isEmpty());
   EXPECT_TRUE(Suggestions("verification-compare","【前回】\n検証項目：端末").isEmpty());
