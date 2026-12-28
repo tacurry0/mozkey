@@ -625,6 +625,60 @@ inline std::optional<RegisterTableMemo> RegisterTableToMemo(View source,View tas
   if(verification?!exact(BuildVerificationRegister(out.text)):!exact(BuildTaskRegister(out.text)))return std::nullopt;
   return out;
 }
+// Convert only explicitly entered next actions to a separate task-register
+// draft. A missing/failed verdict is not itself an assigned action.
+inline std::optional<VerificationRegister> ParseVerificationMemoOrTable(View source) {
+  if(source.starts_with("検証項目：")||source.starts_with("検証項目:"))
+    return BuildVerificationRegister(source);
+  const auto memo=RegisterTableToMemo(source,"verification-register");
+  return memo?BuildVerificationRegister(memo->text):std::nullopt;
+}
+struct VerificationActionHandoff {
+  std::string summary,memo,tsv;
+  size_t total=0,explicit_actions=0,missing_actions=0;
+};
+inline std::optional<VerificationActionHandoff> VerificationToTaskHandoff(const VerificationRegister& source) {
+  if(source.rows.empty()||source.rows.size()>100)return std::nullopt;
+  VerificationActionHandoff out;out.total=source.rows.size();
+  std::vector<std::array<std::string,6>> expected;
+  std::string details,missing;
+  for(size_t i=0;i<source.rows.size();++i){
+    const auto& row=source.rows[i];const auto number=std::to_string(i+1);
+    if(row[7].empty()){
+      ++out.missing_actions;
+      missing+="\nNo."+number+" "+row[0];
+      if(!row[1].empty())missing+=" / 対象："+row[1];
+      continue;
+    }
+    ++out.explicit_actions;
+    std::array<std::string,6> task;
+    task[0]=row[0];task[4]=row[7];
+    task[5]="元検証No."+number;
+    if(!row[1].empty())task[5]+=" / 対象："+row[1];
+    if(!row[2].empty())task[5]+=" / 検証条件："+row[2];
+    if(!row[5].empty())task[5]+=" / 入力判定："+row[5];
+    for(size_t f:{0u,4u,5u})if(!TaskCellSafe(task[f]))return std::nullopt;
+    if(!out.memo.empty())out.memo+="\n\n";
+    out.memo+="課題： "+task[0]+"\n対応： "+task[4]+"\n補足： "+task[5];
+    details+="\n\n■ No."+number+" "+row[0];
+    for(size_t j=1;j<row.size();++j)if(!row[j].empty()){
+      details+='\n';details+=kVerificationLabels[j];details+="：";details+=row[j];
+    }
+    expected.push_back(std::move(task));
+  }
+  out.summary="検証記録から対応事項を引継ぎ\n検証 "+std::to_string(out.total)+"件 / 明記された対応 "+std::to_string(out.explicit_actions)+"件 / 次の対応未記入 "+std::to_string(out.missing_actions)+"件";
+  out.summary+="\n※ 明記された「次の対応」だけを課題に転記します。担当・期限・状態は空欄。判定や未記入から対応を推定しません。";
+  if(!details.empty())out.summary+="\n\n【転記対象】"+details;
+  if(!missing.empty())out.summary+="\n\n【次の対応の記載なし】"+missing;
+  if(!out.memo.empty()){
+    const auto task=BuildTaskRegister(out.memo);
+    if(!task||task->rows!=expected)return std::nullopt;
+    out.tsv=task->tsv;
+  }
+  if(out.summary.size()>32768||out.memo.size()>32768||out.tsv.size()>32768)return std::nullopt;
+  return out;
+}
+
 // Compare two explicit verification snapshots. Exact composite keys only;
 // duplicate keys on either side remain separate and never match by row order.
 struct VerificationComparisonInput {
@@ -723,6 +777,241 @@ inline std::optional<VerificationComparison> CompareVerificationRuns(const Verif
   out.summary+="\n※ 検証項目・対象・検証条件の完全一致のみで対応付け。重複キーは比較保留。片側のみは追加・削除と断定せず、判定の正否も判断しません。";
   out.summary+=details;
   if(out.tsv.size()>32768||out.summary.size()>32768)return std::nullopt;
+  return out;
+}
+
+// Explicit reference day: no device clock, timezone, assumed year,
+// business-day calendar, or inferred task status.
+struct TaskReferenceInput {unsigned reference=0;TaskRegister tasks;};
+inline std::optional<TaskReferenceInput> ParseTaskReference(View source) {
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  auto end=source.find('\n');if(end==View::npos)return std::nullopt;
+  View heading=source.substr(0,end);source.remove_prefix(end+1);
+  if(heading.ends_with("\r"))heading.remove_suffix(1);
+  if(heading.starts_with("基準日："))heading.remove_prefix(View("基準日：").size());
+  else if(heading.starts_with("基準日:"))heading.remove_prefix(View("基準日:").size());
+  else return std::nullopt;
+  if(heading.starts_with(" "))heading.remove_prefix(1);
+  const auto reference=ExplicitTaskDate(heading);if(!reference)return std::nullopt;
+  while(source.starts_with("\n")||source.starts_with("\r\n"))source.remove_prefix(source.starts_with("\r\n")?2:1);
+  while(source.ends_with("\n")){source.remove_suffix(1);if(source.ends_with("\r"))source.remove_suffix(1);}
+  std::optional<TaskRegister> tasks;
+  if(source.starts_with("課題：")||source.starts_with("課題:"))tasks=BuildTaskRegister(source);
+  else if(const auto memo=RegisterTableToMemo(source,"task-register");memo)tasks=BuildTaskRegister(memo->text);
+  if(!tasks)return std::nullopt;
+  return TaskReferenceInput{*reference,std::move(*tasks)};
+}
+inline int TaskCalendarOrdinal(unsigned date) {
+  const unsigned y=date/10000,m=date/100%100,d=date%100;
+  constexpr unsigned days[]={0,31,59,90,120,151,181,212,243,273,304,334};
+  const unsigned prior=y-1;
+  const bool leap=y%4==0&&(y%100!=0||y%400==0);
+  return static_cast<int>(prior*365+prior/4-prior/100+prior/400+days[m-1]+
+      static_cast<unsigned>(leap&&m>2)+d);
+}
+struct TaskReferenceReport {
+  std::string summary,tsv;
+  // Past, same day, 1–7 days, later, unconfirmed, blank, explicitly complete.
+  std::array<size_t,7> counts{};
+};
+inline std::optional<TaskReferenceReport> TaskReferenceDateReport(const TaskReferenceInput& input) {
+  if(input.tasks.rows.empty()||input.tasks.rows.size()>100||input.reference<10101||input.reference>99991231)return std::nullopt;
+  const auto canonical=TaskDateHeading(input.reference);
+  if(ExplicitTaskDate(canonical)!=input.reference)return std::nullopt;
+  const int base=TaskCalendarOrdinal(input.reference);
+  struct Row{size_t pos;std::optional<int> days;};
+  std::array<std::vector<Row>,7> groups;
+  constexpr std::array<View,7> labels={"期限が基準日より前","基準日が期限","翌日～7日以内","8日以降","日付未確定","期限空欄","完了・対応済み表記あり"};
+  TaskReferenceReport out;
+  for(size_t i=0;i<input.tasks.rows.size();++i){
+    const auto& row=input.tasks.rows[i];size_t g=0;std::optional<int> delta;
+    if(row[3]=="完了"||row[3]=="対応済み")g=6;
+    else if(row[2].empty())g=5;
+    else if(const auto date=ExplicitTaskDate(row[2]);date){
+      delta=TaskCalendarOrdinal(*date)-base;
+      g=*delta<0?0:*delta==0?1:*delta<=7?2:3;
+    }else g=4;
+    groups[g].push_back({i,delta});++out.counts[g];
+  }
+  for(size_t g=0;g<4;++g)std::stable_sort(groups[g].begin(),groups[g].end(),
+    [](const Row& a,const Row& b){return a.days.value()<b.days.value();});
+  out.summary="基準日による課題期限の確認\n基準日："+canonical+" / 全"+std::to_string(input.tasks.rows.size())+"件";
+  for(size_t g=0;g<groups.size();++g){out.summary+='\n';out.summary+=labels[g];out.summary+=" "+std::to_string(out.counts[g])+"件";}
+  out.summary+="\n※ 入力された年月日のみ暦日で比較（7日以内は基準日の翌日から7日後まで）。完了・対応済み表記のある行は別分類。実際の未完了・期限超過や営業日は断定しません。";
+  out.tsv="基準日\t期限の分類\t基準日からの日数\t元No.";
+  for(View field:kTaskLabels){out.tsv+='\t';out.tsv+=field;}
+  for(size_t g=0;g<groups.size();++g){
+    if(groups[g].empty())continue;
+    out.summary+="\n\n【";out.summary+=labels[g];out.summary+="】";
+    for(const auto& item:groups[g]){
+      const auto& row=input.tasks.rows[item.pos];const auto pos=std::to_string(item.pos+1);
+      std::string delta;
+      if(item.days)delta=*item.days<0?std::to_string(-*item.days)+"日前":*item.days==0?"同日":std::to_string(*item.days)+"日後";
+      out.tsv+='\n';out.tsv+=canonical;out.tsv+='\t';out.tsv+=labels[g];out.tsv+='\t';out.tsv+=delta;out.tsv+='\t';out.tsv+=pos;
+      for(auto& field:row){out.tsv+='\t';out.tsv+=field;}
+      out.summary+="\n■ No."+pos+" "+row[0];
+      if(!delta.empty())out.summary+=" ("+delta+")";
+      for(size_t field=1;field<row.size();++field){
+        if(row[field].empty()&&field>=4)continue;
+        out.summary+='\n';out.summary+=kTaskLabels[field];out.summary+="：";out.summary+=row[field].empty()?"（空欄）":row[field];
+      }
+    }
+  }
+  if(out.summary.size()>32768||out.tsv.size()>32768)return std::nullopt;
+  return out;
+}
+
+// Compact read-only group counts, not a reconstructed task identity or
+// inferred progress. Every input row, including duplicates and blanks,
+// contributes exactly once to the exact owner/state pair.
+inline std::optional<TaskRegister> ParseTaskMemoOrTable(View source) {
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  if(source.starts_with("課題：")||source.starts_with("課題:"))return BuildTaskRegister(source);
+  const auto memo=RegisterTableToMemo(source,"task-register");
+  return memo?BuildTaskRegister(memo->text):std::nullopt;
+}
+struct TaskProgress {
+  std::string summary,tsv;
+  size_t rows=0,explicit_complete=0,blank_owner=0,blank_due=0,blank_state=0;
+};
+inline std::optional<TaskProgress> TaskProgressReport(const TaskRegister& source) {
+  if(source.rows.empty()||source.rows.size()>100)return std::nullopt;
+  struct State {std::string value;std::vector<size_t> indices;};
+  struct Owner {std::string value;std::vector<State> states;size_t count=0,complete=0;};
+  std::vector<Owner> owners;TaskProgress out;
+  for(size_t i=0;i<source.rows.size();++i){
+    const auto& row=source.rows[i];
+    if(row[0].empty())return std::nullopt;
+    for(const auto& cell:row)if(!cell.empty()&&!TaskCellSafe(cell))return std::nullopt;
+    const bool complete=row[3]=="完了"||row[3]=="対応済み";
+    ++out.rows;out.explicit_complete+=complete;
+    out.blank_owner+=row[1].empty();out.blank_due+=row[2].empty();out.blank_state+=row[3].empty();
+    auto owner=std::find_if(owners.begin(),owners.end(),[&](const Owner& o){return o.value==row[1];});
+    if(owner==owners.end()){owners.push_back({row[1],{},0,0});owner=owners.end()-1;}
+    ++owner->count;owner->complete+=complete;
+    auto state=std::find_if(owner->states.begin(),owner->states.end(),[&](const State& a){return a.value==row[3];});
+    if(state==owner->states.end()){owner->states.push_back({row[3],{}});state=owner->states.end()-1;}
+    state->indices.push_back(i+1);
+  }
+  out.summary="課題管理表の担当・状態別集計\n入力 "+std::to_string(out.rows)+"行 / 完了・対応済み表記 "+
+      std::to_string(out.explicit_complete)+"行 / その他 "+std::to_string(out.rows-out.explicit_complete)+"行";
+  out.summary+="\n空欄：担当 "+std::to_string(out.blank_owner)+"行 / 期限 "+std::to_string(out.blank_due)+"行 / 状態 "+std::to_string(out.blank_state)+"行";
+  out.summary+="\n※ 入力行を完全一致の担当と状態で集計。重複課題名も別行として数え、実際の完了や未完了は推定しません。";
+  out.tsv="担当\t状態\t行数\t完了表記\t元No.";
+  const auto display=[](const std::string& value){return value.empty()?std::string("（空欄）"):"「"+value+"」";};
+  for(const auto& owner:owners){
+    out.summary+="\n\n【担当 "+display(owner.value)+"】 "+std::to_string(owner.count)+"行 / 完了表記 "+std::to_string(owner.complete)+"行";
+    for(const auto& state:owner.states){
+      std::string numbers;
+      for(const auto index:state.indices){if(!numbers.empty())numbers+=',';numbers+=std::to_string(index);}
+      const bool complete=state.value=="完了"||state.value=="対応済み";
+      out.summary+="\n・状態 "+display(state.value)+"："+std::to_string(state.indices.size())+"行（No."+numbers+"）";
+      out.tsv+='\n';out.tsv+=owner.value;out.tsv+='\t';out.tsv+=state.value;out.tsv+='\t';
+      out.tsv+=std::to_string(state.indices.size());out.tsv+='\t';out.tsv+=complete?"あり":"なし";out.tsv+='\t';out.tsv+=numbers;
+    }
+  }
+  if(out.summary.size()>32768||out.tsv.size()>32768)return std::nullopt;
+  return out;
+}
+
+// A separate task comparison. A title must be unique on both sides;
+// mutable owner/deadline/status are never used as identities or guessed.
+struct TaskComparisonInput {TaskRegister previous,current;};
+inline std::optional<TaskComparisonInput> ParseTaskComparison(View source) {
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  std::array<std::string,2> parts;
+  int section=-1;
+  while(!source.empty()){
+    const size_t end=source.find('\n');View line=source.substr(0,end);
+    source.remove_prefix(end==View::npos?source.size():end+1);
+    if(line.ends_with("\r"))line.remove_suffix(1);
+    if(line=="【前回】"){if(section!=-1)return std::nullopt;section=0;continue;}
+    if(line=="【今回】"){if(section!=0||parts[0].empty())return std::nullopt;section=1;continue;}
+    if(section<0)return std::nullopt;
+    if(line.empty()&&parts[section].empty())continue;
+    parts[section]+=line;parts[section]+='\n';
+  }
+  if(section!=1||parts[1].empty())return std::nullopt;
+  auto parse=[](std::string& value)->std::optional<TaskRegister>{
+    while(value.ends_with("\n"))value.pop_back();
+    if(value.starts_with("課題：")||value.starts_with("課題:"))return BuildTaskRegister(value);
+    const auto memo=RegisterTableToMemo(value,"task-register");
+    return memo?BuildTaskRegister(memo->text):std::nullopt;
+  };
+  auto previous=parse(parts[0]),current=parse(parts[1]);
+  if(!previous||!current)return std::nullopt;
+  return TaskComparisonInput{std::move(*previous),std::move(*current)};
+}
+struct TaskComparison {
+  std::string summary,tsv;
+  std::array<size_t,5> counts{};
+  size_t newly_completed=0,completion_removed=0;
+};
+inline std::optional<TaskComparison> CompareTaskRegisters(const TaskComparisonInput& input) {
+  const auto& before=input.previous.rows;const auto& after=input.current.rows;
+  if(before.empty()||after.empty()||before.size()>100||after.size()>100)return std::nullopt;
+  using Row=std::array<std::string,6>;
+  auto count=[](const auto& rows,const Row& key){
+    return std::count_if(rows.begin(),rows.end(),[&](const Row& row){return row[0]==key[0];});
+  };
+  auto complete=[](View status){return status=="完了"||status=="対応済み";};
+  constexpr std::array<View,5> states={"一致","変更あり","前回のみ","今回のみ","重複課題・比較保留"};
+  TaskComparison out;
+  out.tsv="比較状態\t前回No.\t今回No.\t課題\t完了表記の変化\t変更項目";
+  for(size_t j=1;j<kTaskLabels.size();++j){
+    out.tsv+="\t前回";out.tsv+=kTaskLabels[j];out.tsv+="\t今回";out.tsv+=kTaskLabels[j];
+  }
+  std::vector<bool> used(after.size(),false);
+  std::string details;
+  auto add=[&](size_t category,int a,int b){
+    ++out.counts[category];
+    const Row* old=a>=0?&before[a]:nullptr;
+    const Row* now=b>=0?&after[b]:nullptr;
+    const Row& row=old?*old:*now;
+    std::string transition,changed;
+    if(old&&now){
+      if(!complete((*old)[3])&&complete((*now)[3])){++out.newly_completed;transition="完了表記あり";}
+      if(complete((*old)[3])&&!complete((*now)[3])){++out.completion_removed;transition="完了表記なし";}
+      for(size_t j=1;j<row.size();++j)if((*old)[j]!=(*now)[j]){
+        if(!changed.empty())changed+=" / ";changed+=kTaskLabels[j];
+      }
+    }
+    const std::string a_no=old?std::to_string(a+1):"",b_no=now?std::to_string(b+1):"";
+    out.tsv+='\n';out.tsv+=states[category];out.tsv+='\t';out.tsv+=a_no;out.tsv+='\t';out.tsv+=b_no;
+    out.tsv+='\t';out.tsv+=row[0];out.tsv+='\t';out.tsv+=transition;out.tsv+='\t';out.tsv+=changed;
+    for(size_t j=1;j<row.size();++j){
+      out.tsv+='\t';if(old)out.tsv+=(*old)[j];out.tsv+='\t';if(now)out.tsv+=(*now)[j];
+    }
+    if(!category)return;
+    details+="\n\n■ ";details+=states[category];details+="："+row[0];
+    details+="\n前回No."+(old?a_no:"なし")+" / 今回No."+(now?b_no:"なし");
+    if(!transition.empty())details+="\n"+transition;
+    for(size_t j=1;j<row.size();++j){
+      if(old&&now&&(*old)[j]==(*now)[j])continue;
+      details+='\n';details+=kTaskLabels[j];details+="：";
+      if(old&&now){
+        details+=(*old)[j].empty()?"（空欄）":"「"+(*old)[j]+"」";
+        details+=" → ";details+=(*now)[j].empty()?"（空欄）":"「"+(*now)[j]+"」";
+      }else details+=row[j].empty()?"（空欄）":row[j];
+    }
+  };
+  for(size_t i=0;i<before.size();++i){
+    const auto& row=before[i];const auto old_count=count(before,row),new_count=count(after,row);
+    if(old_count>1||new_count>1){add(4,int(i),-1);continue;}
+    if(!new_count){add(2,int(i),-1);continue;}
+    const auto it=std::find_if(after.begin(),after.end(),[&](const Row& other){return row[0]==other[0];});
+    const size_t j=static_cast<size_t>(it-after.begin());used[j]=true;
+    add(row==*it?0:1,int(i),int(j));
+  }
+  for(size_t j=0;j<after.size();++j)if(!used[j]){
+    const auto& row=after[j];add(count(before,row)>1||count(after,row)>1?4:3,-1,int(j));
+  }
+  out.summary="課題管理表の前回・今回比較\n前回 "+std::to_string(before.size())+"件 / 今回 "+std::to_string(after.size())+"件";
+  for(size_t i=0;i<states.size();++i){out.summary+='\n';out.summary+=states[i];out.summary+=" "+std::to_string(out.counts[i])+(i==4?"行":"件");}
+  out.summary+="\n完了表記に変更 "+std::to_string(out.newly_completed)+"件 / 完了表記がなくなった "+std::to_string(out.completion_removed)+"件";
+  out.summary+="\n※ 課題名の完全一致かつ双方で一意の行のみ比較。重複、改名、片側のみの行は自動対応付けしません。完了表記は入力値だけを比較し、実際の完了や削除は断定しません。";
+  out.summary+=details;
+  if(out.summary.size()>32768||out.tsv.size()>32768)return std::nullopt;
   return out;
 }
 

@@ -1983,6 +1983,8 @@ mozc_cc_library(
     hdrs = ["rekey_correction_rewriter.h"],
     deps = [
         ":rekey_kana",
+        ":rekey_lexicon",
+        ":rekey_tools",
         ":rewriter_interface",
         "//base:util",
         "//composer",

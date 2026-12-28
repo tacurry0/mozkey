@@ -131,7 +131,7 @@ bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
          task == "checklist" || task == "unique-lines" || task == "tidy-lines" ||
-         task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "verification-register" || task == "verification-compare";
+         task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "verification-register" || task == "verification-compare" || task == "verification-handoff" || task == "task-compare" || task == "task-reference-date" || task == "task-progress";
 }
 
 bool AssistantTaskMatches(const QString& id,const QString& label,
@@ -146,7 +146,11 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   else if(id=="meeting-notes")alias=QStringLiteral("会議 議事録 決定事項 議題");
   else if(id=="work-report")alias=QStringLiteral("作業 報告 進捗");
   else if(id=="quick-reply")alias=QStringLiteral("返信 チャット 受領 日程調整");
+  else if(id=="task-progress")alias=QStringLiteral("課題 タスク チケット 台帳 担当 状態 件数 進捗 集計");
+  else if(id=="task-reference-date")alias=QStringLiteral("課題 タスク チケット 台帳 期限 基準日 日数 期日 進捗");
+  else if(id=="task-compare")alias=QStringLiteral("課題 タスク チケット 台帳 前回 今回 差分 比較 進捗 完了");
   else if(id=="task-register")alias=QStringLiteral("チケット タスク 課題 台帳 管理");
+  else if(id=="verification-handoff")alias=QStringLiteral("検証 対応 課題 台帳 引継ぎ 転記 作業 チェックシート");
   else if(id=="verification-compare")alias=QStringLiteral("検証 前回 今回 比較 差分 再検証 チェックシート");
   else if(id=="verification-register")alias=QStringLiteral("検証 合否 チェックシート 証拠 点検");
   else if(id=="draft-audit")alias=QStringLiteral("点検 チェック 原文");
@@ -203,7 +207,7 @@ bool SafeRuleSelection(const QString& task, const QString& text, const QString& 
   if(task.startsWith("ollama-"))return FindOllamaTask(task.toStdString())&&SafeSelection(text);
   // Explicit user-supplied glossary rules also support ASCII-only business
   // terms. Keep the existing business secret/URL/code refusal.
-  if(task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare")return SafeBusinessProse(text,false);
+  if(task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress")return SafeBusinessProse(text,false);
   // These four operations only rearrange explicit draft lines in memory.
   // No model invocation, inference, history or automatic clipboard reading.
   // Keep the existing stricter selection gate for all other tasks.
@@ -269,6 +273,90 @@ QStringList QuotedProtectedLiterals(const QString& task,const QString& source,co
 QStringList Suggestions(const QString& task, const QString& source) {
   if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
+  if(task=="verification-handoff"){
+    const auto bytes=source.toUtf8();
+    const auto parsed=structured_notes::ParseVerificationMemoOrTable(std::string_view(bytes.constData(),bytes.size()));
+    if(!parsed)return {};
+    for(const auto& row:parsed->rows)for(const auto& value:row){
+      if(value.empty())continue;
+      const auto normalized=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size())).normalized(QString::NormalizationForm_KC);
+      if(normalized.contains(QChar(0x2028))||normalized.contains(QChar(0x2029))||normalized.contains(QChar(0x0085)))return {};
+      const auto normalized_bytes=normalized.trimmed().toUtf8();
+      if(!structured_notes::TaskCellSafe(std::string_view(normalized_bytes.constData(),normalized_bytes.size())))return {};
+    }
+    const auto result=structured_notes::VerificationToTaskHandoff(*parsed);if(!result)return {};
+    QStringList answers;
+    for(const auto& value:{result->summary,result->memo,result->tsv}){
+      if(value.empty())continue;
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
+    return answers;
+  }
+  if(task=="task-progress"){
+    const auto bytes=source.toUtf8();
+    const auto parsed=structured_notes::ParseTaskMemoOrTable(std::string_view(bytes.constData(),bytes.size()));
+    if(!parsed)return {};
+    for(const auto& row:parsed->rows)for(const auto& value:row){
+      if(value.empty())continue;
+      const auto normalized=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size())).normalized(QString::NormalizationForm_KC);
+      if(normalized.contains(QChar(0x2028))||normalized.contains(QChar(0x2029))||normalized.contains(QChar(0x0085)))return {};
+      const auto normalized_bytes=normalized.trimmed().toUtf8();
+      if(!structured_notes::TaskCellSafe(std::string_view(normalized_bytes.constData(),normalized_bytes.size())))return {};
+    }
+    const auto result=structured_notes::TaskProgressReport(*parsed);
+    if(!result)return {};
+    QStringList answers;
+    for(const auto& value:{result->summary,result->tsv}){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
+    return answers;
+  }
+  if(task=="task-reference-date"){
+    const auto bytes=source.toUtf8();
+    const auto parsed=structured_notes::ParseTaskReference(std::string_view(bytes.constData(),bytes.size()));
+    if(!parsed)return {};
+    for(const auto& row:parsed->tasks.rows)for(const auto& value:row){
+      if(value.empty())continue;
+      const auto normalized=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size())).normalized(QString::NormalizationForm_KC);
+      if(normalized.contains(QChar(0x2028))||normalized.contains(QChar(0x2029))||normalized.contains(QChar(0x0085)))return {};
+      const auto normalized_bytes=normalized.trimmed().toUtf8();
+      if(!structured_notes::TaskCellSafe(std::string_view(normalized_bytes.constData(),normalized_bytes.size())))return {};
+    }
+    const auto result=structured_notes::TaskReferenceDateReport(*parsed);
+    if(!result)return {};
+    QStringList answers;
+    for(const auto& value:{result->summary,result->tsv}){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
+    return answers;
+  }
+  if(task=="task-compare"){
+    const auto bytes=source.toUtf8();
+    const auto parsed=structured_notes::ParseTaskComparison(std::string_view(bytes.constData(),bytes.size()));
+    if(!parsed)return {};
+    for(const auto* run:{&parsed->previous,&parsed->current})for(const auto& row:run->rows)for(const auto& value:row){
+      if(value.empty())continue;
+      const auto normalized=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size())).normalized(QString::NormalizationForm_KC);
+      if(normalized.contains(QChar(0x2028))||normalized.contains(QChar(0x2029))||normalized.contains(QChar(0x0085)))return {};
+      const auto normalized_bytes=normalized.trimmed().toUtf8();
+      if(!structured_notes::TaskCellSafe(std::string_view(normalized_bytes.constData(),normalized_bytes.size())))return {};
+    }
+    const auto result=structured_notes::CompareTaskRegisters(*parsed);
+    if(!result)return {};
+    QStringList answers;
+    for(const auto& value:{result->summary,result->tsv}){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
+    return answers;
+  }
   if(task=="verification-compare"){
     const auto bytes=source.toUtf8();
     const auto parsed=structured_notes::ParseVerificationComparison(std::string_view(bytes.constData(),bytes.size()));

@@ -1226,6 +1226,88 @@ TEST(RekeyTemplateRewriterTest, ConvertedDateWithoutPunctuationRequiresFinalUnit
   }
 }
 
+TEST(RekeyTemplateRewriterTest, RegisteredPhraseAfterExactMixedNativePrefix) {
+  RekeyTemplateRewriter rewriter;
+  const auto partial=std::string("ごかくにん");
+  for(int prefix=0;prefix<2;++prefix)for(int mode=0;mode<10;++mode){
+    config::Config cfg;cfg.set_rekey_correction_level(mode==1?3:4);
+    cfg.set_use_dictionary_suggest(true);cfg.set_enable_rekey_lexicon(prefix!=0&&mode!=2);
+    auto* plain=cfg.add_rekey_phrases();plain->set_reading("ごかくにんをおねがいいたします");plain->set_phrase("ご確認をお願いいたします。");
+    auto* favorite=cfg.add_rekey_phrases();favorite->set_reading("ごかくにんください");favorite->set_phrase("ご確認ください。");favorite->set_favorite(true);
+    auto* dynamic=cfg.add_rekey_phrases();dynamic->set_reading("ごかくにんのほど");dynamic->set_phrase("{{DATE}}");dynamic->set_favorite(true);
+    const std::string pk=prefix?"ふぉーてぃげーと":"じゅうにがついつか";
+    const std::string pv=prefix?(mode==3?"Unknown":"FortiGate"):"12月5日";
+    const std::string particle=prefix?"の":"までに";
+    const auto head=pk+particle,shown=pv+particle;
+    const std::string tail=mode==4?"別の単語":mode==9?partial:"ご確認";
+    const std::string key=head+partial,value=shown+tail;
+    const auto a=converter::EncodeLengths(head.size(),shown.size(),mode==5?head.size():pk.size(),mode==5?shown.size():pv.size());
+    const auto b=converter::EncodeLengths(partial.size(),tail.size(),partial.size(),tail.size());ASSERT_TRUE(a&&b);
+    Segments segs;AddSegment(&segs,key);auto* top=segs.mutable_conversion_segment(0)->mutable_candidate(0);
+    top->value=top->content_value=value;top->inner_segment_boundary={*a,*b};
+    if(mode==6)top->inner_segment_boundary.pop_back();
+    commands::Context context;commands::Request style;
+    if(mode==7)context.set_is_private_input(true);
+    if(mode==8)style.set_rekey_app_style(2);
+    (void)rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg).SetContext(context)
+       .SetRequest(style).SetKey(key).SetRequestType(ConversionRequest::SUGGESTION).Build(),&segs);
+    const auto& seg=segs.conversion_segment(0);
+    EXPECT_EQ(seg.candidate(0).value,value);
+    const bool valid=mode==0||mode==9||(!prefix&&(mode==2||mode==3));
+    if(valid){
+      ASSERT_EQ(seg.candidates_size(),3)<<key;
+      EXPECT_EQ(seg.candidate(1).value,shown+"ご確認ください。");
+      EXPECT_EQ(seg.candidate(2).value,shown+"ご確認をお願いいたします。");
+      EXPECT_TRUE(seg.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(seg.candidate(1).attributes&converter::Attribute::NO_LEARNING);
+    }else EXPECT_EQ(seg.candidates_size(),1)<<key;
+  }
+}
+
+TEST(RekeyTemplateRewriterTest, RegisteredPhraseTypoAfterExactMixedNativePrefix) {
+  RekeyTemplateRewriter rewriter;
+  for(const std::string typed:{"ていきれれんらく","ていきれらんくかくにん",
+      "ていきれらくかくにん","ていきれんらくがくにん","ていきれんらくがくにんしました"})
+   for(int prefix=0;prefix<2;++prefix)for(int mode=0;mode<11;++mode){
+    config::Config cfg;cfg.set_rekey_correction_level(mode==1?3:4);
+    cfg.set_use_dictionary_suggest(true);cfg.set_use_spelling_correction(mode!=2);
+    cfg.set_enable_rekey_lexicon(prefix!=0&&mode!=3);
+    auto* phrase=cfg.add_rekey_phrases();phrase->set_reading("ていきれんらくかくにんしました");
+    phrase->set_phrase("定期連絡を確認しました。");
+    if(mode==10){auto* exact=cfg.add_rekey_phrases();exact->set_reading(typed+"です");exact->set_phrase("{{DATE}}");}
+    const std::string pk=prefix?"ふぉーてぃげーと":"じゅうにがついつか";
+    const std::string pv=prefix?(mode==4?"Unknown":"FortiGate"):"12月5日";
+    const std::string particle=prefix?"の":"までに";
+    const auto head=pk+particle,shown=pv+particle;
+    const auto tail=mode==5?std::string("別の単語"):typed;
+    const std::string key=head+typed,value=shown+tail;
+    const auto a=converter::EncodeLengths(head.size(),shown.size(),mode==6?head.size():pk.size(),mode==6?shown.size():pv.size());
+    const auto b=converter::EncodeLengths(typed.size(),tail.size(),typed.size(),tail.size());ASSERT_TRUE(a&&b);
+    Segments segs;AddSegment(&segs,key);auto* top=segs.mutable_conversion_segment(0)->mutable_candidate(0);
+    top->value=top->content_value=value;top->inner_segment_boundary={*a,*b};
+    if(mode==7)top->inner_segment_boundary.pop_back();
+    commands::Context context;commands::Request style;
+    if(mode==8)context.set_is_private_input(true);
+    if(mode==9)style.set_rekey_app_style(2);
+    const auto request=ConversionRequestBuilder().SetConfig(cfg).SetContext(context)
+       .SetRequest(style).SetKey(key).SetRequestType(ConversionRequest::SUGGESTION).Build();
+    (void)rewriter.Rewrite(request,&segs);
+    const auto& seg=segs.conversion_segment(0);
+    EXPECT_EQ(seg.candidate(0).value,value);
+    const bool valid=mode==0||(!prefix&&(mode==3||mode==4));
+    size_t found=0;
+    for(size_t j=1;j<seg.candidates_size();++j){
+      const auto& candidate=seg.candidate(j);
+      if(candidate.value!=shown+"定期連絡を確認しました。")continue;
+      ++found;EXPECT_EQ(candidate.key,key);
+      EXPECT_TRUE(candidate.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(candidate.attributes&converter::Attribute::NO_LEARNING);
+    }
+    EXPECT_EQ(found,valid?1:0)<<key<<" / "<<mode;
+    if(valid)EXPECT_FALSE(rewriter.Rewrite(request,&segs));
+  }
+}
+
 TEST(RekeyTemplateRewriterTest, MixedNativePrefixProductiveDictionarySuffix) {
   testing::MockDataManager data;
   const dictionary::PosMatcher pos(data.GetPosMatcherData());

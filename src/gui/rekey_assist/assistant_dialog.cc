@@ -97,8 +97,12 @@ class DraftDialog final : public QDialog {
     add("meeting-notes", "ラベル付きメモ→議事録");
     add("quick-reply", "ラベル付きメモ→業務チャット返信");
     add("task-register", "ラベル付きメモ→課題管理表・共有文");
+    add("task-compare", "課題管理表の前回・今回比較");
+    add("task-progress", "課題管理表・担当と状態の件数集計");
+    add("task-reference-date", "課題管理表・基準日で期限を確認");
     add("verification-register", "ラベル付き検証記録→チェックシート・報告");
     add("verification-compare", "検証表の前回・今回比較");
+    add("verification-handoff", "検証記録→対応課題の引継ぎ");
     add("draft-audit", "文章チェック（原文を変更しない）");
     add("glossary", "用語・表記ゆれを一括修正");
     const bool writer = writer_.present();
@@ -662,7 +666,7 @@ class DraftDialog final : public QDialog {
   }
 
   static bool ReportOnly(const QString& task){
-    return task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare";
+    return task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress";
   }
   bool IsOllama()const {return action_->currentData().toString().startsWith("ollama-");}
   void UpdateOllamaPresetInfo(){
@@ -799,6 +803,14 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("例：種類：日程\n第一希望：7日\n調整可能：8日\n同席：田中さん\n日程：第一希望、調整可能・同席（任意）。受領：受領物、次の対応（任意）。確認：確認対象・確認結果、次の対応（任意）。依頼：依頼事項、期限（任意）。宛名・補足も任意です。"));
     } else if(action_->currentData().toString()=="task-register") {
       status_->setText(QStringLiteral("例：課題：設定確認\n担当：田中\n期限：12/29\n状態：未着手\n対応：現行設定を確認\n補足：確認後に共有\n次の課題は再び「課題：」から。担当・期限・状態・対応・補足は任意。Excel用TSVとチャット共有文を作成します。原文は変更しません。Excelは貼り付け先を文字列形式に設定してください。"));
+    } else if(action_->currentData().toString()=="task-progress"){
+      status_->setText(QStringLiteral("課題メモまたは見出し付きTSVを貼り付けてください。入力された担当・状態の完全一致で行数を集計します。空欄・完了表記・その他の状態を分け、元の行番号も表示します。課題名の重複も別行のまま数えます。"));
+    } else if(action_->currentData().toString()=="task-reference-date"){
+      status_->setText(QStringLiteral("1行目に「基準日：2026/12/28」など年・月・日を記入し、次の行から課題メモまたは見出し付きTSVを貼り付けてください。基準日より前、同日、翌日～7日、8日以降、未確定、空欄、完了表記を分けます。実際の完了や営業日は推定しません。"));
+    } else if(action_->currentData().toString()=="task-compare"){
+      status_->setText(QStringLiteral("【前回】【今回】の各行の下に課題メモまたは見出し付きTSVを貼り付けてください。課題名が完全一致して双方で一意の行だけを比較。担当・期限・状態・対応・補足の差と完了表記の変化を確認します。"));
+    } else if(action_->currentData().toString()=="verification-handoff"){
+      status_->setText(QStringLiteral("検証メモまたは見出し付き検証TSVを貼り付けます。「次の対応」が明記された行だけを課題メモ・Excel用課題表に転記。元の検証番号、対象、条件、入力判定を保持し、担当・期限・状態は推定しません。"));
     } else if(action_->currentData().toString()=="verification-compare"){
       status_->setText(QStringLiteral("【前回】と【今回】をそれぞれ行頭に書き、直後に検証用TSV（列見出しを含む）またはラベル付き検証メモを貼り付けてください。検証項目・対象・検証条件が完全一致する行だけを比較。重複は保留、片側だけの行も明示します。原文は変更しません。"));
     } else if(action_->currentData().toString()=="verification-register") {
@@ -977,6 +989,18 @@ class DraftDialog final : public QDialog {
       }
     } else if (IsLocalRule(task_)) {
       const auto candidates=Suggestions(task_,original_);
+      if(task_=="verification-handoff"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("検証メモ・TSVの形式、判定、入力条件、転記の上限を確認してください。原文は変更していません。"));return;
+      }
+      if(task_=="task-progress"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("課題メモ・TSVの列見出し、入力条件、集計の上限を確認してください。原文は変更していません。"));return;
+      }
+      if(task_=="task-reference-date"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("基準日の年月日、課題メモ・TSVの列見出し、入力条件と出力上限を確認してください。原文は変更していません。"));return;
+      }
+      if(task_=="task-compare"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("【前回】【今回】の区切り、課題表の列見出し、入力内容と出力上限を確認してください。原文は変更していません。"));return;
+      }
       if(task_=="verification-compare"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("【前回】【今回】の区切り、列見出し、判定・入力内容、出力上限を確認してください。原文は変更していません。"));return;
       }
@@ -1245,7 +1269,35 @@ class DraftDialog final : public QDialog {
           QStringLiteral("この処理で提案できる変更はありません。"));
       return;
     }
-    if(task_=="verification-compare"){
+    if(task_=="verification-handoff"){
+      if(candidates.size()!=1&&candidates.size()!=3){Invalidate();return;}
+      variations_->addItem(QStringLiteral("対応事項・転記元の確認"),candidates.at(0));
+      if(candidates.size()==3){
+        variations_->addItem(QStringLiteral("課題メモ（課題管理表に貼り付け）"),candidates.at(1));
+        variations_->addItem(QStringLiteral("課題表Excel用TSV"),candidates.at(2));
+        variations_->show();
+      }
+      target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("明記された次の対応のみ転記。担当・期限・状態は空欄です。必要な形式をコピーしてください。原文は変更しません。"));return;
+    }
+    if(task_=="task-progress"){
+      if(candidates.size()!=2){Invalidate();return;}
+      variations_->addItem(QStringLiteral("担当・状態別の件数（共有文）"),candidates.at(0));
+      variations_->addItem(QStringLiteral("担当・状態別集計TSV"),candidates.at(1));variations_->show();
+      target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("入力行の件数を集計しました。実際の完了状態は推定しません。原文は変更しません。Excelは貼り付け先を文字列形式にしてください。"));return;
+    }
+    if(task_=="task-reference-date"){
+      if(candidates.size()!=2){Invalidate();return;}
+      variations_->addItem(QStringLiteral("基準日別の期限確認（共有文）"),candidates.at(0));
+      variations_->addItem(QStringLiteral("全件期限確認TSV"),candidates.at(1));variations_->show();
+      target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("明記した基準日から暦日で比較しました。完了表記・未確定を区別します。原文は変更しません。Excelは貼り付け先を文字列形式にしてください。"));return;
+    }
+    if(task_=="verification-compare"||task_=="task-compare"){
       if(candidates.size()!=2){Invalidate();return;}
       variations_->addItem(QStringLiteral("比較結果（変更・片側・重複）"),candidates.at(0));
       variations_->addItem(QStringLiteral("全件比較TSV"),candidates.at(1));variations_->show();

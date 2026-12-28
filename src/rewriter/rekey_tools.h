@@ -472,6 +472,26 @@ inline std::optional<std::pair<size_t,size_t>> UnpunctuatedMixedSuffix(
      !InlineReading(typed.substr(last_key)))return std::nullopt;
   return std::pair{last_key,last_value};
 }
+// A collapsed native grammatical repair can preserve an earlier mixed
+// date/IT prefix only when the independently converted final stem starts
+// after every mixed unit, followed by at least one wholly raw kana unit.
+template<class ExactLookup>
+inline std::optional<std::pair<size_t,size_t>> MixedCollapsedGrammarWitness(std::string_view typed,std::string_view native,
+    std::span<const InlineNativeUnit> units,ExactLookup exact_lookup,bool technical_enabled) {
+  const auto mixed=UnpunctuatedMixedSuffix(typed,native,units,exact_lookup,technical_enabled);
+  if(!mixed)return std::nullopt;
+  size_t end=units.size();
+  while(end>0&&units[end-1].key==units[end-1].value&&
+        InlineKanaReading(units[end-1].key,3))--end;
+  if(end==0||end==units.size())return std::nullopt;
+  const auto& stem=units[end-1];
+  if(stem.content_key.size()<6||stem.content_key==stem.content_value||
+     !InlineKanaReading(stem.content_key,3)||InlineNativeHasTechnicalAscii(stem.value)||
+     InlineNativeHasDigits(stem.value))return std::nullopt;
+  size_t ka=0,va=0;
+  for(size_t i=0;i+1<end;++i){ka+=units[i].key.size();va+=units[i].value.size();}
+  return ka>=mixed->first&&va>=mixed->second?mixed:std::nullopt;
+}
 template<class ExactLookup>
 inline bool TechnicalPunctuatedPrefixWitness(std::string_view typed,std::string_view native,
     std::span<const InlineNativeUnit> units,ExactLookup exact_lookup) {
@@ -526,6 +546,66 @@ struct PersonalPhrasePrefix {
   std::string_view reading,value;
   bool favorite=false;
 };
+// A partially authored registered phrase after an exactly witnessed
+// native mixed prefix. Native boundaries and an actual attached connector
+// are required; earlier text is copied unchanged. Shared by exact prediction
+// and the separate explicit user-phrase typo fallback.
+inline std::vector<std::pair<size_t,size_t>> MixedRegisteredSuffixBoundaries(
+    std::string_view typed,std::string_view native,std::span<const InlineNativeUnit> units,
+    std::pair<size_t,size_t> mixed_end) {
+  if(!ExactUnpunctuatedUnits(typed,native,units))return {};
+  std::vector<std::pair<size_t,size_t>> boundaries;
+  constexpr std::string_view connectors[]={"ので","のですが","ですが","ますが","ましたが","けれど","けれども",
+    "ならば","したら","でしたら","ましたら","までに","について","にて","から","まで","の","を","に","で","へ","は","が","と"};
+  size_t ka=0,va=0;
+  std::pair<size_t,size_t> actual_mixed_end{};
+  for(const auto& unit:units){
+    ka+=unit.key.size();va+=unit.value.size();
+    if(InlineNativeHasDigits(unit.value)||InlineNativeHasTechnicalAscii(unit.value))actual_mixed_end={ka,va};
+  }
+  if(actual_mixed_end!=mixed_end||!mixed_end.first||!mixed_end.second)return {};
+  ka=0;va=0;
+  for(size_t i=0;i+1<units.size();++i){
+    const auto& unit=units[i];ka+=unit.key.size();va+=unit.value.size();
+    if(ka<mixed_end.first||va<mixed_end.second)continue;
+    // A real functional suffix after the independent content, not a
+    // guessed connector based on the last character of a lexical noun.
+    const auto k=unit.key.substr(unit.content_key.size());
+    const auto v=unit.value.substr(unit.content_value.size());
+    const bool explicit_connector=std::find(std::begin(connectors),std::end(connectors),k)!=std::end(connectors)&&k==v;
+    const bool separate_connector=unit.key==unit.value&&
+      std::find(std::begin(connectors),std::end(connectors),unit.key)!=std::end(connectors);
+    if(!explicit_connector&&!separate_connector)continue;
+    const auto tail=typed.substr(ka),surface=native.substr(va);
+    if(!InlineReading(tail)||surface.empty()||InlineNativeHasDigits(surface)||
+       InlineNativeHasTechnicalAscii(surface))continue;
+    boundaries.emplace_back(ka,va);
+  }
+  return boundaries;
+}
+inline void OfferRegisteredAfterMixedPrefix(std::string_view typed,
+    std::string_view native,std::span<const InlineNativeUnit> units,
+    std::pair<size_t,size_t> mixed_end,std::span<const PersonalPhrasePrefix> entries,
+    InlinePhraseCollector* collector) {
+  if(!collector||entries.empty()||entries.size()>500)return;
+  for(const auto& [ka,va]:MixedRegisteredSuffixBoundaries(typed,native,units,mixed_end)){
+    const auto tail=typed.substr(ka),surface=native.substr(va);
+    InlinePhraseCollector suffix(tail);
+    for(bool favorite:{true,false})for(const auto& entry:entries){
+      if(entry.favorite!=favorite||entry.value.empty()||
+         (surface!=tail&&!entry.value.starts_with(surface)))continue;
+      if(ka+entry.reading.size()>192||va+entry.value.size()>240)continue;
+      suffix.Offer(entry.reading,entry.value);
+    }
+    const auto count=collector->values().size();
+    for(size_t j=0;j<suffix.values().size();++j)
+      collector->Offer(std::string(typed.substr(0,ka))+suffix.readings()[j],
+          std::string(native.substr(0,va))+suffix.values()[j]);
+    // Prefer the longest exact witnessed phrase reading, then favorites.
+    if(collector->values().size()!=count)return;
+  }
+}
+
 inline std::vector<std::string> PersonalTypoPhrasePredictions(
     std::string_view typed,std::string_view native,
     std::span<const PersonalPhrasePrefix> entries) {
@@ -700,6 +780,42 @@ inline std::vector<std::string> PersonalPhraseCorrectionsWithNativePrefix(
   std::vector<std::string> result;
   for(auto& value:out)
     if(prefix.size()+value.size()<=240)result.push_back(std::string(prefix)+value);
+  return result;
+}
+
+// A real mixed prefix plus connector may retain exact native text while
+// repairing ONLY the still-raw registered suffix. Exact/native predictions
+// already took priority in the caller. Require one unambiguous boundary;
+// if two disjoint suffixes could be repaired, keep the native top alone.
+template<class CanRepair>
+inline std::vector<std::string> PersonalCorrectionAfterMixedPrefix(
+    std::string_view typed,std::string_view native,std::span<const InlineNativeUnit> units,
+    std::pair<size_t,size_t> mixed_end,std::span<const PersonalPhrasePrefix> entries,
+    CanRepair can_repair) {
+  if(entries.empty()||entries.size()>500)return {};
+  std::vector<std::string> result;
+  const auto boundaries=MixedRegisteredSuffixBoundaries(typed,native,units,mixed_end);
+  // An explicit exact registration (including a picker-only body) or
+  // catalog reading at any jointly eligible raw boundary wins over rescue.
+  for(const auto& [ka,va]:boundaries){
+    const auto tail=typed.substr(ka);
+    if(native.substr(va)!=tail||tail.size()<18||tail.size()>96)continue;
+    if(!can_repair(tail))return {};
+    for(const auto& e:entries)
+      if(InlineReading(e.reading)&&e.reading.starts_with(tail))return {};
+    for(const auto& e:kInlinePhrases)
+      if(std::string_view(e.key).starts_with(tail))return {};
+    for(const auto& e:kTemplates)
+      if(std::string_view(e.key).starts_with(tail))return {};
+  }
+  for(const auto& [ka,va]:boundaries){
+    const auto tail=typed.substr(ka);
+    if(native.substr(va)!=tail||tail.size()<18||tail.size()>96)continue;
+    const auto fixes=PersonalPhraseCorrectionsWithNativePrefix(tail,native,native.substr(0,va),entries);
+    if(fixes.empty())continue;
+    if(!result.empty())return {};
+    result=fixes;
+  }
   return result;
 }
 

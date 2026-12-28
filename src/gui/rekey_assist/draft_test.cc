@@ -679,6 +679,23 @@ TEST(DraftTest, RejectMalformedAndWrongScripts) {
   EXPECT_FALSE(SafePreview("proof", QStringLiteral("foo\u202ebar")));
   EXPECT_FALSE(SafePreview("proof", QStringLiteral("a\0b")));
 }
+TEST(DraftTest, VerificationHandoffTransfersOnlyExplicitActions) {
+  const auto input=QStringLiteral("検証項目\t対象\t検証条件\t判定\t次の対応\n接続\tPC-001\t社内\tNG\t\n接続\tPC-002\t社外\tOK\t 001を確認");
+  ASSERT_TRUE(IsLocalRule("verification-handoff"));
+  EXPECT_TRUE(AssistantTaskMatches("verification-handoff","検証記録→対応課題の引継ぎ","課題",1));
+  const auto out=Suggestions("verification-handoff",input);ASSERT_EQ(out.size(),3);
+  EXPECT_TRUE(out[0].contains("明記された対応 1件 / 次の対応未記入 1件"));
+  EXPECT_TRUE(out[1].contains("対応：  001を確認"));
+  EXPECT_FALSE(out[1].contains("PC-001"));
+  EXPECT_TRUE(out[2].contains("接続\t\t\t\t 001を確認\t元検証No.2"));
+  const auto register_result=Suggestions("task-register",out[1]);ASSERT_EQ(register_result.size(),4);
+  EXPECT_EQ(register_result[0],out[2]);
+  const auto zero=Suggestions("verification-handoff",QStringLiteral("検証項目：設定\n判定：NG"));
+  ASSERT_EQ(zero.size(),1);EXPECT_TRUE(zero[0].contains("明記された対応 0件"));
+  EXPECT_TRUE(Suggestions("verification-handoff",QStringLiteral("検証項目：端末\n次の対応：＝1")).isEmpty());
+  EXPECT_TRUE(Suggestions("verification-handoff",QStringLiteral("検証項目：端末\n次の対応：パスワード")).isEmpty());
+}
+
 TEST(DraftTest, VerificationRunComparisonIsExactAndReadOnlyData) {
   const auto input=QStringLiteral("【前回】\n検証項目\t対象\t判定\t根拠\n接続\tPC-001\tNG\t001\n重複\t\tOK\t\n重複\t\tNG\t\n【今回】\n検証項目：接続\n対象：PC-001\n判定：OK\n根拠：002\n検証項目：重複\n判定：OK");
   ASSERT_TRUE(IsLocalRule("verification-compare"));
@@ -696,6 +713,56 @@ TEST(DraftTest, VerificationRunComparisonIsExactAndReadOnlyData) {
   EXPECT_TRUE(Suggestions("verification-compare",input+"\n備考：＝1").isEmpty());
   EXPECT_TRUE(Suggestions("verification-compare",input+"\n備考：パスワード").isEmpty());
   EXPECT_TRUE(Suggestions("verification-compare","【前回】\n検証項目：端末").isEmpty());
+}
+
+TEST(DraftTest, TaskRegisterComparisonPreservesExactValuesAndAmbiguity) {
+  const auto input=QStringLiteral("【前回】\n課題\t担当\t期限\t状態\n端末確認\t001\t2026/12/29\t未着手\n重複\t001\t\t完了\n重複\t002\t\t未着手\n【今回】\n課題：端末確認\n担当：003\n期限：2027/1/4\n状態：完了\n課題：重複\n状態：完了");
+  ASSERT_TRUE(IsLocalRule("task-compare"));
+  EXPECT_TRUE(AssistantTaskMatches("task-compare","課題管理表の前回・今回比較","差分",1));
+  const auto out=Suggestions("task-compare",input);ASSERT_EQ(out.size(),2);
+  EXPECT_TRUE(out[0].contains("変更あり 1件"));
+  EXPECT_TRUE(out[0].contains("重複課題・比較保留 3行"));
+  EXPECT_TRUE(out[0].contains("完了表記に変更 1件"));
+  EXPECT_TRUE(out[0].contains("担当：「001」 → 「003」"));
+  EXPECT_TRUE(out[1].contains("変更あり\t1\t1\t端末確認\t完了表記あり\t担当 / 期限 / 状態\t001\t003\t2026/12/29\t2027/1/4\t未着手\t完了"));
+  EXPECT_TRUE(Suggestions("task-compare",input+"\n補足：＝1").isEmpty());
+  EXPECT_TRUE(Suggestions("task-compare",input+"\n補足：パスワード").isEmpty());
+  EXPECT_TRUE(Suggestions("task-compare","【前回】\n課題：端末").isEmpty());
+}
+
+TEST(DraftTest, TaskProgressCountsExactOwnerAndStateWithoutInference) {
+  const auto input=QStringLiteral("課題\t担当\t期限\t状態\n確認\t001\t\t完了\n確認\t001\t12/29\t完了\n別件\t001\t\t完了予定\n確認\t\t\t\n確認\t（空欄）\t\t取消\n確認\t001\t\t対応済み");
+  ASSERT_TRUE(IsLocalRule("task-progress"));
+  EXPECT_TRUE(AssistantTaskMatches("task-progress","課題管理表・担当と状態の件数集計","担当",1));
+  const auto out=Suggestions("task-progress",input);ASSERT_EQ(out.size(),2);
+  EXPECT_TRUE(out[0].contains("入力 6行 / 完了・対応済み表記 3行 / その他 3行"));
+  EXPECT_TRUE(out[0].contains("担当 1行 / 期限 5行 / 状態 1行"));
+  EXPECT_TRUE(out[0].contains("状態 「完了」：2行（No.1,2）"));
+  EXPECT_TRUE(out[1].contains("001\t完了\t2\tあり\t1,2"));
+  EXPECT_TRUE(out[1].contains("001\t完了予定\t1\tなし\t3"));
+  EXPECT_TRUE(out[1].contains("\n\t\t1\tなし\t4"));
+  EXPECT_TRUE(out[1].contains("（空欄）\t取消\t1\tなし\t5"));
+  const auto memo=Suggestions("task-progress",QStringLiteral("課題：確認\n担当：001\n状態：完了"));
+  ASSERT_EQ(memo.size(),2);EXPECT_TRUE(memo[1].contains("001\t完了\t1\tあり\t1"));
+  EXPECT_TRUE(Suggestions("task-progress","課題\t担当\t状態\n確認\t001").isEmpty());
+  EXPECT_TRUE(Suggestions("task-progress","課題：確認\n補足：＝1").isEmpty());
+}
+
+TEST(DraftTest, TaskReferenceDateUsesOnlyExplicitCalendarAndKeepsEveryRow) {
+  const auto input=QStringLiteral("基準日：2026/12/28\n課題\t担当\t期限\t状態\n一\t001\t2026/12/27\t未着手\n二\t002\t2026-12-28\t\n三\t003\t2027年1月4日\t取消\n四\t004\t2027/1/5\t\n五\t005\t来週\t\n六\t006\t\t\n七\t007\t2026/12/27\t完了");
+  ASSERT_TRUE(IsLocalRule("task-reference-date"));
+  EXPECT_TRUE(AssistantTaskMatches("task-reference-date","課題管理表・基準日で期限を確認","基準日",1));
+  const auto out=Suggestions("task-reference-date",input);ASSERT_EQ(out.size(),2);
+  for(const auto* label:{"期限が基準日より前 1件","基準日が期限 1件","翌日～7日以内 1件","8日以降 1件",
+      "日付未確定 1件","期限空欄 1件","完了・対応済み表記あり 1件"})
+    EXPECT_TRUE(out[0].contains(QString::fromUtf8(label)));
+  EXPECT_TRUE(out[1].contains("2026/12/28\t翌日～7日以内\t7日後\t3\t三\t003\t2027年1月4日\t取消\t\t"));
+  EXPECT_TRUE(out[1].contains("2026/12/28\t完了・対応済み表記あり\t\t7\t七\t007\t2026/12/27\t完了\t\t"));
+  const auto leap=Suggestions("task-reference-date",QStringLiteral("基準日：2024/2/28\n課題：確認\n期限：2024/3/1"));
+  ASSERT_EQ(leap.size(),2);EXPECT_TRUE(leap[0].contains("2日後"));
+  EXPECT_TRUE(Suggestions("task-reference-date","基準日：2026/2/30\n課題：確認").isEmpty());
+  EXPECT_TRUE(Suggestions("task-reference-date","基準日：今日\n課題：確認").isEmpty());
+  EXPECT_TRUE(Suggestions("task-reference-date","基準日：2026/12/28\n課題：確認\n補足：＝1").isEmpty());
 }
 
 }  // namespace

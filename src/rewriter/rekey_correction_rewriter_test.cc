@@ -1694,6 +1694,112 @@ TEST_F(RekeyCorrectionTest, CollapsedNativeGrammarUsesIndependentDictionaryWitne
   check("おくり","送り","ませんでした","のて","",false);
 }
 
+TEST_F(RekeyCorrectionTest, CollapsedGrammarPreservesExactEarlierMixedNativePrefix) {
+  config_.set_rekey_correction_level(4);
+  config_.set_enable_rekey_lexicon(true);
+  const auto polite=pos_.GetRekeyDesireVerbStemId(),negative=pos_.GetRekeyNegativeVerbStemId();
+  const auto terminal=pos_.GetRekeyTerminalVerbId(),adjective=pos_.GetRekeyContinuativeAdjectiveId();
+  dictionary_.extra_tokens.emplace_back("おくり","送り",500,polite,polite,dictionary::Token::NONE);
+  dictionary_.extra_tokens.emplace_back("おくら","送ら",500,negative,negative,dictionary::Token::NONE);
+  dictionary_.extra_tokens.emplace_back("おくる","送る",500,terminal,terminal,dictionary::Token::NONE);
+  dictionary_.extra_tokens.emplace_back("むずかしく","難しく",500,adjective,adjective,dictionary::Token::NONE);
+  struct Grammar{std::string stem,surface,first,second,corrected;};
+  for(const Grammar& g:{Grammar{"おくり","送り","ませんでした","のて","ませんでしたので"},
+       Grammar{"おくら","送ら","なか","かった","なかった"},
+       Grammar{"おくる","送る","ようにして","いただけまませんか","ようにしていただけませんか"},
+       Grammar{"むずかしく","難しく","ありません","ででした","ありませんでした"}})
+   for(int prefix=0;prefix<4;++prefix)for(int mode=0;mode<10;++mode){
+    config_.set_rekey_correction_level(mode==1?3:4);
+    config_.set_enable_rekey_lexicon(mode!=2);
+    request_.set_rekey_app_style(mode==7?2:0);
+    context_.set_is_private_input(mode==6);
+    options_.request_type=mode==8?RequestType::SUGGESTION:RequestType::CONVERSION;
+    segments_.Clear();
+    const bool technical=prefix<2;
+    const std::string pk=prefix==0?"ふぉーてぃげーと":prefix==1?"あいえすしーえすあい":"じゅうにがついつか";
+    const std::string pv=technical?(mode==3?"Unknown":prefix==0?"FortiGate":"iSCSI"):(prefix==2?"12月5日":"１２月５日");
+    const std::string particle=technical?"を":"までに";
+    const auto head=pk+particle,shown=pv+particle;
+    const std::string key=head+g.stem+g.first+g.second;
+    const std::string value=shown+g.surface+g.first+(mode==5?"別語":g.second);
+    auto* top=Add(key,value);top->lid=pos_.GetGeneralNounId();top->rid=pos_.GetFunctionalId();
+    if(mode==9)top->attributes=converter::Attribute::USER_DICTIONARY;
+    const auto add=[&](size_t k,size_t v,size_t ck,size_t cv){
+      const auto len=converter::EncodeLengths(k,v,ck,cv);EXPECT_TRUE(len);if(len)top->inner_segment_boundary.push_back(*len);
+    };
+    add(head.size(),shown.size(),pk.size(),pv.size());
+    add(g.stem.size(),g.surface.size(),g.stem.size(),g.surface.size());
+    add(g.first.size(),g.first.size(),g.first.size(),g.first.size());
+    add(g.second.size()-(mode==4?1:0),(mode==5?std::string("別語"):g.second).size(),0,0);
+    const bool valid=mode==0||(!technical&&(mode==2||mode==3));
+    EXPECT_EQ(Run(key),valid)<<key<<" / "<<mode;
+    const auto& seg=segments_.conversion_segment(0);EXPECT_EQ(seg.candidate(0).value,value);
+    if(valid){
+      ASSERT_EQ(seg.candidates_size(),2);const auto& c=seg.candidate(1);
+      EXPECT_EQ(c.value,shown+g.surface+g.corrected);
+      EXPECT_EQ(c.key,key);EXPECT_EQ(c.effective_converted_segment_count(),1);
+      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+      EXPECT_FALSE(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+      EXPECT_FALSE(Run(key));
+    }else EXPECT_EQ(seg.candidates_size(),1);
+  }
+}
+
+TEST_F(RekeyCorrectionTest, CollapsedMixedTeGrammarRequiresIndependentVerbAndConnector) {
+  constexpr uint16_t kMockGodanTaStem=1023;  // data/test/dictionary/id.def
+  ASSERT_TRUE(pos_.IsRekeyTeVerbStem(kMockGodanTaStem));
+  ASSERT_TRUE(pos_.IsRekeyTeGenericTaStem(kMockGodanTaStem));
+  for(int prefix=0;prefix<2;++prefix)for(int verb=0;verb<2;++verb)
+   for(bool split:{false,true})for(int mode=0;mode<12;++mode){
+    config_.set_rekey_correction_level(mode==1?3:4);
+    config_.set_enable_rekey_lexicon(true);
+    context_.set_is_private_input(mode==2);
+    options_.request_type=mode==3?RequestType::SUGGESTION:RequestType::CONVERSION;
+    dictionary_.extra_tokens.clear();segments_.Clear();
+    const std::string pk=prefix==0?"ふぉーてぃげーと":"じゅうにがついつか";
+    const std::string pv=prefix==0?"FortiGate":"12月5日",particle=prefix==0?"を":"までに";
+    const std::string sk=verb==0?"おくっ":"よん",sv=verb==0?"送っ":"読ん";
+    const std::string marker=(verb==0)!=(mode==7)?"て":"で";
+    const std::string raw=mode==8?"ください":"くたさい";
+    const std::string tail=mode==9?"区多才":raw;
+    const auto verb_id=mode==4?pos_.GetGeneralNounId():kMockGodanTaStem;
+    const auto marker_id=mode==5?pos_.GetGeneralNounId():
+        (marker=="て"?pos_.GetTeSuffixId():pos_.GetVerbSuffixId());
+    dictionary_.extra_tokens.emplace_back(sk,sv,500,verb_id,verb_id,dictionary::Token::NONE);
+    if(mode!=6)dictionary_.extra_tokens.emplace_back(marker,marker,100,marker_id,marker_id,dictionary::Token::NONE);
+    const std::string key=pk+particle+sk+marker+raw,value=pv+particle+sv+marker+tail;
+    auto* top=Add(key,value);top->lid=pos_.GetGeneralNounId();top->rid=pos_.GetFunctionalId();
+    if(mode==10)top->attributes=converter::Attribute::USER_DICTIONARY;
+    const auto add=[&](size_t k,size_t v,size_t ck,size_t cv){
+      const auto lengths=converter::EncodeLengths(k,v,ck,cv);
+      EXPECT_TRUE(lengths);if(lengths)top->inner_segment_boundary.push_back(*lengths);
+    };
+    add(pk.size()+particle.size(),pv.size()+particle.size(),pk.size(),pv.size());
+    if(split){
+      add(sk.size(),sv.size(),sk.size(),sv.size());
+      if(mode==11)add(marker.size()+raw.size(),marker.size()+tail.size(),0,0);
+      else {add(marker.size(),marker.size(),0,0);add(raw.size(),tail.size(),0,0);}
+    }else{
+      add(sk.size()+marker.size(),sv.size()+marker.size(),sk.size()+(mode==11?marker.size():0),
+          sv.size()+(mode==11?marker.size():0));
+      add(raw.size(),tail.size(),0,0);
+    }
+    EXPECT_EQ(Run(key),mode==0)<<key<<" / "<<mode;
+    const auto& seg=segments_.conversion_segment(0);EXPECT_EQ(seg.candidate(0).value,value);
+    if(mode==0){
+      ASSERT_EQ(seg.candidates_size(),2);
+      const auto& c=seg.candidate(1);
+      EXPECT_EQ(c.value,pv+particle+sv+marker+"ください");
+      EXPECT_EQ(c.key,key);
+      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);
+      EXPECT_FALSE(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+      EXPECT_FALSE(Run(key));
+    }else EXPECT_EQ(seg.candidates_size(),1);
+  }
+}
+
 TEST_F(RekeyCorrectionTest, NativePoliteDependentClauseKeepsTenseNegationAndVerb) {
   config_.set_rekey_correction_level(4);
   Add("しりょうを","資料を");

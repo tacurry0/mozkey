@@ -526,7 +526,8 @@ void OfferNativeBoundaryPrefix(const ConversionRequest& request,
 // Unrelated ASCII stays protected; top candidate and all authored reading
 // bytes are retained.
 bool KnownNativeMixedContinuation(const ConversionRequest& request,
-    const converter::Candidate& base,std::optional<std::pair<size_t,size_t>>* suffix){
+    const converter::Candidate& base,std::optional<std::pair<size_t,size_t>>* suffix,
+    std::vector<rekey_tools::InlineNativeUnit>* exact_units){
   const bool technical=rekey_tools::InlineNativeHasTechnicalAscii(base.value);
   const bool numeric=rekey_tools::InlineNativeHasDigits(base.value);
   if(request.config().rekey_correction_level()!=4||(!technical&&!numeric)||
@@ -561,6 +562,7 @@ bool KnownNativeMixedContinuation(const ConversionRequest& request,
       (!numeric||rekey_tools::UnpunctuatedNumericWitness(request.key(),base.value,units));
   if(valid&&suffix)*suffix=rekey_tools::UnpunctuatedMixedSuffix(request.key(),base.value,units,exact,
       request.config().enable_rekey_lexicon());
+  if(valid&&exact_units)*exact_units=std::move(units);
   return valid;
 }
 
@@ -753,9 +755,17 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
       }
       if(!ordinary){
         std::optional<std::pair<size_t,size_t>> suffix;
-        if(i==0&&KnownNativeMixedContinuation(request,base,&suffix)){
+        std::vector<rekey_tools::InlineNativeUnit> exact_units;
+        if(i==0&&KnownNativeMixedContinuation(request,base,&suffix,&exact_units)){
           const size_t count=picks.values().size();
-          rekey_tools::OfferSentenceContinuations(request.key(),base.value,&picks);
+          if(suffix&&request.config().rekey_phrases_size()>0&&request.config().rekey_phrases_size()<=500){
+            std::vector<rekey_tools::PersonalPhrasePrefix> rows;
+            rows.reserve(request.config().rekey_phrases_size());
+            for(const auto& entry:request.config().rekey_phrases())
+              if(Util::IsValidUtf8(entry.phrase()))rows.push_back({entry.reading(),entry.phrase(),entry.favorite()});
+            rekey_tools::OfferRegisteredAfterMixedPrefix(request.key(),base.value,exact_units,*suffix,rows,&picks);
+          }
+          if(picks.values().size()==count)rekey_tools::OfferSentenceContinuations(request.key(),base.value,&picks);
           // Only the independent Japanese suffix after every mixed unit
           // can be evaluated with the exact system dictionary. The native
           // prefix is immutable; no arbitrary mixed POS/typo inference.
@@ -772,6 +782,19 @@ bool AddInlinePredictions(const ConversionRequest& request, Segments* segments,
               if(candidate.starts_with(value)&&candidate.size()>value.size())
                 picks.Offer(std::string(key.substr(0,ka))+tail.readings()[j],candidate);
             }
+          }
+          if(allow_personal_typo&&picks.values().empty()&&suffix&&
+             request.config().rekey_phrases_size()>0&&request.config().rekey_phrases_size()<=500){
+            std::vector<rekey_tools::PersonalPhrasePrefix> rows;
+            rows.reserve(request.config().rekey_phrases_size());
+            // Include picker-only and invalid bodies as conflict witnesses.
+            for(const auto& entry:request.config().rekey_phrases())
+              rows.push_back({entry.reading(),Util::IsValidUtf8(entry.phrase())?std::string_view(entry.phrase()):std::string_view{},entry.favorite()});
+            const auto can_repair=[](std::string_view tail){
+              return rekey::FindTerms(tail).empty()&&rekey::FindTermPrefixes(tail).empty();
+            };
+            embedded_personal_typo=rekey_tools::PersonalCorrectionAfterMixedPrefix(
+                request.key(),base.value,exact_units,*suffix,rows,can_repair);
           }
           // Never reconstruct the witnessed native prefix from an alternative.
           break;

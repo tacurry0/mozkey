@@ -28,6 +28,8 @@
 #include "request/options.h"
 #include "request/rekey_policy.h"
 #include "rewriter/rekey_kana.h"
+#include "rewriter/rekey_lexicon.h"
+#include "rewriter/rekey_tools.h"
 
 namespace mozc {
 namespace {
@@ -161,7 +163,7 @@ bool SafeTop(const converter::Candidate& candidate,
 std::optional<rekey::Suggestion> RepairCollapsedTop(
     const converter::Candidate& top,std::string_view reading,
     const DictionaryInterface& dictionary,dictionary::PosMatcher pos,
-    ConversionOptions options){
+    ConversionOptions options,std::pair<size_t,size_t> mixed_prefix={}){
   if(top.key!=reading||top.inner_segment_boundary.size()<2||
      top.inner_segment_boundary.size()>rekey::kShortClauseUnits)return std::nullopt;
   size_t ka=0,va=0;
@@ -190,6 +192,38 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
      Util::GetScriptType(stem.content_reading)!=Util::HIRAGANA)return std::nullopt;
   options.kana_modifier_insensitive_conversion=false;
   options.enable_hyphenless_zipcode_alias=false;
+  // A collapsed inner unit has lengths, not POS IDs. For the mixed-only
+  // lane require an independent conjugated verb token AND an exact system
+  // dictionary connective token at the explicitly witnessed boundary.
+  std::string_view connective;
+  if(mixed_prefix.first&&mixed_prefix.second){
+    const auto rk=stem.reading.substr(stem.content_reading.size());
+    const auto rv=stem.surface.substr(stem.content_surface.size());
+    if(rk==rv&&(rk=="て"||rk=="で"))connective=rk;
+    else if(rk.empty()&&rv.empty()&&end+1<units.size()){
+      const auto& next=units[end];
+      if(next.reading==next.surface&&(next.reading=="て"||next.reading=="で")&&
+         (next.content_reading.empty()||
+          (next.content_reading==next.reading&&next.content_surface==next.surface)))
+        connective=next.reading;
+    }
+  }
+  bool connective_dictionary=false;
+  if(!connective.empty()){
+    size_t connector_seen=0;bool exhausted=false;
+    dictionary::InlineCallback connector_callback;
+    connector_callback.OnToken([&](absl::string_view key,absl::string_view actual,const dictionary::Token& token){
+      if(++connector_seen>96){exhausted=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
+      if(key==connective&&actual==connective&&token.key==connective&&token.value==connective&&
+         token.attributes==dictionary::Token::NONE&&
+         (connective=="て"?(pos.IsTeSuffix(token.lid)&&pos.IsTeSuffix(token.rid)):
+           (pos.IsVerbSuffix(token.lid)&&pos.IsVerbSuffix(token.rid))))
+        connective_dictionary=true;
+      return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+    });
+    dictionary.LookupExact(connective,options,&connector_callback);
+    connective_dictionary=connective_dictionary&&!exhausted;
+  }
   size_t seen=0;bool ambiguous=false;std::optional<uint32_t> flags;
   dictionary::InlineCallback callback;
   callback.OnToken([&](absl::string_view key,absl::string_view actual,const dictionary::Token& token){
@@ -201,6 +235,13 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
       ambiguous=true;return DictionaryInterface::Callback::TRAVERSE_DONE;
     }
     uint32_t f=0;
+    if(connective_dictionary&&pos.IsRekeyTeVerbStem(token.lid)){
+      // Preserve the typed connector; generic -い stems need independent
+      // terminal-form voicing evidence and are deliberately not inferred here.
+      const auto voiced=rekey_tools::StemConnectorVoicing(stem.content_reading,
+          pos.IsRekeyTeGenericTaStem(token.lid));
+      if(voiced&&*voiced==(connective=="で"))f|=rekey::kClauseTe;
+    }
     if(pos.IsRekeyDesireVerbStem(token.lid))f|=rekey::kClausePolite|rekey::kClauseDesire;
     if(pos.IsRekeyNegativeVerbStem(token.lid))f|=rekey::kClauseNegative;
     if(pos.IsRekeyTerminalVerb(token.lid))f|=rekey::kClauseTerminal;
@@ -212,7 +253,95 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
   dictionary.LookupExact(stem.content_reading,options,&callback);
   if(ambiguous||!flags||!*flags)return std::nullopt;
   stem.flags=*flags;
-  return rekey::RepairCollapsedNativeGrammar(reading,top.value,units);
+  if(!mixed_prefix.first&&!mixed_prefix.second)
+    return rekey::RepairCollapsedNativeGrammar(reading,top.value,units);
+  // The mixed prefix was independently validated beforehand. Give the
+  // original grammar repair only the ordinary Japanese suffix; a known
+  // technical reading may contain ー, which is not an ordinary verb kana.
+  size_t k=0,v=0,start=0;
+  while(start<end-1&&(k<mixed_prefix.first||v<mixed_prefix.second)){
+    k+=units[start].reading.size();v+=units[start].surface.size();++start;
+  }
+  if(k!=mixed_prefix.first||v!=mixed_prefix.second||start>=end)return std::nullopt;
+  auto repaired=rekey::RepairCollapsedNativeGrammar(reading.substr(k),std::string_view(top.value).substr(v),
+      std::span<const rekey::CollapsedGrammarUnit>(units).subspan(start));
+  if(!repaired||v+repaired->value.size()>rekey::kShortClauseSurfaceBytes)return std::nullopt;
+  repaired->value=std::string(top.value.substr(0,v))+repaired->value;
+  repaired->reversible_live_preview=false;
+  return repaired;
+}
+
+// Separate strongest explicit conversion lane. Never weaken SafeTop or
+// allow a mixed form to participate in the ordinary whole-reading rules.
+bool TryMixedCollapsedCorrection(const ConversionRequest& request,Segments* segments,
+    const DictionaryInterface& dictionary,dictionary::PosMatcher pos) {
+  if(request.request_type()!=ConversionRequest::CONVERSION||
+     !rekey::Policy(request.config()).aggressive_candidates()||
+     request.request().rekey_app_style()==2||segments->conversion_segments_size()!=1)return false;
+  auto* segment=segments->mutable_conversion_segment(0);
+  if(segment->segment_type()!=Segment::FREE||segment->candidates_size()==0||
+     segment->key()!=request.key())return false;
+  const auto& top=segment->candidate(0);
+  constexpr uint32_t blocked=Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION|
+      Attribute::COMMAND_CANDIDATE|Attribute::DISABLE_RESCORING|
+      Attribute::PARTIALLY_KEY_CONSUMED|Attribute::NO_LEARNING|Attribute::NUMBER;
+  const bool ascii=rekey_tools::InlineNativeHasTechnicalAscii(top.value);
+  const bool digits=rekey_tools::InlineNativeHasDigits(top.value);
+  if((!ascii&&!digits)||(ascii&&!request.config().enable_rekey_lexicon())||
+     (top.attributes&blocked)||!top.proper_noun_spans.empty()||pos.IsUniqueNoun(top.lid)||
+     pos.IsUniqueNoun(top.rid)||top.effective_converted_segment_count()!=1||
+     top.key!=request.key()||top.value.empty()||top.value.size()>rekey::kShortClauseSurfaceBytes||
+     !Util::IsValidUtf8(top.value)||top.inner_segment_boundary.size()<3||
+     top.inner_segment_boundary.size()>rekey::kShortClauseUnits)return false;
+  for(const auto& c:segment->candidates())
+    if(c->attributes&(Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION|Attribute::COMMAND_CANDIDATE))return false;
+  for(const auto& rule:request.config().rekey_typo_rules())
+    if(!rule.typed().empty()&&request.key().find(rule.typed())!=request.key().npos)return false;
+  for(ConstChar32Iterator it(top.value);!it.Done();it.Next()){
+    const auto cp=it.Get();
+    if((cp>=0x41&&cp<=0x5a)||(cp>=0x61&&cp<=0x7a)||(cp>=0x30&&cp<=0x39)||
+       (cp>=0xff10&&cp<=0xff19)||cp==0x20)continue;
+    const auto script=Util::GetScriptType(cp);
+    if(script!=Util::HIRAGANA&&script!=Util::KATAKANA&&script!=Util::KANJI)return false;
+  }
+  size_t ka=0,va=0;
+  std::vector<rekey_tools::InlineNativeUnit> units;
+  for(auto encoded:top.inner_segment_boundary){
+    const auto len=converter::DecodeLengths(encoded);
+    if(!len.key_len||!len.value_len||len.content_key_len>len.key_len||len.content_value_len>len.value_len||
+       ka+len.key_len>top.key.size()||va+len.value_len>top.value.size())return false;
+    const auto k=std::string_view(top.key).substr(ka,len.key_len),v=std::string_view(top.value).substr(va,len.value_len);
+    auto ck=k.substr(0,len.content_key_len),cv=v.substr(0,len.content_value_len);
+    if(!Util::IsValidUtf8(k)||!Util::IsValidUtf8(v)||ck.empty()!=cv.empty()||
+       (!ck.empty()&&!Util::IsValidUtf8(ck))||(!cv.empty()&&!Util::IsValidUtf8(cv)))return false;
+    if(ck.empty()){if(k!=v)return false;ck=k;cv=v;}
+    units.push_back({k,v,ck,cv});ka+=len.key_len;va+=len.value_len;
+  }
+  if(ka!=top.key.size()||va!=top.value.size())return false;
+  const auto lookup=[](std::string_view k,std::string_view v){
+    if(!rekey_tools::InlineNativeHasTechnicalAscii(v))return false;
+    for(const auto& term:rekey::FindTerms(k))
+      if((term.domain==rekey::kIT||term.domain==rekey::kWeb)&&term.text==v)return true;
+    return false;
+  };
+  const auto mixed=rekey_tools::MixedCollapsedGrammarWitness(request.key(),top.value,units,lookup,
+      request.config().enable_rekey_lexicon());
+  if(!mixed)return false;
+  auto repair=RepairCollapsedTop(top,request.key(),dictionary,pos,request.options(),*mixed);
+  if(!repair||repair->kind!=rekey::Kind::kReading||repair->value==top.value)return false;
+  for(const auto& c:segment->candidates())if(c->value==repair->value)return false;
+  const auto lid=top.lid,rid=top.rid;const auto cost=top.cost;
+  auto* candidate=segment->insert_candidate(1);if(!candidate)return false;
+  candidate->lid=lid;candidate->rid=rid;candidate->cost=cost;
+  candidate->key=candidate->content_key=std::string(request.key());
+  candidate->value=candidate->content_value=std::move(repair->value);
+  candidate->category=converter::Candidate::OTHER;candidate->converted_segment_count=1;
+  candidate->ranking_constraints|=converter::RankingConstraint::NO_TOP;
+  // Keep the complete raw mixed candidate available only by explicit
+  // selection, never a reversible live auto-edit over a mixed prefix.
+  candidate->attributes|=Attribute::NO_LEARNING|Attribute::NO_VARIANTS_EXPANSION|Attribute::NO_EXTRA_DESCRIPTION;
+  candidate->description="Rekey 読み補正";
+  return true;
 }
 
 }  // namespace
@@ -276,6 +405,7 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   const bool extended = segments->conversion_segments_size()>rekey::kShortClauseUnits ||
       request.key().size()>rekey::kShortClauseReadingBytes;
   if(extended&&!aggressive)return false;
+  if(!extended&&aggressive&&TryMixedCollapsedCorrection(request,segments,dictionary_,pos_))return true;
   const size_t full_last = segments->conversion_segments_size() - 1;
   // The earlier punctuation path only supports terminal marks. A separate
   // self-contained branch handles one complete clause anywhere in a

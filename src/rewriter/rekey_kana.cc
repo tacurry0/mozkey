@@ -4890,7 +4890,7 @@ std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
   if(end==0||end==units.size())return std::nullopt;
   const auto& u=units[end-1];const auto [head_key,head_value]=offsets[end-1];
   constexpr uint32_t allowed=kClausePolite|kClauseNegative|kClauseDesire|
-      kClauseTerminal|kClauseAdjective|kClauseAdjectiveKu;
+      kClauseTerminal|kClauseAdjective|kClauseAdjectiveKu|kClauseTe;
   const uint32_t flags=u.flags&allowed;
   if(!flags||u.content_reading.size()<2*kKana||u.content_surface.empty()||
      u.content_reading==u.content_surface||!IsKana(u.content_reading))return std::nullopt;
@@ -4908,6 +4908,30 @@ std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
     // subset, including the witnessed fixed connective dakuten correction.
     preview&=reversible;
   };
+  if(flags&kClauseTe){
+    // The caller proved independent verb and connective dictionary tokens.
+    // The marker itself must be a complete preserved attached suffix or
+    // separate raw unit, never the first kana of an arbitrary longer unit.
+    const auto rk=u.reading.substr(u.content_reading.size());
+    const auto rv=u.surface.substr(u.content_surface.size());
+    View marker;
+    if(rk==rv&&(rk=="て"||rk=="で"))marker=rk;
+    else if(rk.empty()&&rv.empty()&&end+1<units.size()){
+      const auto& m=units[end];
+      if(m.reading==m.surface&&(m.reading=="て"||m.reading=="で")&&
+         (m.content_reading.empty()||
+          (m.content_reading==m.reading&&m.content_surface==m.surface)))marker=m.reading;
+    }
+    if(!marker.empty()&&tail.starts_with(marker)){
+      bool reversible=false;
+      const auto auxiliary=tail.substr(marker.size());
+      auto repaired=RepairTeFormAuxiliary(auxiliary,auxiliary,&reversible);
+      if(repaired&&*repaired!=auxiliary)
+        offer([&](bool* p)->std::optional<std::string>{
+          *p=false;return std::string(marker)+*repaired;
+        });
+    }
+  }
   if(flags&kClausePolite)offer([&](bool* p){return RepairNativePoliteAuxiliary(tail,tail,p);});
   if(flags&kClauseNegative)offer([&](bool* p){return RepairNativeNegativeAuxiliary(tail,tail,p);});
   if(flags&kClauseDesire)offer([&](bool* p){return RepairNativeDesireAuxiliary(tail,tail,p);});
