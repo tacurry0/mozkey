@@ -102,6 +102,8 @@ class DraftDialog final : public QDialog {
     add("task-reference-date", "課題管理表・基準日で期限を確認");
     add("verification-register", "ラベル付き検証記録→チェックシート・報告");
     add("verification-compare", "検証表の前回・今回比較");
+    add("verification-extract", "検証表・判定や記録漏れで行を抽出");
+    add("verification-target", "検証表・対象別の判定と記録漏れ集計");
     add("verification-handoff", "検証記録→対応課題の引継ぎ");
     add("draft-audit", "文章チェック（原文を変更しない）");
     add("glossary", "用語・表記ゆれを一括修正");
@@ -666,7 +668,7 @@ class DraftDialog final : public QDialog {
   }
 
   static bool ReportOnly(const QString& task){
-    return task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress";
+    return task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract";
   }
   bool IsOllama()const {return action_->currentData().toString().startsWith("ollama-");}
   void UpdateOllamaPresetInfo(){
@@ -809,6 +811,10 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("1行目に「基準日：2026/12/28」など年・月・日を記入し、次の行から課題メモまたは見出し付きTSVを貼り付けてください。基準日より前、同日、翌日～7日、8日以降、未確定、空欄、完了表記を分けます。実際の完了や営業日は推定しません。"));
     } else if(action_->currentData().toString()=="task-compare"){
       status_->setText(QStringLiteral("【前回】【今回】の各行の下に課題メモまたは見出し付きTSVを貼り付けてください。課題名が完全一致して双方で一意の行だけを比較。担当・期限・状態・対応・補足の差と完了表記の変化を確認します。"));
+    } else if(action_->currentData().toString()=="verification-extract"){
+      status_->setText(QStringLiteral("検証メモまたは見出し付きTSVを貼り付けます。判定・記録漏れ・次の対応から抽出する種類を選び、元No.と全項目を保持したTSVをコピーできます。合否は推定しません。"));
+    } else if(action_->currentData().toString()=="verification-target"){
+      status_->setText(QStringLiteral("検証メモまたは見出し付き検証TSVを貼り付けます。対象が完全一致する行ごとに6種類の判定・期待結果空欄・合否表記ありで結果や根拠空欄・次の対応の記載件数を集計し、元行番号を残します。合否は推定しません。"));
     } else if(action_->currentData().toString()=="verification-handoff"){
       status_->setText(QStringLiteral("検証メモまたは見出し付き検証TSVを貼り付けます。「次の対応」が明記された行だけを課題メモ・Excel用課題表に転記。元の検証番号、対象、条件、入力判定を保持し、担当・期限・状態は推定しません。"));
     } else if(action_->currentData().toString()=="verification-compare"){
@@ -989,6 +995,9 @@ class DraftDialog final : public QDialog {
       }
     } else if (IsLocalRule(task_)) {
       const auto candidates=Suggestions(task_,original_);
+      if((task_=="verification-target"||task_=="verification-extract")&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("検証メモ・TSVの形式、判定の表記、入力条件と出力上限を確認してください。原文は変更していません。"));return;
+      }
       if(task_=="verification-handoff"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("検証メモ・TSVの形式、判定、入力条件、転記の上限を確認してください。原文は変更していません。"));return;
       }
@@ -1268,6 +1277,25 @@ class DraftDialog final : public QDialog {
       status_->setText(
           QStringLiteral("この処理で提案できる変更はありません。"));
       return;
+    }
+    if(task_=="verification-extract"){
+      if(candidates.size()!=static_cast<int>(structured_notes::kVerificationExtractLabels.size())){Invalidate();return;}
+      for(int i=0;i<candidates.size();++i){
+        const auto label=structured_notes::kVerificationExtractLabels[i];
+        const auto count=candidates.at(i).count(QChar('\n'));
+        variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size()))+QStringLiteral("（%1行）").arg(count),candidates.at(i));
+      }
+      variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("入力値だけで抽出しました。各分類は重複する場合があります。元No.を保持し、0行の場合は見出しのみです。Excelは貼り付け先を文字列形式にしてください。"));return;
+    }
+    if(task_=="verification-target"){
+      if(candidates.size()!=2){Invalidate();return;}
+      variations_->addItem(QStringLiteral("対象別の検証集計（共有文）"),candidates.at(0));
+      variations_->addItem(QStringLiteral("対象別の検証集計TSV"),candidates.at(1));variations_->show();
+      target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("入力値だけを集計しました。原文の合否は判断しません。コピー用です。Excelは貼り付け先を文字列形式にしてください。"));return;
     }
     if(task_=="verification-handoff"){
       if(candidates.size()!=1&&candidates.size()!=3){Invalidate();return;}

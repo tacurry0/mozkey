@@ -730,6 +730,35 @@ TEST(DraftTest, TaskRegisterComparisonPreservesExactValuesAndAmbiguity) {
   EXPECT_TRUE(Suggestions("task-compare","【前回】\n課題：端末").isEmpty());
 }
 
+TEST(DraftTest, VerificationExtractPreservesEverySelectedSourceCellAndIdentity) {
+  const auto input=QStringLiteral("検証項目\t対象\t期待結果\t実際の結果\t判定\t根拠\t次の対応\n確認\t001\t可\t\tOK\t\t再確認\n確認\t001\t可\t不可\tNG\t証跡\t\n確認\t002\t\t\t未実施\t\t\n確認\t\t\t\t\t\t");
+  ASSERT_TRUE(IsLocalRule("verification-extract"));
+  const auto out=Suggestions("verification-extract",input);ASSERT_EQ(out.size(),9);
+  EXPECT_TRUE(out[0].contains("\n2\t確認\t001\t\t可\t不可\tNG\t証跡\t\t"));
+  EXPECT_TRUE(out[1].contains("\n3\t確認\t002"));
+  EXPECT_FALSE(out[2].contains("\n"));EXPECT_FALSE(out[3].contains("\n"));
+  EXPECT_TRUE(out[4].contains("\n4\t確認\t"));
+  EXPECT_TRUE(out[5].contains("\n3\t確認\t002"));EXPECT_TRUE(out[5].contains("\n4\t確認\t"));
+  EXPECT_TRUE(out[6].contains("\n1\t確認\t001"));EXPECT_TRUE(out[7].contains("\n1\t確認\t001"));
+  EXPECT_TRUE(out[8].contains("\n1\t確認\t001"));EXPECT_FALSE(out[8].contains("\n2\t"));
+  EXPECT_TRUE(Suggestions("verification-extract","検証項目：確認\n判定：多分OK").isEmpty());
+}
+
+TEST(DraftTest, VerificationTargetMatrixCountsExactInputRowsAndMissingEvidence) {
+  const auto input=QStringLiteral("検証項目\t対象\t期待結果\t実際の結果\t判定\t根拠\t次の対応\n確認\t001\t可\t\tOK\t\t再確認\n確認\t001\t可\t不可\tNG\t証跡\t\n確認\t001\t\t\t未実施\t\t\n確認\t\t\t\t\t\t\n確認\t（空欄）\t可\t\t保留\t\t確認");
+  ASSERT_TRUE(IsLocalRule("verification-target"));
+  EXPECT_TRUE(AssistantTaskMatches("verification-target","検証表・対象別の判定と記録漏れ集計","根拠",1));
+  const auto out=Suggestions("verification-target",input);ASSERT_EQ(out.size(),2);
+  EXPECT_TRUE(out[0].contains("入力 5行 / 対象の分類 3組"));
+  EXPECT_TRUE(out[1].contains("001\t3\t1\t1\t1\t0\t0\t0\t1\t1\t1\t1\t1,2,3"));
+  EXPECT_TRUE(out[1].contains("\n\t1\t0\t0\t0\t0\t0\t1\t1\t0\t0\t0\t4"));
+  EXPECT_TRUE(out[1].contains("（空欄）\t1\t0\t0\t0\t0\t1\t0\t0\t0\t0\t1\t5"));
+  const auto memo=Suggestions("verification-target",QStringLiteral("検証項目：確認\n対象：002\n判定：合格"));
+  ASSERT_EQ(memo.size(),2);EXPECT_TRUE(memo[1].contains("002\t1\t1\t0\t0\t0\t0\t0\t1\t1\t1\t0\t1"));
+  EXPECT_TRUE(Suggestions("verification-target","検証項目：確認\n判定：多分OK").isEmpty());
+  EXPECT_TRUE(Suggestions("verification-target","検証項目：確認\n備考：＝1").isEmpty());
+}
+
 TEST(DraftTest, TaskProgressCountsExactOwnerAndStateWithoutInference) {
   const auto input=QStringLiteral("課題\t担当\t期限\t状態\n確認\t001\t\t完了\n確認\t001\t12/29\t完了\n別件\t001\t\t完了予定\n確認\t\t\t\n確認\t（空欄）\t\t取消\n確認\t001\t\t対応済み");
   ASSERT_TRUE(IsLocalRule("task-progress"));

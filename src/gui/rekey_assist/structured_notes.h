@@ -633,6 +633,84 @@ inline std::optional<VerificationRegister> ParseVerificationMemoOrTable(View sou
   const auto memo=RegisterTableToMemo(source,"verification-register");
   return memo?BuildVerificationRegister(memo->text):std::nullopt;
 }
+// Compact target-by-target matrix. Each row is counted once; missing
+// target is a separate group and no status or validity is inferred.
+struct VerificationTargetSummary {std::string summary,tsv;size_t rows=0,targets=0;};
+inline std::optional<VerificationTargetSummary> VerificationTargetReport(const VerificationRegister& source){
+  if(source.rows.empty()||source.rows.size()>100)return std::nullopt;
+  struct Group {
+    std::string target;std::vector<size_t> indices;std::array<size_t,6> counts{};
+    size_t expected=0,result=0,evidence=0,actions=0;
+  };
+  std::vector<Group> groups;
+  for(size_t i=0;i<source.rows.size();++i){
+    const auto& row=source.rows[i];if(row[0].empty())return std::nullopt;
+    for(const auto& field:row)if(!field.empty()&&!TaskCellSafe(field))return std::nullopt;
+    const auto& verdict=row[5];size_t category=5;
+    if(verdict=="OK"||verdict=="合格")category=0;
+    else if(verdict=="NG"||verdict=="不合格")category=1;
+    else if(verdict=="未実施")category=2;
+    else if(verdict=="要確認")category=3;
+    else if(verdict=="保留")category=4;
+    else if(!verdict.empty())return std::nullopt;
+    auto g=std::find_if(groups.begin(),groups.end(),[&](const Group& x){return x.target==row[1];});
+    if(g==groups.end()){groups.emplace_back();g=groups.end()-1;g->target=row[1];}
+    g->indices.push_back(i+1);++g->counts[category];
+    g->expected+=row[3].empty();g->result+=category<=1&&row[4].empty();
+    g->evidence+=category<=1&&row[6].empty();g->actions+=!row[7].empty();
+  }
+  VerificationTargetSummary out;out.rows=source.rows.size();out.targets=groups.size();
+  out.summary="検証表の対象別集計\n入力 "+std::to_string(out.rows)+"行 / 対象の分類 "+std::to_string(out.targets)+"組（空欄含む）";
+  out.summary+="\n※ 対象の入力値が完全一致する行を集計し、判定・空欄・対応の明記を数えます。重複行の除外や実際の合否判定はしません。";
+  constexpr std::array<View,6> labels={"合格・OK","不合格・NG","未実施","要確認","保留","判定空欄"};
+  out.tsv="対象\t入力行数";
+  for(View label:labels){out.tsv+='\t';out.tsv+=label;}
+  out.tsv+="\t期待結果空欄\t合否表記あり・実際の結果空欄\t合否表記あり・根拠空欄\t次の対応記載\t元No.";
+  for(const auto& g:groups){
+    std::string numbers;for(size_t index:g.indices){if(!numbers.empty())numbers+=',';numbers+=std::to_string(index);}
+    out.summary+="\n\n【対象 "+(g.target.empty()?std::string("（空欄）"):"「"+g.target+"」")+"】 "+std::to_string(g.indices.size())+"行";
+    out.tsv+='\n';out.tsv+=g.target;out.tsv+='\t';out.tsv+=std::to_string(g.indices.size());
+    for(size_t i=0;i<labels.size();++i){
+      if(g.counts[i]){out.summary+=" / ";out.summary+=labels[i];out.summary+=" "+std::to_string(g.counts[i])+"行";}
+      out.tsv+='\t';out.tsv+=std::to_string(g.counts[i]);
+    }
+    out.summary+="\n空欄：期待結果 "+std::to_string(g.expected)+"行 / 合否表記ありの実際の結果 "+std::to_string(g.result)+"行 / 同・根拠 "+std::to_string(g.evidence)+"行";
+    out.summary+="\n次の対応記載 "+std::to_string(g.actions)+"行 / 元No."+numbers;
+    for(size_t value:{g.expected,g.result,g.evidence,g.actions}){out.tsv+='\t';out.tsv+=std::to_string(value);}
+    out.tsv+='\t';out.tsv+=numbers;
+  }
+  if(out.summary.size()>32768||out.tsv.size()>32768)return std::nullopt;
+  return out;
+}
+
+// Copy-ready TSV subsets, with every original cell and original row number.
+inline constexpr std::array<View,9> kVerificationExtractLabels={
+  "不合格・NG","未実施","要確認","保留","判定空欄","期待結果空欄",
+  "合否表記あり・実際の結果空欄","合否表記あり・根拠空欄","次の対応記載"};
+struct VerificationExtract {std::array<std::string,9> tables;std::array<size_t,9> counts{};};
+inline std::optional<VerificationExtract> VerificationExtractReport(const VerificationRegister& source){
+  if(source.rows.empty()||source.rows.size()>100)return std::nullopt;
+  VerificationExtract out;
+  std::string headers="元No.";
+  for(View label:kVerificationLabels){headers+='\t';headers+=label;}
+  out.tables.fill(headers);
+  for(size_t i=0;i<source.rows.size();++i){
+    const auto& row=source.rows[i];if(row[0].empty())return std::nullopt;
+    for(const auto& value:row)if(!value.empty()&&!TaskCellSafe(value))return std::nullopt;
+    const auto& v=row[5];bool passed=v=="OK"||v=="合格",failed=v=="NG"||v=="不合格";
+    if(!passed&&!failed&&v!="未実施"&&v!="要確認"&&v!="保留"&&!v.empty())return std::nullopt;
+    const std::array<bool,9> mask={failed,v=="未実施",v=="要確認",v=="保留",v.empty(),
+      row[3].empty(),(passed||failed)&&row[4].empty(),(passed||failed)&&row[6].empty(),!row[7].empty()};
+    std::string line="\n"+std::to_string(i+1);
+    for(const auto& value:row){line+='\t';line+=value;}
+    for(size_t k=0;k<mask.size();++k)if(mask[k]){
+      ++out.counts[k];out.tables[k]+=line;
+      if(out.tables[k].size()>32768)return std::nullopt;
+    }
+  }
+  return out;
+}
+
 struct VerificationActionHandoff {
   std::string summary,memo,tsv;
   size_t total=0,explicit_actions=0,missing_actions=0;
