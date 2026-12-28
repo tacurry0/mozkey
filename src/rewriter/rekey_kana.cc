@@ -4890,7 +4890,7 @@ std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
   if(end==0||end==units.size())return std::nullopt;
   const auto& u=units[end-1];const auto [head_key,head_value]=offsets[end-1];
   constexpr uint32_t allowed=kClausePolite|kClauseNegative|kClauseDesire|
-      kClauseTerminal|kClauseAdjective|kClauseAdjectiveKu|kClauseTe;
+      kClauseTerminal|kClauseAdjective|kClauseAdjectiveKu|kClauseTe|kClausePast|kClauseConditional|kClauseAspect|kClauseCopula|kClauseNounReport|kClauseHonorific;
   const uint32_t flags=u.flags&allowed;
   if(!flags||u.content_reading.size()<2*kKana||u.content_surface.empty()||
      u.content_reading==u.content_surface||!IsKana(u.content_reading))return std::nullopt;
@@ -4925,12 +4925,76 @@ std::optional<Suggestion> RepairCollapsedNativeGrammar(View typed,View native,
     if(!marker.empty()&&tail.starts_with(marker)){
       bool reversible=false;
       const auto auxiliary=tail.substr(marker.size());
+      if(flags&kClauseAspect){
+        const size_t index=end+(rk.empty()?1:0);
+        if(index+1<units.size()){
+          const auto& aux=units[index];
+          const NativeTeUnit witness{aux.reading,aux.surface,aux.reading,aux.surface};
+          if(aux.reading==aux.surface&&
+             (aux.content_reading.empty()||
+              (aux.content_reading==aux.reading&&aux.content_surface==aux.surface))&&
+             NativeAspectBoundary(witness,true,true,false,true,false)&&
+             auxiliary.starts_with(aux.reading)){
+            const auto raw=auxiliary.substr(aux.reading.size());
+            bool ignored=false;
+            auto fixed=RepairNativeAspectClause(raw,raw,&ignored);
+            if(fixed&&*fixed!=raw)offer([&](bool* p)->std::optional<std::string>{
+              *p=false;return std::string(marker)+std::string(aux.reading)+*fixed;
+            });
+          }
+        }
+      }
       auto repaired=RepairTeFormAuxiliary(auxiliary,auxiliary,&reversible);
       if(repaired&&*repaired!=auxiliary)
         offer([&](bool* p)->std::optional<std::string>{
           *p=false;return std::string(marker)+*repaired;
         });
     }
+  }
+  // A distinct witnessed marker is kept byte-for-byte. The dictionary
+  // flags describe the independent stem and marker, while these checks
+  // verify the actual inner-unit boundaries and conditional morphology.
+  if(flags&(kClausePast|kClauseConditional)){
+    const auto rk=u.reading.substr(u.content_reading.size());
+    const auto rv=u.surface.substr(u.content_surface.size());
+    auto known=[](View m){return m=="た"||m=="だ"||m=="ば";};
+    View marker;
+    if(rk==rv&&known(rk))marker=rk;
+    else if(rk.empty()&&rv.empty()&&end+1<units.size()){
+      const auto& m=units[end];
+      if(m.reading==m.surface&&known(m.reading)&&
+         (m.content_reading.empty()||
+          (m.content_reading==m.reading&&m.content_surface==m.surface)))marker=m.reading;
+    }
+    if(!marker.empty()&&tail.starts_with(marker)){
+      const bool past=(flags&kClausePast)&&(marker=="た"||marker=="だ");
+      const NativeTeUnit prior{u.content_reading,u.content_surface,u.content_reading,u.content_surface};
+      const NativeTeUnit next{marker,marker,marker,marker};
+      const bool conditional=(flags&kClauseConditional)&&marker=="ば"&&
+          NativeConditionalBoundary(next,&prior,false,true,true,true);
+      const auto raw=tail.substr(marker.size());
+      bool ignored=false;
+      auto repaired=past?RepairNativePastClause(raw,raw,&ignored):
+                    conditional?RepairNativeConditionalClause(raw,raw,&ignored):
+                    std::nullopt;
+      if(repaired&&*repaired!=raw)offer([&](bool* p)->std::optional<std::string>{
+        *p=false;return std::string(marker)+*repaired;
+      });
+    }
+  }
+  const NativeTeUnit nominal{u.reading,u.surface,u.content_reading,u.content_surface};
+  if((flags&kClauseCopula)&&NativeCopulaBoundary(nominal,true,true))
+    offer([&](bool* p){return RepairNativeCopulaAuxiliary(tail,tail,p);});
+  if((flags&kClauseNounReport)&&NativeCopulaBoundary(nominal,true,true))
+    offer([&](bool* p){return RepairNativeNounReportConnector(tail,tail,p);});
+  if((flags&kClauseHonorific)&&end>=2){
+    const auto& prefix=units[end-2];
+    const NativeTeUnit witness{u.reading,u.surface,u.content_reading,u.content_surface,true,true};
+    if(prefix.reading=="お"&&prefix.surface=="お"&&
+       (prefix.content_reading.empty()||
+        (prefix.content_reading==prefix.reading&&prefix.content_surface==prefix.surface))&&
+       NativeHonorificVerbBoundary(witness,false,true))
+      offer([&](bool* p){return RepairNativeHonorificAuxiliary(tail,tail,p);});
   }
   if(flags&kClausePolite)offer([&](bool* p){return RepairNativePoliteAuxiliary(tail,tail,p);});
   if(flags&kClauseNegative)offer([&](bool* p){return RepairNativeNegativeAuxiliary(tail,tail,p);});

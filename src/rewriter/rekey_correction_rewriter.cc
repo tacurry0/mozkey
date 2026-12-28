@@ -196,13 +196,16 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
   // lane require an independent conjugated verb token AND an exact system
   // dictionary connective token at the explicitly witnessed boundary.
   std::string_view connective;
+  auto known_connector=[](std::string_view v){
+    return v=="て"||v=="で"||v=="た"||v=="だ"||v=="ば";
+  };
   if(mixed_prefix.first&&mixed_prefix.second){
     const auto rk=stem.reading.substr(stem.content_reading.size());
     const auto rv=stem.surface.substr(stem.content_surface.size());
-    if(rk==rv&&(rk=="て"||rk=="で"))connective=rk;
+    if(rk==rv&&known_connector(rk))connective=rk;
     else if(rk.empty()&&rv.empty()&&end+1<units.size()){
       const auto& next=units[end];
-      if(next.reading==next.surface&&(next.reading=="て"||next.reading=="で")&&
+      if(next.reading==next.surface&&known_connector(next.reading)&&
          (next.content_reading.empty()||
           (next.content_reading==next.reading&&next.content_surface==next.surface)))
         connective=next.reading;
@@ -217,12 +220,107 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
       if(key==connective&&actual==connective&&token.key==connective&&token.value==connective&&
          token.attributes==dictionary::Token::NONE&&
          (connective=="て"?(pos.IsTeSuffix(token.lid)&&pos.IsTeSuffix(token.rid)):
-           (pos.IsVerbSuffix(token.lid)&&pos.IsVerbSuffix(token.rid))))
+          connective=="で"?(pos.IsVerbSuffix(token.lid)&&pos.IsVerbSuffix(token.rid)):
+          connective=="ば"?(pos.IsRekeyConditionalMarker(token.lid)&&pos.IsRekeyConditionalMarker(token.rid)):
+            (pos.IsRekeyPastMarker(token.lid)&&pos.IsRekeyPastMarker(token.rid))))
         connective_dictionary=true;
       return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
     });
     dictionary.LookupExact(connective,options,&connector_callback);
     connective_dictionary=connective_dictionary&&!exhausted;
+  }
+  // After the exact te/de connector, require a separately witnessed
+  // grammatical auxiliary. A fused raw reading is not a boundary.
+  bool aspect_dictionary=false;
+  if(connective_dictionary&&(connective=="て"||connective=="で")){
+    const bool attached=stem.reading.substr(stem.content_reading.size())==connective;
+    const size_t index=end+(attached?0:1);
+    if(index+1<units.size()){
+      const auto& aux=units[index];
+      const rekey::NativeTeUnit witness{aux.reading,aux.surface,aux.reading,aux.surface};
+      if(aux.reading==aux.surface&&
+         (aux.content_reading.empty()||(aux.content_reading==aux.reading&&aux.content_surface==aux.surface))&&
+         rekey::NativeAspectBoundary(witness,true,true,false,true,false)){
+        bool matched=false,uncertain=false;size_t aux_seen=0;
+        dictionary::InlineCallback aux_callback;
+        aux_callback.OnToken([&](absl::string_view key,absl::string_view actual,const dictionary::Token& token){
+          if(++aux_seen>96){uncertain=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
+          if(key!=aux.reading||actual!=aux.reading||token.key!=aux.reading||token.value!=aux.surface)
+            return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+          if(token.attributes&dictionary::Token::USER_DICTIONARY){
+            uncertain=true;return DictionaryInterface::Callback::TRAVERSE_DONE;
+          }
+          if(token.attributes==dictionary::Token::NONE&&
+             pos.IsRekeyAspectAuxiliary(token.lid)&&pos.IsRekeyAspectAuxiliary(token.rid))
+            matched=true;
+          return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+        });
+        dictionary.LookupExact(aux.reading,options,&aux_callback);
+        aspect_dictionary=matched&&!uncertain;
+      }
+    }
+  }
+  // The generic godan -い form alone cannot distinguish -く and -ぐ.
+  // Resolve both terminal forms by their exact reading AND converted surface
+  // before the independent stem lookup, without a recursive callback.
+  auto i_stem_evidence=rekey_tools::IStemVoicing::kUnknown;
+  if(connective_dictionary&&connective!="ば"&&
+     stem.content_reading.ends_with("い")&&stem.content_surface.ends_with("い")&&
+     stem.content_reading.size()>=6&&stem.content_surface.size()>=6){
+    enum class Terminal { kAbsent,kExact,kUncertain };
+    const std::string reading_root(stem.content_reading.substr(0,stem.content_reading.size()-3));
+    const std::string surface_root(stem.content_surface.substr(0,stem.content_surface.size()-3));
+    auto terminal=[&](std::string_view ending){
+      const std::string reading=reading_root+std::string(ending);
+      const std::string surface=surface_root+std::string(ending);
+      size_t count=0;bool matched=false,uncertain=false;
+      dictionary::InlineCallback probe;
+      probe.OnToken([&](absl::string_view key,absl::string_view actual,const dictionary::Token& token){
+        if(++count>96){uncertain=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
+        if(key!=reading||actual!=reading||token.key!=reading||token.value!=surface)
+          return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+        if(token.attributes&dictionary::Token::USER_DICTIONARY){
+          uncertain=true;return DictionaryInterface::Callback::TRAVERSE_DONE;
+        }
+        if(token.attributes==dictionary::Token::NONE&&
+           pos.IsRekeyTerminalVerb(token.lid)&&pos.IsRekeyTerminalVerb(token.rid)&&
+           !pos.IsUniqueNoun(token.lid)&&!pos.IsUniqueNoun(token.rid))matched=true;
+        return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+      });
+      dictionary.LookupExact(reading,options,&probe);
+      return uncertain?Terminal::kUncertain:matched?Terminal::kExact:Terminal::kAbsent;
+    };
+    const auto plain=terminal("く"),voiced=terminal("ぐ");
+    if(plain==Terminal::kExact&&voiced==Terminal::kAbsent)
+      i_stem_evidence=rekey_tools::IStemVoicing::kUnvoiced;
+    else if(voiced==Terminal::kExact&&plain==Terminal::kAbsent)
+      i_stem_evidence=rekey_tools::IStemVoicing::kVoiced;
+  }
+  // A split honorific お must be an independently witnessed native
+  // prefix, not merely the same kana at the end of an earlier word.
+  bool honorific_prefix=false;
+  if(mixed_prefix.first&&mixed_prefix.second&&end>=2){
+    const auto& prefix=units[end-2];
+    if(prefix.reading=="お"&&prefix.surface=="お"&&
+       (prefix.content_reading.empty()||
+        (prefix.content_reading==prefix.reading&&prefix.content_surface==prefix.surface))){
+      size_t prefix_seen=0;bool uncertain=false,matched=false;
+      dictionary::InlineCallback prefix_callback;
+      prefix_callback.OnToken([&](absl::string_view key,absl::string_view actual,const dictionary::Token& token){
+        if(++prefix_seen>96){uncertain=true;return DictionaryInterface::Callback::TRAVERSE_DONE;}
+        if(key!="お"||actual!="お"||token.key!="お"||token.value!="お")
+          return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+        if(token.attributes&dictionary::Token::USER_DICTIONARY){
+          uncertain=true;return DictionaryInterface::Callback::TRAVERSE_DONE;
+        }
+        if(token.attributes==dictionary::Token::NONE&&
+           pos.IsWeakCompoundVerbPrefix(token.lid)&&pos.IsWeakCompoundVerbPrefix(token.rid))
+          matched=true;
+        return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+      });
+      dictionary.LookupExact("お",options,&prefix_callback);
+      honorific_prefix=matched&&!uncertain;
+    }
   }
   size_t seen=0;bool ambiguous=false;std::optional<uint32_t> flags;
   dictionary::InlineCallback callback;
@@ -235,14 +333,46 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
       ambiguous=true;return DictionaryInterface::Callback::TRAVERSE_DONE;
     }
     uint32_t f=0;
-    if(connective_dictionary&&pos.IsRekeyTeVerbStem(token.lid)){
-      // Preserve the typed connector; generic -い stems need independent
-      // terminal-form voicing evidence and are deliberately not inferred here.
+    if(connective_dictionary&&(connective=="て"||connective=="で")&&pos.IsRekeyTeVerbStem(token.lid)){
+      // Preserve the typed connector. Generic -い stems require the
+      // independent unambiguous terminal evidence checked above.
       const auto voiced=rekey_tools::StemConnectorVoicing(stem.content_reading,
-          pos.IsRekeyTeGenericTaStem(token.lid));
-      if(voiced&&*voiced==(connective=="で"))f|=rekey::kClauseTe;
+          pos.IsRekeyTeGenericTaStem(token.lid),i_stem_evidence);
+      if(voiced&&*voiced==(connective=="で")){
+        f|=rekey::kClauseTe;
+        if(aspect_dictionary)f|=rekey::kClauseAspect;
+      }
     }
+    // Only explicit mixed clauses with both dictionary witnesses. Retain
+    // the typed past or conditional marker; never synthesize a conjugation.
+    if(connective_dictionary&&(connective=="た"||connective=="だ")&&
+       pos.IsRekeyPastStem(token.lid)&&pos.IsRekeyTeVerbStem(token.lid)){
+      const auto voiced=rekey_tools::StemConnectorVoicing(stem.content_reading,
+          pos.IsRekeyTeGenericTaStem(token.lid),i_stem_evidence);
+      if(voiced&&*voiced==(connective=="だ"))f|=rekey::kClausePast;
+    }
+    // A native -かった predicate requires the independent past stem and
+    // exact た marker. No typed voicing change is inferred.
+    if(connective_dictionary&&connective=="た"&&pos.IsRekeyPastStem(token.lid)&&
+       stem.content_reading.ends_with("かっ")&&stem.content_surface.ends_with("かっ"))
+      f|=rekey::kClausePast;
+    // An unchanged ordinary native noun can anchor a formal report ending.
+    // Keep this lane mixed-only and require the entire nominal unit.
+    if(mixed_prefix.first&&mixed_prefix.second){
+      const rekey::NativeTeUnit nominal{stem.reading,stem.surface,stem.content_reading,stem.content_surface};
+      if(rekey::NativeCopulaBoundary(nominal,pos.IsRekeyCopulaNominal(token.lid),
+          pos.IsRekeyCopulaNominal(token.rid)))f|=rekey::kClauseCopula;
+      if(rekey::NativeCopulaBoundary(nominal,pos.IsContentNoun(token.lid),
+          pos.IsContentNoun(token.rid)))f|=rekey::kClauseNounReport;
+    }
+    if(connective_dictionary&&connective=="ば"&&pos.IsRekeyConditionalStem(token.lid))
+      f|=rekey::kClauseConditional;
     if(pos.IsRekeyDesireVerbStem(token.lid))f|=rekey::kClausePolite|rekey::kClauseDesire;
+    if(honorific_prefix&&pos.IsRekeyDesireVerbStem(token.lid)&&
+       pos.IsRekeyDesireVerbStem(token.rid)){
+      const rekey::NativeTeUnit witness{stem.reading,stem.surface,stem.content_reading,stem.content_surface,true,true};
+      if(rekey::NativeHonorificVerbBoundary(witness,false,true))f|=rekey::kClauseHonorific;
+    }
     if(pos.IsRekeyNegativeVerbStem(token.lid))f|=rekey::kClauseNegative;
     if(pos.IsRekeyTerminalVerb(token.lid))f|=rekey::kClauseTerminal;
     if(pos.IsRekeyTerminalAdjective(token.lid))f|=rekey::kClauseAdjective;

@@ -98,7 +98,9 @@ class DraftDialog final : public QDialog {
     add("quick-reply", "ラベル付きメモ→業務チャット返信");
     add("task-register", "ラベル付きメモ→課題管理表・共有文");
     add("task-compare", "課題管理表の前回・今回比較");
+    add("task-scope", "課題管理表・担当／状態／期限で抽出");
     add("task-progress", "課題管理表・担当と状態の件数集計");
+    add("task-deadline-extract", "課題管理表・基準日から期限別の行を抽出");
     add("task-reference-date", "課題管理表・基準日で期限を確認");
     add("verification-register", "ラベル付き検証記録→チェックシート・報告");
     add("verification-compare", "検証表の前回・今回比較");
@@ -668,7 +670,7 @@ class DraftDialog final : public QDialog {
   }
 
   static bool ReportOnly(const QString& task){
-    return task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract";
+    return task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract";
   }
   bool IsOllama()const {return action_->currentData().toString().startsWith("ollama-");}
   void UpdateOllamaPresetInfo(){
@@ -805,14 +807,18 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("例：種類：日程\n第一希望：7日\n調整可能：8日\n同席：田中さん\n日程：第一希望、調整可能・同席（任意）。受領：受領物、次の対応（任意）。確認：確認対象・確認結果、次の対応（任意）。依頼：依頼事項、期限（任意）。宛名・補足も任意です。"));
     } else if(action_->currentData().toString()=="task-register") {
       status_->setText(QStringLiteral("例：課題：設定確認\n担当：田中\n期限：12/29\n状態：未着手\n対応：現行設定を確認\n補足：確認後に共有\n次の課題は再び「課題：」から。担当・期限・状態・対応・補足は任意。Excel用TSVとチャット共有文を作成します。原文は変更しません。Excelは貼り付け先を文字列形式に設定してください。"));
+    } else if(action_->currentData().toString()=="task-scope"){
+      status_->setText(QStringLiteral("先頭に「抽出担当：高橋」「抽出状態：未着手」など指定する欄だけ記入。抽出課題・抽出担当・抽出期限・抽出状態に対応し、指定欄が空なら実際の空欄を抽出します。次の行から課題メモまたは見出し付きTSVを貼り付けます。"));
     } else if(action_->currentData().toString()=="task-progress"){
       status_->setText(QStringLiteral("課題メモまたは見出し付きTSVを貼り付けてください。入力された担当・状態の完全一致で行数を集計します。空欄・完了表記・その他の状態を分け、元の行番号も表示します。課題名の重複も別行のまま数えます。"));
+    } else if(action_->currentData().toString()=="task-deadline-extract"){
+      status_->setText(QStringLiteral("先頭に「基準日：2026/12/28」のように年月日を記入。必要なら続く行に「抽出担当：高橋」「抽出状態：未着手」など完全一致の条件を指定し、その下に課題メモまたは見出し付きTSVを貼り付けます。条件指定なしは全件。期限分類から元No.と全項目を抽出します。"));
     } else if(action_->currentData().toString()=="task-reference-date"){
       status_->setText(QStringLiteral("1行目に「基準日：2026/12/28」など年・月・日を記入し、次の行から課題メモまたは見出し付きTSVを貼り付けてください。基準日より前、同日、翌日～7日、8日以降、未確定、空欄、完了表記を分けます。実際の完了や営業日は推定しません。"));
     } else if(action_->currentData().toString()=="task-compare"){
       status_->setText(QStringLiteral("【前回】【今回】の各行の下に課題メモまたは見出し付きTSVを貼り付けてください。課題名が完全一致して双方で一意の行だけを比較。担当・期限・状態・対応・補足の差と完了表記の変化を確認します。"));
     } else if(action_->currentData().toString()=="verification-extract"){
-      status_->setText(QStringLiteral("検証メモまたは見出し付きTSVを貼り付けます。判定・記録漏れ・次の対応から抽出する種類を選び、元No.と全項目を保持したTSVをコピーできます。合否は推定しません。"));
+      status_->setText(QStringLiteral("検証メモまたは見出し付きTSVを貼り付けます。必要なら先頭の行に「抽出対象：PC-001」「抽出検証条件：社内接続」「抽出検証項目：確認」など、完全一致の条件を指定します。判定・記録漏れ・次の対応から抽出種類を選べます。元No.と全項目を保持し、合否は推定しません。"));
     } else if(action_->currentData().toString()=="verification-target"){
       status_->setText(QStringLiteral("検証メモまたは見出し付き検証TSVを貼り付けます。対象が完全一致する行ごとに6種類の判定・期待結果空欄・合否表記ありで結果や根拠空欄・次の対応の記載件数を集計し、元行番号を残します。合否は推定しません。"));
     } else if(action_->currentData().toString()=="verification-handoff"){
@@ -1001,10 +1007,13 @@ class DraftDialog final : public QDialog {
       if(task_=="verification-handoff"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("検証メモ・TSVの形式、判定、入力条件、転記の上限を確認してください。原文は変更していません。"));return;
       }
+      if(task_=="task-scope"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("抽出条件と課題メモ／TSVの形式、出力上限を確認してください。原文は変更していません。"));return;
+      }
       if(task_=="task-progress"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("課題メモ・TSVの列見出し、入力条件、集計の上限を確認してください。原文は変更していません。"));return;
       }
-      if(task_=="task-reference-date"&&candidates.isEmpty()){
+      if((task_=="task-reference-date"||task_=="task-deadline-extract")&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("基準日の年月日、課題メモ・TSVの列見出し、入力条件と出力上限を確認してください。原文は変更していません。"));return;
       }
       if(task_=="task-compare"&&candidates.isEmpty()){
@@ -1309,6 +1318,14 @@ class DraftDialog final : public QDialog {
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
       status_->setText(QStringLiteral("明記された次の対応のみ転記。担当・期限・状態は空欄です。必要な形式をコピーしてください。原文は変更しません。"));return;
     }
+    if(task_=="task-scope"){
+      if(candidates.size()!=2){Invalidate();return;}
+      variations_->addItem(QStringLiteral("指定条件の課題一覧（共有文）"),candidates.at(0));
+      variations_->addItem(QStringLiteral("抽出した課題表TSV"),candidates.at(1));variations_->show();
+      target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("入力値の完全一致で抽出しました。元No.を保持し、0行は見出しだけです。Excelは貼り付け先を文字列形式にしてください。"));return;
+    }
     if(task_=="task-progress"){
       if(candidates.size()!=2){Invalidate();return;}
       variations_->addItem(QStringLiteral("担当・状態別の件数（共有文）"),candidates.at(0));
@@ -1316,6 +1333,17 @@ class DraftDialog final : public QDialog {
       target_->setReadOnly(true);target_->setPlainText(candidates.front());
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
       status_->setText(QStringLiteral("入力行の件数を集計しました。実際の完了状態は推定しません。原文は変更しません。Excelは貼り付け先を文字列形式にしてください。"));return;
+    }
+    if(task_=="task-deadline-extract"){
+      if(candidates.size()!=static_cast<int>(structured_notes::kTaskDeadlineLabels.size())){Invalidate();return;}
+      for(int i=0;i<candidates.size();++i){
+        const auto label=structured_notes::kTaskDeadlineLabels[i];
+        const auto count=candidates.at(i).count(QChar('\n'));
+        variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size()))+QStringLiteral("（%1行）").arg(count),candidates.at(i));
+      }
+      variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("指定された抽出条件と年月日で分類しました。完了表記は別分類、0行は見出しのみ。Excelは貼り付け先を文字列形式にしてください。"));return;
     }
     if(task_=="task-reference-date"){
       if(candidates.size()!=2){Invalidate();return;}

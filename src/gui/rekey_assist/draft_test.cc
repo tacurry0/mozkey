@@ -744,6 +744,23 @@ TEST(DraftTest, VerificationExtractPreservesEverySelectedSourceCellAndIdentity) 
   EXPECT_TRUE(Suggestions("verification-extract","検証項目：確認\n判定：多分OK").isEmpty());
 }
 
+TEST(DraftTest, VerificationExtractExactScopeKeepsOriginalNoAndBlankDistinction) {
+  const auto table=QStringLiteral("検証項目\t対象\t検証条件\t期待結果\t実際の結果\t判定\t根拠\t次の対応\t備考\n確認\t001\t社内\t接続\t失敗\tNG\t\t再確認\t007\n確認\t002\t社内\t接続\t失敗\tNG\t\t再確認\t\n確認\t001\t社外\t接続\t\t未実施\t\t\t\n確認\t\t社内\t\t\t要確認\t\t\t\n確認\t（空欄）\t社内\t\t\t要確認\t\t\t");
+  auto out=Suggestions("verification-extract",QStringLiteral("抽出対象：001\n抽出検証条件：社内\n")+table);
+  ASSERT_EQ(out.size(),9);EXPECT_TRUE(out[0].contains("\n1\t確認\t001\t社内\t接続\t失敗\tNG\t\t再確認\t007"));
+  EXPECT_FALSE(out[0].contains("\n2\t"));EXPECT_FALSE(out[1].contains("\n"));
+  EXPECT_TRUE(out[7].contains("\n1\t"));EXPECT_TRUE(out[8].contains("\n1\t"));
+  out=Suggestions("verification-extract",QStringLiteral("抽出対象：\n")+table);
+  ASSERT_EQ(out.size(),9);EXPECT_TRUE(out[2].contains("\n4\t確認\t\t社内"));EXPECT_FALSE(out[2].contains("\n5\t"));
+  out=Suggestions("verification-extract",QStringLiteral("抽出対象：（空欄）\n")+table);
+  ASSERT_EQ(out.size(),9);EXPECT_TRUE(out[2].contains("\n5\t"));EXPECT_FALSE(out[2].contains("\n4\t"));
+  out=Suggestions("verification-extract",QStringLiteral("抽出検証項目：別\n")+table);
+  ASSERT_EQ(out.size(),9);for(const auto& part:out)EXPECT_FALSE(part.contains("\n"));
+  EXPECT_TRUE(Suggestions("verification-extract",QStringLiteral("抽出対象：001\n抽出対象：002\n")+table).isEmpty());
+  EXPECT_TRUE(Suggestions("verification-extract",QStringLiteral("抽出対象：＝1\n")+table).isEmpty());
+  EXPECT_TRUE(Suggestions("verification-extract",QStringLiteral("抽出対象001\n")+table).isEmpty());
+}
+
 TEST(DraftTest, VerificationTargetMatrixCountsExactInputRowsAndMissingEvidence) {
   const auto input=QStringLiteral("検証項目\t対象\t期待結果\t実際の結果\t判定\t根拠\t次の対応\n確認\t001\t可\t\tOK\t\t再確認\n確認\t001\t可\t不可\tNG\t証跡\t\n確認\t001\t\t\t未実施\t\t\n確認\t\t\t\t\t\t\n確認\t（空欄）\t可\t\t保留\t\t確認");
   ASSERT_TRUE(IsLocalRule("verification-target"));
@@ -757,6 +774,56 @@ TEST(DraftTest, VerificationTargetMatrixCountsExactInputRowsAndMissingEvidence) 
   ASSERT_EQ(memo.size(),2);EXPECT_TRUE(memo[1].contains("002\t1\t1\t0\t0\t0\t0\t0\t1\t1\t1\t0\t1"));
   EXPECT_TRUE(Suggestions("verification-target","検証項目：確認\n判定：多分OK").isEmpty());
   EXPECT_TRUE(Suggestions("verification-target","検証項目：確認\n備考：＝1").isEmpty());
+}
+
+TEST(DraftTest, TaskDeadlineExtractionUsesExplicitDateAndRetainsSourceFields) {
+  const auto input=QStringLiteral("基準日：2028/02/28\n課題\t担当\t期限\t状態\t対応\t補足\n確認\t001\t2028/02/27\t未着手\t再確認\t007\n確認\t001\t2028/02/28\t保留\t\t\n確認\t002\t2028/02/29\t未定\t\t\n確認\t\t2028/03/07\t未着手\t\t\n確認\t001\t3/01\t未着手\t\t\n確認\t001\t\t未着手\t\t\n確認\t001\t2028/02/25\t完了\t\t");
+  ASSERT_TRUE(IsLocalRule("task-deadline-extract"));
+  const auto out=Suggestions("task-deadline-extract",input);ASSERT_EQ(out.size(),7);
+  EXPECT_TRUE(out[0].contains("1日前\t1\t確認\t001\t2028/02/27\t未着手\t再確認\t007"));
+  EXPECT_TRUE(out[1].contains("同日\t2\t確認"));EXPECT_TRUE(out[2].contains("1日後\t3\t確認"));
+  EXPECT_TRUE(out[3].contains("8日後\t4\t確認"));EXPECT_TRUE(out[4].contains("\t\t5\t確認"));
+  EXPECT_TRUE(out[5].contains("\t\t6\t確認"));EXPECT_TRUE(out[6].contains("\t\t7\t確認"));
+  EXPECT_FALSE(out[0].contains("\t7\t確認"));
+  const auto empty=Suggestions("task-deadline-extract","基準日：2028/02/28\n課題：確認\n期限：2028/02/28");
+  ASSERT_EQ(empty.size(),7);EXPECT_FALSE(empty[0].contains("\n"));EXPECT_TRUE(empty[1].contains("同日"));
+  EXPECT_TRUE(Suggestions("task-deadline-extract","基準日：2027/02/29\n課題：確認").isEmpty());
+}
+
+TEST(DraftTest, ScopedDeadlineRetainsOriginalRowsAndExactConditions) {
+  const auto header=QStringLiteral("課題\t担当\t期限\t状態\t対応\t補足\n確認\t001\t2028/02/27\t未着手\t再確認\t007\n確認\t002\t2028/02/27\t未着手\t\t\n確認\t001\t2028/02/29\t完了\t\t\n確認\t001\t2028/02/29\t未着手\t\t\n確認\t\t2028/02/28\t未着手\t\t");
+  const auto base=QStringLiteral("基準日：2028/02/28\n");
+  auto out=Suggestions("task-deadline-extract",base+QStringLiteral("抽出担当：001\n抽出状態：未着手\n")+header);
+  ASSERT_EQ(out.size(),7);
+  EXPECT_TRUE(out[0].contains("1日前\t1\t確認\t001"));
+  EXPECT_FALSE(out[0].contains("\t2\t確認"));
+  EXPECT_TRUE(out[2].contains("1日後\t4\t確認\t001"));
+  EXPECT_FALSE(out[6].contains("\n"));
+  out=Suggestions("task-deadline-extract",base+QStringLiteral("抽出担当：\n")+header);
+  ASSERT_EQ(out.size(),7);EXPECT_TRUE(out[1].contains("同日\t5\t確認\t\t"));
+  out=Suggestions("task-deadline-extract",base+QStringLiteral("抽出担当：999\n")+header);
+  ASSERT_EQ(out.size(),7);for(const auto& part:out)EXPECT_FALSE(part.contains("\n"));
+  EXPECT_TRUE(Suggestions("task-deadline-extract",base+QStringLiteral("抽出担当：001\n抽出担当：002\n")+header).isEmpty());
+  EXPECT_TRUE(Suggestions("task-deadline-extract",base+QStringLiteral("抽出担当：＝1\n")+header).isEmpty());
+  EXPECT_TRUE(Suggestions("task-deadline-extract",base+QStringLiteral("抽出担当001\n")+header).isEmpty());
+}
+
+TEST(DraftTest, TaskScopePreservesExactRowsAndBlankDistinction) {
+  const auto table=QStringLiteral("課題\t担当\t期限\t状態\t対応\t補足\n確認\t001\t12/29\t未着手\t再確認\t007\n確認\t001\t12/29\t完了\t\t\n確認\t\t\t未着手\t\t\n確認\t（空欄）\t12/30\t未着手\t\t");
+  ASSERT_TRUE(IsLocalRule("task-scope"));EXPECT_TRUE(AssistantTaskMatches("task-scope","課題管理表・担当／状態／期限で抽出","絞り込み",1));
+  auto out=Suggestions("task-scope",QStringLiteral("抽出担当：001\n抽出状態：未着手\n")+table);
+  ASSERT_EQ(out.size(),2);EXPECT_TRUE(out[0].contains("1行 / 全4行"));
+  EXPECT_TRUE(out[1].contains("\n1\t確認\t001\t12/29\t未着手\t再確認\t007"));
+  EXPECT_FALSE(out[1].contains("\n2\t"));EXPECT_FALSE(out[1].contains("\n3\t"));
+  out=Suggestions("task-scope",QStringLiteral("抽出担当：\n")+table);
+  ASSERT_EQ(out.size(),2);EXPECT_TRUE(out[1].contains("\n3\t確認\t\t\t未着手\t\t"));EXPECT_FALSE(out[1].contains("\n4\t"));
+  out=Suggestions("task-scope",QStringLiteral("抽出担当：（空欄）\n")+table);
+  ASSERT_EQ(out.size(),2);EXPECT_TRUE(out[1].contains("\n4\t確認\t（空欄）"));
+  out=Suggestions("task-scope",QStringLiteral("抽出状態：該当なし\n")+table);
+  ASSERT_EQ(out.size(),2);EXPECT_FALSE(out[1].contains("\n"));EXPECT_TRUE(out[0].contains("該当行なし"));
+  EXPECT_TRUE(Suggestions("task-scope",table).isEmpty());
+  EXPECT_TRUE(Suggestions("task-scope",QStringLiteral("抽出担当：001\n抽出担当：002\n")+table).isEmpty());
+  EXPECT_TRUE(Suggestions("task-scope",QStringLiteral("抽出担当：＝1\n")+table).isEmpty());
 }
 
 TEST(DraftTest, TaskProgressCountsExactOwnerAndStateWithoutInference) {

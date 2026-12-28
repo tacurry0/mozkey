@@ -633,6 +633,41 @@ inline std::optional<VerificationRegister> ParseVerificationMemoOrTable(View sou
   const auto memo=RegisterTableToMemo(source,"verification-register");
   return memo?BuildVerificationRegister(memo->text):std::nullopt;
 }
+// Optional exact verification scope, supplied only as leading named
+// conditions. Missing filter means all rows; explicit empty means actual
+// blank, never an inferred target or an omitted field.
+using VerificationFilters=std::array<std::optional<std::string>,3>;
+inline constexpr std::array<View,3> kVerificationScopeLabels={"抽出検証項目","抽出対象","抽出検証条件"};
+struct VerificationScopeInput {VerificationRegister table;VerificationFilters filters;};
+inline std::optional<VerificationScopeInput> ParseVerificationScope(View source){
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  VerificationFilters filters;
+  bool any=false;
+  while(!source.empty()){
+    const auto end=source.find('\n');View line=source.substr(0,end);
+    if(line.ends_with('\r'))line.remove_suffix(1);
+    size_t field=kVerificationScopeLabels.size();View value;
+    for(size_t i=0;i<kVerificationScopeLabels.size();++i){
+      const auto label=kVerificationScopeLabels[i];if(!line.starts_with(label))continue;
+      const auto rest=line.substr(label.size());
+      if(rest.starts_with("：")){field=i;value=rest.substr(View("：").size());}
+      else if(rest.starts_with(":")){field=i;value=rest.substr(1);}
+      else return std::nullopt;
+    }
+    if(field==kVerificationScopeLabels.size())break;
+    if(filters[field]||end==View::npos)return std::nullopt;
+    if(value.starts_with(" "))value.remove_prefix(1);
+    if(!value.empty()&&!TaskCellSafe(value))return std::nullopt;
+    filters[field]=std::string(value);any=true;source.remove_prefix(end+1);
+  }
+  if(any)while(source.starts_with("\n")||source.starts_with("\r\n"))source.remove_prefix(source.starts_with("\r\n")?2:1);
+  auto parsed=ParseVerificationMemoOrTable(source);if(!parsed)return std::nullopt;
+  return VerificationScopeInput{std::move(*parsed),std::move(filters)};
+}
+inline bool VerificationMatchesFilters(const std::array<std::string,9>& row,const VerificationFilters& filters){
+  for(size_t i=0;i<filters.size();++i)if(filters[i]&&row[i]!=*filters[i])return false;
+  return true;
+}
 // Compact target-by-target matrix. Each row is counted once; missing
 // target is a separate group and no status or validity is inferred.
 struct VerificationTargetSummary {std::string summary,tsv;size_t rows=0,targets=0;};
@@ -688,7 +723,8 @@ inline constexpr std::array<View,9> kVerificationExtractLabels={
   "不合格・NG","未実施","要確認","保留","判定空欄","期待結果空欄",
   "合否表記あり・実際の結果空欄","合否表記あり・根拠空欄","次の対応記載"};
 struct VerificationExtract {std::array<std::string,9> tables;std::array<size_t,9> counts{};};
-inline std::optional<VerificationExtract> VerificationExtractReport(const VerificationRegister& source){
+inline std::optional<VerificationExtract> VerificationExtractReport(const VerificationRegister& source,const VerificationFilters& filters={}){
+  for(const auto& filter:filters)if(filter&&!filter->empty()&&!TaskCellSafe(*filter))return std::nullopt;
   if(source.rows.empty()||source.rows.size()>100)return std::nullopt;
   VerificationExtract out;
   std::string headers="元No.";
@@ -699,6 +735,7 @@ inline std::optional<VerificationExtract> VerificationExtractReport(const Verifi
     for(const auto& value:row)if(!value.empty()&&!TaskCellSafe(value))return std::nullopt;
     const auto& v=row[5];bool passed=v=="OK"||v=="合格",failed=v=="NG"||v=="不合格";
     if(!passed&&!failed&&v!="未実施"&&v!="要確認"&&v!="保留"&&!v.empty())return std::nullopt;
+    if(!VerificationMatchesFilters(row,filters))continue;
     const std::array<bool,9> mask={failed,v=="未実施",v=="要確認",v=="保留",v.empty(),
       row[3].empty(),(passed||failed)&&row[4].empty(),(passed||failed)&&row[6].empty(),!row[7].empty()};
     std::string line="\n"+std::to_string(i+1);
@@ -861,7 +898,7 @@ inline std::optional<VerificationComparison> CompareVerificationRuns(const Verif
 // Explicit reference day: no device clock, timezone, assumed year,
 // business-day calendar, or inferred task status.
 struct TaskReferenceInput {unsigned reference=0;TaskRegister tasks;};
-inline std::optional<TaskReferenceInput> ParseTaskReference(View source) {
+inline std::optional<unsigned> ParseTaskReferenceHeading(View& source) {
   if(source.empty()||source.size()>32768)return std::nullopt;
   auto end=source.find('\n');if(end==View::npos)return std::nullopt;
   View heading=source.substr(0,end);source.remove_prefix(end+1);
@@ -873,6 +910,10 @@ inline std::optional<TaskReferenceInput> ParseTaskReference(View source) {
   const auto reference=ExplicitTaskDate(heading);if(!reference)return std::nullopt;
   while(source.starts_with("\n")||source.starts_with("\r\n"))source.remove_prefix(source.starts_with("\r\n")?2:1);
   while(source.ends_with("\n")){source.remove_suffix(1);if(source.ends_with("\r"))source.remove_suffix(1);}
+  return reference;
+}
+inline std::optional<TaskReferenceInput> ParseTaskReference(View source) {
+  const auto reference=ParseTaskReferenceHeading(source);if(!reference)return std::nullopt;
   std::optional<TaskRegister> tasks;
   if(source.starts_with("課題：")||source.starts_with("課題:"))tasks=BuildTaskRegister(source);
   else if(const auto memo=RegisterTableToMemo(source,"task-register");memo)tasks=BuildTaskRegister(memo->text);
@@ -887,6 +928,17 @@ inline int TaskCalendarOrdinal(unsigned date) {
   return static_cast<int>(prior*365+prior/4-prior/100+prior/400+days[m-1]+
       static_cast<unsigned>(leap&&m>2)+d);
 }
+inline constexpr std::array<View,7> kTaskDeadlineLabels={"期限が基準日より前","基準日が期限","翌日～7日以内","8日以降","日付未確定","期限空欄","完了・対応済み表記あり"};
+struct TaskReferenceChoice {size_t category;std::optional<int> days;};
+inline TaskReferenceChoice ClassifyTaskReferenceRow(const std::array<std::string,6>& row,int base){
+  if(row[3]=="完了"||row[3]=="対応済み")return {6,std::nullopt};
+  if(row[2].empty())return {5,std::nullopt};
+  if(const auto date=ExplicitTaskDate(row[2]);date){
+    const int delta=TaskCalendarOrdinal(*date)-base;
+    return {delta<0?0u:delta==0?1u:delta<=7?2u:3u,delta};
+  }
+  return {4,std::nullopt};
+}
 struct TaskReferenceReport {
   std::string summary,tsv;
   // Past, same day, 1–7 days, later, unconfirmed, blank, explicitly complete.
@@ -899,17 +951,11 @@ inline std::optional<TaskReferenceReport> TaskReferenceDateReport(const TaskRefe
   const int base=TaskCalendarOrdinal(input.reference);
   struct Row{size_t pos;std::optional<int> days;};
   std::array<std::vector<Row>,7> groups;
-  constexpr std::array<View,7> labels={"期限が基準日より前","基準日が期限","翌日～7日以内","8日以降","日付未確定","期限空欄","完了・対応済み表記あり"};
+  constexpr auto& labels=kTaskDeadlineLabels;
   TaskReferenceReport out;
   for(size_t i=0;i<input.tasks.rows.size();++i){
-    const auto& row=input.tasks.rows[i];size_t g=0;std::optional<int> delta;
-    if(row[3]=="完了"||row[3]=="対応済み")g=6;
-    else if(row[2].empty())g=5;
-    else if(const auto date=ExplicitTaskDate(row[2]);date){
-      delta=TaskCalendarOrdinal(*date)-base;
-      g=*delta<0?0:*delta==0?1:*delta<=7?2:3;
-    }else g=4;
-    groups[g].push_back({i,delta});++out.counts[g];
+    const auto choice=ClassifyTaskReferenceRow(input.tasks.rows[i],base);
+    groups[choice.category].push_back({i,choice.days});++out.counts[choice.category];
   }
   for(size_t g=0;g<4;++g)std::stable_sort(groups[g].begin(),groups[g].end(),
     [](const Row& a,const Row& b){return a.days.value()<b.days.value();});
@@ -939,6 +985,51 @@ inline std::optional<TaskReferenceReport> TaskReferenceDateReport(const TaskRefe
   return out;
 }
 
+// Copy-ready subsets by the same explicit calendar classification. The
+// source cells and original row IDs are retained, with the calculated day
+// offset as a separate derived field. Completed status is only an input label.
+struct TaskDeadlineExtract {std::array<std::string,7> tables;std::array<size_t,7> counts{};};
+using TaskFilters=std::array<std::optional<std::string>,4>;
+inline bool TaskMatchesFilters(const std::array<std::string,6>& row,const TaskFilters& filters){
+  for(size_t i=0;i<filters.size();++i)if(filters[i]&&row[i]!=*filters[i])return false;
+  return true;
+}
+inline std::optional<TaskDeadlineExtract> ExtractTaskDeadlineRows(const TaskReferenceInput& input,const TaskFilters& filters={}){
+  for(const auto& value:filters)if(value&&!value->empty()&&!TaskCellSafe(*value))return std::nullopt;
+  if(input.tasks.rows.empty()||input.tasks.rows.size()>100||input.reference<10101||input.reference>99991231)return std::nullopt;
+  const auto canonical=TaskDateHeading(input.reference);
+  if(ExplicitTaskDate(canonical)!=input.reference)return std::nullopt;
+  const int base=TaskCalendarOrdinal(input.reference);
+  struct Row {size_t pos;std::optional<int> days;};
+  std::array<std::vector<Row>,7> groups;
+  for(size_t i=0;i<input.tasks.rows.size();++i){
+    const auto& row=input.tasks.rows[i];if(row[0].empty())return std::nullopt;
+    for(const auto& field:row)if(!field.empty()&&!TaskCellSafe(field))return std::nullopt;
+    if(!TaskMatchesFilters(row,filters))continue;
+    const auto choice=ClassifyTaskReferenceRow(row,base);
+    groups[choice.category].push_back({i,choice.days});
+  }
+  for(size_t i=0;i<4;++i)std::stable_sort(groups[i].begin(),groups[i].end(),
+    [](const Row& a,const Row& b){return a.days.value()<b.days.value();});
+  TaskDeadlineExtract out;
+  std::string head="基準日\t期限の分類\t基準日からの日数\t元No.";
+  for(View field:kTaskLabels){head+='\t';head+=field;}
+  out.tables.fill(head);
+  for(size_t i=0;i<groups.size();++i){
+    out.counts[i]=groups[i].size();
+    for(const auto& item:groups[i]){
+      std::string days;
+      if(item.days)days=*item.days<0?std::to_string(-*item.days)+"日前":*item.days==0?"同日":std::to_string(*item.days)+"日後";
+      auto& table=out.tables[i];
+      table+='\n';table+=canonical;table+='\t';table+=kTaskDeadlineLabels[i];table+='\t';
+      table+=days;table+='\t';table+=std::to_string(item.pos+1);
+      for(const auto& field:input.tasks.rows[item.pos]){table+='\t';table+=field;}
+      if(table.size()>32768)return std::nullopt;
+    }
+  }
+  return out;
+}
+
 // Compact read-only group counts, not a reconstructed task identity or
 // inferred progress. Every input row, including duplicates and blanks,
 // contributes exactly once to the exact owner/state pair.
@@ -948,6 +1039,93 @@ inline std::optional<TaskRegister> ParseTaskMemoOrTable(View source) {
   const auto memo=RegisterTableToMemo(source,"task-register");
   return memo?BuildTaskRegister(memo->text):std::nullopt;
 }
+// Explicit exact filters are supplied on dedicated leading lines. An
+// omitted filter means all; a present empty value means actual blank,
+// never the literal string （空欄）. No fuzzy or inferred status matching.
+struct TaskScopeInput {
+  TaskFilters filters;
+  TaskRegister tasks;
+};
+inline constexpr std::array<View,4> kTaskScopeLabels={"抽出課題","抽出担当","抽出期限","抽出状態"};
+inline std::optional<TaskScopeInput> ParseTaskScope(View source){
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  TaskScopeInput out;size_t count=0;
+  while(!source.empty()){
+    const size_t end=source.find('\n');View line=source.substr(0,end);
+    if(line.ends_with('\r'))line.remove_suffix(1);
+    size_t field=kTaskScopeLabels.size();View value;
+    for(size_t i=0;i<kTaskScopeLabels.size();++i){
+      const auto label=kTaskScopeLabels[i];if(!line.starts_with(label))continue;
+      const auto rest=line.substr(label.size());
+      if(rest.starts_with("：")){field=i;value=rest.substr(View("：").size());}
+      else if(rest.starts_with(":")){field=i;value=rest.substr(1);}
+    }
+    if(field==kTaskScopeLabels.size())break;
+    if(out.filters[field]||++count>kTaskScopeLabels.size())return std::nullopt;
+    if(value.starts_with(" "))value.remove_prefix(1);
+    if(!value.empty()&&!TaskCellSafe(value))return std::nullopt;
+    out.filters[field]=std::string(value);
+    if(end==View::npos)return std::nullopt;
+    source.remove_prefix(end+1);
+  }
+  if(!count)return std::nullopt;
+  while(source.starts_with("\n")||source.starts_with("\r\n"))source.remove_prefix(source.starts_with("\r\n")?2:1);
+  const auto tasks=ParseTaskMemoOrTable(source);if(!tasks)return std::nullopt;
+  out.tasks=std::move(*tasks);return out;
+}
+// A deadline extraction may additionally specify exact scope fields after
+// its reference day. A malformed filter must not silently become all rows.
+struct ScopedTaskDeadlineInput {TaskReferenceInput input;TaskFilters filters;};
+inline std::optional<ScopedTaskDeadlineInput> ParseScopedTaskDeadline(View source){
+  const auto reference=ParseTaskReferenceHeading(source);if(!reference)return std::nullopt;
+  bool scoped=false;
+  for(const auto label:kTaskScopeLabels)if(source.starts_with(label)){scoped=true;break;}
+  if(scoped){
+    auto scope=ParseTaskScope(source);if(!scope)return std::nullopt;
+    return ScopedTaskDeadlineInput{{*reference,std::move(scope->tasks)},std::move(scope->filters)};
+  }
+  auto tasks=ParseTaskMemoOrTable(source);if(!tasks)return std::nullopt;
+  return ScopedTaskDeadlineInput{{*reference,std::move(*tasks)},{}};
+}
+struct TaskScopeReport {std::string summary,tsv;size_t rows=0,selected=0;};
+inline std::optional<TaskScopeReport> ExtractTaskScope(const TaskScopeInput& source){
+  if(source.tasks.rows.empty()||source.tasks.rows.size()>100)return std::nullopt;
+  bool has_filter=false;
+  TaskScopeReport out;out.rows=source.tasks.rows.size();
+  std::string description;
+  for(size_t i=0;i<source.filters.size();++i){
+    if(!source.filters[i])continue;
+    const auto& filter=*source.filters[i];
+    if(!filter.empty()&&!TaskCellSafe(filter))return std::nullopt;
+    if(has_filter)description+=" / ";has_filter=true;
+    description+=kTaskLabels[i];description+="＝";
+    description+=filter.empty()?"（空欄）":"「"+filter+"」";
+  }
+  if(!has_filter)return std::nullopt;
+  out.tsv="元No.";
+  for(View field:kTaskLabels){out.tsv+='\t';out.tsv+=field;}
+  std::string details;
+  for(size_t i=0;i<source.tasks.rows.size();++i){
+    const auto& row=source.tasks.rows[i];if(row[0].empty())return std::nullopt;
+    for(const auto& cell:row)if(!cell.empty()&&!TaskCellSafe(cell))return std::nullopt;
+    if(!TaskMatchesFilters(row,source.filters))continue;
+    ++out.selected;const auto number=std::to_string(i+1);
+    out.tsv+='\n';out.tsv+=number;
+    details+="\n\n■ No."+number+" "+row[0];
+    for(size_t j=0;j<row.size();++j){
+      out.tsv+='\t';out.tsv+=row[j];
+      if(j>=1){details+='\n';details+=kTaskLabels[j];details+="：";
+        details+=row[j].empty()?"（空欄）":"「"+row[j]+"」";}
+    }
+  }
+  out.summary="指定条件に一致する課題： "+std::to_string(out.selected)+"行 / 全"+std::to_string(out.rows)+"行";
+  out.summary+="\n条件："+description+"\n※ 指定された入力値の完全一致で抽出。実際の進捗・期限は判断せず、同名行も元No.ごとに保持します。";
+  if(!out.selected)out.summary+="\n該当行なし。";
+  out.summary+=details;
+  if(out.summary.size()>32768||out.tsv.size()>32768)return std::nullopt;
+  return out;
+}
+
 struct TaskProgress {
   std::string summary,tsv;
   size_t rows=0,explicit_complete=0,blank_owner=0,blank_due=0,blank_state=0;
