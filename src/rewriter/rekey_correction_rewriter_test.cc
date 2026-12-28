@@ -639,6 +639,51 @@ TEST_F(RekeyCorrectionTest, PredictionFollowsApplicationAndPrivacyControls) {
   EXPECT_EQ(segment.candidate(1).description, "Rekey 予測");
 }
 
+TEST_F(RekeyCorrectionTest, MistypedWorkPrefixOffersOnlyExplicitPrediction) {
+  config_.set_rekey_correction_level(4);
+  options_.request_type=RequestType::SUGGESTION;
+  const std::string fixed="おてすううをおかけいたしま";
+  auto* top=Add(fixed,fixed);
+  context_.set_input_field_type(commands::Context::PASSWORD);
+  EXPECT_FALSE(Run(fixed));
+  context_.set_input_field_type(commands::Context::NORMAL);
+  context_.set_is_private_input(true);
+  EXPECT_FALSE(Run(fixed));
+  context_.set_is_private_input(false);
+  request_.set_is_incognito_mode(true);
+  EXPECT_FALSE(Run(fixed));
+  request_.set_is_incognito_mode(false);
+  top->attributes|=converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(Run(fixed));
+  top->attributes=0;
+  config_.set_rekey_correction_level(3);
+  EXPECT_FALSE(Run(fixed));
+  config_.set_rekey_correction_level(4);
+  ASSERT_TRUE(Run(fixed));
+  const auto& segment=segments_.conversion_segment(0);
+  EXPECT_EQ(segment.candidate(0).value,fixed);
+  EXPECT_EQ(segment.candidate(1).value,"お手数をおかけいたしますが");
+  EXPECT_EQ(segment.candidate(1).description,"Rekey 予測");
+  EXPECT_TRUE(segment.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(segment.candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(segment.candidate(1).attributes&converter::Attribute::NO_LEARNING);
+  segments_.Clear();
+  Add("かくにん","確認");
+  const std::string tail="してかられんんらく";
+  Add(tail,tail);
+  ASSERT_TRUE(Run("かくにん"+tail));
+  EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"確認");
+  EXPECT_EQ(segments_.conversion_segment(0).candidates_size(),1);
+  const auto& action=segments_.conversion_segment(1);
+  EXPECT_EQ(action.candidate(0).value,tail);
+  EXPECT_EQ(action.candidate(1).value,"してから連絡します");
+  EXPECT_EQ(action.candidate(1).description,"Rekey 予測");
+  EXPECT_FALSE(action.candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  segments_.Clear();
+  Add("おてすううをおか","おてすううをおか");
+  EXPECT_FALSE(Run("おてすううをおか"));
+}
+
 TEST_F(RekeyCorrectionTest, NoProjectionAcrossAnUnverifiedPrefix) {
   config_.set_rekey_correction_level(3);
   auto* front = Add("かくにん", "確任");
@@ -1415,6 +1460,91 @@ TEST_F(RekeyCorrectionTest, NativeTePreparationTrialAndPrerequisite) {
     EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
     EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::NO_TOP);
     EXPECT_TRUE(repair.attributes & converter::Attribute::NO_LEARNING);
+    bool preview=false;
+    EXPECT_FALSE(rekey::RepairTeFormAuxiliary(good,good,&preview));
+    EXPECT_FALSE(rekey::RepairTeFormAuxiliary(bad,"別の読み",&preview));
+  }
+}
+TEST_F(RekeyCorrectionTest, NativeTeCasualRequestsPreserveStyleAndRepeatOnly) {
+  config_.set_rekey_correction_level(4);
+  for (const auto& [good,bad] : std::vector<std::pair<std::string_view,std::string_view>>{
+    {"もらえるかな","もらええるかな"},
+    {"もらえないかな","もらええないかな"},
+    {"くれるかな","くれるるかな"},
+    {"くれないかな","くれなないかな"},
+    {"もらってもいいかな","もらっってもいいかな"},
+    {"もらってもいいですか","もらっってもいいですか"},
+    {"もらってもだいじょうぶですか","もらっってもだいじょうぶですか"},
+    {"おいてもらえるかな","おいててもらえるかな"},
+    {"おいてもらえないかな","おいててもらえないかな"},
+    {"おいてくれるかな","おいててくれるかな"},
+    {"おいてくれないかな","おいててくれないかな"},
+    {"おいてもらえますか","おいててもらえますか"},
+    {"おいてもらえませんか","おいててもらえませんか"},
+    {"おいてもらってもいいですか","おいててもらってもいいですか"},
+    {"みてもらえるかな","みてももらえるかな"},
+    {"みてもらえないかな","みてももらえないかな"},
+    {"みてくれるかな","みてくくれるかな"},
+    {"みてくれないかな","みてくくれないかな"},
+    {"みてもらえますか","みてももらえますか"},
+    {"みてもらえませんか","みてももらえませんか"},
+    {"もらえたらうれしいです","もらええたらうれしいです"},
+    {"くれたらうれしいです","くれたたらうれしいです"},
+    {"もらえるとありがたいです","もらええるとありがたいです"},
+    {"くれるとありがたいです","くれるるとありがたいです"},
+    {"もらってからでいいですか","もらっってからでいいですか"},
+    {"もらってからでだいじょうぶですか","もらっってからでだいじょうぶですか"},
+    {"おいてくれるとたすかります","おいててくれるとたすかります"},
+    {"みてくれるとたすかります","みてくくれるとたすかります"},
+    {"からでもいいですか","からででもいいですか"},
+    {"からでもだいじょうぶですか","からででもだいじょうぶですか"},
+  }){
+    segments_.Clear();
+    auto* verb=Add("おくって","送って");
+    verb->lid=pos_.GetWeakCompoundVerbSuffixId();verb->rid=pos_.GetTeSuffixId();
+    Add(std::string(bad),std::string(bad));
+    ASSERT_TRUE(Run("おくって"+std::string(bad)))<<bad;
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"送って");
+    const auto& repair=segments_.conversion_segment(1).candidate(1);
+    EXPECT_EQ(repair.value,good);
+    EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    EXPECT_TRUE(repair.ranking_constraints & converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(repair.attributes & converter::Attribute::NO_LEARNING);
+    bool preview=false;
+    EXPECT_FALSE(rekey::RepairTeFormAuxiliary(good,good,&preview));
+    EXPECT_FALSE(rekey::RepairTeFormAuxiliary(bad,"別の読み",&preview));
+  }
+}
+TEST_F(RekeyCorrectionTest, CasualRequestOmissionsAreNotGuessed) {
+  config_.set_rekey_correction_level(4);
+  for (std::string_view tail : {"みてれるかな", "みてれないかな",
+                                "もらないかな", "からもいいですか"}) {
+    bool preview=false;
+    EXPECT_FALSE(rekey::RepairTeFormAuxiliary(tail,tail,&preview));
+    EXPECT_FALSE(preview);
+  }
+}
+TEST_F(RekeyCorrectionTest, ReportedPerceptionKeepsOriginalPredicateAndStance) {
+  config_.set_rekey_correction_level(4);
+  for(const auto& [good,bad]:std::vector<std::pair<std::string_view,std::string_view>>{
+      {"いるとにんしきしています","いるとにんんしきしています"},
+      {"いたとりかいしておりました","いたとりいかしておりました"},
+      {"いないとはあくしています","いないとはああくしています"},
+      {"いなかったとそうていしていません","いなかったとそてういしていません"},
+      {"いるとしょうちしております","いるとしょょうちしております"},
+      {"いないとよそくしていました","いないとよくそしていました"},
+  }){
+    segments_.Clear();
+    auto* verb=Add("おくって","送って");
+    verb->lid=pos_.GetWeakCompoundVerbSuffixId();verb->rid=pos_.GetTeSuffixId();
+    Add(std::string(bad),std::string(bad));
+    ASSERT_TRUE(Run("おくって"+std::string(bad)))<<bad;
+    EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"送って");
+    const auto& repair=segments_.conversion_segment(1).candidate(1);
+    EXPECT_EQ(repair.value,good);
+    EXPECT_TRUE(repair.ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_TRUE(repair.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    EXPECT_TRUE(repair.attributes&converter::Attribute::NO_LEARNING);
     bool preview=false;
     EXPECT_FALSE(rekey::RepairTeFormAuxiliary(good,good,&preview));
     EXPECT_FALSE(rekey::RepairTeFormAuxiliary(bad,"別の読み",&preview));

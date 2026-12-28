@@ -975,6 +975,10 @@ class Tools final : public QDialog {
     BuildInspectionSample(page(QStringLiteral("検証対象抽出")));
     BuildInspectionAudit(page(QStringLiteral("検証結果照合")));
     BuildDocumentReflow(page(QStringLiteral("文章の折り返し整形")));
+    BuildRecordFields(page(QStringLiteral("項目別ログ抽出")));
+    BuildVersionInventory(page(QStringLiteral("ソフトウェア版点検")));
+    BuildCapacityNormalization(page(QStringLiteral("容量単位一括換算")));
+    BuildUnicodeAudit(page(QStringLiteral("見えない文字点検")));
     BuildWorkTray(layout, toolbar, tabs);
     bool const learn = !Private() && Learning();
     connect(tabs, &QTabWidget::currentChanged, this, [this, clips, stats](int tab) {
@@ -2381,24 +2385,66 @@ class Tools final : public QDialog {
     auto* a=make("rekeyTextDiffA",QStringLiteral("A：変更前"));
     auto* b=make("rekeyTextDiffB",QStringLiteral("B：変更後"));v->addLayout(input,1);
     auto* trim=new QCheckBox(QStringLiteral("行の前後の半角空白・タブを照合時のみ無視"));trim->setObjectName("rekeyTextDiffTrim");v->addWidget(trim);
-    auto* view=new QComboBox;view->setObjectName("rekeyTextDiffView");view->addItems({QStringLiteral("差分のみ"),QStringLiteral("すべての行を並べる"),QStringLiteral("行内の変化範囲")});v->addWidget(view);
+    auto* view=new QComboBox;view->setObjectName("rekeyTextDiffView");view->addItems({QStringLiteral("差分のみ"),QStringLiteral("すべての行を並べる"),QStringLiteral("行内の変化範囲"),QStringLiteral("変更ブロック（選択用）"),QStringLiteral("選択反映後の本文")});v->addWidget(view);
     auto* output=new QPlainTextEdit;output->setObjectName("rekeyTextDiffOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(155);
-    auto* status=Hint(QString());status->setTextFormat(Qt::PlainText);auto result=std::make_shared<rekey_tools::TextDiffResult>();
-    auto show=[=]{const auto& t=view->currentIndex()==0?result->changes:(view->currentIndex()==1?result->full:result->changed_spans);output->setPlainText(QString::fromUtf8(t.data(),t.size()));};
+    auto* status=Hint(QString());status->setTextFormat(Qt::PlainText);
+    auto result=std::make_shared<rekey_tools::TextDiffResult>();
+    auto selected=std::make_shared<rekey_tools::TextDiffSelectionResult>();
+    auto compared=std::make_shared<bool>(false);
+    auto ready=std::make_shared<bool>(false);
+    auto* selection_row=new QHBoxLayout;
+    auto* selection=new QLineEdit;selection->setObjectName("rekeyTextDiffSelection");
+    selection->setAccessibleName(QStringLiteral("反映する変更番号"));
+    selection->setPlaceholderText(QStringLiteral("変更番号 例：1,3-5 / 全て / なし"));
+    selection->setMaxLength(8192);selection->setEnabled(false);
+    selection_row->addWidget(selection,1);
+    auto* apply=new QPushButton(QStringLiteral("選んだ変更を反映"));
+    apply->setObjectName("rekeyTextDiffApply");apply->setEnabled(false);apply->setAutoDefault(false);
+    selection_row->addWidget(apply);v->addLayout(selection_row);
+    auto show=[=]{
+      const auto& t=view->currentIndex()==0?result->changes:
+          view->currentIndex()==1?result->full:
+          view->currentIndex()==2?result->changed_spans:
+          view->currentIndex()==3?result->block_list:selected->text;
+      output->setPlainText(QString::fromUtf8(t.data(),t.size()));
+    };
     auto* run=Action(v,QStringLiteral("差分を比較する"),[=]{
       rekey_tools::TextDiffOptions o;o.ignore_edge_space=trim->isChecked();
       *result=rekey_tools::ComparePastedText(a->toPlainText().toUtf8().toStdString(),b->toPlainText().toUtf8().toStdString(),o);
+      *selected={};*ready=false;
+      {const QSignalBlocker block(selection);selection->clear();}
+      *compared=result->error.empty()&&!result->block_over_limit;
+      selection->setEnabled(*compared);apply->setEnabled(*compared);
       auto n=[](size_t x){return static_cast<qulonglong>(x);};const auto& r=*result;
       if(!r.error.empty())status->setText(QStringLiteral("比較できません。制御文字または入力・出力上限を確認してください（各2048行）。"));
-      else{QString msg=QStringLiteral("A %1行 / B %2行 / 一致 %3 / 前後空白差 %4 / 削除 %5 / 追加 %6").arg(n(r.a_rows)).arg(n(r.b_rows)).arg(n(r.equal)).arg(n(r.space_only)).arg(n(r.removed)).arg(n(r.added));msg+=QStringLiteral("\n1対1の範囲 %1行 / 対応付けなし %2行").arg(n(r.span_pairs)).arg(n(r.span_unpaired));if(r.span_over_limit)msg+=QStringLiteral("\n行内の変化範囲は容量上限を超えたため表示不可。他の表示は使用できます。");if(r.span_invalid)msg+=QStringLiteral("\n文字位置を判定できない行があります。");if(r.formula_like||r.span_formula_like)msg+=QStringLiteral("\n表計算へ貼る場合は文字列として取り込んでください。");status->setText(msg);}show();
+      else{QString msg=QStringLiteral("A %1行 / B %2行 / 一致 %3 / 前後空白差 %4 / 削除 %5 / 追加 %6").arg(n(r.a_rows)).arg(n(r.b_rows)).arg(n(r.equal)).arg(n(r.space_only)).arg(n(r.removed)).arg(n(r.added));msg+=QStringLiteral("\n1対1の範囲 %1行 / 対応付けなし %2行").arg(n(r.span_pairs)).arg(n(r.span_unpaired));if(r.span_over_limit)msg+=QStringLiteral("\n行内の変化範囲は容量上限を超えたため表示不可。他の表示は使用できます。");if(r.span_invalid)msg+=QStringLiteral("\n文字位置を判定できない行があります。");if(r.formula_like||r.span_formula_like)msg+=QStringLiteral("\n表計算へ貼る場合は文字列として取り込んでください。");msg+=QStringLiteral("\n変更ブロック %1件（番号を指定した変更だけを反映可能）").arg(n(r.blocks.size()));if(r.block_over_limit)msg+=QStringLiteral("\nブロック一覧は容量上限のため反映不可。");status->setText(msg);}if(view->currentIndex()==4)view->setCurrentIndex(3);show();
     });run->setObjectName("rekeyTextDiffRun");v->addWidget(status);v->addWidget(output,1);
-    auto* copy=Action(v,QStringLiteral("表示内容をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyTextDiffCopy");copy->setEnabled(false);
-    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
-    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
-    auto clear=[=]{*result={};output->clear();status->clear();};
+    auto* copy=Action(v,QStringLiteral("表示内容をコピー（表・本文）"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyTextDiffCopy");copy->setEnabled(false);
+    auto refresh_copy=[=]{copy->setEnabled(!output->toPlainText().isEmpty()&&(view->currentIndex()!=4||*ready));};
+    connect(output,&QPlainTextEdit::textChanged,copy,refresh_copy);
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();refresh_copy();});
+    connect(apply,&QPushButton::clicked,this,[=]{
+      if(!*compared)return;
+      rekey_tools::TextDiffOptions o;o.ignore_edge_space=trim->isChecked();
+      *selected=rekey_tools::SelectTextDiff(a->toPlainText().toUtf8().toStdString(),b->toPlainText().toUtf8().toStdString(),selection->text().toUtf8().toStdString(),o);
+      *ready=selected->error.empty();
+      view->setCurrentIndex(4);show();refresh_copy();
+      if(!*ready)status->setText(QStringLiteral("変更番号を確認してください（1,3-5 / 全て / なし）。原文は変更していません。"));
+      else status->setText(QStringLiteral("選択反映 %1件 / Aを保持 %2件 / 結果 %3文字。原文A・Bはそのままです。")
+          .arg(static_cast<qulonglong>(selected->selected)).arg(static_cast<qulonglong>(selected->kept)).arg(output->toPlainText().size()));
+    });
+    connect(selection,&QLineEdit::textChanged,this,[=](const QString&){
+      *selected={};*ready=false;if(view->currentIndex()==4){show();status->setText(QStringLiteral("選択反映を再実行してください。"));}
+      refresh_copy();
+    });
+    auto clear=[=]{
+      *result={};*selected={};*compared=false;*ready=false;
+      {const QSignalBlocker block(selection);selection->clear();}
+      selection->setEnabled(false);apply->setEnabled(false);output->clear();status->clear();refresh_copy();
+    };
     for(auto* e:{a,b})connect(e,&QPlainTextEdit::textChanged,this,clear);
     connect(trim,&QCheckBox::toggled,this,[=](bool){clear();});
-    v->addWidget(Hint(QStringLiteral("貼り付け後の本文を比較するため、改行コードの種類自体は比較しません。最終行の改行有無・元の空欄・重複行は保持。複数の最短差分がある場合はA側の削除を先に表示します。行内の変化範囲は1対1の変更行だけ、共通の先頭・末尾を除いた範囲を表示します。複数行の変更は対応付けません。位置はUnicode文字（コードポイント）を1から数えます。範囲内に未変更の文字を含むことがあります。自動修正・ファイル変更・通信・自動保存なし。")));
+    v->addWidget(Hint(QStringLiteral("貼り付け後の本文を比較するため、改行コードの種類自体は比較しません。最終行の改行有無・元の空欄・重複行は保持。複数の最短差分がある場合はA側の削除を先に表示します。行内の変化範囲は1対1の変更行だけ、共通の先頭・末尾を除いた範囲を表示します。複数行の変更は対応付けません。位置はUnicode文字（コードポイント）を1から数えます。範囲内に未変更の文字を含むことがあります。選択反映は「変更ブロック」の番号単位（連続する複数行の変更は一括）でBの行を採用し、指定外はAを保持します。空欄は保持・「全て」は全変更を反映します。元のA・B、ファイルは書き換えません。通信・自動保存なし。")));
     v->addStretch();
   }
 
@@ -2761,6 +2807,143 @@ class Tools final : public QDialog {
     connect(min_line,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
     connect(mode,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int m){min_line->setEnabled(m<2);boundaries->setEnabled(m>=2);clear();});
     v->addWidget(Hint(QStringLiteral("改行以外の元文字は削除・置換しません。ハイフンや文の内容を推測して直す機能ではありません。コピー後の改行コードはLFになります。候補が意図と違う場合は理由表の元行番号で指定できます。空行の結合は不可。入力・結果は保存・送信・自動コピーしません。")));v->addStretch();
+  }
+
+  void BuildRecordFields(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("PowerShell Format-Listや機器の取得済みログなど、項目名と値が1行ずつある文章を表にします。対象の項目・区切りを自分で指定し、元の値・行番号を確認できます。")));
+    auto* fields=new QPlainTextEdit;fields->setObjectName("rekeyRecordFieldsLabels");fields->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    fields->setPlaceholderText(QStringLiteral("抽出する項目名を1行ずつ（例）\nComputerName\nStatus\nLastBootTime"));
+    fields->setMinimumHeight(72);fields->setMaximumHeight(104);v->addWidget(fields);
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyRecordFieldsSource");source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+    source->setLineWrapMode(QPlainTextEdit::NoWrap);source->setMinimumHeight(125);source->setPlaceholderText(QStringLiteral("ComputerName : PC-001\nStatus : 確認済\nLastBootTime : 2026-12-28 09:00:00\n\nComputerName : PC-002"));v->addWidget(source,1);
+    auto* form=new QFormLayout;
+    auto* delimiter=new QComboBox;delimiter->setObjectName("rekeyRecordFieldsDelimiter");
+    delimiter->addItems({QStringLiteral("半角コロン :"),QStringLiteral("全角コロン ："),QStringLiteral("等号 ="),QStringLiteral("タブ")});form->addRow(QStringLiteral("項目名と値の区切り"),delimiter);
+    auto* split=new QComboBox;split->setObjectName("rekeyRecordFieldsSplit");split->addItems({QStringLiteral("空行で区切る"),QStringLiteral("指定行と完全一致で区切る")});form->addRow(QStringLiteral("レコード区切り"),split);
+    auto* marker=new QLineEdit;marker->setObjectName("rekeyRecordFieldsMarker");marker->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);marker->setMaxLength(256);marker->setPlaceholderText(QStringLiteral("例：----"));marker->setEnabled(false);form->addRow(QStringLiteral("区切り行（任意）"),marker);
+    auto* space=new QCheckBox(QStringLiteral("区切り直後の半角空白を1個だけ除く"));space->setObjectName("rekeyRecordFieldsSpace");form->addRow(space);v->addLayout(form);
+    auto* view=new QComboBox;view->setObjectName("rekeyRecordFieldsView");view->addItems({QStringLiteral("抽出された表（TSV）"),QStringLiteral("項目別の記録状態・元行"),QStringLiteral("全原文行の監査")});v->addWidget(view);
+    auto* status=Hint(QString());status->setObjectName("rekeyRecordFieldsStatus");status->setTextFormat(Qt::PlainText);
+    auto* output=new QPlainTextEdit;output->setObjectName("rekeyRecordFieldsOutput");output->setReadOnly(true);output->setLineWrapMode(QPlainTextEdit::NoWrap);output->setMinimumHeight(125);
+    auto result=std::make_shared<rekey_tools::RecordFieldsResult>();
+    auto show=[=]{const auto& t=view->currentIndex()==0?result->table:view->currentIndex()==1?result->field_audit:result->line_audit;output->setPlainText(QString::fromUtf8(t.data(),t.size()));};
+    auto* run=Action(v,QStringLiteral("項目を抽出して表にする"),[=]{
+      rekey_tools::RecordFieldsOptions o;o.delimiter=delimiter->currentIndex();o.marker_mode=split->currentIndex()==1;o.marker=marker->text().toUtf8().toStdString();o.strip_separator_space=space->isChecked();
+      *result=rekey_tools::ExtractRecordFields(source->toPlainText().toUtf8().toStdString(),fields->toPlainText().toUtf8().toStdString(),o);show();
+      const auto& r=*result;auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!r.error.empty()){status->setText(QStringLiteral("抽出停止：%1（元行または指定項目行 %2）").arg(QString::fromStdString(r.error)).arg(n(r.error_row)));return;}
+      QString msg=QStringLiteral("%1レコード / 指定 %2項目 / 記録あり %3 / 空欄 %4 / 未記録 %5").arg(n(r.records)).arg(n(r.fields)).arg(n(r.values)).arg(n(r.empty)).arg(n(r.missing));
+      msg+=QStringLiteral("\n重複項目 %1・%2行 / 未指定 %3行 / 未解析 %4行 / 区切り %5行").arg(n(r.duplicate_fields)).arg(n(r.duplicate_lines)).arg(n(r.unknown)).arg(n(r.unparsed)).arg(n(r.separators));
+      if(r.formula_like)msg+=QStringLiteral("\n表計算へ貼り付ける場合は文字列として取り込んでください。");status->setText(msg);
+    });run->setObjectName("rekeyRecordFieldsRun");v->addWidget(status);v->addWidget(output,1);
+    auto* copy=Action(v,QStringLiteral("表示中の表をTSVでコピー"),[this,output]{if(!output->toPlainText().isEmpty())CopyText(output->toPlainText());});copy->setObjectName("rekeyRecordFieldsCopy");copy->setEnabled(false);
+    connect(output,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!output->toPlainText().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};output->clear();status->clear();};
+    for(auto* p:{fields,source})connect(p,&QPlainTextEdit::textChanged,this,clear);
+    connect(delimiter,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    connect(split,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int m){marker->setEnabled(m==1);clear();});
+    connect(marker,&QLineEdit::textChanged,this,[=](const QString&){clear();});
+    connect(space,&QCheckBox::toggled,this,[=](bool){clear();});
+    v->addWidget(Hint(QStringLiteral("項目名は前後の半角空白・タブを除き、完全一致（大文字小文字も区別）。最初の区切り以後は元の値のまま。空欄、未記録、重複は区別し、重複した値は選ばず全原文行に残します。複数行の値を推測せず、元の行を確認できます。実機・ネットワークへの接続、元文の変更、保存、通信、自動コピーなし。")));v->addStretch();
+  }
+
+  void BuildVersionInventory(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("取得済みのソフトウェア台帳を製品ごとの基準版と照合します。7.6.10と7.6.9などを文字列ではなく数値の各桁で比較し、要確認の行・製品別記録数をまとめます。")));
+    auto* rules=new QPlainTextEdit;rules->setObjectName("rekeyVersionRules");rules->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);rules->setMinimumHeight(78);
+    rules->setPlaceholderText(QStringLiteral("見出しなし：製品名<TAB>比較方法<TAB>基準版（1行1製品）\n製品A\t>=\t7.6.9\n製品B\t=\t22.0.0\n製品C\t<=\t10.0.1"));v->addWidget(rules,1);
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyVersionSource");source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);source->setMinimumHeight(100);source->setLineWrapMode(QPlainTextEdit::NoWrap);
+    source->setPlaceholderText(QStringLiteral("端末ID\t製品名\t取得版\n001\t製品A\t7.6.10\n002\t製品B\t22.0.0"));v->addWidget(source,1);
+    auto* form=new QFormLayout;
+    auto* format=new QComboBox;format->setObjectName("rekeyVersionFormat");format->addItems({QStringLiteral("TSV"),QStringLiteral("CSV")});form->addRow(QStringLiteral("実績の形式"),format);
+    auto* header=new QCheckBox(QStringLiteral("実績の先頭は見出し"));header->setObjectName("rekeyVersionHeader");header->setChecked(true);form->addRow(header);
+    auto* name=new QSpinBox;name->setObjectName("rekeyVersionName");name->setRange(1,256);name->setValue(2);form->addRow(QStringLiteral("製品名の列番号"),name);
+    auto* version=new QSpinBox;version->setObjectName("rekeyVersionColumn");version->setRange(1,256);version->setValue(3);form->addRow(QStringLiteral("取得版の列番号"),version);
+    auto* pad=new QCheckBox(QStringLiteral("末尾の未記載の桁を0として比較する（7.6.9＝7.6.9.0）"));pad->setObjectName("rekeyVersionPad");form->addRow(pad);v->addLayout(form);
+    auto* view=new QComboBox;view->setObjectName("rekeyVersionView");view->addItems({QStringLiteral("要確認の実績行"),QStringLiteral("全実績行"),QStringLiteral("製品別集計・実績なし")});v->addWidget(view);
+    auto* status=Hint(QString());status->setObjectName("rekeyVersionStatus");status->setTextFormat(Qt::PlainText);
+    auto* out=new QPlainTextEdit;out->setObjectName("rekeyVersionOutput");out->setReadOnly(true);out->setLineWrapMode(QPlainTextEdit::NoWrap);out->setMinimumHeight(120);
+    auto result=std::make_shared<rekey_tools::VersionInventoryResult>();
+    auto show=[=]{const auto& s=view->currentIndex()==0?result->issues:view->currentIndex()==1?result->all:result->summary;out->setPlainText(QString::fromUtf8(s.data(),s.size()));};
+    auto* run=Action(v,QStringLiteral("取得版を一括点検"),[=]{
+      rekey_tools::VersionInventoryOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();o.zero_pad=pad->isChecked();o.name_column=name->value();o.version_column=version->value();
+      *result=rekey_tools::AuditVersionInventory(source->toPlainText().toUtf8().toStdString(),rules->toPlainText().toUtf8().toStdString(),o);show();const auto& r=*result;auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      if(!r.error.empty()){status->setText(QStringLiteral("点検停止：%1（レコード %2）").arg(QString::fromStdString(r.error)).arg(n(r.error_row)));return;}
+      QString msg=QStringLiteral("%1実績行 / 基準内 %2 / 古い %3 / 新しい %4 / 版未記録 %5 / 形式未対応 %6").arg(n(r.rows)).arg(n(r.passed)).arg(n(r.older)).arg(n(r.newer)).arg(n(r.missing)).arg(n(r.invalid));
+      msg+=QStringLiteral("\n桁数不一致 %1 / 基準なし %2 / 製品名未記録 %3 / 実績がない基準製品 %4").arg(n(r.precision)).arg(n(r.unlisted)).arg(n(r.blank_name)).arg(n(r.unobserved));
+      if(r.formula_like)msg+=QStringLiteral("\n表計算へ貼り付ける場合は文字列として取り込んでください。");status->setText(msg);
+    });run->setObjectName("rekeyVersionRun");v->addWidget(status);v->addWidget(out,1);
+    auto* copy=Action(v,QStringLiteral("表示中の表をTSVでコピー"),[this,out]{if(!out->toPlainText().isEmpty())CopyText(out->toPlainText());});copy->setObjectName("rekeyVersionCopy");copy->setEnabled(false);
+    connect(out,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!out->toPlainText().isEmpty());});connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};out->clear();status->clear();};
+    connect(source,&QPlainTextEdit::textChanged,this,clear);connect(rules,&QPlainTextEdit::textChanged,this,clear);
+    connect(format,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    for(auto* check:{header,pad})connect(check,&QCheckBox::toggled,this,[=](bool){clear();});
+    for(auto* spin:{name,version})connect(spin,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    v->addWidget(Hint(QStringLiteral("製品名は大文字小文字も含め完全一致。基準は >=（以上）、=（同じ）、<=（以下）。1～4個の半角数字の版だけ比較し、26H2・beta・v付きなどは保留します。桁数が異なる版も既定では保留。実績行数は台数ではなく重複も残します。未記録は未導入の証明ではありません。製品の更新や照会、通信、元データ変更・保存なし。")));v->addStretch();
+  }
+
+  void BuildCapacityNormalization(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("容量台帳のTB・TiB・GB・GiBなどが混在する列を一括換算し、元の記録をそのまま残して比較できる表を作ります。元の数値の精度を保つため、浮動小数点を使わず計算します。")));
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyCapacitySource");source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);source->setMinimumHeight(120);source->setLineWrapMode(QPlainTextEdit::NoWrap);
+    source->setPlaceholderText(QStringLiteral("保存先\t容量\t分類\nNAS-A\t11.01TiB\tバックアップ\nNAS-B\t1,234.5 GB\tファイル\nNAS-C\t\tバックアップ"));v->addWidget(source,1);
+    auto* form=new QFormLayout;
+    auto* format=new QComboBox;format->setObjectName("rekeyCapacityFormat");format->addItems({QStringLiteral("TSV"),QStringLiteral("CSV")});form->addRow(QStringLiteral("実績形式"),format);
+    auto* header=new QCheckBox(QStringLiteral("先頭レコードは見出し"));header->setObjectName("rekeyCapacityHeader");header->setChecked(true);form->addRow(header);
+    auto* col=new QSpinBox;col->setObjectName("rekeyCapacityColumn");col->setRange(1,256);col->setValue(2);form->addRow(QStringLiteral("容量列番号"),col);
+    auto* group=new QSpinBox;group->setObjectName("rekeyCapacityGroup");group->setRange(0,256);group->setSpecialValueText(QStringLiteral("分類なし"));form->addRow(QStringLiteral("分類列（任意）"),group);
+    auto* fallback=new QComboBox;fallback->setObjectName("rekeyCapacityDefault");fallback->addItem(QStringLiteral("単位のない行は保留"),QString());
+    auto* target=new QComboBox;target->setObjectName("rekeyCapacityTarget");
+    for(const auto& u:rekey_tools::kCapacityUnits){const auto name=QString::fromLatin1(u.label.data(),u.label.size());fallback->addItem(name,name);target->addItem(name,name);}
+    target->setCurrentIndex(target->findData(QStringLiteral("GB")));form->addRow(QStringLiteral("単位未記載の扱い"),fallback);form->addRow(QStringLiteral("換算先"),target);v->addLayout(form);
+    auto* view=new QComboBox;view->setObjectName("rekeyCapacityView");view->addItems({QStringLiteral("元の全行と換算値"),QStringLiteral("未記録・未対応・端数バイト"),QStringLiteral("全記録・分類別合計")});v->addWidget(view);
+    auto* status=Hint(QString());status->setObjectName("rekeyCapacityStatus");status->setTextFormat(Qt::PlainText);
+    auto* out=new QPlainTextEdit;out->setObjectName("rekeyCapacityOutput");out->setReadOnly(true);out->setLineWrapMode(QPlainTextEdit::NoWrap);out->setMinimumHeight(130);
+    auto result=std::make_shared<rekey_tools::CapacityNormalizeResult>();
+    auto show=[=]{const auto& value=view->currentIndex()==0?result->all:view->currentIndex()==1?result->issues:result->summary;out->setPlainText(QString::fromUtf8(value.data(),value.size()));};
+    auto* run=Action(v,QStringLiteral("容量単位を一括換算"),[=]{
+      rekey_tools::CapacityNormalizeOptions o;o.csv=format->currentIndex()==1;o.header=header->isChecked();o.column=col->value();o.group=group->value();o.default_unit=fallback->currentData().toString().toStdString();o.target_unit=target->currentData().toString().toStdString();
+      *result=rekey_tools::NormalizeCapacityTable(source->toPlainText().toUtf8().toStdString(),o);show();auto n=[](size_t x){return static_cast<qulonglong>(x);};const auto& r=*result;
+      if(!r.error.empty()){status->setText(QStringLiteral("換算停止：%1（レコード %2）").arg(QString::fromStdString(r.error)).arg(n(r.error_row)));return;}
+      QString msg=QStringLiteral("%1行 / 換算 %2 / 指定単位使用 %3 / 空欄 %4 / 単位未指定 %5 / 未対応 %6").arg(n(r.rows)).arg(n(r.converted)).arg(n(r.defaulted)).arg(n(r.missing)).arg(n(r.unit_missing)).arg(n(r.invalid));
+      msg+=QStringLiteral("\n丸め表示 %1 / 端数バイト %2 / 分類 %3").arg(n(r.rounded)).arg(n(r.fractional)).arg(n(r.groups));
+      if(r.formula_like)msg+=QStringLiteral("\n表計算へ貼る場合は文字列として取り込んでください。");status->setText(msg);
+    });run->setObjectName("rekeyCapacityRun");v->addWidget(status);v->addWidget(out,1);
+    auto* copy=Action(v,QStringLiteral("表示中の表をTSVでコピー"),[this,out]{if(!out->toPlainText().isEmpty())CopyText(out->toPlainText());});copy->setObjectName("rekeyCapacityCopy");copy->setEnabled(false);
+    connect(out,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!out->toPlainText().isEmpty());});connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};out->clear();status->clear();};connect(source,&QPlainTextEdit::textChanged,this,clear);
+    connect(header,&QCheckBox::toggled,this,[=](bool){clear();});
+    for(auto* combo:{format,fallback,target})connect(combo,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){clear();});
+    for(auto* spin:{col,group})connect(spin,QOverload<int>::of(&QSpinBox::valueChanged),this,[=](int){clear();});
+    v->addWidget(Hint(QStringLiteral("KB～PBは1000進、KiB～PiBは1024進。大文字小文字を区別し、ビット・速度・通貨・指数表記は対象外。小数は6桁、桁区切りは3桁ごとのカンマまで。計算バイト数は入力値から正確に算出し、換算先は小数6桁で丸め有無を表示します。端数バイトは入力の丸めなどによる計算値で、実測ではありません。集計は換算できた行だけを足し、重複・親子フォルダ・共有容量を除外しないため、実使用量を保証しません。端末・ファイル・NASへのアクセス、元表の変更、保存・通信なし。")));v->addStretch();
+  }
+
+  void BuildUnicodeAudit(QVBoxLayout* v) {
+    v->addWidget(Hint(QStringLiteral("見た目が同じなのに台帳や文章の照合が合わないとき、全角ASCII・特殊空白・ゼロ幅文字・方向制御などを、元の文字位置とコードポイントで確認できます。既定では変更しません。")));
+    auto* source=new QPlainTextEdit;source->setObjectName("rekeyUnicodeSource");source->setInputMethodHints(Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);source->setMinimumHeight(130);v->addWidget(source,1);
+    auto* width=new QCheckBox(QStringLiteral("全角ASCIIを半角化（かな・漢字は対象外）"));width->setObjectName("rekeyUnicodeWidth");v->addWidget(width);
+    auto* spaces=new QCheckBox(QStringLiteral("全角・改行しない空白を半角空白へ"));spaces->setObjectName("rekeyUnicodeSpaces");v->addWidget(spaces);
+    auto* zero=new QCheckBox(QStringLiteral("ゼロ幅空白・BOMを除去"));zero->setObjectName("rekeyUnicodeZero");v->addWidget(zero);
+    auto* trailing=new QCheckBox(QStringLiteral("行末の半角空白だけ除去（タブを保持）"));trailing->setObjectName("rekeyUnicodeTrailing");v->addWidget(trailing);
+    auto* view=new QComboBox;view->setObjectName("rekeyUnicodeView");view->addItems({QStringLiteral("検出箇所（行・文字・UTF-8位置）"),QStringLiteral("分類別集計"),QStringLiteral("指定変更後の本文")});v->addWidget(view);
+    auto* status=Hint(QString());status->setObjectName("rekeyUnicodeStatus");status->setTextFormat(Qt::PlainText);
+    auto* out=new QPlainTextEdit;out->setObjectName("rekeyUnicodeOutput");out->setReadOnly(true);out->setLineWrapMode(QPlainTextEdit::NoWrap);out->setMinimumHeight(135);
+    auto result=std::make_shared<rekey_tools::UnicodeAuditResult>();
+    auto show=[=]{const auto& value=view->currentIndex()==0?result->audit:view->currentIndex()==1?result->summary:result->text;out->setPlainText(QString::fromUtf8(value.data(),value.size()));};
+    auto* run=Action(v,QStringLiteral("見えない文字を点検"),[=]{
+      rekey_tools::UnicodeAuditOptions o;o.ascii_width=width->isChecked();o.space_width=spaces->isChecked();o.strip_zero_width=zero->isChecked();o.strip_trailing_ascii_space=trailing->isChecked();
+      auto raw=source->document()->toRawText();raw.replace(QChar::ParagraphSeparator,QChar('\n'));
+      *result=rekey_tools::AuditUnicodeText(raw.toUtf8().toStdString(),o);show();const auto& r=*result;
+      if(!r.error.empty()){status->setText(QStringLiteral("点検停止：%1").arg(QString::fromStdString(r.error)));return;}
+      auto n=[](size_t x){return static_cast<qulonglong>(x);};
+      status->setText(QStringLiteral("%1行 / %2文字 / 検出 %3（%4行） / 変更 %5 / 保護・要確認 %6").arg(n(r.lines)).arg(n(r.scalars)).arg(n(r.findings)).arg(n(r.affected_lines)).arg(n(r.changed)).arg(n(r.protected_count)));
+    });run->setObjectName("rekeyUnicodeRun");v->addWidget(status);v->addWidget(out,1);
+    auto* copy=Action(v,QStringLiteral("表示中の内容をコピー"),[this,result,view]{const auto& raw=view->currentIndex()==0?result->audit:view->currentIndex()==1?result->summary:result->text; if(!raw.empty())CopyText(QString::fromUtf8(raw.data(),raw.size()));});copy->setObjectName("rekeyUnicodeCopy");copy->setEnabled(false);
+    connect(out,&QPlainTextEdit::textChanged,copy,[=]{copy->setEnabled(!out->toPlainText().isEmpty());});
+    connect(view,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[=](int){show();});
+    auto clear=[=]{*result={};out->clear();status->clear();};connect(source,&QPlainTextEdit::textChanged,this,clear);
+    for(auto* check:{width,spaces,zero,trailing})connect(check,&QCheckBox::toggled,this,[=](bool){clear();});
+    v->addWidget(Hint(QStringLiteral("方向制御・絵文字の結合・異体字セレクタ・特殊書式は表示だけ行い、自動で削除しません。本文の変更は選択カテゴリだけ。行末空白は元入力の位置で判定します。文字位置はUnicodeスカラー単位、改行は入力欄に取り込まれた段落をLFとして扱う（CRLF・段落区切りの元形式は区別不可）とします。元文書・台帳の変更、保存、通信なし。")));v->addStretch();
   }
 
   void BuildIPInventory(QVBoxLayout* v) {

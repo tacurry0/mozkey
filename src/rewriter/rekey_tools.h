@@ -84,6 +84,10 @@ inline constexpr ToolNavigationEntry kToolNavigation[] = {
   {3,"検証対象抽出 復元テスト 検証端末 台帳 サンプル抽出 部署 共有 フォルダ 分類 抽出 inspection sample stratified selection"},
   {3,"検証結果照合 検証結果 復元確認 実施記録 成否 未実施 記録なし inspection outcomes reconciliation"},
   {0,"文章の折り返し整形 PDF コピー 改行 文書 文章 結合 段落 line wrap reflow"},
+  {3,"項目別ログ抽出 key value format-list 複数項目 見出し レコード キー値 抽出 record fields kv"},
+  {3,"ソフトウェア版点検 バージョン 製品版 最低版 基準版 インベントリ version inventory audit"},
+  {3,"容量単位一括換算 容量 バイト bytes TB TiB GB GiB 単位 正規化 capacity normalization"},
+  {0,"見えない文字 点検 不可視文字 ゼロ幅 BOM 全角 半角 空白 NBSP Unicode 文字コード 文字化け bidi whitespace invisible audit"},
 };
 // Explicit pin preferences only. The page ids are stable; appending
 // a tool never changes the meaning of existing pins. No use/visit history.
@@ -4101,13 +4105,19 @@ inline ColumnMaskResult MaskTableColumns(std::string_view input,const ColumnMask
   return r;
 }
 
-// Quick local diff of pasted text, not a file editor or patch application.
+// Quick local diff and explicit selection of pasted-text differences, not a file editor.
 // Keep repeated lines, original text, line numbers and final-newline
 // distinction. CRLF/LF/CR are logical line boundaries (Qt paste also
 // normalizes them). Whitespace folding is explicit and affects matching only.
 struct TextDiffOptions {bool ignore_edge_space=false;};
+struct TextDiffBlock {
+  size_t a_begin=0,a_end=0,b_begin=0,b_end=0; // zero-based half-open
+  bool edge_only=false;
+};
 struct TextDiffResult {
-  std::string full,changes,changed_spans,error;
+  std::string full,changes,changed_spans,block_list,error;
+  std::vector<TextDiffBlock> blocks;
+  bool block_over_limit=false;
   size_t span_pairs=0,span_unpaired=0,span_invalid=0;
   bool span_over_limit=false,span_formula_like=false;
   size_t a_rows=0,b_rows=0,equal=0,space_only=0,removed=0,added=0;
@@ -4339,6 +4349,29 @@ inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,co
   };
   const TableRow header={"判定","A行","A原文","A行末改行","B行","B原文","B行末改行"};
   if(!append(r.full,header,r.formula_like)||!append(r.changes,header,r.formula_like))return fail("output_limit");
+  // The same deterministic LCS alignment supplies atomic review blocks.
+  // Deletions and additions without a common intervening line are a
+  // single choice, never independently paired or reordered.
+  const TableRow block_header={"変更番号","種類","A開始位置","A行数","A原文",
+                              "B開始位置","B行数","B原文"};
+  auto block_text=[](const auto& rows,size_t start,size_t end){
+    std::string out;
+    for(size_t i=start;i<end;++i){out+=rows[i].value;if(rows[i].ended)out+='\n';}
+    return out;
+  };
+  auto add_block=[&](TextDiffBlock item){
+    r.blocks.push_back(item);
+    if(!r.block_over_limit&&!append(r.block_list,{
+      std::to_string(r.blocks.size()),item.edge_only?"前後空白差":"変更ブロック",
+      std::to_string(item.a_begin+1),std::to_string(item.a_end-item.a_begin),
+      block_text(*left,item.a_begin,item.a_end),
+      std::to_string(item.b_begin+1),std::to_string(item.b_end-item.b_begin),
+      block_text(*right,item.b_begin,item.b_end)},r.formula_like)){
+      r.block_list.clear();r.block_over_limit=true;
+    }
+  };
+  if(!append(r.block_list,block_header,r.formula_like))return fail("output_limit");
+  std::optional<TextDiffBlock> pending_block;
   const TableRow span_header={"判定","A行","A開始位置","A文字数","A変化範囲","A行末改行",
                               "B行","B開始位置","B文字数","B変化範囲","B行末改行"};
   auto span_append=[&](const TableRow& row){
@@ -4385,6 +4418,7 @@ inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,co
     span_append(row);
   };
   auto flush=[&]{
+    if(pending_block){add_block(*pending_block);pending_block.reset();}
     if(block.size()==2&&block[0][0]=="削除"&&block[1][0]=="追加")
       span_row(&block[0],&block[1],true);
     else for(const auto& row:block)
@@ -4393,6 +4427,7 @@ inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,co
   };
   size_t i=0,j=0;
   while(i<n||j<m){
+    const size_t a_start=i,b_start=j;
     TableRow row(7);bool changed;
     auto set_left=[&]{row[1]=std::to_string(i+1);row[2]=std::string((*left)[i].value);row[3]=(*left)[i].ended?"あり":"なし";++i;};
     auto set_right=[&]{row[4]=std::to_string(j+1);row[5]=std::string((*right)[j].value);row[6]=(*right)[j].ended?"あり":"なし";++j;};
@@ -4404,13 +4439,86 @@ inline TextDiffResult ComparePastedText(std::string_view a,std::string_view b,co
       row[0]="削除";changed=true;++r.removed;set_left();
     }else{row[0]="追加";changed=true;++r.added;set_right();}
     if(!append(r.full,row,r.formula_like)||(changed&&!append(r.changes,row,r.formula_like)))return fail("output_limit");
-    if(row[0]=="削除"||row[0]=="追加")block.push_back(std::move(row));
-    else{
+    if(row[0]=="削除"||row[0]=="追加"){
+      if(!pending_block)pending_block=TextDiffBlock{a_start,i,b_start,j,false};
+      else{pending_block->a_end=i;pending_block->b_end=j;}
+      block.push_back(std::move(row));
+    }else{
       flush();
-      if(changed)span_row(&row,&row,true);
+      if(changed){span_row(&row,&row,true);add_block({a_start,i,b_start,j,true});}
     }
   }
   flush();
+  return r;
+}
+
+// Produce a new draft from A plus only the selected whole differences
+// shown by the exact current comparison. No original edits, no patch
+// file, no implicit replacement, and no guessed line pairing.
+struct TextDiffSelectionResult {
+  std::string text,error;
+  size_t blocks=0,selected=0,kept=0;
+};
+inline TextDiffSelectionResult SelectTextDiff(std::string_view a,std::string_view b,
+    std::string_view selection,const TextDiffOptions& o={}){
+  TextDiffSelectionResult r;
+  auto fail=[](std::string e){TextDiffSelectionResult f;f.error=std::move(e);return f;};
+  const auto diff=ComparePastedText(a,b,o);
+  if(!diff.error.empty()||diff.block_over_limit)return fail("comparison");
+  const auto left=TextDiffLines(a),right=TextDiffLines(b);
+  if(!left||!right||!DiffScalarOffsets(a)||!DiffScalarOffsets(b))return fail("input");
+  r.blocks=diff.blocks.size();
+  if(selection.size()>8192)return fail("selection");
+  auto trim=[](std::string_view v){const auto start=v.find_first_not_of(" \t");
+    return start==v.npos?std::string_view{}:v.substr(start,v.find_last_not_of(" \t")-start+1);};
+  selection=trim(selection);std::set<size_t> chosen;
+  if(selection=="all"||selection=="全て"){
+    for(size_t i=1;i<=r.blocks;++i)chosen.insert(i);
+  }else if(!selection.empty()&&selection!="none"&&selection!="なし"){
+    auto number=[&](std::string_view v)->std::optional<size_t>{
+      v=trim(v);size_t n=0;
+      if(v.empty())return {};
+      const auto [p,ec]=std::from_chars(v.data(),v.data()+v.size(),n);
+      if(ec!=std::errc{}||p!=v.data()+v.size()||n<1||n>r.blocks)return {};
+      return n;
+    };
+    while(!selection.empty()){
+      const size_t comma=selection.find(',');const auto token=trim(selection.substr(0,comma));
+      const size_t dash=token.find('-');const auto first=number(token.substr(0,dash));
+      const auto last=dash==token.npos?first:number(token.substr(dash+1));
+      if(!first||!last||*first>*last)return fail("selection");
+      for(size_t id=*first;id<=*last;++id)chosen.insert(id);
+      if(comma==selection.npos)break;
+      selection.remove_prefix(comma+1);if(trim(selection).empty())return fail("selection");
+    }
+  }
+  bool terminated=true;
+  auto append=[&](const auto& rows,size_t start,size_t end){
+    if(start>end||end>rows.size())return false;
+    for(size_t i=start;i<end;++i){
+      if(!terminated)return false; // never fabricate a missing newline
+      const auto& row=rows[i];r.text+=row.value;
+      if(row.ended)r.text+='\n';
+      terminated=row.ended;
+      if(r.text.size()>524288)return false;
+    }
+    return true;
+  };
+  size_t a_cursor=0,b_cursor=0;
+  for(size_t i=0;i<diff.blocks.size();++i){
+    const auto& block=diff.blocks[i];
+    if(block.a_begin<a_cursor||block.b_begin<b_cursor||
+       block.a_begin-a_cursor!=block.b_begin-b_cursor||
+       !append(*left,a_cursor,block.a_begin))return fail("alignment");
+    const bool take=chosen.contains(i+1);
+    if(!(take?append(*right,block.b_begin,block.b_end):
+              append(*left,block.a_begin,block.a_end)))return fail("alignment");
+    a_cursor=block.a_end;b_cursor=block.b_end;
+  }
+  if(a_cursor>left->size()||b_cursor>right->size()||
+     left->size()-a_cursor!=right->size()-b_cursor||
+     !append(*left,a_cursor,left->size()))return fail("alignment");
+  r.selected=chosen.size();r.kept=r.blocks-r.selected;
   return r;
 }
 
@@ -10724,6 +10832,457 @@ inline DocumentReflowResult ReflowDocument(std::string_view input,const Document
     r.audit+='\n';r.audit+=std::to_string(i+1);r.audit+=join?"\t結合\t":"\t保持\t";r.audit+=reason;
     if(r.text.size()>524288||r.audit.size()>524288)return fail("limit");
   }
+  return r;
+}
+
+
+// Convert explicitly labeled, pasted text records to a table. No regex,
+// parsing of commands, remote/device reads, guessed record boundaries,
+// multiline reconstruction, or duplicate-value selection.
+struct RecordFieldsOptions {
+  int delimiter=0; // 0 colon, 1 full-width colon, 2 equals, 3 tab
+  bool marker_mode=false,strip_separator_space=false;
+  std::string marker;
+};
+struct RecordFieldsResult {
+  std::string table,field_audit,line_audit,error;
+  size_t records=0,fields=0,values=0,empty=0,missing=0,duplicate_fields=0,
+         duplicate_lines=0,unknown=0,unparsed=0,separators=0,error_row=0;
+  bool formula_like=false;
+};
+inline RecordFieldsResult ExtractRecordFields(std::string_view input,std::string_view field_list,
+                                              const RecordFieldsOptions& o={}){
+  RecordFieldsResult r;
+  auto fail=[](std::string reason,size_t row=0){RecordFieldsResult f;f.error=std::move(reason);f.error_row=row;return f;};
+  constexpr std::string_view delimiters[]={":","：","=","\t"};
+  if(o.delimiter<0||o.delimiter>3)return fail("区切り");
+  const auto delimiter=delimiters[o.delimiter];
+  const auto rows=TextDiffLines(input),labels=TextDiffLines(field_list);
+  if(!rows||!labels||rows->empty()||labels->empty()||field_list.size()>8192||
+     !DiffScalarOffsets(input)||!DiffScalarOffsets(field_list))return fail("入力・文字コード");
+  if(o.marker_mode&&(o.marker.empty()||o.marker.size()>256||o.marker.find_first_of("\r\n")!=o.marker.npos||
+      LedgerBlank(o.marker)||!DiffScalarOffsets(o.marker)||!TextDiffLines(o.marker)))return fail("レコード区切り");
+  std::vector<std::string> fields;
+  std::map<std::string,size_t> key_index;
+  for(size_t i=0;i<labels->size();++i){
+    const auto key=TextDiffKey((*labels)[i].value,true);
+    if(key.empty())continue;
+    if(key.size()>128||key.find(delimiter)!=key.npos||key.find('\t')!=key.npos||
+       LedgerBlank(key)||fields.size()==32||
+       !key_index.emplace(std::string(key),fields.size()).second)return fail("項目名",i+1);
+    fields.emplace_back(key);
+  }
+  if(fields.empty())return fail("項目名");
+  r.fields=fields.size();
+  auto append=[&](std::string& out,const TableRow& row){
+    if(!out.empty())out+='\n';
+    for(size_t k=0;k<row.size();++k){
+      if(k)out+='\t';const auto& v=row[k];const auto start=v.find_first_not_of(" \t\r\n");
+      r.formula_like|=start!=v.npos&&std::string_view("=+-@").find(v[start])!=v.npos;
+      const bool quoted=v.find_first_of("\t\r\n\"")!=v.npos;if(quoted)out+='"';
+      for(char c:v){if(c=='"')out+='"';out+=c;if(out.size()>1048576)return false;}
+      if(quoted)out+='"';if(out.size()>1048576)return false;
+    }return true;
+  };
+  TableRow header={"レコード","元開始行","元終了行"};
+  header.insert(header.end(),fields.begin(),fields.end());
+  if(!append(r.table,header)||!append(r.field_audit,{"レコード","項目","状態","出現数","元行","抽出値"})||
+     !append(r.line_audit,{"レコード","元行","状態","項目","抽出値","原文"}))return fail("容量");
+  struct Found{size_t line;std::string value;};
+  std::vector<std::vector<Found>> occurrences(fields.size());
+  struct Raw{size_t line;int field=-1;std::string label,value,raw;};
+  std::vector<Raw> raw;
+  size_t start=0,end=0;
+  auto flush=[&](){
+    if(raw.empty())return true;
+    ++r.records;const auto id=std::to_string(r.records);
+    TableRow row={id,std::to_string(start),std::to_string(end)};
+    for(size_t k=0;k<fields.size();++k){
+      auto& found=occurrences[k];std::string state,lines,value;
+      if(found.empty()){state="未記録";++r.missing;}
+      else if(found.size()>1){state="重複・不採用";++r.duplicate_fields;r.duplicate_lines+=found.size();}
+      else{value=found.front().value;if(value.empty()){state="記録あり・空欄";++r.empty;}else{state="記録あり";++r.values;}}
+      for(const auto& f:found){if(!lines.empty())lines+=',';lines+=std::to_string(f.line);}
+      row.push_back(value);
+      if(!append(r.field_audit,{id,fields[k],state,std::to_string(found.size()),lines,value}))return false;
+    }
+    if(!append(r.table,row))return false;
+    for(const auto& line:raw){
+      std::string state;
+      if(line.field==-2){state="未解析行";++r.unparsed;}
+      else if(line.field<0){state="未指定項目";++r.unknown;}
+      else if(occurrences[static_cast<size_t>(line.field)].size()>1)state="重複・不採用";
+      else state=line.value.empty()?"記録あり・空欄":"抽出";
+      if(!append(r.line_audit,{id,std::to_string(line.line),state,line.label,line.value,line.raw}))return false;
+    }
+    for(auto& found:occurrences)found.clear();raw.clear();start=end=0;return true;
+  };
+  for(size_t i=0;i<rows->size();++i){
+    const auto line=(*rows)[i].value;
+    const bool blank=LedgerBlank(line);
+    const bool split=o.marker_mode?line==o.marker:blank;
+    if(split){
+      if(!flush())return fail("容量",i+1);
+      ++r.separators;
+      if(!append(r.line_audit,{"",std::to_string(i+1),"区切り行","","",std::string(line)}))return fail("容量",i+1);
+      continue;
+    }
+    // In explicit-marker mode blank lines remain audited raw lines of
+    // the current record, never silently split or attach to a value.
+    if(start==0)start=i+1;end=i+1;
+    Raw entry{i+1,-2,{}, {},std::string(line)};
+    const auto pos=line.find(delimiter);
+    if(pos!=line.npos){
+      const auto key=TextDiffKey(line.substr(0,pos),true);
+      auto value=line.substr(pos+delimiter.size());
+      if(o.strip_separator_space&&value.starts_with(" "))value.remove_prefix(1);
+      if(!key.empty()&&!LedgerBlank(key)){
+        entry.label=std::string(key);entry.value=std::string(value);
+        const auto it=key_index.find(entry.label);
+        if(it!=key_index.end()){
+          entry.field=static_cast<int>(it->second);
+          occurrences[it->second].push_back({i+1,entry.value});
+        }else entry.field=-1;
+      }
+    }
+    raw.push_back(std::move(entry));
+  }
+  if(!flush())return fail("容量");
+  if(r.records==0)return fail("レコードなし");
+  return r;
+}
+
+// Compare dotted numeric version components in user-provided inventory.
+// Never ask a host for its version, infer an installation, or interpret a
+// vendor's non-numeric release naming as a numeric version.
+struct InventoryVersion {
+  std::array<std::string,4> part;
+  size_t precision=0;
+};
+inline std::optional<InventoryVersion> ParseInventoryVersion(std::string_view raw) {
+  raw=LedgerTrimAscii(raw);
+  if(raw.empty()||raw.size()>84)return std::nullopt;
+  InventoryVersion v;v.part.fill("0");
+  while(!raw.empty()){
+    if(v.precision==v.part.size())return std::nullopt;
+    const auto dot=raw.find('.');
+    const auto p=raw.substr(0,dot);
+    if(p.empty()||p.size()>20||!std::all_of(p.begin(),p.end(),[](char ch){return ch>='0'&&ch<='9';}))return std::nullopt;
+    const auto first=p.find_first_not_of('0');
+    v.part[v.precision++]=first==p.npos?"0":std::string(p.substr(first));
+    if(dot==raw.npos)break;
+    raw.remove_prefix(dot+1);if(raw.empty())return std::nullopt;
+  }
+  return v;
+}
+inline int CompareInventoryVersions(const InventoryVersion& a,const InventoryVersion& b){
+  for(size_t i=0;i<a.part.size();++i){
+    const auto& x=a.part[i];const auto& y=b.part[i];
+    if(x.size()!=y.size())return x.size()<y.size()?-1:1;
+    if(x!=y)return x<y?-1:1;
+  }
+  return 0;
+}
+struct VersionInventoryOptions{
+  bool csv=false,header=true,zero_pad=false;
+  size_t name_column=2,version_column=3;
+};
+struct VersionInventoryResult{
+  std::string all,issues,summary,error;
+  size_t rows=0,passed=0,older=0,newer=0,missing=0,invalid=0,precision=0,unlisted=0,
+         blank_name=0,unobserved=0,error_row=0;
+  bool formula_like=false;
+};
+inline VersionInventoryResult AuditVersionInventory(std::string_view input,std::string_view rules,
+                                                     const VersionInventoryOptions& o={}){
+  VersionInventoryResult r;
+  auto fail=[](std::string why,size_t row=0){VersionInventoryResult f;f.error=std::move(why);f.error_row=row;return f;};
+  if(input.size()>262144||rules.size()>262144||!DiffScalarOffsets(input)||!DiffScalarOffsets(rules))return fail("容量・文字コード");
+  const auto a=ParseTable(input,o.csv?',':'\t'),b=ParseTable(rules,'\t');
+  if(!a.error.empty())return fail("実績："+a.error);
+  if(!b.error.empty())return fail("基準："+b.error);
+  const size_t first=o.header?1:0,width=a.rows.front().size();
+  if(a.rows.size()<=first||!o.name_column||!o.version_column||o.name_column==o.version_column||
+      o.name_column>width||o.version_column>width)return fail("実績の列指定");
+  for(size_t i=0;i<a.rows.size();++i)if(a.rows[i].size()!=width)return fail("実績の列数",i+1);
+  struct Rule{std::string name,mode,target;InventoryVersion v;size_t row;std::array<size_t,6> counts{};};
+  std::vector<Rule> policies;std::map<std::string,size_t> ids;
+  for(size_t i=0;i<b.rows.size();++i){
+    const auto& row=b.rows[i];
+    if(row.size()!=3||LedgerBlank(row[0])||row[0].size()>512||
+        (row[1]!="="&&row[1]!=">="&&row[1]!="<="))return fail("基準の製品名・比較方法・版",i+1);
+    const auto v=ParseInventoryVersion(row[2]);
+    if(!v||!ids.emplace(row[0],policies.size()).second)return fail("基準の版形式または製品名重複",i+1);
+    policies.push_back({row[0],row[1],row[2],*v,i+1,{}});
+  }
+  constexpr size_t limit=1048576;
+  auto append=[&](std::string& dest,const TableRow& row){
+    if(!dest.empty())dest+='\n';
+    for(size_t c=0;c<row.size();++c){
+      if(c)dest+='\t';const auto& x=row[c];
+      auto vv=std::string_view(x);
+      while(!vv.empty()&&(vv.starts_with(" ")||vv.starts_with("\t")||vv.starts_with("\r")||vv.starts_with("\n")||vv.starts_with("　")))
+        vv.remove_prefix(vv.starts_with("　")?3:1);
+      r.formula_like|=!vv.empty()&&std::string_view("=+-@").find(vv.front())!=std::string_view::npos;
+      const bool quote=x.find_first_of("\t\r\n\"")!=x.npos;if(quote)dest+='"';
+      for(char ch:x){if(ch=='"')dest+='"';dest+=ch;if(dest.size()>limit)return false;}
+      if(quote)dest+='"';if(dest.size()>limit)return false;
+    }return true;
+  };
+  auto n=[](size_t x){return std::to_string(x);};
+  TableRow headings={"実績元レコード","判定","基準元レコード","比較方法","基準版"};
+  for(size_t c=0;c<width;++c)headings.push_back(o.header?a.rows.front()[c]:"元第"+n(c+1)+"列");
+  if(!append(r.all,headings)||!append(r.issues,headings)||
+     !append(r.summary,{"製品名","基準元レコード","比較方法","基準版","実績記録数","一致・範囲内","基準より古い","基準より新しい","版未記録","版形式未対応","桁数不一致","記録状態"}))return fail("容量");
+  for(size_t i=first;i<a.rows.size();++i){
+    const auto& row=a.rows[i];const auto& name=row[o.name_column-1];const auto& raw=row[o.version_column-1];
+    const auto found=ids.find(name);std::string status,ref,mode,target;bool passed=false;
+    ++r.rows;
+    if(LedgerBlank(name)){status="製品名未記録";++r.blank_name;}
+    else if(found==ids.end()){status="基準未登録";++r.unlisted;}
+    else{
+      auto& p=policies[found->second];ref=n(p.row);mode=p.mode;target=p.target;
+      if(LedgerBlank(raw)){status="版未記録";++r.missing;++p.counts[3];}
+      else if(const auto v=ParseInventoryVersion(raw);!v){status="版形式未対応";++r.invalid;++p.counts[4];}
+      else if(!o.zero_pad&&v->precision!=p.v.precision){status="桁数不一致・保留";++r.precision;++p.counts[5];}
+      else{
+        const int cmp=CompareInventoryVersions(*v,p.v);
+        if(cmp==0||(p.mode==">="&&cmp>0)||(p.mode=="<="&&cmp<0)){
+          status="基準内";++r.passed;++p.counts[0];passed=true;
+        }else if(cmp<0){status="基準より古い";++r.older;++p.counts[1];}
+        else{status="基準より新しい";++r.newer;++p.counts[2];}
+      }
+    }
+    TableRow out={n(i+1),status,ref,mode,target};out.insert(out.end(),row.begin(),row.end());
+    if(!append(r.all,out)||(!passed&&!append(r.issues,out)))return fail("容量",i+1);
+  }
+  for(const auto& p:policies){
+    size_t total=0;for(auto c:p.counts)total+=c;
+    if(!total)++r.unobserved;
+    TableRow row={p.name,n(p.row),p.mode,p.target,n(total)};
+    for(auto c:p.counts)row.push_back(n(c));
+    row.push_back(total?"記録あり":"実績記録なし");
+    if(!append(r.summary,row))return fail("容量",p.row);
+  }
+  return r;
+}
+
+// Exact decimal byte calculations from pasted values, never measurement
+// of a file, filesystem or live NAS. Six fractional digits retained from
+// input. Decimal TB and binary TiB are distinct; no implicit unit guessing.
+struct CapacityUnit{std::string_view label;uint64_t factor;};
+inline constexpr CapacityUnit kCapacityUnits[]={
+    {"B",1},{"KB",1000},{"MB",1000000},{"GB",1000000000},{"TB",1000000000000ULL},
+    {"PB",1000000000000000ULL},{"KiB",1024},{"MiB",1048576},{"GiB",1073741824},
+    {"TiB",1099511627776ULL},{"PiB",1125899906842624ULL}};
+inline const CapacityUnit* CapacityUnitFor(std::string_view s){
+  if(s=="kB")s="KB";
+  for(const auto& u:kCapacityUnits)if(s==u.label)return &u;
+  return nullptr;
+}
+inline std::optional<GroupDecimal> ParseCapacityMagnitude(std::string_view raw){
+  raw=LedgerTrimAscii(raw);
+  if(raw.empty()||raw.size()>36)return std::nullopt;
+  const auto dot=raw.find('.');
+  const auto whole=raw.substr(0,dot);
+  const auto fraction=dot==raw.npos?std::string_view{}:raw.substr(dot+1);
+  if(whole.empty()||(dot!=raw.npos&&fraction.empty())||fraction.size()>6||
+      !std::all_of(fraction.begin(),fraction.end(),[](char c){return c>='0'&&c<='9';}))return std::nullopt;
+  std::string digits;
+  size_t start=0;bool comma=whole.find(',')!=whole.npos;
+  for(;;){
+    const auto next=whole.find(',',start);auto part=whole.substr(start,next==whole.npos?whole.npos:next-start);
+    if(part.empty()||(comma&&((start==0&&part.size()>3)||(start!=0&&part.size()!=3)))||
+      !std::all_of(part.begin(),part.end(),[](char c){return c>='0'&&c<='9';}))return std::nullopt;
+    digits.append(part);
+    if(next==whole.npos)break;
+    start=next+1;
+  }
+  if(digits.size()>20)return std::nullopt;
+  if(dot!=raw.npos){digits+='.';digits+=fraction;}
+  return GroupDecimalParse(digits);
+}
+inline GroupDecimal CapacityMultiply(const GroupDecimal& n,uint64_t factor){
+  // factor <= 2^50; nine times factor plus carry fits uint64.
+  std::string rev;uint64_t carry=0;
+  for(auto it=n.digits.rbegin();it!=n.digits.rend();++it){
+    const uint64_t v=static_cast<uint64_t>(*it-'0')*factor+carry;
+    rev+=static_cast<char>('0'+v%10);carry=v/10;
+  }
+  while(carry){rev+=static_cast<char>('0'+carry%10);carry/=10;}
+  while(rev.size()>1&&rev.back()=='0')rev.pop_back();
+  std::reverse(rev.begin(),rev.end());
+  return {false,std::move(rev)};
+}
+inline std::pair<GroupDecimal,bool> CapacityDivide(const GroupDecimal& n,uint64_t factor){
+  // Divide scaled integer digits. Half-up to six decimal places, and keep
+  // the remainder flag so a rounded display is never called exact.
+  std::string digits;uint64_t rem=0;
+  for(char ch:n.digits){const uint64_t v=rem*10+static_cast<uint64_t>(ch-'0');
+    digits+=static_cast<char>('0'+v/factor);rem=v%factor;}
+  const auto first=digits.find_first_not_of('0');
+  GroupDecimal q{false,first==digits.npos?"0":digits.substr(first)};
+  if(rem*2>=factor)q=GroupAdd(q,{false,"1"});
+  return {std::move(q),rem!=0};
+}
+struct CapacityValue{std::string status,unit;std::optional<GroupDecimal> bytes;};
+inline CapacityValue ParseCapacityValue(std::string_view raw,std::string_view default_unit){
+  if(LedgerBlank(raw))return {"未記録","",{}};
+  const auto cell=LedgerTrimAscii(raw);
+  size_t cut=cell.size();
+  while(cut>0&&((cell[cut-1]>='A'&&cell[cut-1]<='Z')||(cell[cut-1]>='a'&&cell[cut-1]<='z')))--cut;
+  const auto suffix=cell.substr(cut);
+  const auto number=LedgerTrimAscii(cell.substr(0,cut));
+  const auto value=ParseCapacityMagnitude(number);
+  if(!value)return {"数値形式未対応",std::string(suffix),{}};
+  if(suffix.empty()&&default_unit.empty())return {"単位未指定","",{}};
+  const auto* unit=CapacityUnitFor(suffix.empty()?default_unit:suffix);
+  if(!unit)return {"単位未対応",std::string(suffix),{}};
+  return {suffix.empty()?"指定単位で換算":"換算",std::string(unit->label),CapacityMultiply(*value,unit->factor)};
+}
+struct CapacityNormalizeOptions{
+  bool csv=false,header=true;
+  size_t column=2,group=0;
+  std::string default_unit,target_unit="GB";
+};
+struct CapacityNormalizeResult{
+  std::string all,issues,summary,error;
+  size_t rows=0,converted=0,defaulted=0,missing=0,unit_missing=0,invalid=0,fractional=0,rounded=0,groups=0,error_row=0;
+  bool formula_like=false;
+};
+inline CapacityNormalizeResult NormalizeCapacityTable(std::string_view source,const CapacityNormalizeOptions& o={}){
+  CapacityNormalizeResult r;
+  auto fail=[](std::string reason,size_t row=0){CapacityNormalizeResult f;f.error=std::move(reason);f.error_row=row;return f;};
+  const auto* target=CapacityUnitFor(o.target_unit);
+  if(!target||(!o.default_unit.empty()&&!CapacityUnitFor(o.default_unit)))return fail("単位指定");
+  if(source.size()>262144||!DiffScalarOffsets(source))return fail("容量・文字コード");
+  const auto data=ParseTable(source,o.csv?',':'\t');
+  if(!data.error.empty())return fail(data.error);
+  const size_t first=o.header?1:0,width=data.rows.front().size();
+  if(data.rows.size()<=first||!o.column||o.column>width||o.group>width||o.column==o.group)return fail("列指定");
+  for(size_t i=0;i<data.rows.size();++i)if(data.rows[i].size()!=width)return fail("列数",i+1);
+  auto append=[&](std::string& dst,const TableRow& row){
+    if(!dst.empty())dst+='\n';
+    for(size_t i=0;i<row.size();++i){
+      if(i)dst+='\t';const auto& x=row[i];auto v=std::string_view(x);
+      while(!v.empty()&&(v.starts_with(" ")||v.starts_with("\t")||v.starts_with("\r")||v.starts_with("\n")||v.starts_with("　")))v.remove_prefix(v.starts_with("　")?3:1);
+      r.formula_like|=!v.empty()&&std::string_view("=+-@").find(v.front())!=std::string_view::npos;
+      const bool q=x.find_first_of("\t\r\n\"")!=x.npos;if(q)dst+='"';
+      for(char ch:x){if(ch=='"')dst+='"';dst+=ch;if(dst.size()>1048576)return false;}
+      if(q)dst+='"';if(dst.size()>1048576)return false;
+    }return true;
+  };
+  const auto n=[](size_t v){return std::to_string(v);};
+  const std::string target_label="換算("+std::string(target->label)+")";
+  TableRow headings={"元レコード","状態","適用単位","計算バイト数",target_label,"換算値丸め","端数バイト"};
+  for(size_t i=0;i<width;++i)headings.push_back(o.header?data.rows.front()[i]:"元第"+n(i+1)+"列");
+  if(!append(r.all,headings)||!append(r.issues,headings)||
+    !append(r.summary,{"区分","分類","実績記録数","換算できた行","未記録・未対応","指定単位使用","計算バイト合計",std::string(target->label)+"換算合計","合計丸め","端数バイト行"}))return fail("出力容量");
+  struct Aggregate{size_t rows=0,valid=0,defaulted=0,fractional=0;GroupDecimal total;};
+  Aggregate overall;std::map<std::string,Aggregate> groups;
+  for(size_t i=first;i<data.rows.size();++i){
+    const auto& row=data.rows[i];const auto v=ParseCapacityValue(row[o.column-1],o.default_unit);
+    ++r.rows;std::string group=o.group?row[o.group-1]:"";
+    const bool group_blank=o.group&&LedgerBlank(group);
+    // Blank groups remain distinct from any named group (including a
+    // literal name equal to the displayed Japanese state).
+    Aggregate* g=o.group?&groups[group_blank?std::string():group]:nullptr;
+    ++overall.rows;if(g)++g->rows;
+    std::string bytes,converted,round,fractional;
+    if(v.bytes){
+      ++r.converted;bytes=GroupFormat(*v.bytes);
+      auto [unit_value,rounded]=CapacityDivide(*v.bytes,target->factor);
+      converted=GroupFormat(unit_value);round=rounded?"小数6桁丸め":"なし";if(rounded)++r.rounded;
+      const bool has_fraction=bytes.find('.')!=bytes.npos;
+      if(has_fraction){fractional="端数あり・計算値";++r.fractional;}
+      const bool def=v.status=="指定単位で換算";if(def)++r.defaulted;
+      for(auto* p:{&overall,g})if(p){++p->valid;p->defaulted+=def;p->fractional+=has_fraction;p->total=GroupAdd(p->total,*v.bytes);}
+    }else if(v.status=="未記録")++r.missing;
+    else if(v.status=="単位未指定")++r.unit_missing;
+    else ++r.invalid;
+    TableRow out={n(i+1),v.status,v.unit,bytes,converted,round,fractional};
+    out.insert(out.end(),row.begin(),row.end());
+    if(!append(r.all,out)||((!v.bytes||!fractional.empty())&&!append(r.issues,out)))return fail("出力容量",i+1);
+  }
+  auto summary_row=[&](const std::string& role,const std::string& name,const Aggregate& g){
+    auto [v,rounded]=CapacityDivide(g.total,target->factor);
+    return append(r.summary,{role,name,n(g.rows),n(g.valid),n(g.rows-g.valid),n(g.defaulted),
+      g.valid?GroupFormat(g.total):"",g.valid?GroupFormat(v):"",g.valid?(rounded?"小数6桁丸め":"なし"):"",n(g.fractional)});
+  };
+  if(!summary_row("全記録","",overall))return fail("出力容量");
+  for(const auto& [name,g]:groups)if(!summary_row(name.empty()?"分類未記録":"分類",name,g))return fail("出力容量");
+  r.groups=groups.size();return r;
+}
+
+// Audit pasted text without silently normalizing identifiers, Japanese or
+// emoji. Only user-selected, reversible categories are transformed.
+struct UnicodeAuditOptions {
+  bool ascii_width=false,space_width=false,strip_zero_width=false,strip_trailing_ascii_space=false;
+};
+struct UnicodeAuditResult {
+  std::string text,audit,summary,error;
+  size_t scalars=0,lines=0,findings=0,changed=0,affected_lines=0,protected_count=0;
+};
+inline std::string UnicodeCodePoint(char32_t cp){
+  static constexpr char digits[]="0123456789ABCDEF";
+  std::string text;
+  do{text+=digits[cp&15];cp>>=4;}while(cp);
+  while(text.size()<4)text+='0';
+  std::reverse(text.begin(),text.end());return "U+"+text;
+}
+inline UnicodeAuditResult AuditUnicodeText(std::string_view source,const UnicodeAuditOptions& o={}){
+  UnicodeAuditResult r;
+  auto fail=[](std::string reason){UnicodeAuditResult f;f.error=std::move(reason);return f;};
+  if(source.size()>262144)return fail("入力容量");
+  const auto offsets=DiffScalarOffsets(source);
+  if(!offsets)return fail("UTF-8形式");
+  r.scalars=offsets->size()-1;r.lines=source.empty()?0:1;
+  r.audit="行\t文字位置\tUTF-8バイト位置\tコードポイント\t分類\t扱い";
+  r.summary="分類\t検出数\t変更数";
+  std::map<std::string,std::pair<size_t,size_t>> totals;
+  std::set<size_t> affected;
+  enum class Kind{None,Width,Space,Zero,Trailing,Protect};
+  size_t line=1,column=1,space_end=0;bool prev_cr=false;
+  for(size_t i=0;i<r.scalars;++i){
+    const auto at=(*offsets)[i],end=(*offsets)[i+1];
+    const auto glyph=source.substr(at,end-at);const auto cp=TermScalar(glyph);
+    std::string_view name;Kind kind=Kind::None;
+    if(cp>=0xff01&&cp<=0xff5e){name="全角ASCII";kind=Kind::Width;}
+    else if(cp==0x3000){name="全角空白";kind=Kind::Space;}
+    else if(cp==0xa0||cp==0x202f||cp==0x2007){name="改行しない空白";kind=Kind::Space;}
+    else if(cp==0x200b||cp==0xfeff){name=cp==0x200b?"ゼロ幅空白":"BOM／ゼロ幅空白";kind=Kind::Zero;}
+    else if(cp==0x20){
+      // A single forward span recognizes trailing ASCII spaces without
+      // counting tabs (which may be table delimiters) as safe to remove.
+      if(at>=space_end){const auto after=source.find_first_not_of(' ',end);space_end=after==source.npos?source.size():after;}
+      if(space_end==source.size()||source[space_end]=='\r'||source[space_end]=='\n'){name="行末半角空白";kind=Kind::Trailing;}
+    }else if(cp==0x200c||cp==0x200d||cp==0x2060){name="結合・単語制御";kind=Kind::Protect;}
+    else if((cp>=0x202a&&cp<=0x202e)||(cp>=0x2066&&cp<=0x2069)||cp==0x200e||cp==0x200f||cp==0x061c){name="方向制御";kind=Kind::Protect;}
+    else if((cp>=0xfe00&&cp<=0xfe0f)||(cp>=0xe0100&&cp<=0xe01ef)){name="異体字・絵文字セレクタ";kind=Kind::Protect;}
+    else if(cp==0xad||cp==0x180e||cp==0x2028||cp==0x2029||(cp>=0x2000&&cp<=0x200a)||cp==0x205f){name="特殊空白・書式";kind=Kind::Protect;}
+    else if((cp<0x20&&cp!='\r'&&cp!='\n'&&cp!='\t')||(cp>=0x7f&&cp<=0x9f)){name="制御文字";kind=Kind::Protect;}
+    bool change=false;
+    switch(kind){
+      case Kind::Width:change=o.ascii_width;if(change)r.text+=static_cast<char>(cp-0xfee0);break;
+      case Kind::Space:change=o.space_width;if(change)r.text+=' ';break;
+      case Kind::Zero:change=o.strip_zero_width;break;
+      case Kind::Trailing:change=o.strip_trailing_ascii_space;break;
+      default:break;
+    }
+    if(!change)r.text+=glyph;
+    if(kind!=Kind::None){
+      ++r.findings;affected.insert(line);auto& t=totals[std::string(name)];++t.first;
+      if(change){++r.changed;++t.second;}
+      if(kind==Kind::Protect)++r.protected_count;
+      r.audit+='\n'+std::to_string(line)+'\t'+std::to_string(column)+'\t'+std::to_string(at+1)+'\t'+UnicodeCodePoint(cp)+'\t'+std::string(name)+'\t'+(change?"変更":kind==Kind::Protect?"保護・確認":"保持");
+      if(r.audit.size()>1048576)return fail("点検結果容量（入力を分割）");
+    }
+    if(cp=='\r'){++line;column=1;prev_cr=true;}
+    else if(cp=='\n'){if(!prev_cr)++line;column=1;prev_cr=false;}
+    else{++column;prev_cr=false;}
+  }
+  r.lines=source.empty()?0:line;r.affected_lines=affected.size();
+  for(const auto& [name,count]:totals)r.summary+='\n'+name+'\t'+std::to_string(count.first)+'\t'+std::to_string(count.second);
   return r;
 }
 

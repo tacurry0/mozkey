@@ -462,7 +462,117 @@ MissingWorkStem RepairMissingWorkStem(View key, LookupBudget& lookup) {
 // One internal missing/repeated/adjacent swapped kana only; preserve the
 // first and last two kana. Keep negation/tense and the native lexical stem.
 // This is a family of grammatical endings, not word-specific replacements.
+// Casual endings are linguistically less constrained than business
+// auxiliaries. A dropped kana can be intentional (e.g. みてれる).
+// Accept only a single repeated interior kana, preserving the two
+// leading/trailing anchors and every other kana.
+constexpr View kChatRequestEndings[] = {
+    "おいてくれないかな",
+    "おいてくれるかな",
+    "おいてくれるとたすかります",
+    "おいてもらえないかな",
+    "おいてもらえますか",
+    "おいてもらえませんか",
+    "おいてもらえるかな",
+    "おいてもらってもいいですか",
+    "からでもいいですか",
+    "からでもだいじょうぶですか",
+    "くれたらうれしいです",
+    "くれないかな",
+    "くれるかな",
+    "くれるとありがたいです",
+    "みてくれないかな",
+    "みてくれるかな",
+    "みてくれるとたすかります",
+    "みてもらえないかな",
+    "みてもらえますか",
+    "みてもらえませんか",
+    "みてもらえるかな",
+    "もらえたらうれしいです",
+    "もらえないかな",
+    "もらえるかな",
+    "もらえるとありがたいです",
+    "もらってからでいいですか",
+    "もらってからでだいじょうぶですか",
+    "もらってもいいかな",
+    "もらってもいいですか",
+    "もらってもだいじょうぶですか",
+};
+bool IsChatRequestEnding(View target) {
+  return std::binary_search(std::begin(kChatRequestEndings),
+                            std::end(kChatRequestEndings),target);
+}
+bool RepeatedChatKana(View typed,View target) {
+  if(target.size()<5*kKana||typed.size()!=target.size()+kKana)return false;
+  for(size_t i=2*kKana;i+2*kKana<target.size();i+=kKana){
+    if(typed.substr(0,i+kKana)==target.substr(0,i+kKana)&&
+       typed.substr(i+kKana,kKana)==target.substr(i,kKana)&&
+       typed.substr(i+2*kKana)==target.substr(i+kKana))return true;
+  }
+  return false;
+}
+// Productive business report stance, not sentence-specific replacements.
+// Quoted state, reporter, polarity and tense are separate exact anchors.
+// Only a repeated or adjacent-transposed interior kana in the reporter
+// is eligible; do not repair an ambiguous changed proposition.
+constexpr View kPerceptionRoots[]={"にんしきして","りかいして","はあくして",
+    "そうていして","しょうちして","よそくして"};
+constexpr View kPerceptionTails[]={"います","おります","いました","おりました",
+    "いません","おりません"};
+size_t PerceptionStart(View target){
+  const size_t quote=target.find("と");
+  if(quote==View::npos)return View::npos;
+  const size_t at=quote+kKana;
+  const View body=target.substr(at);
+  for(View root:kPerceptionRoots)if(body.starts_with(root))
+    for(View end:kPerceptionTails)if(body.substr(root.size())==end)return at;
+  return View::npos;
+}
+bool IsPerceptionEnding(View target){return PerceptionStart(target)!=View::npos;}
+bool PerceptionEdit(View typed,View target){
+  const size_t at=PerceptionStart(target);
+  if(at==View::npos||!typed.starts_with(target.substr(0,at+kKana))||
+      !typed.ends_with(target.substr(target.size()-2*kKana)))return false;
+  for(size_t pos=at+kKana;pos+2*kKana<target.size();pos+=kKana){
+    if(typed.size()==target.size()+kKana&&
+       typed.substr(0,pos+kKana)==target.substr(0,pos+kKana)&&
+       typed.substr(pos+kKana,kKana)==target.substr(pos,kKana)&&
+       typed.substr(pos+2*kKana)==target.substr(pos+kKana))return true;
+    if(typed.size()==target.size()&&pos+3*kKana<=target.size()&&
+       target.substr(pos,kKana)!=target.substr(pos+kKana,kKana)&&
+       typed.substr(0,pos)==target.substr(0,pos)&&
+       typed.substr(pos,kKana)==target.substr(pos+kKana,kKana)&&
+       typed.substr(pos+kKana,kKana)==target.substr(pos,kKana)&&
+       typed.substr(pos+2*kKana)==target.substr(pos+2*kKana))return true;
+  }
+  return false;
+}
+#define REKEY_PERCEPTION_INFLECT(X,P,S,R,V) \
+  X(P,S,R,V,"います") X(P,S,R,V,"おります") \
+  X(P,S,R,V,"いました") X(P,S,R,V,"おりました") \
+  X(P,S,R,V,"いません") X(P,S,R,V,"おりません")
+#define REKEY_PERCEPTION_SET(X,P,S) \
+  REKEY_PERCEPTION_INFLECT(X,P,S,"にんしきして","認識して") \
+  REKEY_PERCEPTION_INFLECT(X,P,S,"りかいして","理解して") \
+  REKEY_PERCEPTION_INFLECT(X,P,S,"はあくして","把握して") \
+  REKEY_PERCEPTION_INFLECT(X,P,S,"そうていして","想定して") \
+  REKEY_PERCEPTION_INFLECT(X,P,S,"しょうちして","承知して") \
+  REKEY_PERCEPTION_INFLECT(X,P,S,"よそくして","予測して")
+#define REKEY_PERCEPTION_PAIR(P,S,R,V,E) {P "と" R E,S "と" V E},
+#define REKEY_PERCEPTION_TE(P,S,R,V,E) {P "と" R E,P "と" R E},
+#define REKEY_PERCEPTION_VIEW(P,S,R,V,E) P "と" R E,
+constexpr Pair kPerceptionActionEndings[] = {
+    REKEY_PERCEPTION_SET(REKEY_PERCEPTION_PAIR,"する","する")
+    REKEY_PERCEPTION_SET(REKEY_PERCEPTION_PAIR,"した","した")
+    REKEY_PERCEPTION_SET(REKEY_PERCEPTION_PAIR,"しない","しない")
+    REKEY_PERCEPTION_SET(REKEY_PERCEPTION_PAIR,"しなかった","しなかった")
+    REKEY_PERCEPTION_SET(REKEY_PERCEPTION_PAIR,"している","している")
+    REKEY_PERCEPTION_SET(REKEY_PERCEPTION_PAIR,"していた","していた")
+    REKEY_PERCEPTION_SET(REKEY_PERCEPTION_PAIR,"していない","していない")
+    REKEY_PERCEPTION_SET(REKEY_PERCEPTION_PAIR,"していなかった","していなかった")
+};
 constexpr Pair kLongAuxiliaryEndings[] = {
+
       {"していただけますか", "していただけますか"},
       {"していただけませんか", "していただけませんか"},
       {"していただきました", "していただきました"},
@@ -631,6 +741,38 @@ constexpr Pair kLongAuxiliaryEndings[] = {
       {"いただきありがとうございます", "いただきありがとうございます"},
       {"くださりありがとうございます", "くださりありがとうございます"},
       {"くださいますようおねがいいたします", "くださいますようお願いいたします"},
+      // Complete chat requests, permission and follow-up clauses.
+      {"してもらえるかな","してもらえるかな"},
+      {"してもらえないかな","してもらえないかな"},
+      {"してくれるかな","してくれるかな"},
+      {"してくれないかな","してくれないかな"},
+      {"してもらってもいいかな","してもらってもいいかな"},
+      {"してもらってもいいですか","してもらってもいいですか"},
+      {"してもらってもだいじょうぶですか","してもらってもだいじょうぶですか"},
+      {"しておいてもらえるかな","しておいてもらえるかな"},
+      {"しておいてもらえないかな","しておいてもらえないかな"},
+      {"しておいてくれるかな","しておいてくれるかな"},
+      {"しておいてくれないかな","しておいてくれないかな"},
+      {"しておいてもらえますか","しておいてもらえますか"},
+      {"しておいてもらえませんか","しておいてもらえませんか"},
+      {"しておいてもらってもいいですか","しておいてもらってもいいですか"},
+      {"してみてもらえるかな","してみてもらえるかな"},
+      {"してみてもらえないかな","してみてもらえないかな"},
+      {"してみてくれるかな","してみてくれるかな"},
+      {"してみてくれないかな","してみてくれないかな"},
+      {"してみてもらえますか","してみてもらえますか"},
+      {"してみてもらえませんか","してみてもらえませんか"},
+      {"してもらえたらうれしいです","してもらえたらうれしいです"},
+      {"してくれたらうれしいです","してくれたらうれしいです"},
+      {"してもらえるとありがたいです","してもらえるとありがたいです"},
+      {"してくれるとありがたいです","してくれるとありがたいです"},
+      {"してもらってからでいいですか","してもらってからでいいですか"},
+      {"してもらってからでだいじょうぶですか","してもらってからでだいじょうぶですか"},
+      {"しておいてくれるとたすかります","しておいてくれるとたすかります"},
+      {"してみてくれるとたすかります","してみてくれるとたすかります"},
+      {"してからでもいいですか","してからでもいいですか"},
+      {"してからでもだいじょうぶですか","してからでもだいじょうぶですか"},
+
 };
 
 // In an otherwise exact, complete grammatical ending, tolerate only these
@@ -872,6 +1014,45 @@ bool OmissionBeforeFormalClosing(View typed,View target) {
   return proofs==1;
 }
 
+struct PerceptionActionResult{
+  bool handled=false;
+  std::optional<Suggestion> suggestion;
+};
+PerceptionActionResult RepairPerceptionAction(View key,View native_top,LookupBudget& lookup){
+  if(key.find("と")==View::npos)return {};
+  View action=key;bool after_object=false;
+  const size_t marker=key.find("を");
+  if(marker!=View::npos){
+    if(marker<2*kKana||key.find("を",marker+kKana)!=View::npos||native_top.empty())return {};
+    action=key.substr(marker+kKana);after_object=true;
+  }
+  Choice choice;
+  for(const auto& [tail,surface]:kPerceptionActionEndings){
+    if(action.size()>=tail.size()+3*kKana&&action.ends_with(tail)){
+      const auto* stem=lookup.Get(action.substr(0,action.size()-tail.size()));
+      if(stem&&stem->known)return {true,{}};
+    }
+    for(size_t length:{tail.size(),tail.size()+kKana}){
+      if(action.size()<length+3*kKana)continue;
+      const View typed=action.substr(action.size()-length);
+      if(!PerceptionEdit(typed,tail))continue;
+      const auto* stem=lookup.Get(action.substr(0,action.size()-length));
+      if(!stem||stem->surface.empty()||stem->cost>4200)continue;
+      if(after_object){
+        if(!native_top.starts_with(stem->surface))continue;
+        const auto inflection=native_top.substr(stem->surface.size());
+        if(!inflection.empty()&&(!IsKana(inflection)||!typed.starts_with(inflection)))continue;
+      }
+      const auto prefix=std::string(stem->surface).append(tail.substr(0,2*kKana));
+      choice.Offer(2,std::string(stem->surface).append(surface),true,prefix);
+    }
+  }
+  if(choice.ambiguous)return {true,{}};
+  if(choice.surface.empty())return {};
+  return {true,Suggestion{Kind::kReading,std::move(choice.surface),after_object,
+       choice.ConfidentPreview(),std::move(choice.preview_prefix)}};
+}
+
 std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
                                                LookupBudget& lookup) {
   // Never rewrite already-complete legitimate endings, even if another
@@ -887,6 +1068,8 @@ std::optional<Suggestion> RepairLongAuxiliary(View key, View native_top,
         if (action.size() < size + 3*kKana) continue;
         const auto typed = action.substr(action.size()-size);
         if (!typed.starts_with(tail.substr(0,2*kKana))) continue;
+        if(tail.starts_with("して") && IsChatRequestEnding(tail.substr(2*kKana)) &&
+           !RepeatedChatKana(typed.substr(2*kKana),tail.substr(2*kKana)))continue;
         const int closing_cost = FormalClosingEdit(typed,tail);
         const int ordinary_cost = EditCost(typed,tail,false);
         const bool ordinary = typed.ends_with(tail.substr(tail.size()-2*kKana)) &&
@@ -1098,6 +1281,120 @@ std::optional<Suggestion> RepairObjectLexical(View key, View native_top,
   if(ordinary.empty())return std::nullopt;
   return Suggestion{Kind::kReading,std::move(ordinary)+std::string(exact->surface),
                     /*after_object=*/true,/*reversible_live_preview=*/false};
+}
+
+// Complete business phrases are opt-in prediction candidates, never
+// corrections or automatic live overlays. A mistyped unfinished prefix
+// may contain one repeated or adjacent-transposed internal kana; two
+// unchanged opening and closing kana and two *untyped* final kana remain.
+constexpr Pair kWorkPredictionPhrases[]={
+    {"おそれいりますが","恐れ入りますが"},
+    {"おてすうをおかけいたしますが","お手数をおかけいたしますが"},
+    {"おいそがしいところもうしわけありません","お忙しいところ申し訳ありません"},
+    {"おてすうですがごかくにんください","お手数ですがご確認ください"},
+    {"ごかくにんのほどよろしくおねがいします","ご確認のほどよろしくお願いします"},
+    {"ごれんらくありがとうございます","ご連絡ありがとうございます"},
+    {"ごへんしんありがとうございます","ご返信ありがとうございます"},
+    {"ごたいおういただきありがとうございます","ご対応いただきありがとうございます"},
+    {"ごきょうりょくありがとうございます","ご協力ありがとうございます"},
+    {"ごかくにんありがとうございます","ご確認ありがとうございます"},
+    {"いじょうよろしくおねがいします","以上、よろしくお願いします"},
+    {"とりいそぎごれんらくいたします","取り急ぎご連絡いたします"},
+    {"またあらためてごれんらくいたします","また改めてご連絡いたします"},
+    {"かくにんごあらためてごれんらくいたします","確認後、改めてご連絡いたします"},
+    {"ごふめいなてんがございましたらおしらせください","ご不明な点がございましたらお知らせください"},
+    {"おまたせしてもうしわけありません","お待たせして申し訳ありません"},
+    {"おいそがしいところありがとうございます","お忙しいところありがとうございます"},
+    {"ひきつづきよろしくおねがいいたします","引き続きよろしくお願いいたします"},
+    {"ぶじにとどきましたでしょうか","無事に届きましたでしょうか"},
+    {"おりかえしごれんらくいたします","折り返しご連絡いたします"},
+    {"ごぞんじでしたらおしえてください","ご存じでしたら教えてください"},
+    {"おてすうをおかけしてもうしわけありません","お手数をおかけして申し訳ありません"},
+    {"しばらくおまちいただけますでしょうか","しばらくお待ちいただけますでしょうか"},
+    {"ごけんとうのほどよろしくおねがいします","ご検討のほどよろしくお願いします"},
+};
+// Unlike EditCost this cannot turn the supplied reading into a completed
+// word: the target must have at least two further kana. Do not guess
+// substitutions, omissions, changed polarity, endings or short prefixes.
+bool MistypedCompletionPrefix(View typed,View full){
+  if(typed.size()<6*kKana||typed.size()>96||full.starts_with(typed))return false;
+  for(int extra:{0,1}){
+    const size_t n=typed.size()-extra*kKana;
+    if(n<5*kKana||full.size()<n+2*kKana)continue;
+    const auto prefix=full.substr(0,n);
+    if(!typed.starts_with(prefix.substr(0,2*kKana))||
+       !typed.ends_with(prefix.substr(n-2*kKana)))continue;
+    for(size_t pos=2*kKana;pos+2*kKana<n;pos+=kKana){
+      if(extra&&typed.substr(0,pos+kKana)==prefix.substr(0,pos+kKana)&&
+         typed.substr(pos+kKana,kKana)==prefix.substr(pos,kKana)&&
+         typed.substr(pos+2*kKana)==prefix.substr(pos+kKana))return true;
+      if(!extra&&pos+4*kKana<=n&&prefix.substr(pos,kKana)!=prefix.substr(pos+kKana,kKana)&&
+         typed.substr(0,pos)==prefix.substr(0,pos)&&typed.substr(pos,kKana)==prefix.substr(pos+kKana,kKana)&&
+         typed.substr(pos+kKana,kKana)==prefix.substr(pos,kKana)&&typed.substr(pos+2*kKana)==prefix.substr(pos+2*kKana))return true;
+    }
+  }
+  return false;
+}
+std::optional<Suggestion> CompleteWorkPrefix(View key,LookupBudget& lookup){
+  if(key.size()<4*kKana||key.size()>144)return std::nullopt;
+  // Prefer a unique, exact prefix of a newly supported standard phrase.
+  // Protect exact/partial native input from the older fixed family too.
+  std::optional<std::string> exact;
+  bool exact_ambiguous=false,valid_complete=false;
+  auto exact_phrase=[&](const Pair& p,bool allow){
+    if(key==p.key)valid_complete=true;
+    if(!allow||key.size()+kKana>p.key.size()||!p.key.starts_with(key))return;
+    if(exact&&*exact!=p.surface)exact_ambiguous=true;
+    else exact=std::string(p.surface);
+  };
+  for(const auto& p:kExpressions)exact_phrase(p,false);
+  for(const auto& p:kWorkPredictionPhrases)exact_phrase(p,true);
+  if(valid_complete||exact_ambiguous)return std::nullopt;
+  if(exact)return Suggestion{Kind::kCompletion,std::move(*exact)};
+  bool protected_prefix=false,ambiguous=false;
+  std::optional<std::string> answer;
+  auto offer=[&](std::string value){
+    if(answer&&*answer!=value)ambiguous=true;
+    else answer=std::move(value);
+  };
+  auto fixed=[&](const Pair& p){
+    if(p.key.starts_with(key))protected_prefix=true;
+    else if(MistypedCompletionPrefix(key,p.key))offer(std::string(p.surface));
+  };
+  for(const auto& p:kExpressions)fixed(p);
+  for(const auto& p:kWorkPredictionPhrases)fixed(p);
+  if(protected_prefix||ambiguous)return std::nullopt;
+  // A productive request/plan uses an unchanged dictionary-validated
+  // work noun. Only the *unfinished* grammar tail can be corrected.
+  // Keep all exact prefix alternatives protected and never choose between
+  // two possible completions (e.g. ますか vs ませんか).
+  for(size_t head_size=3*kKana;head_size<=9*kKana&&key.size()>=head_size+6*kKana;head_size+=kKana){
+    const View typed=key.substr(head_size);
+    const auto opening=typed.substr(0,2*kKana);
+    if(opening!="して"&&opening!="する"&&opening!="した"&&opening!="しな"&&opening!="いた"&&opening!="させ")continue;
+    bool exact_tail=false,tail_conflict=false;
+    View tail_result;
+    auto examine=[&](const Pair& p){
+      if(!p.key.starts_with(opening))return;
+      if(p.key.starts_with(typed)){exact_tail=true;return;}
+      if(!MistypedCompletionPrefix(typed,p.key))return;
+      if(!tail_result.empty()&&tail_result!=p.surface)tail_conflict=true;
+      else tail_result=p.surface;
+    };
+    for(const auto& p:kEndings)examine(p);
+    for(const auto& p:kLongAuxiliaryEndings)examine(p);
+    // Consult the actual dictionary only after a complete grammar match;
+    // arbitrary prefix probing cannot consume the input-thread budget.
+    if(!exact_tail&&tail_result.empty())continue;
+    const auto* stem=lookup.Get(key.substr(0,head_size));
+    if(!stem||!stem->known)continue;
+    if(exact_tail){protected_prefix=true;continue;}
+    if(stem->surface.empty()||stem->cost>4200)continue;
+    if(tail_conflict){ambiguous=true;continue;}
+    offer(std::string(stem->surface)+std::string(tail_result));
+  }
+  if(protected_prefix||ambiguous||!answer)return std::nullopt;
+  return Suggestion{Kind::kCompletion,std::move(*answer)};
 }
 
 std::optional<Suggestion> Complete(View key, bool polite, bool chat,
@@ -1656,6 +1953,11 @@ std::optional<std::string> RepairTeFormAuxiliary(
   if (!IsKana(typed) || typed != native_tail || typed.size() < 3*kKana)
     return std::nullopt;
   constexpr Pair endings[] = {
+      REKEY_PERCEPTION_SET(REKEY_PERCEPTION_TE,"いる","いる")
+      REKEY_PERCEPTION_SET(REKEY_PERCEPTION_TE,"いた","いた")
+      REKEY_PERCEPTION_SET(REKEY_PERCEPTION_TE,"いない","いない")
+      REKEY_PERCEPTION_SET(REKEY_PERCEPTION_TE,"いなかった","いなかった")
+
       {"ください","ください"},{"くださいませ","くださいませ"},
       {"いただけますか","いただけますか"},
       {"いただけませんか","いただけませんか"},
@@ -2208,11 +2510,51 @@ std::optional<std::string> RepairTeFormAuxiliary(
       {"からしばらく","からしばらく"},
       {"からもういちど","からもういちど"},
       {"はじめて","はじめて"},
+      // The same complete endings after an independently proven te/de verb.
+      {"もらえるかな","もらえるかな"},
+      {"もらえないかな","もらえないかな"},
+      {"くれるかな","くれるかな"},
+      {"くれないかな","くれないかな"},
+      {"もらってもいいかな","もらってもいいかな"},
+      {"もらってもいいですか","もらってもいいですか"},
+      {"もらってもだいじょうぶですか","もらってもだいじょうぶですか"},
+      {"おいてもらえるかな","おいてもらえるかな"},
+      {"おいてもらえないかな","おいてもらえないかな"},
+      {"おいてくれるかな","おいてくれるかな"},
+      {"おいてくれないかな","おいてくれないかな"},
+      {"おいてもらえますか","おいてもらえますか"},
+      {"おいてもらえませんか","おいてもらえませんか"},
+      {"おいてもらってもいいですか","おいてもらってもいいですか"},
+      {"みてもらえるかな","みてもらえるかな"},
+      {"みてもらえないかな","みてもらえないかな"},
+      {"みてくれるかな","みてくれるかな"},
+      {"みてくれないかな","みてくれないかな"},
+      {"みてもらえますか","みてもらえますか"},
+      {"みてもらえませんか","みてもらえませんか"},
+      {"もらえたらうれしいです","もらえたらうれしいです"},
+      {"くれたらうれしいです","くれたらうれしいです"},
+      {"もらえるとありがたいです","もらえるとありがたいです"},
+      {"くれるとありがたいです","くれるとありがたいです"},
+      {"もらってからでいいですか","もらってからでいいですか"},
+      {"もらってからでだいじょうぶですか","もらってからでだいじょうぶですか"},
+      {"おいてくれるとたすかります","おいてくれるとたすかります"},
+      {"みてくれるとたすかります","みてくれるとたすかります"},
+      {"からでもいいですか","からでもいいですか"},
+      {"からでもだいじょうぶですか","からでもだいじょうぶですか"},
+
   };
   for (const auto& ending : endings)
     if (typed==ending.key||ending.key.starts_with(typed))return std::nullopt;
   Choice repair;
   for (const auto& [tail,surface] : endings) {
+    if(IsPerceptionEnding(tail)){
+      if(PerceptionEdit(typed,tail))repair.Offer(2,std::string(surface),true);
+      continue;
+    }
+    if(IsChatRequestEnding(tail)){
+      if(RepeatedChatKana(typed,tail))repair.Offer(2,std::string(surface),true);
+      continue;
+    }
     int cost=kNoMatch;
     bool known_request_preview=false;
     if (tail=="ください" || tail=="くださいませ" ||
@@ -2418,6 +2760,7 @@ constexpr auto JoinFormalEndings(const View (&...sets)[N]){
   return joined;
 }
 constexpr View kFormalCommon[]={
+    REKEY_PERCEPTION_SET(REKEY_PERCEPTION_VIEW,"","")
     "ばあいにかぎり",
     "ばあいにのみ",
     "ばあいをのぞき",
@@ -2558,6 +2901,13 @@ constexpr View kFormalState[]={
     "ままのじょうたいで",
 };
 constexpr View kFormalNegative[]={
+    REKEY_PERCEPTION_SET(REKEY_PERCEPTION_VIEW,"ない","ない")
+    REKEY_PERCEPTION_SET(REKEY_PERCEPTION_VIEW,"なかった","なかった")
+#undef REKEY_PERCEPTION_VIEW
+#undef REKEY_PERCEPTION_TE
+#undef REKEY_PERCEPTION_PAIR
+#undef REKEY_PERCEPTION_SET
+#undef REKEY_PERCEPTION_INFLECT
     "ないばあいにかぎり",
     "ないばあいにのみ",
     "ないばあいをのぞき",
@@ -2700,6 +3050,10 @@ std::optional<std::string> RepairNativeAnchoredAuxiliary(
     if(typed==ending||ending.starts_with(typed))return std::nullopt;
   Choice repair;
   for(View ending:endings){
+    if(IsPerceptionEnding(ending)){
+      if(PerceptionEdit(typed,ending))repair.Offer(2,std::string(ending),true);
+      continue;
+    }
     bool repeat=false,internal=false;
     if(typed.size()==ending.size()+kKana){
       for(size_t i=0;i+kKana<ending.size();i+=kKana){
@@ -3954,8 +4308,11 @@ std::optional<Suggestion> Suggest(const Input& input,
   LookupBudget lookup(dictionary);
   if (input.prediction) {
     if (auto result = Complete(key, polite, chat, lookup)) return result;
+    if(input.policy.aggressive_candidates())
+      if(auto result=CompleteWorkPrefix(key,lookup))return result;
   }
   if (key.size() < 4 * kKana) return std::nullopt;
+  if(aggressive){const auto report=RepairPerceptionAction(key,input.after_object_top,lookup);if(report.handled)return report.suggestion;}
   if (aggressive) {
     // A valid, fully typed complete grammatical ending is not a typo.
     // Protect it before unrelated shorter-ending or whole-token matching.

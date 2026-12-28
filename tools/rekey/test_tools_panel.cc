@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
+#include <QTextDocument>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -409,11 +410,11 @@ int main(int argc, char** argv) {
     auto* w = qobject_cast<QDialog*>(QApplication::activeModalWidget());
     REQUIRE(w);
     auto* tabs = w->findChild<QTabWidget*>();
-    REQUIRE(tabs && tabs->count() == 58);
+    REQUIRE(tabs && tabs->count() == 62);
     auto* category=w->findChild<QComboBox*>("rekeyToolCategory");
     auto* nav_search=w->findChild<QLineEdit*>("rekeyToolSearch");
     auto* nav_choose=w->findChild<QComboBox*>("rekeyToolSelect");
-    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==59);
+    REQUIRE(category&&nav_search&&nav_choose&&nav_choose->count()==63);
     auto* tool_pin=w->findChild<QPushButton*>("rekeyToolPin");
     REQUIRE(tool_pin&&tool_pin->text()==QStringLiteral("☆"));
     tool_pin->click();REQUIRE(tool_pin->text()==QStringLiteral("★"));
@@ -421,7 +422,7 @@ int main(int argc, char** argv) {
     REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==0);
     tool_pin->click();REQUIRE(nav_choose->count()==1&&!nav_choose->isEnabled());
     category->setCurrentIndex(category->findData(-1));
-    REQUIRE(nav_choose->count()==59);
+    REQUIRE(nav_choose->count()==63);
 
     category->setCurrentIndex(category->findData(4));
     REQUIRE(nav_choose->count()==11&&tabs->currentIndex()==0);  // Ten network tools plus placeholder.
@@ -432,7 +433,7 @@ int main(int argc, char** argv) {
     nav_search->setText("notfound");
     REQUIRE(!nav_choose->isEnabled()&&tabs->currentIndex()==17);
     nav_search->clear();category->setCurrentIndex(0);
-    REQUIRE(nav_choose->count()==59&&nav_choose->currentData().toInt()==17);
+    REQUIRE(nav_choose->count()==63&&nav_choose->currentData().toInt()==17);
     nav_search->setText(QStringLiteral("検証対象抽出"));REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==55);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==55);
     auto* sample_src=w->findChild<QPlainTextEdit*>("rekeyInspectionSource");
@@ -477,6 +478,68 @@ int main(int argc, char** argv) {
       view->setCurrentIndex(0);run->click();REQUIRE(out->toPlainText().startsWith(QStringLiteral("概要バックアップ")));
       rows->setText("3");run->click();REQUIRE(!copy->isEnabled()&&out->toPlainText().isEmpty());
       REQUIRE(src->toPlainText().startsWith(QStringLiteral("概要\n")));
+    }
+    nav_search->setText(QStringLiteral("項目別ログ抽出"));REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==58);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==58);
+    {
+      auto* src=w->findChild<QPlainTextEdit*>("rekeyRecordFieldsSource");auto* fields=w->findChild<QPlainTextEdit*>("rekeyRecordFieldsLabels");
+      auto* out=w->findChild<QPlainTextEdit*>("rekeyRecordFieldsOutput");auto* delim=w->findChild<QComboBox*>("rekeyRecordFieldsDelimiter");
+      auto* split=w->findChild<QComboBox*>("rekeyRecordFieldsSplit");auto* marker=w->findChild<QLineEdit*>("rekeyRecordFieldsMarker");
+      auto* space=w->findChild<QCheckBox*>("rekeyRecordFieldsSpace");auto* view=w->findChild<QComboBox*>("rekeyRecordFieldsView");
+      auto* run=w->findChild<QPushButton*>("rekeyRecordFieldsRun");auto* copy=w->findChild<QPushButton*>("rekeyRecordFieldsCopy");
+      REQUIRE(src&&fields&&out&&delim&&split&&marker&&space&&view&&run&&copy&&!marker->isEnabled());
+      fields->setPlainText("ID\nStatus\nTime");src->setPlainText("ID : 001\nStatus : OK\nTime : 09:57:00\n\nID : 002\nStatus : OK\nStatus : FAIL");
+      space->setChecked(true);run->click();REQUIRE(copy->isEnabled()&&out->toPlainText().contains("1\t1\t3\t001\tOK\t09:57:00")&&out->toPlainText().contains("2\t5\t7\t002\t\t"));
+      view->setCurrentIndex(1);REQUIRE(out->toPlainText().contains(QStringLiteral("重複・不採用"))&&out->toPlainText().contains(QStringLiteral("未記録")));
+      view->setCurrentIndex(2);REQUIRE(out->toPlainText().contains("Status : FAIL")&&out->toPlainText().contains(QStringLiteral("区切り行")));
+      split->setCurrentIndex(1);REQUIRE(marker->isEnabled()&&!copy->isEnabled());run->click();REQUIRE(out->toPlainText().isEmpty());
+      marker->setText("----");delim->setCurrentIndex(1);fields->setPlainText("ID\n備考");src->setPlainText(QStringLiteral("ID：001\n備考：A：B\n----\nID：002"));view->setCurrentIndex(0);run->click();
+      REQUIRE(copy->isEnabled()&&out->toPlainText().contains(QStringLiteral("001\tA：B"))&&out->toPlainText().contains("002")&&src->toPlainText().contains(QStringLiteral("備考：A：B")));
+      fields->appendPlainText("ID");REQUIRE(!copy->isEnabled()&&out->toPlainText().isEmpty());run->click();REQUIRE(!copy->isEnabled());
+    }
+    nav_search->setText(QStringLiteral("ソフトウェア版点検"));REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==59);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==59);
+    {
+      auto* rules=w->findChild<QPlainTextEdit*>("rekeyVersionRules");auto* src=w->findChild<QPlainTextEdit*>("rekeyVersionSource");
+      auto* out=w->findChild<QPlainTextEdit*>("rekeyVersionOutput");auto* pad=w->findChild<QCheckBox*>("rekeyVersionPad");
+      auto* view=w->findChild<QComboBox*>("rekeyVersionView");auto* run=w->findChild<QPushButton*>("rekeyVersionRun");auto* copy=w->findChild<QPushButton*>("rekeyVersionCopy");
+      REQUIRE(rules&&src&&out&&pad&&view&&run&&copy&&!pad->isChecked());
+      rules->setPlainText("A\t>=\t7.6.9\nB\t=\t1.0");src->setPlainText("ID\tProduct\tVersion\n001\tA\t7.6.10\n002\tA\t7.6.8\n003\tA\t7.6.9.0");run->click();
+      REQUIRE(copy->isEnabled()&&out->toPlainText().contains(QStringLiteral("基準より古い"))&&out->toPlainText().contains(QStringLiteral("桁数不一致"))&&!out->toPlainText().contains("001"));
+      view->setCurrentIndex(1);REQUIRE(out->toPlainText().contains("001"));view->setCurrentIndex(2);REQUIRE(out->toPlainText().contains(QStringLiteral("実績記録なし")));
+      pad->setChecked(true);REQUIRE(!copy->isEnabled()&&out->toPlainText().isEmpty());view->setCurrentIndex(0);run->click();REQUIRE(copy->isEnabled()&&!out->toPlainText().contains("003"));
+      rules->appendPlainText("A\t=\t7.6.9");REQUIRE(!copy->isEnabled());run->click();REQUIRE(!copy->isEnabled()&&out->toPlainText().isEmpty()&&src->toPlainText().contains("003"));
+    }
+    nav_search->setText(QStringLiteral("容量単位一括換算"));REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==60);
+    nav_search->returnPressed();REQUIRE(tabs->currentIndex()==60);
+    {
+      nav_search->setText(QStringLiteral("見えない文字"));REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==61);
+      nav_search->returnPressed();REQUIRE(tabs->currentIndex()==61);
+      auto* source=w->findChild<QPlainTextEdit*>("rekeyUnicodeSource");auto* out=w->findChild<QPlainTextEdit*>("rekeyUnicodeOutput");
+      auto* width=w->findChild<QCheckBox*>("rekeyUnicodeWidth");auto* spaces=w->findChild<QCheckBox*>("rekeyUnicodeSpaces");
+      auto* zero=w->findChild<QCheckBox*>("rekeyUnicodeZero");auto* trailing=w->findChild<QCheckBox*>("rekeyUnicodeTrailing");
+      auto* view=w->findChild<QComboBox*>("rekeyUnicodeView");auto* run=w->findChild<QPushButton*>("rekeyUnicodeRun");auto* copy=w->findChild<QPushButton*>("rekeyUnicodeCopy");
+      REQUIRE(source&&out&&width&&spaces&&zero&&trailing&&view&&run&&copy);
+      const QString original=QStringLiteral("ＡＢ\u00a0C\u200b  \n👩\u200d💻\u202e");
+      source->setPlainText(original);run->click();REQUIRE(out->toPlainText().contains("U+200B")&&out->toPlainText().contains("U+202E")&&copy->isEnabled());
+      view->setCurrentIndex(2);REQUIRE(out->document()->toRawText().replace(QChar::ParagraphSeparator,QChar('\n'))==original);
+      width->setChecked(true);spaces->setChecked(true);zero->setChecked(true);trailing->setChecked(true);
+      REQUIRE(out->toPlainText().isEmpty()&&!copy->isEnabled());run->click();
+      REQUIRE(out->toPlainText()==QStringLiteral("AB C\n👩\u200d💻\u202e")&&source->document()->toRawText().replace(QChar::ParagraphSeparator,QChar('\n'))==original);
+      nav_search->clear();
+    }
+    {
+      auto* src=w->findChild<QPlainTextEdit*>("rekeyCapacitySource");auto* out=w->findChild<QPlainTextEdit*>("rekeyCapacityOutput");
+      auto* fallback=w->findChild<QComboBox*>("rekeyCapacityDefault");auto* target=w->findChild<QComboBox*>("rekeyCapacityTarget");
+      auto* group=w->findChild<QSpinBox*>("rekeyCapacityGroup");auto* view=w->findChild<QComboBox*>("rekeyCapacityView");
+      auto* run=w->findChild<QPushButton*>("rekeyCapacityRun");auto* copy=w->findChild<QPushButton*>("rekeyCapacityCopy");
+      REQUIRE(src&&out&&fallback&&target&&group&&view&&run&&copy);
+      src->setPlainText("ID\tCapacity\tGroup\n001\t1TiB\tA\n002\t1.1KiB\tA\n003\t123\tB\n004\t0B\tB");
+      group->setValue(3);run->click();REQUIRE(copy->isEnabled()&&out->toPlainText().contains("1099511627776")&&out->toPlainText().contains("1126.4")&&out->toPlainText().contains(QStringLiteral("単位未指定")));
+      view->setCurrentIndex(1);REQUIRE(out->toPlainText().contains("\t002\t")&&out->toPlainText().contains("\t003\t")&&!out->toPlainText().contains("\t001\t"));
+      view->setCurrentIndex(2);REQUIRE(out->toPlainText().contains(QStringLiteral("全記録"))&&out->toPlainText().contains("1099511628902.4"));
+      fallback->setCurrentIndex(fallback->findData("MiB"));REQUIRE(!copy->isEnabled()&&out->toPlainText().isEmpty());view->setCurrentIndex(0);run->click();REQUIRE(out->toPlainText().contains("128974848")&&copy->isEnabled());
+      target->setCurrentIndex(target->findData("B"));REQUIRE(!copy->isEnabled());run->click();REQUIRE(out->toPlainText().contains("128974848")&&src->toPlainText().contains("003\t123\tB"));
     }
     nav_search->setText("CIDR SPLIT");nav_search->returnPressed();REQUIRE(tabs->currentIndex()==17);
     nav_search->setText(QStringLiteral("差し込み文"));
@@ -1005,7 +1068,18 @@ int main(int argc, char** argv) {
     REQUIRE(td_copy->isEnabled()&&td_out->toPlainText().contains(QStringLiteral("前後空白差"))&&td_out->toPlainText().contains(QStringLiteral("削除"))&&td_out->toPlainText().contains(QStringLiteral("追加")));
     td_view->setCurrentIndex(1);REQUIRE(td_out->toPlainText().contains(QStringLiteral("一致\t1\tA")));
     td_view->setCurrentIndex(2);REQUIRE(td_out->toPlainText().contains(QStringLiteral("1対1の変化範囲\t3\t1\t1\tC"))&&td_out->toPlainText().contains(QStringLiteral("前後空白差")));
-    td_b->clear();REQUIRE(!td_copy->isEnabled()&&td_out->toPlainText().isEmpty());
+    auto* td_pick=w->findChild<QLineEdit*>("rekeyTextDiffSelection");
+    auto* td_apply=w->findChild<QPushButton*>("rekeyTextDiffApply");
+    REQUIRE(td_pick&&td_apply&&td_apply->isEnabled()&&td_view->count()==5);
+    td_view->setCurrentIndex(3);REQUIRE(td_out->toPlainText().contains(QStringLiteral("変更番号")));
+    td_pick->setText("2");td_apply->click();
+    REQUIRE(td_view->currentIndex()==4&&td_copy->isEnabled()&&td_out->toPlainText()=="A\n  B\nD");
+    REQUIRE(td_a->toPlainText()=="A\n  B\nC"&&td_b->toPlainText()=="A\nB\nD");
+    td_pick->setText("1");REQUIRE(!td_copy->isEnabled()&&td_out->toPlainText().isEmpty());
+    td_apply->click();REQUIRE(td_out->toPlainText()=="A\nB\nC");
+    td_pick->setText("全て");td_apply->click();REQUIRE(td_out->toPlainText()=="A\nB\nD");
+    td_pick->setText("3");td_apply->click();REQUIRE(!td_copy->isEnabled()&&td_out->toPlainText().isEmpty());
+    td_b->clear();REQUIRE(!td_copy->isEnabled()&&td_out->toPlainText().isEmpty()&&!td_apply->isEnabled()&&td_pick->text().isEmpty());
     nav_search->setText("measurement tolerance");REQUIRE(nav_choose->count()==2&&nav_choose->itemData(1).toInt()==43);
     nav_search->returnPressed();REQUIRE(tabs->currentIndex()==43);
     auto* na_src=w->findChild<QPlainTextEdit*>("rekeyNumericAuditSource");auto* na_tol=w->findChild<QLineEdit*>("rekeyNumericAuditTolerance");

@@ -106,6 +106,30 @@ RawTechnicalCandidate RawTechnicalSpelling(const ConversionRequest& request) {
 }
 
 
+std::string RawStructuredTechnicalSpelling(const ConversionRequest& request) {
+  const auto& config=request.config();const auto& composer=request.composer();
+  if(!config.enable_english_input_exceptions()||!rekey::Policy(config).aggressive_candidates()||
+     config.preedit_method()!=config::Config::ROMAN||config.presentation_mode()||
+     request.request().special_romanji_table()!=commands::Request::DEFAULT_TABLE||
+     composer.suppress_language_aware_raw_input()||composer.GetInputMode()!=transliteration::HIRAGANA||
+     composer.GetLength()==0||composer.GetCursor()!=composer.GetLength()||
+     composer.GetQueryForConversion()!=request.key()||config.english_input_exceptions_size()>4096)return {};
+  const std::string raw=composer.GetRawString();
+  auto candidate=rekey::FindRawStructuredTechnicalToken(raw);
+  if(candidate.empty())return {};
+  const auto equal=[](std::string_view a,std::string_view b){
+    auto lower=[](char ch){return ch>='A'&&ch<='Z'?ch+('a'-'A'):ch;};
+    return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),
+      [&](char x,char y){return lower(x)==lower(y);});
+  };
+  for(const auto& entry:config.english_input_exceptions())
+    if(equal(raw,entry.input())||equal(candidate,entry.input())||
+       equal(raw,entry.preferred())||equal(candidate,entry.preferred()))return {};
+  for(const auto& rule:config.rekey_typo_rules())
+    if(rule.typed()==request.key())return {};
+  return candidate;
+}
+
 bool AddEmbeddedIT(const ConversionRequest& request, Segments* segments,
                    std::string_view reading) {
   const size_t count = segments->conversion_segments_size();
@@ -262,9 +286,10 @@ bool RekeyLexiconRewriter::Rewrite(const ConversionRequest& request,
   if (span == 0 || span > 16) return false;
   const std::string_view reading(request.key().data(), request.key().size());
   const auto terms = rekey::FindTerms(reading);
-  const auto technical = terms.empty() ? RawTechnicalSpelling(request)
+  const std::string structured=terms.empty()?RawStructuredTechnicalSpelling(request):std::string{};
+  const auto technical = terms.empty()&&structured.empty() ? RawTechnicalSpelling(request)
                                       : RawTechnicalCandidate{};
-  const auto raw_technical = technical.spelling;
+  const std::string_view raw_technical = structured.empty()?technical.spelling:std::string_view(structured);
   if (terms.empty() && raw_technical.empty())
     return AddEmbeddedIT(request, segments, reading);
 
@@ -316,7 +341,7 @@ bool RekeyLexiconRewriter::Rewrite(const ConversionRequest& request,
     added->lid = lid;
     added->rid = rid;
     added->cost = cost;
-    added->description = technical.typo ? "Rekey 英字補正" : "Rekey 英字復元";
+    added->description = !structured.empty()?"Rekey 技術表記":(technical.typo ? "Rekey 英字補正" : "Rekey 英字復元");
     added->attributes |= kTermAttributes;
     added->ranking_constraints |= RankingConstraint::NO_TOP;
     return true;

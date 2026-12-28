@@ -308,4 +308,30 @@ int main() {
   std::cout << "PASS: " << hits
             << " exact lookups, profiles, ranks, opt-in count bounds, undo, "
                "numeric-only backup and malformed inputs\n";
+  // Unfinished technical terms may share a single corrected prefix.
+  const auto snap=FindTechnicalPrefixTypo("すなっっぷしょ","スナッップショ");
+  assert(snap.size()==2&&snap[0]->text=="スナップショット"&&snap[1]->text=="Snapshot Replication");
+  const auto swapped=FindTechnicalPrefixTypo("ふぉてーぃげ","ふぉてーぃげ");
+  assert(swapped.size()==1&&swapped[0]->text=="FortiGate");
+  assert(FindTechnicalPrefixTypo("ふぉーててぃげ","フォーテティゲ").size()==1);
+  assert(FindTechnicalPrefixTypo("ふぉーててぃげ","別の意味").empty());
+  assert(FindTechnicalPrefixTypo("すなっぷしょ","すなっぷしょ").empty());
+  assert(FindTechnicalPrefixTypo("ふぉーててぃげーと","ふぉーててぃげーと").empty());
+  const EmbeddedITUnit typo_units[]={
+      {"せっていを","設定を","せってい","設定",true},
+      {"ふぉーててぃげ","フォーテティゲ","ふぉーててぃげ","フォーテティゲ",true}};
+  const auto rescue=FindEmbeddedITTypoPredictions(typo_units);
+  assert(rescue.size()==1&&rescue[0].reading=="せっていをふぉーててぃげ"&&
+      rescue[0].value=="設定をFortiGate");
+  for(const auto& [raw,want]:{std::pair{"kb5143579","KB5143579"},
+      {"cve-2026-00123","CVE-2026-00123"},{"ipv6","IPv6"},{"sha-256","SHA-256"},
+      {"192.0.2.8/24","192.0.2.8/24"},{"2001:db8::1/64","2001:db8::1/64"},
+      {"::1","::1"},{"::ffff:192.0.2.8","::ffff:192.0.2.8"},
+      {"00:1a:2b:3c:4d:5e","00:1a:2b:3c:4d:5e"},
+      {"00-1a-2b-3c-4d-5e","00-1a-2b-3c-4d-5e"},{"v07.6.09","v07.6.09"}})
+    assert(FindRawStructuredTechnicalToken(raw)==want);
+  for(auto raw:{"kb123","cve-2026-123","192.00.2.8","192.0.2.999","192.0.2.8/33",
+      "2001::db8::1","2001:db8::1/129","2001:db8::1%eth0","01:23:45-67:89:ab",
+      "http://192.0.2.8","192.0.2.8:80","7.6.9","2026.12.28","v7.6","KB5143579;","kb５１４３５７９"})
+    assert(FindRawStructuredTechnicalToken(raw).empty());
 }

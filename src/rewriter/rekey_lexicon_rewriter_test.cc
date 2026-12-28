@@ -418,6 +418,47 @@ TEST_F(RekeyLexiconRewriterTest, RawTechnicalTokenIsSecondaryWholeSpan) {
   check_block();  // Even disabled custom entries have precedence.
 }
 
+TEST_F(RekeyLexiconRewriterTest, RawStructuredTechnicalTokenIsSecondary) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_enable_english_input_exceptions(true);
+  config_.set_rekey_correction_level(4);
+  config_.set_preedit_method(config::Config::ROMAN);
+  config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);
+  const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
+  for(const auto& [raw,want]:{std::pair{"kb5143579","KB5143579"},
+    {"ipv6","IPv6"},{"sha256","SHA256"},{"192.0.2.8","192.0.2.8"},
+    {"v7.6.9","v7.6.9"}}){
+    composer::Composer composer(table,request_,config_);
+    for(char ch:std::string_view(raw)){commands::KeyEvent ke;ke.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(ke));}
+    ASSERT_EQ(composer.GetRawString(),raw);
+    auto run=[&](Segments* segs){
+      auto req=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_)
+        .SetContext(context_).SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+      return rewriter_.Rewrite(req,segs);
+    };
+    const std::string reading=composer.GetQueryForConversion();
+    Segments segs;auto* first=Add(segs,reading);
+    config_.set_rekey_correction_level(3);EXPECT_FALSE(run(&segs));
+    config_.set_rekey_correction_level(4);
+    context_.set_is_private_input(true);EXPECT_FALSE(run(&segs));context_.set_is_private_input(false);
+    auto* user=config_.add_english_input_exceptions();user->set_input(raw);user->set_preferred(want);user->set_enabled(false);
+    EXPECT_FALSE(run(&segs));config_.clear_english_input_exceptions();
+    first->mutable_candidate(0)->attributes|=converter::Attribute::USER_DICTIONARY;
+    EXPECT_FALSE(run(&segs));first->mutable_candidate(0)->attributes=0;
+    ASSERT_TRUE(run(&segs))<<raw;
+    EXPECT_EQ(first->candidate(0).value,"標準候補0");
+    EXPECT_EQ(first->candidate(1).value,want);
+    EXPECT_EQ(first->candidate(1).description,"Rekey 技術表記");
+    EXPECT_EQ(first->candidate(1).key,reading);
+    EXPECT_TRUE(first->candidate(1).attributes&converter::Attribute::NO_LEARNING);
+    EXPECT_TRUE(first->candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_FALSE(first->candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    EXPECT_FALSE(run(&segs));
+  }
+}
+
 TEST_F(RekeyLexiconRewriterTest, PhysicalEmbeddedTechnicalTokenKeepsJapaneseParticle) {
   config_.set_enable_rekey_lexicon(true);
   config_.set_enable_english_input_exceptions(true);

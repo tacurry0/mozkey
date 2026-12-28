@@ -1137,3 +1137,415 @@ prep_guard	かくにんしてみてもかまませんか	-	3	0	0	-
 prep_guard	かくにんしてみてもかまませんか	-	4	4	0	-
 prep_guard	かくにんしてみてもかまませんか	-	4	0	1	-
 prep_guard	しりょうをかくにんしてみてもかまませんか	-	4	0	0	-	top=確認書
+
+# Casual request grammar: explicit internal repeat, no stylistic rewrite.
+chat_direct	かくにんしてもらええるかな	確認してもらえるかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてもらええるかな	確認してもらえるかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてもらえるかな	-	4	0	0	-
+chat_partial	かくにんしてもらえるか	-	4	0	0	-
+chat_direct	かくにんしてもらええないかな	確認してもらえないかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてもらええないかな	確認してもらえないかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてもらえないかな	-	4	0	0	-
+chat_partial	かくにんしてもらえないか	-	4	0	0	-
+chat_direct	かくにんしてくれるるかな	確認してくれるかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてくれるるかな	確認してくれるかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてくれるかな	-	4	0	0	-
+chat_partial	かくにんしてくれるか	-	4	0	0	-
+chat_direct	かくにんしてくれなないかな	確認してくれないかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてくれなないかな	確認してくれないかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてくれないかな	-	4	0	0	-
+chat_partial	かくにんしてくれないか	-	4	0	0	-
+chat_direct	かくにんしてもらっってもいいかな	確認してもらってもいいかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてもらっってもいいかな	確認してもらってもいいかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてもらってもいいかな	-	4	0	0	-
+chat_partial	かくにんしてもらってもいいか	-	4	0	0	-
+chat_direct	かくにんしてもらっってもいいですか	確認してもらってもいいですか	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてもらっってもいいですか	確認してもらってもいいですか	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてもらってもいいですか	-	4	0	0	-
+chat_partial	かくにんしてもらってもいいです	-	4	0	0	-
+chat_direct	かくにんしてもらっってもだいじょうぶですか	確認してもらってもだいじょうぶですか	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてもらっってもだいじょうぶですか	確認してもらってもだいじょうぶですか	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてもらってもだいじょうぶですか	-	4	0	0	-
+chat_partial	かくにんしてもらってもだいじょうぶです	-	4	0	0	-
+chat_direct	かくにんしておいててもらえるかな	確認しておいてもらえるかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしておいててもらえるかな	確認しておいてもらえるかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしておいてもらえるかな	-	4	0	0	-
+chat_partial	かくにんしておいてもらえるか	-	4	0	0	-
+chat_direct	かくにんしておいててもらえないかな	確認しておいてもらえないかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしておいててもらえないかな	確認しておいてもらえないかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしておいてもらえないかな	-	4	0	0	-
+chat_partial	かくにんしておいてもらえないか	-	4	0	0	-
+chat_direct	かくにんしておいててくれるかな	確認しておいてくれるかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしておいててくれるかな	確認しておいてくれるかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしておいてくれるかな	-	4	0	0	-
+chat_partial	かくにんしておいてくれるか	-	4	0	0	-
+chat_direct	かくにんしておいててくれないかな	確認しておいてくれないかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしておいててくれないかな	確認しておいてくれないかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしておいてくれないかな	-	4	0	0	-
+chat_partial	かくにんしておいてくれないか	-	4	0	0	-
+chat_direct	かくにんしておいててもらえますか	確認しておいてもらえますか	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしておいててもらえますか	確認しておいてもらえますか	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしておいてもらえますか	-	4	0	0	-
+chat_partial	かくにんしておいてもらえます	-	4	0	0	-
+chat_direct	かくにんしておいててもらえませんか	確認しておいてもらえませんか	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしておいててもらえませんか	確認しておいてもらえませんか	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしておいてもらえませんか	-	4	0	0	-
+chat_partial	かくにんしておいてもらえません	-	4	0	0	-
+chat_direct	かくにんしておいててもらってもいいですか	確認しておいてもらってもいいですか	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしておいててもらってもいいですか	確認しておいてもらってもいいですか	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしておいてもらってもいいですか	-	4	0	0	-
+chat_partial	かくにんしておいてもらってもいいです	-	4	0	0	-
+chat_direct	かくにんしてみてももらえるかな	確認してみてもらえるかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてみてももらえるかな	確認してみてもらえるかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてみてもらえるかな	-	4	0	0	-
+chat_partial	かくにんしてみてもらえるか	-	4	0	0	-
+chat_direct	かくにんしてみてももらえないかな	確認してみてもらえないかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてみてももらえないかな	確認してみてもらえないかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてみてもらえないかな	-	4	0	0	-
+chat_partial	かくにんしてみてもらえないか	-	4	0	0	-
+chat_direct	かくにんしてみてくくれるかな	確認してみてくれるかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてみてくくれるかな	確認してみてくれるかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてみてくれるかな	-	4	0	0	-
+chat_partial	かくにんしてみてくれるか	-	4	0	0	-
+chat_direct	かくにんしてみてくくれないかな	確認してみてくれないかな	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてみてくくれないかな	確認してみてくれないかな	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてみてくれないかな	-	4	0	0	-
+chat_partial	かくにんしてみてくれないか	-	4	0	0	-
+chat_direct	かくにんしてみてももらえますか	確認してみてもらえますか	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてみてももらえますか	確認してみてもらえますか	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてみてもらえますか	-	4	0	0	-
+chat_partial	かくにんしてみてもらえます	-	4	0	0	-
+chat_direct	かくにんしてみてももらえませんか	確認してみてもらえませんか	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてみてももらえませんか	確認してみてもらえませんか	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてみてもらえませんか	-	4	0	0	-
+chat_partial	かくにんしてみてもらえません	-	4	0	0	-
+chat_direct	かくにんしてもらええたらうれしいです	確認してもらえたらうれしいです	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてもらええたらうれしいです	確認してもらえたらうれしいです	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてもらえたらうれしいです	-	4	0	0	-
+chat_partial	かくにんしてもらえたらうれしいで	-	4	0	0	-
+chat_direct	かくにんしてくれたたらうれしいです	確認してくれたらうれしいです	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてくれたたらうれしいです	確認してくれたらうれしいです	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてくれたらうれしいです	-	4	0	0	-
+chat_partial	かくにんしてくれたらうれしいで	-	4	0	0	-
+chat_direct	かくにんしてもらええるとありがたいです	確認してもらえるとありがたいです	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてもらええるとありがたいです	確認してもらえるとありがたいです	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてもらえるとありがたいです	-	4	0	0	-
+chat_partial	かくにんしてもらえるとありがたいで	-	4	0	0	-
+chat_direct	かくにんしてくれるるとありがたいです	確認してくれるとありがたいです	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてくれるるとありがたいです	確認してくれるとありがたいです	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてくれるとありがたいです	-	4	0	0	-
+chat_partial	かくにんしてくれるとありがたいで	-	4	0	0	-
+chat_direct	かくにんしてもらっってからでいいですか	確認してもらってからでいいですか	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてもらっってからでいいですか	確認してもらってからでいいですか	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてもらってからでいいですか	-	4	0	0	-
+chat_partial	かくにんしてもらってからでいいです	-	4	0	0	-
+chat_direct	かくにんしてもらっってからでだいじょうぶですか	確認してもらってからでだいじょうぶですか	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてもらっってからでだいじょうぶですか	確認してもらってからでだいじょうぶですか	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてもらってからでだいじょうぶですか	-	4	0	0	-
+chat_partial	かくにんしてもらってからでだいじょうぶです	-	4	0	0	-
+chat_direct	かくにんしておいててくれるとたすかります	確認しておいてくれるとたすかります	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしておいててくれるとたすかります	確認しておいてくれるとたすかります	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしておいてくれるとたすかります	-	4	0	0	-
+chat_partial	かくにんしておいてくれるとたすかりま	-	4	0	0	-
+chat_direct	かくにんしてみてくくれるとたすかります	確認してみてくれるとたすかります	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてみてくくれるとたすかります	確認してみてくれるとたすかります	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてみてくれるとたすかります	-	4	0	0	-
+chat_partial	かくにんしてみてくれるとたすかりま	-	4	0	0	-
+chat_direct	かくにんしてからででもいいですか	確認してからでもいいですか	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてからででもいいですか	確認してからでもいいですか	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてからでもいいですか	-	4	0	0	-
+chat_partial	かくにんしてからでもいいです	-	4	0	0	-
+chat_direct	かくにんしてからででもだいじょうぶですか	確認してからでもだいじょうぶですか	4	0	0	-	preview=1
+chat_object	しりょうをかくにんしてからででもだいじょうぶですか	確認してからでもだいじょうぶですか	4	0	0	-	top=確認して	preview=1
+chat_clean	かくにんしてからでもだいじょうぶですか	-	4	0	0	-
+chat_partial	かくにんしてからでもだいじょうぶです	-	4	0	0	-
+# Reported perception synthetic complete grammar.
+perception_direct	かくにんするとにんんしきしています	確認すると認識しています	4	0	0	-	preview=1
+perception_direct	かくにんするとにんんしきしていました	確認すると認識していました	4	0	0	-	preview=1
+perception_direct	かくにんするとにんんしきしていません	確認すると認識していません	4	0	0	-	preview=1
+perception_direct	かくにんするとりかかいしています	確認すると理解しています	4	0	0	-	preview=1
+perception_direct	かくにんするとりかかいしていました	確認すると理解していました	4	0	0	-	preview=1
+perception_direct	かくにんするとりかかいしていません	確認すると理解していません	4	0	0	-	preview=1
+perception_direct	かくにんするとはああくしています	確認すると把握しています	4	0	0	-	preview=1
+perception_direct	かくにんするとはああくしていました	確認すると把握していました	4	0	0	-	preview=1
+perception_direct	かくにんするとはああくしていません	確認すると把握していません	4	0	0	-	preview=1
+perception_direct	かくにんするとそううていしています	確認すると想定しています	4	0	0	-	preview=1
+perception_direct	かくにんするとそううていしていました	確認すると想定していました	4	0	0	-	preview=1
+perception_direct	かくにんするとそううていしていません	確認すると想定していません	4	0	0	-	preview=1
+perception_direct	かくにんするとしょょうちしています	確認すると承知しています	4	0	0	-	preview=1
+perception_direct	かくにんするとしょょうちしていました	確認すると承知していました	4	0	0	-	preview=1
+perception_direct	かくにんするとしょょうちしていません	確認すると承知していません	4	0	0	-	preview=1
+perception_direct	かくにんするとよそそくしています	確認すると予測しています	4	0	0	-	preview=1
+perception_direct	かくにんするとよそそくしていました	確認すると予測していました	4	0	0	-	preview=1
+perception_direct	かくにんするとよそそくしていません	確認すると予測していません	4	0	0	-	preview=1
+perception_direct	かくにんしたとにんんしきしています	確認したと認識しています	4	0	0	-	preview=1
+perception_direct	かくにんしたとにんんしきしていました	確認したと認識していました	4	0	0	-	preview=1
+perception_direct	かくにんしたとにんんしきしていません	確認したと認識していません	4	0	0	-	preview=1
+perception_direct	かくにんしたとりかかいしています	確認したと理解しています	4	0	0	-	preview=1
+perception_direct	かくにんしたとりかかいしていました	確認したと理解していました	4	0	0	-	preview=1
+perception_direct	かくにんしたとりかかいしていません	確認したと理解していません	4	0	0	-	preview=1
+perception_direct	かくにんしたとはああくしています	確認したと把握しています	4	0	0	-	preview=1
+perception_direct	かくにんしたとはああくしていました	確認したと把握していました	4	0	0	-	preview=1
+perception_direct	かくにんしたとはああくしていません	確認したと把握していません	4	0	0	-	preview=1
+perception_direct	かくにんしたとそううていしています	確認したと想定しています	4	0	0	-	preview=1
+perception_direct	かくにんしたとそううていしていました	確認したと想定していました	4	0	0	-	preview=1
+perception_direct	かくにんしたとそううていしていません	確認したと想定していません	4	0	0	-	preview=1
+perception_direct	かくにんしたとしょょうちしています	確認したと承知しています	4	0	0	-	preview=1
+perception_direct	かくにんしたとしょょうちしていました	確認したと承知していました	4	0	0	-	preview=1
+perception_direct	かくにんしたとしょょうちしていません	確認したと承知していません	4	0	0	-	preview=1
+perception_direct	かくにんしたとよそそくしています	確認したと予測しています	4	0	0	-	preview=1
+perception_direct	かくにんしたとよそそくしていました	確認したと予測していました	4	0	0	-	preview=1
+perception_direct	かくにんしたとよそそくしていません	確認したと予測していません	4	0	0	-	preview=1
+perception_direct	かくにんしないとにんんしきしています	確認しないと認識しています	4	0	0	-	preview=1
+perception_direct	かくにんしないとにんんしきしていました	確認しないと認識していました	4	0	0	-	preview=1
+perception_direct	かくにんしないとにんんしきしていません	確認しないと認識していません	4	0	0	-	preview=1
+perception_direct	かくにんしないとりかかいしています	確認しないと理解しています	4	0	0	-	preview=1
+perception_direct	かくにんしないとりかかいしていました	確認しないと理解していました	4	0	0	-	preview=1
+perception_direct	かくにんしないとりかかいしていません	確認しないと理解していません	4	0	0	-	preview=1
+perception_direct	かくにんしないとはああくしています	確認しないと把握しています	4	0	0	-	preview=1
+perception_direct	かくにんしないとはああくしていました	確認しないと把握していました	4	0	0	-	preview=1
+perception_direct	かくにんしないとはああくしていません	確認しないと把握していません	4	0	0	-	preview=1
+perception_direct	かくにんしないとそううていしています	確認しないと想定しています	4	0	0	-	preview=1
+perception_direct	かくにんしないとそううていしていました	確認しないと想定していました	4	0	0	-	preview=1
+perception_direct	かくにんしないとそううていしていません	確認しないと想定していません	4	0	0	-	preview=1
+perception_direct	かくにんしないとしょょうちしています	確認しないと承知しています	4	0	0	-	preview=1
+perception_direct	かくにんしないとしょょうちしていました	確認しないと承知していました	4	0	0	-	preview=1
+perception_direct	かくにんしないとしょょうちしていません	確認しないと承知していません	4	0	0	-	preview=1
+perception_direct	かくにんしないとよそそくしています	確認しないと予測しています	4	0	0	-	preview=1
+perception_direct	かくにんしないとよそそくしていました	確認しないと予測していました	4	0	0	-	preview=1
+perception_direct	かくにんしないとよそそくしていません	確認しないと予測していません	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとにんんしきしています	確認しなかったと認識しています	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとにんんしきしていました	確認しなかったと認識していました	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとにんんしきしていません	確認しなかったと認識していません	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとりかかいしています	確認しなかったと理解しています	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとりかかいしていました	確認しなかったと理解していました	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとりかかいしていません	確認しなかったと理解していません	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとはああくしています	確認しなかったと把握しています	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとはああくしていました	確認しなかったと把握していました	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとはああくしていません	確認しなかったと把握していません	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとそううていしています	確認しなかったと想定しています	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとそううていしていました	確認しなかったと想定していました	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとそううていしていません	確認しなかったと想定していません	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとしょょうちしています	確認しなかったと承知しています	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとしょょうちしていました	確認しなかったと承知していました	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとしょょうちしていません	確認しなかったと承知していません	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとよそそくしています	確認しなかったと予測しています	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとよそそくしていました	確認しなかったと予測していました	4	0	0	-	preview=1
+perception_direct	かくにんしなかったとよそそくしていません	確認しなかったと予測していません	4	0	0	-	preview=1
+perception_direct	かくにんしているとにんんしきしています	確認していると認識しています	4	0	0	-	preview=1
+perception_direct	かくにんしているとにんんしきしていました	確認していると認識していました	4	0	0	-	preview=1
+perception_direct	かくにんしているとにんんしきしていません	確認していると認識していません	4	0	0	-	preview=1
+perception_direct	かくにんしているとりかかいしています	確認していると理解しています	4	0	0	-	preview=1
+perception_direct	かくにんしているとりかかいしていました	確認していると理解していました	4	0	0	-	preview=1
+perception_direct	かくにんしているとりかかいしていません	確認していると理解していません	4	0	0	-	preview=1
+perception_direct	かくにんしているとはああくしています	確認していると把握しています	4	0	0	-	preview=1
+perception_direct	かくにんしているとはああくしていました	確認していると把握していました	4	0	0	-	preview=1
+perception_direct	かくにんしているとはああくしていません	確認していると把握していません	4	0	0	-	preview=1
+perception_direct	かくにんしているとそううていしています	確認していると想定しています	4	0	0	-	preview=1
+perception_direct	かくにんしているとそううていしていました	確認していると想定していました	4	0	0	-	preview=1
+perception_direct	かくにんしているとそううていしていません	確認していると想定していません	4	0	0	-	preview=1
+perception_direct	かくにんしているとしょょうちしています	確認していると承知しています	4	0	0	-	preview=1
+perception_direct	かくにんしているとしょょうちしていました	確認していると承知していました	4	0	0	-	preview=1
+perception_direct	かくにんしているとしょょうちしていません	確認していると承知していません	4	0	0	-	preview=1
+perception_direct	かくにんしているとよそそくしています	確認していると予測しています	4	0	0	-	preview=1
+perception_direct	かくにんしているとよそそくしていました	確認していると予測していました	4	0	0	-	preview=1
+perception_direct	かくにんしているとよそそくしていません	確認していると予測していません	4	0	0	-	preview=1
+perception_direct	かくにんしていたとにんんしきしています	確認していたと認識しています	4	0	0	-	preview=1
+perception_direct	かくにんしていたとにんんしきしていました	確認していたと認識していました	4	0	0	-	preview=1
+perception_direct	かくにんしていたとにんんしきしていません	確認していたと認識していません	4	0	0	-	preview=1
+perception_direct	かくにんしていたとりかかいしています	確認していたと理解しています	4	0	0	-	preview=1
+perception_direct	かくにんしていたとりかかいしていました	確認していたと理解していました	4	0	0	-	preview=1
+perception_direct	かくにんしていたとりかかいしていません	確認していたと理解していません	4	0	0	-	preview=1
+perception_direct	かくにんしていたとはああくしています	確認していたと把握しています	4	0	0	-	preview=1
+perception_direct	かくにんしていたとはああくしていました	確認していたと把握していました	4	0	0	-	preview=1
+perception_direct	かくにんしていたとはああくしていません	確認していたと把握していません	4	0	0	-	preview=1
+perception_direct	かくにんしていたとそううていしています	確認していたと想定しています	4	0	0	-	preview=1
+perception_direct	かくにんしていたとそううていしていました	確認していたと想定していました	4	0	0	-	preview=1
+perception_direct	かくにんしていたとそううていしていません	確認していたと想定していません	4	0	0	-	preview=1
+perception_direct	かくにんしていたとしょょうちしています	確認していたと承知しています	4	0	0	-	preview=1
+perception_direct	かくにんしていたとしょょうちしていました	確認していたと承知していました	4	0	0	-	preview=1
+perception_direct	かくにんしていたとしょょうちしていません	確認していたと承知していません	4	0	0	-	preview=1
+perception_direct	かくにんしていたとよそそくしています	確認していたと予測しています	4	0	0	-	preview=1
+perception_direct	かくにんしていたとよそそくしていました	確認していたと予測していました	4	0	0	-	preview=1
+perception_direct	かくにんしていたとよそそくしていません	確認していたと予測していません	4	0	0	-	preview=1
+perception_direct	かくにんしていないとにんんしきしています	確認していないと認識しています	4	0	0	-	preview=1
+perception_direct	かくにんしていないとにんんしきしていました	確認していないと認識していました	4	0	0	-	preview=1
+perception_direct	かくにんしていないとにんんしきしていません	確認していないと認識していません	4	0	0	-	preview=1
+perception_direct	かくにんしていないとりかかいしています	確認していないと理解しています	4	0	0	-	preview=1
+perception_direct	かくにんしていないとりかかいしていました	確認していないと理解していました	4	0	0	-	preview=1
+perception_direct	かくにんしていないとりかかいしていません	確認していないと理解していません	4	0	0	-	preview=1
+perception_direct	かくにんしていないとはああくしています	確認していないと把握しています	4	0	0	-	preview=1
+perception_direct	かくにんしていないとはああくしていました	確認していないと把握していました	4	0	0	-	preview=1
+perception_direct	かくにんしていないとはああくしていません	確認していないと把握していません	4	0	0	-	preview=1
+perception_direct	かくにんしていないとそううていしています	確認していないと想定しています	4	0	0	-	preview=1
+perception_direct	かくにんしていないとそううていしていました	確認していないと想定していました	4	0	0	-	preview=1
+perception_direct	かくにんしていないとそううていしていません	確認していないと想定していません	4	0	0	-	preview=1
+perception_direct	かくにんしていないとしょょうちしています	確認していないと承知しています	4	0	0	-	preview=1
+perception_direct	かくにんしていないとしょょうちしていました	確認していないと承知していました	4	0	0	-	preview=1
+perception_direct	かくにんしていないとしょょうちしていません	確認していないと承知していません	4	0	0	-	preview=1
+perception_direct	かくにんしていないとよそそくしています	確認していないと予測しています	4	0	0	-	preview=1
+perception_direct	かくにんしていないとよそそくしていました	確認していないと予測していました	4	0	0	-	preview=1
+perception_direct	かくにんしていないとよそそくしていません	確認していないと予測していません	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとにんんしきしています	確認していなかったと認識しています	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとにんんしきしていました	確認していなかったと認識していました	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとにんんしきしていません	確認していなかったと認識していません	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとりかかいしています	確認していなかったと理解しています	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとりかかいしていました	確認していなかったと理解していました	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとりかかいしていません	確認していなかったと理解していません	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとはああくしています	確認していなかったと把握しています	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとはああくしていました	確認していなかったと把握していました	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとはああくしていません	確認していなかったと把握していません	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとそううていしています	確認していなかったと想定しています	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとそううていしていました	確認していなかったと想定していました	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとそううていしていません	確認していなかったと想定していません	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとしょょうちしています	確認していなかったと承知しています	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとしょょうちしていました	確認していなかったと承知していました	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとしょょうちしていません	確認していなかったと承知していません	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとよそそくしています	確認していなかったと予測しています	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとよそそくしていました	確認していなかったと予測していました	4	0	0	-	preview=1
+perception_direct	かくにんしていなかったとよそそくしていません	確認していなかったと予測していません	4	0	0	-	preview=1
+# Explicit work prefix prediction; never live preview.
+fixed_exact	おそれいりま	恐れ入りますが	4	0	1	-	preview=0
+fixed_exact	おてすうをおかけいたしま	お手数をおかけいたしますが	4	0	1	-	preview=0
+fixed_exact	おいそがしいところもうしわけありま	お忙しいところ申し訳ありません	4	0	1	-	preview=0
+fixed_exact	おてすうですがごかくにんくだ	お手数ですがご確認ください	4	0	1	-	preview=0
+fixed_exact	ごかくにんのほどよろしくおねがいし	ご確認のほどよろしくお願いします	4	0	1	-	preview=0
+fixed_exact	ごれんらくありがとうござい	ご連絡ありがとうございます	4	0	1	-	preview=0
+fixed_exact	ごへんしんありがとうござい	ご返信ありがとうございます	4	0	1	-	preview=0
+fixed_exact	ごたいおういただきありがとうござい	ご対応いただきありがとうございます	4	0	1	-	preview=0
+fixed_exact	ごきょうりょくありがとうござい	ご協力ありがとうございます	4	0	1	-	preview=0
+fixed_exact	いじょうよろしくおねがいし	以上、よろしくお願いします	4	0	1	-	preview=0
+fixed_exact	とりいそぎごれんらくいたし	取り急ぎご連絡いたします	4	0	1	-	preview=0
+fixed_exact	またあらためてごれんらくいたし	また改めてご連絡いたします	4	0	1	-	preview=0
+fixed_exact	かくにんごあらためてごれんらくいたし	確認後、改めてご連絡いたします	4	0	1	-	preview=0
+fixed_exact	ごふめいなてんがございましたらおしらせくだ	ご不明な点がございましたらお知らせください	4	0	1	-	preview=0
+fixed_exact	おまたせしてもうしわけありま	お待たせして申し訳ありません	4	0	1	-	preview=0
+fixed_exact	おいそがしいところありがとうござい	お忙しいところありがとうございます	4	0	1	-	preview=0
+fixed_exact	ひきつづきよろしくおねがいいたし	引き続きよろしくお願いいたします	4	0	1	-	preview=0
+fixed_exact	ぶじにとどきましたでしょ	無事に届きましたでしょうか	4	0	1	-	preview=0
+fixed_exact	おりかえしごれんらくいたし	折り返しご連絡いたします	4	0	1	-	preview=0
+fixed_exact	ごぞんじでしたらおしえてくだ	ご存じでしたら教えてください	4	0	1	-	preview=0
+fixed_exact	おてすうをおかけしてもうしわけありま	お手数をおかけして申し訳ありません	4	0	1	-	preview=0
+fixed_exact	しばらくおまちいただけますでしょ	しばらくお待ちいただけますでしょうか	4	0	1	-	preview=0
+fixed_exact	ごけんとうのほどよろしくおねがいし	ご検討のほどよろしくお願いします	4	0	1	-	preview=0
+fixed_exact	ごかくにんありがとうござい	ご確認ありがとうございます	4	0	1	-	preview=0
+fixed_typo	おそれいいりま	恐れ入りますが	4	0	1	-	preview=0
+fixed_typo	おいそがいしところもう	お忙しいところ申し訳ありません	4	0	1	-	preview=0
+fixed_typo	おいそがしいところもうししわけあり	お忙しいところ申し訳ありません	4	0	1	-	preview=0
+fixed_typo	おいそがしといころもうしわけありま	お忙しいところ申し訳ありません	4	0	1	-	preview=0
+fixed_typo	おてすうですがごかかくにんく	お手数ですがご確認ください	4	0	1	-	preview=0
+fixed_typo	ごかくくにんのほどよ	ご確認のほどよろしくお願いします	4	0	1	-	preview=0
+fixed_typo	ごかくにんのほどよしろくおねが	ご確認のほどよろしくお願いします	4	0	1	-	preview=0
+fixed_typo	ごかくにんのほよどろしくおね	ご確認のほどよろしくお願いします	4	0	1	-	preview=0
+fixed_typo	ごれんくらありがとうござい	ご連絡ありがとうございます	4	0	1	-	preview=0
+fixed_typo	ごれんんらくあり	ご連絡ありがとうございます	4	0	1	-	preview=0
+fixed_typo	ごへんしんりあがと	ご返信ありがとうございます	4	0	1	-	preview=0
+fixed_typo	ごたいおいうただきありがとうござい	ご対応いただきありがとうございます	4	0	1	-	preview=0
+fixed_typo	ごたいおういただきありりがと	ご対応いただきありがとうございます	4	0	1	-	preview=0
+fixed_typo	ごたいおおういただきありが	ご対応いただきありがとうございます	4	0	1	-	preview=0
+fixed_typo	ごきょうりょくあありがとう	ご協力ありがとうございます	4	0	1	-	preview=0
+fixed_typo	ごきょょうりょく	ご協力ありがとうございます	4	0	1	-	preview=0
+fixed_typo	いじょうよろしくくおね	以上、よろしくお願いします	4	0	1	-	preview=0
+fixed_typo	とりいそぎぎごれんらくいたし	取り急ぎご連絡いたします	4	0	1	-	preview=0
+fixed_typo	またああらためて	また改めてご連絡いたします	4	0	1	-	preview=0
+fixed_typo	またあらためてごれんらくくいたし	また改めてご連絡いたします	4	0	1	-	preview=0
+fixed_typo	かくにごんあら	確認後、改めてご連絡いたします	4	0	1	-	preview=0
+fixed_typo	かくにんごあらたためてごれん	確認後、改めてご連絡いたします	4	0	1	-	preview=0
+fixed_typo	かくにんごあらためてれごんらくい	確認後、改めてご連絡いたします	4	0	1	-	preview=0
+fixed_typo	かくにんんごあらためてごれんら	確認後、改めてご連絡いたします	4	0	1	-	preview=0
+fixed_typo	ごふめいてなんがございましたらおしらせ	ご不明な点がございましたらお知らせください	4	0	1	-	preview=0
+fixed_typo	ごふめいなてんがごございましたらおしらせく	ご不明な点がございましたらお知らせください	4	0	1	-	preview=0
+fixed_typo	ごふめいなてんがございましらたおしらせく	ご不明な点がございましたらお知らせください	4	0	1	-	preview=0
+fixed_typo	ごふめいなてんんがございまし	ご不明な点がございましたらお知らせください	4	0	1	-	preview=0
+fixed_typo	ごふめめいなてんがございまし	ご不明な点がございましたらお知らせください	4	0	1	-	preview=0
+fixed_typo	おまたせしてもうしわけけありま	お待たせして申し訳ありません	4	0	1	-	preview=0
+fixed_typo	おいそがいしところありがと	お忙しいところありがとうございます	4	0	1	-	preview=0
+fixed_typo	おいそがしいところありがとううござ	お忙しいところありがとうございます	4	0	1	-	preview=0
+fixed_typo	おいそしがいところあり	お忙しいところありがとうございます	4	0	1	-	preview=0
+fixed_typo	ひきつづきよよろしくおねがいい	引き続きよろしくお願いいたします	4	0	1	-	preview=0
+fixed_typo	ひきつづきろよしくお	引き続きよろしくお願いいたします	4	0	1	-	preview=0
+fixed_typo	ぶじにとどききましたでしょ	無事に届きましたでしょうか	4	0	1	-	preview=0
+fixed_typo	おりかえごしれんらくいた	折り返しご連絡いたします	4	0	1	-	preview=0
+fixed_typo	おりかしえごれんらくいたし	折り返しご連絡いたします	4	0	1	-	preview=0
+fixed_typo	ごぞんじでしたららおしえ	ご存じでしたら教えてください	4	0	1	-	preview=0
+fixed_typo	おてすううをおかけしてもうしわけありま	お手数をおかけして申し訳ありません	4	0	1	-	preview=0
+fixed_typo	おてすうをおかけしててもうしわけありま	お手数をおかけして申し訳ありません	4	0	1	-	preview=0
+fixed_typo	おてすうをおけかしてもうしわけあ	お手数をおかけして申し訳ありません	4	0	1	-	preview=0
+fixed_typo	しばらおくまちいただけます	しばらくお待ちいただけますでしょうか	4	0	1	-	preview=0
+fixed_typo	しばらくおまちいただだけま	しばらくお待ちいただけますでしょうか	4	0	1	-	preview=0
+fixed_typo	しばららくおまちいた	しばらくお待ちいただけますでしょうか	4	0	1	-	preview=0
+fixed_typo	ごけんとうのほどどよろ	ご検討のほどよろしくお願いします	4	0	1	-	preview=0
+fixed_typo	ごけんとうのほほどよろし	ご検討のほどよろしくお願いします	4	0	1	-	preview=0
+fixed_typo	ごかくくにんあり	ご確認ありがとうございます	4	0	1	-	preview=0
+dynamic_typo	かくにんしていいただければさい	確認していただければ幸いです	4	0	1	-	preview=0
+dynamic_typo	しゅうせいしていただけければさい	修正していただければ幸いです	4	0	1	-	preview=0
+dynamic_typo	へんこうしていただければさいいわい	変更していただければ幸いです	4	0	1	-	preview=0
+dynamic_typo	せっていしていただだければさい	設定していただければ幸いです	4	0	1	-	preview=0
+dynamic_typo	けんしょうしてたいだければさいわい	検証していただければ幸いです	4	0	1	-	preview=0
+dynamic_typo	とうろくしていたただけるとたすかり	登録していただけると助かります	4	0	1	-	preview=0
+dynamic_typo	ほぞんしていただけるとたすすかり	保存していただけると助かります	4	0	1	-	preview=0
+dynamic_typo	そうしんしていただけるるとたすかり	送信していただけると助かります	4	0	1	-	preview=0
+dynamic_typo	かくにんしてたいだけるとたすかり	確認していただけると助かります	4	0	1	-	preview=0
+dynamic_typo	しゅうせいしてもらええるとたすかり	修正してもらえると助かります	4	0	1	-	preview=0
+dynamic_typo	へんこうしてもらえるとたたすかり	変更してもらえると助かります	4	0	1	-	preview=0
+dynamic_typo	せっていしてもららえるとたすかり	設定してもらえると助かります	4	0	1	-	preview=0
+dynamic_typo	けんしょうしてくさだいますようおねがいいた	検証してくださいますようお願いいたします	4	0	1	-	preview=0
+dynamic_typo	とうろくしてくださいすまようおねがいいたし	登録してくださいますようお願いいたします	4	0	1	-	preview=0
+dynamic_typo	ほぞんしてくださいますようおおねがいい	保存してくださいますようお願いいたします	4	0	1	-	preview=0
+dynamic_typo	そうしんしてくださいますようおねがいいいたし	送信してくださいますようお願いいたします	4	0	1	-	preview=0
+dynamic_typo	かくにんしてくださいますよおうねがいいた	確認してくださいますようお願いいたします	4	0	1	-	preview=0
+dynamic_typo	しゅうせいしてくださいまよすうおねがいいた	修正してくださいますようお願いいたします	4	0	1	-	preview=0
+dynamic_typo	へんこうしてくだださいますようおねがいいた	変更してくださいますようお願いいたします	4	0	1	-	preview=0
+dynamic_typo	せっていしたいととおも	設定したいと思います	4	0	1	-	preview=0
+dynamic_typo	けんしょうさせていいただければさいわい	検証させていただければ幸いです	4	0	1	-	preview=0
+dynamic_typo	とうろくさせていただけければさいわい	登録させていただければ幸いです	4	0	1	-	preview=0
+dynamic_typo	ほぞんさせていただければばさい	保存させていただければ幸いです	4	0	1	-	preview=0
+dynamic_typo	そうしんさせていただだければさいわい	送信させていただければ幸いです	4	0	1	-	preview=0
+dynamic_typo	かくにんさせてていただければさいわい	確認させていただければ幸いです	4	0	1	-	preview=0
+dynamic_typo	しゅうせいしていききたいとおもい	修正していきたいと思います	4	0	1	-	preview=0
+dynamic_typo	へんこうしていきたたいとお	変更していきたいと思います	4	0	1	-	preview=0
+dynamic_typo	せっていしてももだんいあり	設定しても問題ありません	4	0	1	-	preview=0
+dynamic_typo	けんしょうしてももんだいあありま	検証しても問題ありません	4	0	1	-	preview=0
+dynamic_typo	とうろくしてももんんだいありま	登録しても問題ありません	4	0	1	-	preview=0
+dynamic_typo	ほぞんしてかられらんくし	保存してから連絡します	4	0	1	-	preview=0
+dynamic_typo	そうしんしてからんれらくし	送信してから連絡します	4	0	1	-	preview=0
+dynamic_typo	かくにんしてかほらうこくし	確認してから報告します	4	0	1	-	preview=0
+dynamic_typo	しゅうせいしてからほほうこく	修正してから報告します	4	0	1	-	preview=0
+dynamic_typo	へんこうしてかからしばらくまってく	変更してからしばらく待ってください	4	0	1	-	preview=0
+dynamic_typo	せっていしてからしばばらくまって	設定してからしばらく待ってください	4	0	1	-	preview=0
+dynamic_typo	けんしょうしてからしばらくまっってく	検証してからしばらく待ってください	4	0	1	-	preview=0
+dynamic_typo	とうろくしてからしばらまくってくだ	登録してからしばらく待ってください	4	0	1	-	preview=0
+dynamic_typo	ほぞんしてかららしばらくまってく	保存してからしばらく待ってください	4	0	1	-	preview=0
+dynamic_typo	そうしんしたとこころせいじょうになりま	送信したところ正常になりました	4	0	1	-	preview=0
+dynamic_typo	かくにんしたところせいじうょになりま	確認したところ正常になりました	4	0	1	-	preview=0
+dynamic_typo	しゅうせいしたところせいじょうにななりま	修正したところ正常になりました	4	0	1	-	preview=0
+dynamic_typo	へんこうしたところせいょじうになり	変更したところ正常になりました	4	0	1	-	preview=0
+dynamic_typo	せっていしたところろせいじょうになりま	設定したところ正常になりました	4	0	1	-	preview=0
+dynamic_typo	けんしょうするかかどうかはきまって	検証するかどうかは決まっていません	4	0	1	-	preview=0
+dynamic_typo	とうろくするかどうかかはきまっていま	登録するかどうかは決まっていません	4	0	1	-	preview=0
+dynamic_typo	ほぞんするかどうかはきまっっていま	保存するかどうかは決まっていません	4	0	1	-	preview=0
+dynamic_typo	そうしんするかどうかははきまっていま	送信するかどうかは決まっていません	4	0	1	-	preview=0
+dynamic_typo	かくにんするかどどうかはきまっていま	確認するかどうかは決まっていません	4	0	1	-	preview=0
+dynamic_typo	しゅうせいするようおにねがいいた	修正するようにお願いいたします	4	0	1	-	preview=0
+dynamic_typo	へんこうするようにおねいがいたし	変更するようにお願いいたします	4	0	1	-	preview=0
+dynamic_typo	せっていするようににおねがいい	設定するようにお願いいたします	4	0	1	-	preview=0
+dynamic_typo	けんしょうするよようにおねがいいた	検証するようにお願いいたします	4	0	1	-	preview=0
+dynamic_typo	とうろくしてみたたところもんだいありませんで	登録してみたところ問題ありませんでした	4	0	1	-	preview=0
+dynamic_typo	ほぞんしてみたところももんだいありません	保存してみたところ問題ありませんでした	4	0	1	-	preview=0
+dynamic_typo	そうしんしてみたところもんだいあありませんで	送信してみたところ問題ありませんでした	4	0	1	-	preview=0
+dynamic_typo	かくにんしてみたところもんだいありりませんで	確認してみたところ問題ありませんでした	4	0	1	-	preview=0
+dynamic_typo	しゅうせいしてみたところもんだだいありませんで	修正してみたところ問題ありませんでした	4	0	1	-	preview=0
+dynamic_typo	へんこうしてみたところんもだいありませんで	変更してみたところ問題ありませんでした	4	0	1	-	preview=0
+dynamic_typo	せっていしてみみたところもんだいありません	設定してみたところ問題ありませんでした	4	0	1	-	preview=0
+dynamic_typo	けんしょうしてみたたところかいぜんしま	検証してみたところ改善しました	4	0	1	-	preview=0
+dynamic_typo	とうろくしてみたところかいいぜん	登録してみたところ改善しました	4	0	1	-	preview=0
+dynamic_typo	ほぞんしてみたところかかいぜんしま	保存してみたところ改善しました	4	0	1	-	preview=0
+dynamic_typo	そうしんしてみたとところかいぜんしま	送信してみたところ改善しました	4	0	1	-	preview=0
+dynamic_typo	かくにんしていおてくれるとたすかり	確認しておいてくれるとたすかります	4	0	1	-	preview=0
+dynamic_typo	しゅうせいしておいてくくれるとたすかり	修正しておいてくれるとたすかります	4	0	1	-	preview=0
+dynamic_typo	へんこうしておいてくれるとたすすかり	変更しておいてくれるとたすかります	4	0	1	-	preview=0
+dynamic_typo	せっていしておいてくれれるとたす	設定しておいてくれるとたすかります	4	0	1	-	preview=0
+dynamic_typo	けんしょうしておおいてくれるとたす	検証しておいてくれるとたすかります	4	0	1	-	preview=0
+dynamic_typo	とうろくしてみくてれるとたすかり	登録してみてくれるとたすかります	4	0	1	-	preview=0
+dynamic_typo	ほぞんしてみてくれるたとすかり	保存してみてくれるとたすかります	4	0	1	-	preview=0
+dynamic_typo	そうしんしてみてくれるるとたす	送信してみてくれるとたすかります	4	0	1	-	preview=0

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <set>
 
 namespace mozc::rekey {
 namespace {
@@ -549,6 +550,107 @@ std::string_view FindRawTechnicalTypo(std::string_view raw) {
   return found;
 }
 
+namespace {
+bool AllDigits(std::string_view s,size_t lo,size_t hi) {
+  return s.size()>=lo&&s.size()<=hi&&
+      std::all_of(s.begin(),s.end(),[](char c){return c>='0'&&c<='9';});
+}
+bool DecimalBound(std::string_view s,unsigned max) {
+  if(!AllDigits(s,1,3)||(s.size()>1&&s.front()=='0'))return false;
+  unsigned value=0;
+  const auto r=std::from_chars(s.data(),s.data()+s.size(),value);
+  return r.ec==std::errc()&&r.ptr==s.data()+s.size()&&value<=max;
+}
+bool ExactIPv4(std::string_view s) {
+  for(int i=0;i<4;++i){
+    const auto dot=s.find('.');
+    if((i==3)!=(dot==s.npos)||!DecimalBound(s.substr(0,dot),255))return false;
+    if(dot!=s.npos)s.remove_prefix(dot+1);
+  }
+  return true;
+}
+bool HexChars(std::string_view s,size_t lo,size_t hi) {
+  return s.size()>=lo&&s.size()<=hi&&std::all_of(s.begin(),s.end(),[](char c){
+    return (c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F');});
+}
+bool ExactMAC(std::string_view s) {
+  if(s.size()!=17||(s[2]!=':'&&s[2]!='-'))return false;
+  for(size_t i=0;i<6;++i){
+    if(!HexChars(s.substr(3*i,2),2,2))return false;
+    if(i<5&&s[3*i+2]!=s[2])return false;
+  }
+  return true;
+}
+// Count explicit IPv6 groups; embedded IPv4 consumes two final groups.
+std::optional<unsigned> IPv6GroupCount(std::string_view s,bool allow_v4) {
+  if(s.empty())return 0;
+  unsigned count=0;
+  while(true){
+    const auto colon=s.find(':');const auto part=s.substr(0,colon);
+    if(part.find('.')!=part.npos){
+      if(!allow_v4||colon!=s.npos||!ExactIPv4(part))return std::nullopt;
+      count+=2;
+    }else{
+      if(!HexChars(part,1,4))return std::nullopt;
+      ++count;
+    }
+    if(count>8)return std::nullopt;
+    if(colon==s.npos)break;
+    s.remove_prefix(colon+1);if(s.empty())return std::nullopt;
+  }
+  return count;
+}
+bool ExactIPv6(std::string_view s) {
+  if(s.find(':')==s.npos)return false;
+  const auto at=s.find("::");
+  if(at==s.npos){auto n=IPv6GroupCount(s,true);return n&&*n==8;}
+  if(s.find("::",at+2)!=s.npos)return false;
+  const auto left=IPv6GroupCount(s.substr(0,at),false),right=IPv6GroupCount(s.substr(at+2),true);
+  return left&&right&&*left+*right<8;
+}
+}
+std::string FindRawStructuredTechnicalToken(std::string_view raw) {
+  if(raw.size()<3||raw.size()>64||raw.find_first_not_of(
+     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:.-/")!=raw.npos)return {};
+  std::string lower(raw);
+  for(char& c:lower)if(c>='A'&&c<='Z')c+=('a'-'A');
+  for(const auto word:{"IPv4","IPv6","SHA256","SHA512","SHA-256","SHA-512",
+    "TLS1.2","TLS1.3","HTTP/2","HTTP/3","HTTP/1.1","SMB2","SMB3","802.1X"}){
+    if(RawCaseEqual(raw,word))return word;
+  }
+  if(lower.starts_with("kb")&&AllDigits(raw.substr(2),6,8))
+    return "KB"+std::string(raw.substr(2));
+  if(lower.starts_with("cve-")&&raw.size()>=13&&raw[8]=='-'&&
+     AllDigits(raw.substr(4,4),4,4)&&raw[4]!='0'&&AllDigits(raw.substr(9),4,8))
+    return "CVE-"+std::string(raw.substr(4));
+  if(ExactMAC(raw))return std::string(raw);
+  const auto slash=raw.find('/');
+  if(slash!=raw.npos&&raw.find('/',slash+1)!=raw.npos)return {};
+  const auto ip=raw.substr(0,slash);
+  // Short informal colon tokens such as "::" and "a::" are ambiguous
+  // in ordinary typing. Require a meaningful explicit address witness.
+  const bool v4=ExactIPv4(ip),v6=(ip.size()>=4||ip=="::1")&&ExactIPv6(ip);
+  if(v4||v6){
+    if(slash!=raw.npos&&!DecimalBound(raw.substr(slash+1),v4?32:128))return {};
+    return std::string(raw); // no IP compression, subnet masking or numeric changes
+  }
+  // Explicit v-prefixed three/four component version, never infer from
+  // arbitrary dotted numbers or dates. Leading zeros remain byte-exact.
+  if(lower.front()=='v'){
+    auto parts=raw.substr(1);int count=0;
+    while(true){
+      const auto dot=parts.find('.');
+      if(!AllDigits(parts.substr(0,dot),1,8))return {};
+      ++count;
+      if(dot==parts.npos)break;
+      if(count==4)return {};
+      parts.remove_prefix(dot+1);
+    }
+    if(count>=3)return std::string(raw);
+  }
+  return {};
+}
+
 PersonalRawTechnicalMatch FindPersonalRawTechnicalTypo(
     std::string_view raw,std::span<const PersonalRawTechnicalRule> rules) {
   if(rules.empty()||rules.size()>4096||raw.size()<6||raw.size()>32||
@@ -973,6 +1075,56 @@ std::vector<const Term*> FindITPrefixCandidates(std::string_view suffix) {
   return result;
 }
 
+std::vector<const Term*> FindTechnicalPrefixTypo(
+    std::string_view typed,std::string_view native,bool latin_only) {
+  constexpr size_t k=3;
+  if(typed.size()<6*k||typed.size()>72||!KanaFold(typed,false)||
+     !FindTerms(typed).empty()||!FindTermPrefixes(typed).empty())return {};
+  const auto witness=KanaFold(native,true);
+  if(!witness||*witness!=typed)return {};
+  // A fully entered reading with a known typo is a different feature.
+  // Never treat a complete word as an unfinished term to lengthen it.
+  for(const auto& term:Lexicon())
+    if(OneInteriorReadingSlip(typed,term.key))return {};
+  std::set<std::string> alternatives;
+  for(size_t i=2*k;i+2*k<typed.size();i+=k){
+    if(i>=3*k&&typed.substr(i,k)==typed.substr(i-k,k))
+      alternatives.insert(std::string(typed.substr(0,i))+std::string(typed.substr(i+k)));
+    if(i+4*k<=typed.size()&&typed.substr(i,k)!=typed.substr(i+k,k)){
+      std::string corrected(typed);
+      for(size_t j=0;j<k;++j)std::swap(corrected[i+j],corrected[i+k+j]);
+      alternatives.insert(std::move(corrected));
+    }
+  }
+  std::vector<const Term*> result;std::string selected;
+  for(const auto& prefix:alternatives){
+    if(!FindTerms(prefix).empty())return {};
+    auto range=FindTermPrefixes(prefix);
+    if(range.empty())continue;
+    // A valid one-more-kana completion is not evidence of an unfinished
+    // two-kana continuation. Likewise don't guess across domains.
+    for(const auto& t:range){
+      if(t.key.size()<prefix.size()+2*k||t.domain!=kIT)return {};
+      for(const auto& alias:FindTerms(t.key))
+        if(alias.domain!=kIT||alias.text!=t.text)return {};
+    }
+    if(!selected.empty()&&selected!=prefix)return {};
+    selected=prefix;
+    for(const auto& t:range){
+      if(latin_only&&t.text.find_first_of(
+         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")==t.text.npos)continue;
+      result.push_back(&t);
+    }
+  }
+  std::stable_sort(result.begin(),result.end(),[](auto* a,auto* b){return a->key.size()<b->key.size();});
+  std::vector<const Term*> unique;
+  for(auto* t:result){
+    if(std::none_of(unique.begin(),unique.end(),[&](auto* u){return u->text==t->text;}))unique.push_back(t);
+    if(unique.size()==3)break;
+  }
+  return unique;
+}
+
 std::vector<EmbeddedITPrediction> FindEmbeddedITPredictions(
     std::span<const EmbeddedITUnit> units) {
   if(units.size()<2||units.size()>8)return {};
@@ -1010,6 +1162,49 @@ std::vector<EmbeddedITPrediction> FindEmbeddedITPredictions(
     return out;
   }
   return {};
+}
+
+std::vector<EmbeddedITPrediction> FindEmbeddedITTypoPredictions(
+    std::span<const EmbeddedITUnit> units) {
+  if(units.size()<2||units.size()>8)return {};
+  std::string key,value;
+  std::vector<size_t> keys,values;
+  for(const auto& u:units){
+    if(!u.eligible||u.key.empty()||u.value.empty())return {};
+    keys.push_back(key.size());values.push_back(value.size());
+    key+=u.key;value+=u.value;
+    if(key.size()>192||value.size()>240)return {};
+  }
+  auto boundary=[](const EmbeddedITUnit& u) {
+    for(std::string_view p:{"を","に","が","で","へ","の","は","も","と"}){
+      if(u.key==p&&u.value==p)return true;
+      if(!u.content_key.empty()&&!u.content_value.empty()&&
+         u.key.starts_with(u.content_key)&&u.value.starts_with(u.content_value)&&
+         u.key.substr(u.content_key.size())==p&&u.value.substr(u.content_value.size())==p)
+        return true;
+    }
+    return false;
+  };
+  // Preserve the exact native prefix; only rescue a phonetic suffix after
+  // an actual case-particle boundary, never a guessed kana position.
+  std::vector<EmbeddedITPrediction> result;
+  for(size_t i=1;i<units.size();++i){
+    if(units.size()-i>3||!boundary(units[i-1]))continue;
+    const auto typed=std::string_view(key).substr(keys[i]);
+    const auto native=std::string_view(value).substr(values[i]);
+    auto terms=FindTechnicalPrefixTypo(typed,native,true);
+    if(terms.empty())continue;
+    if(!result.empty())return {};
+    std::vector<EmbeddedITPrediction> out;
+    for(const auto* t:terms){
+      std::string reading=key;
+      std::string surface=value.substr(0,values[i]);surface+=t->text;
+      if(reading.size()<=240&&surface.size()<=240)
+        out.push_back({std::move(reading),std::move(surface)});
+    }
+    result=std::move(out);
+  }
+  return result;
 }
 
 std::optional<EmbeddedClauseBoundary> FindEmbeddedClauseBoundary(

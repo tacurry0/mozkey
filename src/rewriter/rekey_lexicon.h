@@ -30,6 +30,11 @@ struct Term {
 std::span<const Term> Lexicon();
 // Exact raw Roman technical token, never a prefix or fuzzy match.
 std::string_view FindRawTechnicalSpelling(std::string_view raw);
+// Validate an entire physical ASCII IT token; preserve all user-entered
+// digits and value-bearing separators. Only known identifier prefixes
+// (KB, CVE, IPv6, etc.) have a canonical capitalization.
+std::string FindRawStructuredTechnicalToken(std::string_view raw);
+
 // Strongest-mode, explicit secondary candidate only: one interior adjacent
 // transposition, repeated letter, missing letter, or one adjacent QWERTY
 // key in a 7+ letter token; unique catalog spelling.
@@ -88,8 +93,17 @@ std::vector<EmbeddedITMatch> FindEmbeddedRawIT(
 // Prefix completion in an exact, uncommitted native context. All candidates
 // are strictly longer than the typed suffix; only fixed IT catalog entries.
 std::vector<const Term*> FindITPrefixCandidates(std::string_view suffix);
+// Explicit maximum-mode prediction from a witnessed, unfinished phonetic
+// IT reading with one interior repeated kana or adjacent transposition.
+// No exact/complete/competing prefix is overwritten; up to three catalog
+// continuations only when they share one uniquely corrected prefix.
+std::vector<const Term*> FindTechnicalPrefixTypo(
+    std::string_view typed,std::string_view native,bool latin_only=false);
+
 struct EmbeddedITPrediction {std::string reading,value;};
 std::vector<EmbeddedITPrediction> FindEmbeddedITPredictions(
+    std::span<const EmbeddedITUnit> units);
+std::vector<EmbeddedITPrediction> FindEmbeddedITTypoPredictions(
     std::span<const EmbeddedITUnit> units);
 // A witnessed uncommitted clause connector and its unfinished reading.
 // Offsets split only exact native units, not arbitrary substrings.

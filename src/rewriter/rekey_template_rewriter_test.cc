@@ -233,6 +233,62 @@ TEST(RekeyTemplateRewriterTest, PredictsITCatalogBeforeConversion) {
   }
 }
 
+TEST(RekeyTemplateRewriterTest, MistypedTechnicalPrefixIsExplicitOnly) {
+  RekeyTemplateRewriter rewriter;
+  config::Config cfg;cfg.set_enable_rekey_lexicon(true);
+  cfg.set_use_dictionary_suggest(true);cfg.set_use_spelling_correction(true);
+  cfg.set_rekey_correction_level(4);
+  commands::Context context;commands::Request style;
+  for (int form=0;form<3;++form) {
+    const std::string prefix_key=form==0?"":form==1?"せっていを":"かくにんしました、";
+    const std::string prefix=form==0?"":form==1?"設定を":"確認しました、";
+    const std::string typed="ふぉーててぃげ",phonetic="フォーテティゲ";
+    const std::string key=prefix_key+typed,value=prefix+phonetic;
+    auto setup=[&](Segments* s,bool boundary,bool normal=true){
+      AddSegment(s,key);
+      auto* top=s->mutable_conversion_segment(0)->mutable_candidate(0);
+      top->value=top->content_value=normal?value:prefix+"別の意味";
+      if(form==1){
+        auto a=converter::EncodeLengths(prefix_key.size(),prefix.size(),
+          boundary?prefix_key.size()-3:prefix_key.size(),boundary?prefix.size()-3:prefix.size());
+        auto b=converter::EncodeLengths(typed.size(),phonetic.size(),typed.size(),phonetic.size());
+        ASSERT_TRUE(a&&b);top->inner_segment_boundary={*a,*b};
+      }
+    };
+    auto run=[&](Segments* s){
+      return rewriter.Rewrite(ConversionRequestBuilder().SetConfig(cfg)
+        .SetContext(context).SetRequest(style).SetKey(key)
+        .SetRequestType(ConversionRequest::SUGGESTION).Build(),s);
+    };
+    Segments s;setup(&s,true);
+    cfg.set_rekey_correction_level(3);EXPECT_FALSE(run(&s));
+    cfg.set_rekey_correction_level(4);
+    cfg.set_use_spelling_correction(false);EXPECT_FALSE(run(&s));
+    cfg.set_use_spelling_correction(true);
+    context.set_is_private_input(true);EXPECT_FALSE(run(&s));
+    context.set_is_private_input(false);
+    context.set_input_field_type(commands::Context::PASSWORD);EXPECT_FALSE(run(&s));
+    context.set_input_field_type(commands::Context::NORMAL);
+    style.set_rekey_app_style(4);EXPECT_FALSE(run(&s));style.set_rekey_app_style(0);
+    cfg.set_enable_rekey_lexicon(false);EXPECT_FALSE(run(&s));cfg.set_enable_rekey_lexicon(true);
+    if(form==1){Segments broken;setup(&broken,false);EXPECT_FALSE(run(&broken));}
+    Segments other;setup(&other,true,false);EXPECT_FALSE(run(&other));
+    auto* protected_c=s.mutable_conversion_segment(0)->add_candidate();
+    protected_c->key=key;protected_c->value="辞書登録";
+    protected_c->attributes|=converter::Attribute::USER_DICTIONARY;
+    EXPECT_FALSE(run(&s));protected_c->attributes=0;
+    ASSERT_TRUE(run(&s));
+    const auto& seg=s.conversion_segment(0);
+    EXPECT_EQ(seg.candidate(0).value,value);
+    EXPECT_EQ(seg.candidate(1).value,prefix+"FortiGate");
+    EXPECT_EQ(seg.candidate(1).key,key);
+    EXPECT_TRUE(seg.candidate(1).attributes&converter::Attribute::NO_LEARNING);
+    EXPECT_TRUE(seg.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_FALSE(seg.candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+    EXPECT_FALSE(run(&s));
+  }
+}
+
 TEST(RekeyTemplateRewriterTest, NativeClauseContinuationKeepsInputAndTop) {
   RekeyTemplateRewriter rewriter;
   config::Config cfg;
@@ -2047,7 +2103,7 @@ TEST(RekeyToolsTest, CompositeKeyAuditReturnsExactWholeRowsAndGroups) {
 TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   using namespace rekey_tools;
   std::vector<int> expected_ids;
-  for(int id=0;id<58;++id)expected_ids.push_back(id);
+  for(int id=0;id<62;++id)expected_ids.push_back(id);
   EXPECT_EQ(FindToolNavigation(-1,""),expected_ids);
   EXPECT_EQ(FindToolNavigation(2,"復元時刻の照合 restore point"),(std::vector<int>{49}));
   EXPECT_EQ(FindToolNavigation(0,"文書の用語統一 terminology"),(std::vector<int>{50}));
@@ -2058,7 +2114,7 @@ TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   EXPECT_EQ(FindToolNavigation(3,"path compare"),(std::vector<int>{29}));
   EXPECT_EQ(FindToolNavigation(3,"json records"),(std::vector<int>{28}));
   EXPECT_EQ(FindToolNavigation(3,"UNC path"),(std::vector<int>{27}));
-  EXPECT_EQ(FindToolNavigation(3,"容量 capacity"),(std::vector<int>{27}));
+  EXPECT_EQ(FindToolNavigation(3,"容量 capacity"),(std::vector<int>{27,60}));
   EXPECT_EQ(FindToolNavigation(2,"営業日 deadline"),(std::vector<int>{26}));
   EXPECT_EQ(FindToolNavigation(4,"アドレス伏字 redact"),(std::vector<int>{25}));
   EXPECT_EQ(FindToolNavigation(4,"CIDR SPLIT"),(std::vector<int>{17}));
@@ -2070,10 +2126,94 @@ TEST(RekeyToolsTest, NavigationSearchUsesStableIds) {
   EXPECT_EQ(FindToolNavigation(3,"検証対象抽出 inspection"),(std::vector<int>{55}));
   EXPECT_EQ(FindToolNavigation(3,"検証結果照合 outcomes"),(std::vector<int>{56}));
   EXPECT_EQ(FindToolNavigation(0,"文章の折り返し整形 reflow"),(std::vector<int>{57}));
+  EXPECT_EQ(FindToolNavigation(3,"項目別ログ抽出 record fields"),(std::vector<int>{58}));
+  EXPECT_EQ(FindToolNavigation(3,"ソフトウェア版点検 version inventory"),(std::vector<int>{59}));
+  EXPECT_EQ(FindToolNavigation(3,"容量単位一括換算 capacity normalization"),(std::vector<int>{60}));
   EXPECT_EQ(FindToolNavigation(3,"台帳 照合"),(std::vector<int>{16}));
   EXPECT_TRUE(FindToolNavigation(99,"").empty());
 }
 
+TEST(RekeyToolsTest, CapacityNormalizationPreservesExactBytesAndOriginalData) {
+  using namespace rekey_tools;
+  const std::string source="ID,Capacity,Group,Note\n001,1.5TiB,A,ok\n002,\"1,234.5 GB\",A,ok\n003,1.1KiB,B,fraction\n004,0B,B,zero\n005,,B,missing\n006,123,A,no unit\n007,20Gb,B,bits\n008,1.2.3TB,A,invalid\n009,99999999999999999999B,,large\n010,1B,分類未記録,\"line\nline\"";
+  CapacityNormalizeOptions o;o.csv=true;o.group=3;o.target_unit="GB";
+  auto r=NormalizeCapacityTable(source,o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.rows,10);EXPECT_EQ(r.converted,6);EXPECT_EQ(r.missing,1);
+  EXPECT_EQ(r.unit_missing,1);EXPECT_EQ(r.invalid,2);EXPECT_EQ(r.fractional,1);EXPECT_EQ(r.groups,4);
+  const auto rows=ParseTable(r.all,'\t');ASSERT_TRUE(rows.error.empty());ASSERT_EQ(rows.rows.size(),11);
+  EXPECT_EQ(rows.rows[1],(TableRow{"2","換算","TiB","1649267441664","1649.267442","小数6桁丸め","","001","1.5TiB","A","ok"}));
+  EXPECT_EQ(rows.rows[2][3],"1234500000000");EXPECT_EQ(rows.rows[2][4],"1234.5");
+  EXPECT_EQ(rows.rows[3][3],"1126.4");EXPECT_EQ(rows.rows[3][6],"端数あり・計算値");
+  EXPECT_EQ(rows.rows[4][3],"0");EXPECT_EQ(rows.rows[5][3],"");EXPECT_EQ(rows.rows[6][1],"単位未指定");
+  EXPECT_EQ(rows.rows[9][3],"99999999999999999999");EXPECT_EQ(rows.rows[10].back(),"line\nline");
+  const auto summary=ParseTable(r.summary,'\t');ASSERT_TRUE(summary.error.empty());ASSERT_EQ(summary.rows.size(),6);
+  EXPECT_EQ(summary.rows[1][6],"100000002883767442790.4");
+  EXPECT_EQ(summary.rows[2][0],"分類未記録");EXPECT_EQ(summary.rows[2][1],"");
+  EXPECT_NE(r.summary.find("分類\t分類未記録"),std::string::npos);
+  EXPECT_EQ(ParseTable(r.issues,'\t').rows.size(),6);
+  o.default_unit="MiB";r=NormalizeCapacityTable(source,o);
+  EXPECT_EQ(r.converted,7);EXPECT_EQ(r.defaulted,1);EXPECT_EQ(r.unit_missing,0);
+  EXPECT_EQ(ParseTable(r.all,'\t').rows[6][3],"128974848");
+  EXPECT_FALSE(ParseCapacityMagnitude("1,23").has_value());
+  EXPECT_FALSE(ParseCapacityMagnitude("-1").has_value());
+  EXPECT_FALSE(ParseCapacityMagnitude("1.0000001").has_value());
+  EXPECT_FALSE(ParseCapacityValue("1gb","").bytes.has_value());
+  EXPECT_EQ(GroupFormat(*ParseCapacityValue("1.1KiB","").bytes),"1126.4");
+  EXPECT_EQ(GroupFormat(*ParseCapacityValue("0.000001TiB","").bytes),"1099511.627776");
+  EXPECT_EQ(GroupFormat(CapacityDivide(*ParseCapacityValue("500B","").bytes,1000000000).first),"0.000001");
+}
+
+TEST(RekeyToolsTest, VersionInventoryKeepsOriginalRowsAndNumericComponents) {
+  using namespace rekey_tools;
+  const std::string raw="ID,Product,Version,Note\n001,A,7.6.10,leading zero\n002,A,7.6.8,old\n003,B,22.0.1,new\n004,B,22.0.0,exact\n005,A,,missing\n006,A,7.6.9beta,unsupported\n007,A,7.6.9.0,different length\n008,C,1.0,unlisted\n009,,1.0,blank product\n010,D,1.9,within ceiling\n011,D,2.1,above\n012,A,7.6.10,\"multi\nline\"";
+  const std::string rules="A\t>=\t7.6.9\nB\t=\t22.0.0\nD\t<=\t2.0\nE\t=\t1.0";
+  VersionInventoryOptions o;o.csv=true;
+  auto r=AuditVersionInventory(raw,rules,o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.rows,12);EXPECT_EQ(r.passed,4);EXPECT_EQ(r.older,1);
+  EXPECT_EQ(r.newer,2);EXPECT_EQ(r.missing,1);EXPECT_EQ(r.invalid,1);EXPECT_EQ(r.precision,1);
+  EXPECT_EQ(r.unlisted,1);EXPECT_EQ(r.blank_name,1);EXPECT_EQ(r.unobserved,1);
+  const auto table=ParseTable(r.all,'\t');ASSERT_TRUE(table.error.empty());
+  EXPECT_EQ(table.rows[1],(TableRow{"2","基準内","1",">=","7.6.9","001","A","7.6.10","leading zero"}));
+  EXPECT_EQ(table.rows.back().back(),"multi\nline");
+  EXPECT_EQ(ParseTable(r.issues,'\t').rows.size(),9);
+  EXPECT_NE(r.summary.find("E\t4\t=\t1.0\t0\t0\t0\t0\t0\t0\t0\t実績記録なし"),std::string::npos);
+  o.zero_pad=true;r=AuditVersionInventory(raw,rules,o);EXPECT_EQ(r.passed,5);EXPECT_EQ(r.precision,0);
+  EXPECT_FALSE(AuditVersionInventory(raw,rules+"\nA\t>=\t8.0.0",o).error.empty());
+  EXPECT_FALSE(AuditVersionInventory(raw,"A\t>=\t26H2",o).error.empty());
+  EXPECT_FALSE(AuditVersionInventory("x,y,z\n1,A",rules,o).error.empty());
+  EXPECT_FALSE(ParseInventoryVersion("1..2").has_value());EXPECT_FALSE(ParseInventoryVersion("1.2.3.4.5").has_value());
+  EXPECT_EQ(CompareInventoryVersions(*ParseInventoryVersion("00000000000000000001.9"),*ParseInventoryVersion("1.10")),-1);
+  EXPECT_EQ(CompareInventoryVersions(*ParseInventoryVersion("99999999999999999999.0"),*ParseInventoryVersion("10000000000000000000.0")),1);
+}
+
+TEST(RekeyToolsTest, RecordFieldsRetainMissingEmptyDuplicateAndRawLines) {
+  using namespace rekey_tools;
+  const std::string fields="ComputerName\nStatus\nTime";
+  const std::string source=" ComputerName : 001\r\nStatus : 正常\r\nTime : 09:57:00\r\nOther : outside\r\nunknown line\r\n\r\nComputerName : 002\nStatus : \nStatus : failed\n\nComputerName : 003\nTime : ";
+  RecordFieldsOptions o;o.strip_separator_space=true;
+  auto r=ExtractRecordFields(source,fields,o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.records,3);EXPECT_EQ(r.fields,3);EXPECT_EQ(r.values,5);
+  EXPECT_EQ(r.empty,1);EXPECT_EQ(r.missing,2);EXPECT_EQ(r.duplicate_fields,1);EXPECT_EQ(r.duplicate_lines,2);
+  EXPECT_EQ(r.unknown,1);EXPECT_EQ(r.unparsed,1);EXPECT_EQ(r.separators,2);
+  auto table=ParseTable(r.table,'\t');
+  ASSERT_TRUE(table.error.empty());ASSERT_EQ(table.rows.size(),4);
+  EXPECT_EQ(table.rows[1],(TableRow{"1","1","5","001","正常","09:57:00"}));
+  EXPECT_EQ(table.rows[2],(TableRow{"2","7","9","002","",""}));
+  EXPECT_EQ(table.rows[3],(TableRow{"3","11","12","003","",""}));
+  EXPECT_NE(r.field_audit.find("Status\t重複・不採用\t2\t8,9"),std::string::npos);
+  EXPECT_NE(r.field_audit.find("Time\t記録あり・空欄\t1\t12"),std::string::npos);
+  EXPECT_NE(r.line_audit.find("unknown line"),std::string::npos);
+  EXPECT_NE(r.line_audit.find("Status : failed"),std::string::npos);
+  EXPECT_NE(r.line_audit.find("未指定項目"),std::string::npos);
+  o.marker_mode=true;o.marker="----";o.delimiter=1;o.strip_separator_space=false;
+  r=ExtractRecordFields("ID：001\n\nValue：a：b\n----\nID：002\nValue：=literal","ID\nValue",o);
+  ASSERT_TRUE(r.error.empty());EXPECT_EQ(r.records,2);EXPECT_EQ(r.unparsed,1);EXPECT_TRUE(r.formula_like);
+  table=ParseTable(r.table,'\t');EXPECT_EQ(table.rows[1][4],"a：b");EXPECT_EQ(table.rows[2][4],"=literal");
+  EXPECT_FALSE(ExtractRecordFields("ID：001","ID\nID",o).error.empty());
+  o.marker="";EXPECT_FALSE(ExtractRecordFields("ID：001","ID",o).error.empty());
+  o={};EXPECT_FALSE(ExtractRecordFields("\n\n","ID",o).error.empty());
+  EXPECT_FALSE(ExtractRecordFields(std::string("\xff",1),"ID",o).error.empty());
+}
 TEST(RekeyToolsTest, DocumentReflowNeverChangesNonBoundaryCharacters) {
   using namespace rekey_tools;
   DocumentReflowOptions o;o.min_line=8;
@@ -2437,6 +2577,21 @@ TEST(RekeyToolsTest, NominalAttributionAndConnectivePrediction) {
   EXPECT_TRUE(c.values().empty());
 }
 
+TEST(RekeyToolsTest, UnicodeAuditKeepsOriginalAndProtectedScalars) {
+  using namespace rekey_tools;
+  const std::string s="ＡＢ\u00a0C\u200b  \r\n👩\u200d💻\u202e";
+  auto r=AuditUnicodeText(s);
+  EXPECT_EQ(r.text,s);EXPECT_EQ(r.findings,8);EXPECT_EQ(r.protected_count,2);
+  EXPECT_NE(r.audit.find("U+200B"),std::string::npos);
+  EXPECT_NE(r.audit.find("U+202E"),std::string::npos);
+  UnicodeAuditOptions o{true,true,true,true};
+  r=AuditUnicodeText(s,o);
+  EXPECT_EQ(r.text,"AB C\r\n👩\u200d💻\u202e");EXPECT_EQ(r.changed,6);
+  EXPECT_EQ(r.lines,2);
+  EXPECT_EQ(AuditUnicodeText(std::string("\xff",1)).error,"UTF-8形式");
+  EXPECT_EQ(AuditUnicodeText("００１\t0",o).text,"001\t0");
+}
+
 TEST(RekeyToolsTest, OperationalPrerequisiteAndExceptionPrediction) {
   using namespace rekey_tools;
   InlinePhraseCollector a("うごくばあいにかぎ");
@@ -2575,6 +2730,36 @@ TEST(RekeyToolsTest, PastedTextDiffPreservesOrderAndTerminalNewline) {
   EXPECT_EQ(FindToolNavigation(0,"diff text line"),(std::vector<int>{42}));
 }
 
+TEST(RekeyToolsTest, SelectTextDiffUsesWholeBlocksAndKeepsOriginalSpelling) {
+  using namespace rekey_tools;
+  const std::string a="開始\r\n旧1\r\n共通\r\n旧2\r\n終了";
+  const std::string b="開始\n新1\n共通\n新2\n終了\n";
+  const auto diff=ComparePastedText(a,b);
+  ASSERT_TRUE(diff.error.empty());ASSERT_EQ(diff.blocks.size(),2);
+  EXPECT_NE(diff.block_list.find("変更番号"),std::string::npos);
+  EXPECT_EQ(diff.blocks[0].a_begin,1);EXPECT_EQ(diff.blocks[0].a_end,2);
+  EXPECT_EQ(diff.blocks[0].b_begin,1);EXPECT_EQ(diff.blocks[0].b_end,2);
+  auto first=SelectTextDiff(a,b,"1");
+  EXPECT_TRUE(first.error.empty());EXPECT_EQ(first.selected,1);EXPECT_EQ(first.kept,1);
+  EXPECT_EQ(first.text,"開始\n新1\n共通\n旧2\n終了");
+  EXPECT_EQ(SelectTextDiff(a,b,"2").text,"開始\n旧1\n共通\n新2\n終了\n");
+  EXPECT_EQ(SelectTextDiff(a,b,"1-2").text,b);
+  EXPECT_EQ(SelectTextDiff(a,b,"全て").text,b);
+  EXPECT_EQ(SelectTextDiff(a,b,"なし").text,"開始\n旧1\n共通\n旧2\n終了");
+  for(std::string_view invalid:{"0","3","x","2-1","1,","1--2","1,,2","全て,1"}){
+    auto r=SelectTextDiff(a,b,invalid);EXPECT_FALSE(r.error.empty());EXPECT_TRUE(r.text.empty());
+  }
+  TextDiffOptions o;o.ignore_edge_space=true;
+  auto edge=ComparePastedText("  A\nB\n","A\nC\n",o);
+  ASSERT_EQ(edge.blocks.size(),2);EXPECT_TRUE(edge.blocks[0].edge_only);
+  EXPECT_EQ(SelectTextDiff("  A\nB\n","A\nC\n","2",o).text,"  A\nC\n");
+  EXPECT_EQ(SelectTextDiff("  A\nB\n","A\nC\n","1",o).text,"A\nB\n");
+  EXPECT_EQ(SelectTextDiff("A\nB\n","A\n","all").text,"A\n");
+  EXPECT_EQ(SelectTextDiff("","新規🙂","all").text,"新規🙂");
+  EXPECT_EQ(SelectTextDiff("原文","", "all").text,"");
+  EXPECT_EQ(SelectTextDiff("重複\n重複\nA","重複\nA","none").text,"重複\n重複\nA");
+  EXPECT_FALSE(SelectTextDiff(std::string("\xff",1),"A","all").error.empty());
+}
 TEST(RekeyToolsTest, SelectedColumnMaskingPreservesOtherCellsAndRejectsAmbiguity) {
   using namespace rekey_tools;
   ColumnMaskOptions o;o.columns="1,2";o.mode=ColumnMaskMode::kPseudonym;
