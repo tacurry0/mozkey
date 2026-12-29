@@ -411,6 +411,37 @@ std::string_view FindRawTechnicalSpelling(std::string_view raw) {
   return found;
 }
 
+std::string_view FindRawTechnicalCompound(std::string_view raw) {
+  if(raw.size()<6||raw.size()>32||
+     raw.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")!=raw.npos||
+     !FindRawTechnicalSpelling(raw).empty())return {};
+  const auto lower=[](char c){return c>='A'&&c<='Z'?c+('a'-'A'):c;};
+  std::string_view found;
+  for(const auto& term:Lexicon()){
+    const auto label=term.text;
+    // An already complete spelling in any catalog domain has precedence.
+    if(label.size()==raw.size()&&std::equal(label.begin(),label.end(),raw.begin(),
+       [&](char a,char b){return lower(a)==lower(b);}))return {};
+    if(label.find(' ')==label.npos||label.size()>40||
+       label.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ")!=label.npos)continue;
+    size_t at=0,words=1,letters=0,longest=0;bool equal=true;
+    for(char ch:label){
+      if(ch==' '){
+        // Only conventional multi-word labels. No empty words or one-letter
+        // fragments, and never infer punctuation, digits or an abbreviation.
+        if(letters<2){equal=false;break;}
+        longest=std::max(longest,letters);letters=0;++words;continue;
+      }
+      if(at>=raw.size()||lower(ch)!=lower(raw[at++])){equal=false;break;}
+      ++letters;
+    }
+    if(!equal||at!=raw.size()||letters<2||words<2||std::max(longest,letters)<4)continue;
+    if(term.domain!=kIT||(!found.empty()&&found!=label))return {};
+    found=label;
+  }
+  return found;
+}
+
 
 namespace {
 // The three physical QWERTY letter rows, in quarter-key units. Only
@@ -479,7 +510,7 @@ bool RawCaseEqual(std::string_view a,std::string_view b) {
     [&](char x,char y){return lower(x)==lower(y);});
 }
 bool ExistingCatalogWord(std::string_view raw) {
-  if(!FindRawTechnicalSpelling(raw).empty())return true;
+  if(!FindRawTechnicalSpelling(raw).empty()||!FindRawTechnicalCompound(raw).empty())return true;
   for(const auto& term:Lexicon()){
     if(RawCaseEqual(raw,term.text))return true;
     if(term.domain!=kIT)continue;
@@ -500,7 +531,7 @@ std::string_view FindRawTechnicalTypo(std::string_view raw) {
       raw.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") !=
           std::string_view::npos ||
       raw.find_first_of("abcdefghijklmnopqrstuvwxyz") == std::string_view::npos ||
-      !FindRawTechnicalSpelling(raw).empty()) return {};
+      (!FindRawTechnicalSpelling(raw).empty()||!FindRawTechnicalCompound(raw).empty())) return {};
   const auto lower = [](char c) {
     return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
   };
@@ -1038,6 +1069,7 @@ std::vector<EmbeddedITMatch> FindEmbeddedRawIT(
         if(!owned){
           if(reserved_token)return;
           spelling=FindRawTechnicalSpelling(physical);
+          if(spelling.empty()&&typo_permitted)spelling=FindRawTechnicalCompound(physical);
         }
         if(spelling.empty()&&typo_permitted&&leftover(bare)){
           const auto fixed=FindRawTechnicalTypo(physical);

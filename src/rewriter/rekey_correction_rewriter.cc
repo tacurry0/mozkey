@@ -290,6 +290,8 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
       const bool ordinary_preview=!mixed_prefix.first&&!mixed_prefix.second&&
           Util::GetScriptType(reading)==Util::HIRAGANA;
       auto procedural=rekey::RepairNativeProceduralTail(reading.substr(k),native_suffix,suffix_units,stems,&cases,ordinary_preview);
+      auto actions=ordinary_preview?rekey::RepairNativeProcedureWorkActions(reading.substr(k),native_suffix,suffix_units,stems,cases,true):std::nullopt;
+      if(procedural&&actions&&actions->compatible_partial_repair==procedural->value)procedural.reset();
       auto internal_procedure=rekey::RepairNativeProcedureConnectors(
           reading.substr(k),native_suffix,suffix_units,stems,cases,ordinary_preview);
       if(procedural&&internal_procedure&&internal_procedure->compatible_partial_repair==procedural->value)procedural.reset();
@@ -317,6 +319,7 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
         duplicate->live_preview_required_prefix.clear();
       }
       auto action=ordinary_preview?rekey::RepairCollapsedWorkAction(reading.substr(k),native_suffix,suffix_units,stems,cases,true):std::nullopt;
+      if(action&&actions&&actions->compatible_partial_repair==action->value)action.reset();
       if(duplicate&&action&&duplicate->value!=action->value)return std::nullopt;
       if(!duplicate)duplicate=std::move(action);
       else if(action&&(!action->reversible_live_preview||
@@ -324,6 +327,15 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
         duplicate->reversible_live_preview=false;
         duplicate->live_preview_required_prefix.clear();
       }
+      if(duplicate&&actions&&duplicate->value!=actions->value)return std::nullopt;
+      if(!duplicate)duplicate=std::move(actions);
+      else if(actions&&(!actions->reversible_live_preview||
+          duplicate->live_preview_required_prefix!=actions->live_preview_required_prefix)){
+        duplicate->reversible_live_preview=false;duplicate->live_preview_required_prefix.clear();
+      }
+      auto compound=ordinary_preview?rekey::RepairCollapsedObjectAndAction(reading.substr(k),native_suffix,suffix_units,nouns,stems,cases):std::nullopt;
+      if(duplicate&&compound&&duplicate->value!=compound->value)return std::nullopt;
+      if(compound)duplicate=std::move(compound); // always explicit, even if same surface
       if(duplicate&&v+duplicate->value.size()<=rekey::kShortClauseSurfaceBytes){
         duplicate->value=std::string(top.value.substr(0,v))+duplicate->value;
         return duplicate;
@@ -669,17 +681,31 @@ std::optional<rekey::Suggestion> RepairNativeMultiBoundary(
   }
   if(connectors_only){
     auto connectors=rekey::RepairNativeProcedureConnectors(reading,native,units,stems,witness,true);
+    auto actions=rekey::RepairNativeProcedureWorkActions(reading,native,units,stems,witness,last==0);
     auto final_action=rekey::RepairCollapsedWorkAction(reading,native,units,stems,witness,last==0);
-    // A legacy after-object suggestion can correct only the last segment.
-    // Prefer a complete independently decoded native case/action window
-    // when it agrees with that suggestion. Conflicting native alternatives
-    // remain unselected; native multi-outer lexical repair is explicit-only.
-    if(connectors&&final_action&&connectors->value!=final_action->value)return std::nullopt;
-    if(connectors&&final_action&&(!final_action->reversible_live_preview||
-        connectors->live_preview_required_prefix!=final_action->live_preview_required_prefix)){
-      connectors->reversible_live_preview=false;connectors->live_preview_required_prefix.clear();
-    }
-    return connectors?std::move(connectors):std::move(final_action);
+    // A generic after-object suggestion can already correct only the last
+    // segment. Prefer the independently decoded native case/action window
+    // when it agrees, not an unexplained fallback to the narrower lane.
+    // An independently verified complete multi-action repair supersedes its
+    // own compatible final-only alternative. Other disagreements hold.
+    if(final_action&&actions&&actions->compatible_partial_repair==final_action->value)final_action.reset();
+    std::optional<rekey::Suggestion> selected;
+    bool conflict=false;
+    auto offer=[&](std::optional<rekey::Suggestion> value){
+      if(!value)return;
+      if(selected&&selected->value!=value->value){conflict=true;return;}
+      if(!selected)selected=std::move(value);
+      else if(!value->reversible_live_preview||
+              selected->live_preview_required_prefix!=value->live_preview_required_prefix){
+        selected->reversible_live_preview=false;
+        selected->live_preview_required_prefix.clear();
+      }
+    };
+    const MozcWorkNominals nouns(dictionary,pos,options);
+    auto compound=rekey::RepairCollapsedObjectAndAction(reading,native,units,nouns,stems,witness);
+    offer(std::move(compound));
+    offer(std::move(connectors));offer(std::move(actions));offer(std::move(final_action));
+    return conflict?std::nullopt:std::move(selected);
   }
   const MozcWorkNominals nouns(dictionary,pos,options);
   return rekey::RepairNativeBoundaryWindow(reading,native,units,stems,witness,&nouns);

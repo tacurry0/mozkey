@@ -128,16 +128,20 @@ inline std::optional<View> StructuredMemoTemplate(View task) {
   if(task=="table-evidence-coverage")return "【対象表】\nキー列：\n【資料：】\nキー列：\n【資料：】\nキー列：\n";
   if(task=="table-snapshot-history")return "キー列：\n追跡列：\n【時点：】\n【時点：】\n【時点：】\n";
   if(task=="table-network-identity")return "セグメント\tホスト名\tIPv4\tMAC\n";
+  if(task=="table-message-drafts")return "【テンプレート】\n\n【データ】\n";
+  if(task=="table-deployment-review")return "【対象】\n範囲\t端末\t更新ID\n\n【実績】\n範囲\t端末\t更新ID\t状態\n";
   if(task=="table-membership-review")return "【前回】\n範囲\tグループ\tメンバー\t収録状態\n\n【今回】\n範囲\tグループ\tメンバー\t収録状態\n";
   if(task=="table-capacity-review")return "対象\t前回使用量\t今回使用量\t総容量\n";
   if(task=="table-ipv4-ranges")return "IP列：\n範囲：\t\n【表】\n";
   if(task=="table-sort-select")return "出力列：\n並べ替え：\t文字\t昇順\n【表】\n";
   if(task=="table-filter")return "条件結合：すべて\n条件：\t一致\t\n【表】\n";
+  if(task=="table-backup-freshness")return "基準時刻：\n範囲\t対象\t最終成功時刻\t許容間隔分\n";
   if(task=="table-duration")return "分類列：\n開始列：\n終了列：\n";
   if(task=="table-numeric-change")return "分類列：\n前回列：\n今回列：\n";
   if(task=="table-numeric-rollup")return "分類列：\n数値列：\n";
   if(task=="table-cross-count")return "行集計列：\n列集計列：\n";
   if(task=="table-value-audit")return "集計列：\n";
+  if(task=="table-change-verification")return "範囲\t項目\t変更前\t予定値\t実績値\n";
   if(task=="table-compare"||task=="table-change-plan")return "照合列：\n【前回】\n\n【今回】\n";
   if(task=="reference-table-join")return "照合列：\n【元表】\n\n【参照表】\n";
   if(task=="task-compare"||task=="verification-compare")return "【前回】\n\n【今回】\n";
@@ -602,6 +606,113 @@ inline std::vector<View> RegisterTSVCells(View line) {
     if(p==View::npos)break;line.remove_prefix(p+1);}
   return cells;
 }
+// Render only the user's authored template against exact TSV column names.
+// The result is a copy-only draft: no recipient lookup, send, model, or saved
+// content. Retain every row number; hold missing and identical repeat rows.
+struct TableMessageDrafts {std::vector<std::string> outputs;};
+inline bool DraftBlank(View value){
+ while(value.starts_with(" ")||value.starts_with("　"))
+  value.remove_prefix(value.starts_with(" ")?1:View("　").size());
+ return value.empty();
+}
+inline std::optional<TableMessageDrafts> BuildTableMessageDrafts(View source){
+ constexpr View start="【テンプレート】\n",divider="\n【データ】\n",open="［",close="］";
+ if(source.size()>32768||!source.starts_with(start))return std::nullopt;
+ source.remove_prefix(start.size());
+ const auto boundary=source.find(divider);
+ if(boundary==View::npos)return std::nullopt;
+ const auto pattern=source.substr(0,boundary);
+ source.remove_prefix(boundary+divider.size());
+ if(pattern.empty()||pattern.size()>1800||DraftBlank(pattern)||pattern.find('\t')!=View::npos||
+    pattern.find('\r')!=View::npos||pattern.find("【テンプレート】")!=View::npos||
+    pattern.find("【データ】")!=View::npos||source.find("【テンプレート】")!=View::npos||
+    source.find("【データ】")!=View::npos)return std::nullopt;
+ auto next=[&](){const auto end=source.find('\n');auto line=source.substr(0,end);
+  source.remove_prefix(end==View::npos?source.size():end+1);return line;};
+ const auto header=next();
+ const auto names=RegisterTSVCells(header);
+ if(names.empty()||names.size()>12)return std::nullopt;
+ std::map<View,size_t> columns;
+ for(size_t i=0;i<names.size();++i){
+  const auto name=names[i];
+  if(!TaskCellSafe(name)||name.find('"')!=View::npos||
+     name.find(open)!=View::npos||name.find(close)!=View::npos||
+     !columns.emplace(name,i).second)return std::nullopt;
+ }
+ struct Piece{View text;std::optional<size_t> column;};
+ std::vector<Piece> pieces;
+ std::vector<size_t> required;
+ View remainder=pattern;
+ size_t references=0;
+ while(!remainder.empty()){
+  const auto a=remainder.find(open),b=remainder.find(close);
+  if(b!=View::npos&&(a==View::npos||b<a))return std::nullopt;
+  if(a==View::npos){pieces.push_back({remainder,std::nullopt});break;}
+  if(a>0)pieces.push_back({remainder.substr(0,a),std::nullopt});
+  remainder.remove_prefix(a+open.size());
+  const auto e=remainder.find(close);
+  if(e==View::npos||remainder.substr(0,e).find(open)!=View::npos||++references>32)return std::nullopt;
+  const auto key=remainder.substr(0,e);const auto found=columns.find(key);
+  if(found==columns.end())return std::nullopt;
+  const auto index=found->second;
+  pieces.push_back({{},index});
+  if(std::find(required.begin(),required.end(),index)==required.end())required.push_back(index);
+  remainder.remove_prefix(e+close.size());
+ }
+ if(required.empty())return std::nullopt;
+ struct Row{View literal;std::vector<View> values;};
+ std::vector<Row> rows;
+ std::map<View,size_t> frequency;
+ while(!source.empty()){
+  const auto line=next();
+  if(line.empty()||rows.size()>=40||line.find('\r')!=View::npos)return std::nullopt;
+  auto values=RegisterTSVCells(line);
+  if(values.size()!=names.size())return std::nullopt;
+  for(const auto value:values)
+   if(!DraftBlank(value)&&(!TaskCellSafe(value)||value.find('"')!=View::npos))return std::nullopt;
+  ++frequency[line];rows.push_back({line,std::move(values)});
+ }
+ if(rows.empty())return std::nullopt;
+ TableMessageDrafts result;result.outputs.resize(3);
+ result.outputs[2]="元データ行\t状態\t確認事項\t"+std::string(header);
+ size_t ready=0,missing=0,repeated=0,held=0,bytes=0;
+ result.outputs.reserve(3+rows.size());
+ for(size_t i=0;i<rows.size();++i){
+  const auto& row=rows[i];std::string reason;
+  if(frequency[row.literal]>1){reason="入力行が完全に反復";++repeated;}
+  std::string blank;
+  for(const auto n:required)if(DraftBlank(row.values[n])){
+   if(!blank.empty())blank+="、";blank+=names[n];
+  }
+  if(!blank.empty()){
+   if(!reason.empty())reason+=" / ";reason+="空欄："+blank;++missing;
+  }
+  const auto number=std::to_string(i+1);
+  result.outputs[2]+="\n"+number+"\t"+(reason.empty()?"作成済み":"保留")+"\t"+reason+"\t"+std::string(row.literal);
+  if(!reason.empty()){
+   ++held;result.outputs.push_back("作成保留（データ行 "+number+"）\n"+reason);
+   continue;
+  }
+  std::string body;
+  for(const auto& piece:pieces)body+=piece.column?row.values[*piece.column]:piece.text;
+  if(body.empty()||body.size()>4096)return std::nullopt;
+  ++ready;bytes+=body.size();
+  if(bytes>20000)return std::nullopt;
+  if(!result.outputs[1].empty())result.outputs[1]+="\n\n";
+  result.outputs[1]+="■ データ行 "+number+"\n"+body;
+  result.outputs.push_back(std::move(body));
+ }
+ if(result.outputs[1].empty())result.outputs[1]="作成できた文面はありません。保留行を確認してください。";
+ result.outputs[0]="定型文の一括作成\n入力 "+std::to_string(rows.size())+"行 / 作成済み "+
+  std::to_string(ready)+"行 / 保留 "+std::to_string(held)+"行\n空欄 "+std::to_string(missing)+
+  "行 / 同一入力の反復 "+std::to_string(repeated)+"行（重複して集計する場合があります）\n";
+ result.outputs[0]+="差し込み列：";
+ for(size_t n=0;n<required.size();++n){if(n)result.outputs[0]+="、";result.outputs[0]+=names[required[n]];}
+ result.outputs[0]+="\n※ 原文の列名と完全一致する［列名］だけを置換。値の再解釈・推測・送信は行いません。データ行ごとの候補を確認してコピーしてください。";
+ for(const auto& value:result.outputs)if(value.size()>32768)return std::nullopt;
+ return result;
+}
+
 inline std::optional<RegisterTableMemo> RegisterTableToMemo(View source,View task) {
   if(!RegisterMemoTask(task)||source.empty()||source.size()>32768)return std::nullopt;
   const bool verification=task=="verification-register";
@@ -2596,6 +2707,92 @@ inline std::string FormatTableDuration(int64_t sec){
   auto pad=[](int64_t v){return (v<10?"0":"")+std::to_string(v);};
   return pad(sec/3600)+":"+pad(sec/60%60)+":"+pad(sec%60);
 }
+
+// Explicit last-success evidence, not a backup server query or restore test.
+// Minute precision is an interval; do not claim a threshold decision when
+// the unknown seconds might change it. Repeated exact scope/target is held.
+inline constexpr std::array<View,5> kBackupFreshnessLabels={
+ "確認概要","全行の経過時間TSV","範囲別集計TSV","期限超過の元行","確認保留の元行"
+};
+struct BackupFreshness {std::array<std::string,5> outputs;};
+inline std::optional<BackupFreshness> ReviewBackupFreshness(View source){
+ if(source.empty()||source.size()>32768)return std::nullopt;
+ auto next=[&](){const auto e=source.find('\n');View line=source.substr(0,e);
+   source.remove_prefix(e==View::npos?source.size():e+1);
+   if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+ auto reference=next();
+ if(!reference.starts_with("基準時刻："))return std::nullopt;
+ reference.remove_prefix(View("基準時刻：").size());
+ const auto now=ParseTableClock(reference);
+ if(!now||now->minutes_only||source.empty())return std::nullopt;
+ constexpr View header="範囲\t対象\t最終成功時刻\t許容間隔分";
+ if(next()!=header)return std::nullopt;
+ struct Row{View original;std::vector<View> cells;};
+ std::vector<Row> rows;std::map<std::pair<View,View>,size_t> counts;
+ while(!source.empty()){
+   const auto line=next();auto cells=RegisterTSVCells(line);
+   if(cells.size()!=4||rows.size()>=100)return std::nullopt;
+   for(auto cell:cells)if(!cell.empty()&&(!TaskCellSafe(cell)||cell.find('"')!=View::npos))return std::nullopt;
+   if(!cells[0].empty()&&!cells[1].empty())++counts[{cells[0],cells[1]}];
+   rows.push_back({line,std::move(cells)});
+ }
+ if(rows.empty())return std::nullopt;
+ BackupFreshness out;
+ auto& [summary,all,groups,late,held]=out.outputs;
+ constexpr View metadata="元データ行\t状態\t確認事項\t経過秒下限\t経過秒上限\t";
+ all=std::string(metadata)+std::string(header);
+ late=all;held=all;
+ using Stats=std::array<size_t,5>; // total, within, overdue, held, explicit none
+ std::map<View,Stats> by_scope;Stats total{};
+ size_t n=0;
+ for(const auto& row:rows){
+   ++n;const auto& f=row.cells;
+   auto& g=by_scope[f[0]];
+   ++total[0];++g[0];
+   size_t kind=3;View why;
+   std::string lo,hi;
+   if(f[0].empty()||f[1].empty())why="対象キー空欄";
+   else if(counts[{f[0],f[1]}]>1)why="対象キー重複";
+   else if(f[2]=="未記録"){why="最終成功記録なし";kind=4;}
+   else if(f[2].empty())why="最終成功時刻空欄";
+   else {
+      uint64_t minutes=0;bool valid=!f[3].empty()&&f[3].size()<=7;
+      for(char c:f[3]){if(c<'0'||c>'9'){valid=false;break;}minutes=minutes*10+c-'0';}
+      if(!valid||minutes==0||minutes>5256000)why="許容間隔不明・形式対象外";
+      else if(const auto stamp=ParseTableClock(f[2]);stamp){
+        const auto max_age=now->seconds-stamp->seconds;
+        const auto min_age=max_age-(stamp->minutes_only?59:0);
+        if(min_age<0)why=max_age<0?"基準より未来":"分精度のため未来か未確定";
+        else {
+          lo=std::to_string(min_age);hi=std::to_string(max_age);
+          const int64_t limit=static_cast<int64_t>(minutes)*60;
+          if(max_age<=limit){kind=1;why="記録上の経過が許容以内";}
+          else if(min_age>limit){kind=2;why="記録上の経過が許容超過";}
+          else why="分精度のため境界を判定不能";
+        }
+      }else why="最終成功時刻の形式対象外";
+   }
+   ++total[kind];++g[kind];
+   const View label=kind==1?"許容以内":kind==2?"期限超過":kind==4?"未記録":"保留";
+   const auto line=std::to_string(n)+"\t"+std::string(label)+"\t"+std::string(why)+"\t"+lo+"\t"+hi+"\t"+std::string(row.original);
+   all+="\n"+line;
+   if(kind==2)late+="\n"+line;
+   if(kind>=3)held+="\n"+line;
+ }
+ groups="範囲\t全入力行\t許容以内\t期限超過\t保留\t未記録";
+ for(const auto& [scope,v]:by_scope){
+   groups+="\n";groups+=scope;
+   for(size_t count:v)groups+="\t"+std::to_string(count);
+ }
+ summary="記録上の最終成功時刻の確認\n基準時刻："+std::string(reference)+
+   "\n入力 "+std::to_string(total[0])+"行 / 許容以内 "+std::to_string(total[1])+
+   "行 / 期限超過 "+std::to_string(total[2])+"行 / 保留 "+std::to_string(total[3])+
+   "行 / 未記録 "+std::to_string(total[4])+"行";
+ summary+="\n※ 同じ現地時刻系の入力記録のみで経過を計算。バックアップ成功・復元可能性・完全性は確認していません。分精度は00～59秒の幅として扱い、境界・未来・重複・空欄は保留。許容間隔の一致は以内。全件の元行は保持します。";
+ for(const auto& value:out.outputs)if(value.empty()||value.size()>32768)return std::nullopt;
+ return out;
+}
+
 struct TableClockInterval{
   int64_t start,end;View start_text,end_text;
   std::vector<size_t> rows;
@@ -2710,6 +2907,83 @@ inline std::optional<TableDuration> SummarizeTableDuration(View source){
   summary+="\n※ 日付つきの同じ現地時刻系で計算。秒省略は00として計算し、実測秒ではありません。時差・夏時間・中断は推定しません。重複除外は入力区間の和集合であり実際の稼働時間ではありません。時刻区間が0秒の行は合計・個別表に含め、区間表には含めません。元データ行は見出しの次を1行目とします。";
   for(const auto& o:result.outputs)if(o.size()>32768)return std::nullopt;
   return result;
+}
+
+
+// Compare explicit before/planned/observed values without inferring that an
+// operation was applied or that a blank was a configured empty value.
+// The exact 【空値】 marker is reserved, not a literal configuration string.
+inline constexpr std::array<View,7> kChangeVerificationLabels={
+ "確認概要","全項目照合TSV","範囲別件数TSV","予定値と一致した変更","旧値のまま","予定外の実績値","確認保留"
+};
+struct ChangeVerification {std::array<std::string,7> outputs;};
+inline std::optional<ChangeVerification> VerifyPlannedChanges(View source){
+ if(source.empty()||source.size()>32768)return std::nullopt;
+ auto next=[&](){const auto e=source.find('\n');View line=source.substr(0,e);
+   source.remove_prefix(e==View::npos?source.size():e+1);
+   if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+ constexpr View header="範囲\t項目\t変更前\t予定値\t実績値";
+ constexpr View empty_value="【空値】";
+ if(next()!=header)return std::nullopt;
+ struct Row{View original;std::vector<View> values;};
+ std::vector<Row> rows;std::map<std::pair<View,View>,size_t> counts;
+ while(!source.empty()){
+  auto line=next();auto f=RegisterTSVCells(line);
+  if(f.size()!=5||rows.size()>=100)return std::nullopt;
+  for(auto v:f)if(!v.empty()&&(!TaskCellSafe(v)||v.find('"')!=View::npos))return std::nullopt;
+  if(f[0]==empty_value||f[1]==empty_value)return std::nullopt;
+  if(!f[0].empty()&&!f[1].empty())++counts[{f[0],f[1]}];
+  rows.push_back({line,std::move(f)});
+ }
+ if(rows.empty())return std::nullopt;
+ ChangeVerification out;
+ auto &[summary,all,groups,changed,old,unexpected,held]=out.outputs;
+ constexpr View result_head="元データ行\t状態\t確認事項\t範囲\t項目\t変更前\t予定値\t実績値";
+ all=changed=old=unexpected=held=std::string(result_head);
+ // 0 total, 1 match changed, 2 match unchanged, 3 old, 4 unexpected, 5 held
+ using Counts=std::array<size_t,6>;Counts total{};std::map<View,Counts> by_scope;
+ size_t n=0;
+ for(const auto& row:rows){
+  ++n;const auto& f=row.values;auto& scope=by_scope[f[0]];
+  ++total[0];++scope[0];size_t state=5;std::string why;
+  if(f[0].empty()||f[1].empty())why="範囲・項目のキー空欄";
+  else if(counts[{f[0],f[1]}]>1)why="同一範囲・項目が重複";
+  else if(f[2].empty()||f[3].empty()||f[4].empty()){
+   why="未記入：";
+   constexpr View names[]={"変更前","予定値","実績値"};
+   bool first=true;
+   for(size_t i=2;i<=4;++i)if(f[i].empty()){
+    if(!first)why+="、";why+=names[i-2];first=false;
+   }
+  }else if(f[4]==f[3]){
+   if(f[2]==f[3]){state=2;why="変更前・予定値・実績値の一致";}
+   else{state=1;why="変更前と異なる予定値に実績値が一致";}
+  }else if(f[4]==f[2]){
+   state=3;why="予定値と異なり変更前の値に一致";
+  }else{
+   state=4;why=f[2]==f[3]?"変更なし予定と異なる実績値":"変更前・予定値のどちらとも不一致";
+  }
+  ++total[state];++scope[state];
+  constexpr View labels[]={"","予定値一致","変更なし予定一致","旧値一致","予定外の値","保留"};
+  std::string line=std::to_string(n)+"\t"+std::string(labels[state])+"\t"+why+"\t"+std::string(row.original);
+  all+="\n"+line;
+  if(state==1)changed+="\n"+line;
+  else if(state==3)old+="\n"+line;
+  else if(state==4)unexpected+="\n"+line;
+  else if(state==5)held+="\n"+line;
+ }
+ groups="範囲\t全入力行\t予定値一致\t変更なし予定一致\t旧値一致\t予定外の値\t保留";
+ for(const auto& [scope,count]:by_scope){
+  groups+="\n";groups+=scope;
+  for(size_t c:count)groups+="\t"+std::to_string(c);
+ }
+ summary="変更前・予定値・実績値の照合\n入力 "+std::to_string(total[0])+
+  "行 / 予定値一致 "+std::to_string(total[1])+"行 / 変更なし予定一致 "+std::to_string(total[2])+
+  "行 / 旧値一致 "+std::to_string(total[3])+"行 / 予定外の値 "+std::to_string(total[4])+
+  "行 / 保留 "+std::to_string(total[5])+"行";
+ summary+="\n※ 入力された文字列を完全一致で比較しています。空欄は未記入、明示の【空値】は確認された空値。実際の設定変更や適用成功・障害・切戻し要否は断定しません。重複や不明項目は保留し、元データを保持します。";
+ for(const auto& v:out.outputs)if(v.empty()||v.size()>32768)return std::nullopt;
+ return out;
 }
 
 // Exact nonnegative decimal totals for one explicitly named numeric column.
@@ -3317,6 +3591,95 @@ inline std::optional<MembershipReview> ReviewMembershipSnapshots(View source){
  summary+="\n保留明細 "+std::to_string(held_rows)+"行（理由別・同一元行の再掲あり） / 反復 "+std::to_string(repeat_count)+"組";
  summary+="\n※ 範囲・グループ・メンバーを完全一致で比較。同名別範囲、大小文字、先頭ゼロは別扱い。全件は入力者が全件取得したと明示した行、空集合はメンバーなしの明示。一部・未収録・不整合の相手側に存在しないとは判断しません。実際の権限変更・入れ子展開・継承・有効アクセスを確認する機能ではありません。ADやファイルサーバーへの接続・操作なし。Excelへの転記は識別子列を文字列形式にしてください。";
  for(const auto& out:result.outputs)if(out.empty()||out.size()>32768)return std::nullopt;
+ return result;
+}
+
+// Reconcile explicit deployment targets and observed status records. This is
+// not a device scan, installation command, or inference from missing rows.
+inline constexpr std::array<View,7> kDeploymentReviewLabels={
+ "配布確認の概要","範囲・更新別の集計","全対象の照合TSV","対応・再確認が必要な対象",
+ "未取得・不整合の対象","予定外の実績","反復・不正元行"};
+struct DeploymentReview{std::array<std::string,7> outputs;};
+inline std::optional<DeploymentReview> ReviewDeploymentCoverage(View source){
+ if(source.empty()||source.size()>32768)return std::nullopt;
+ constexpr View target_header="範囲\t端末\t更新ID";
+ constexpr View observed_header="範囲\t端末\t更新ID\t状態";
+ constexpr std::array<View,6> states={"成功","失敗","処理中","未適用","対象外","不明"};
+ using Key=std::array<std::string,3>;
+ struct Row{Key key;std::string status;size_t n;};
+ struct Match{std::vector<size_t> targets,observed;};
+ std::array<std::vector<Row>,2> rows;
+ std::map<Key,Match> joined;
+ int side=-1;bool header=false;
+ while(!source.empty()){
+  const size_t end=source.find('\n');View line=source.substr(0,end);
+  source.remove_prefix(end==View::npos?source.size():end+1);
+  if(line.ends_with("\r"))line.remove_suffix(1);
+  if(line.empty())continue;
+  if(line=="【対象】"||line=="【実績】"){
+   int next=line=="【対象】"?0:1;
+   if(next!=side+1||header)return std::nullopt;
+   side=next;header=true;continue;
+  }
+  if(side<0)return std::nullopt;
+  if(header){if(line!=(side==0?target_header:observed_header))return std::nullopt;header=false;continue;}
+  if(rows[side].size()>=200)return std::nullopt;
+  const auto cells=RegisterTSVCells(line);
+  if(cells.size()!=static_cast<size_t>(3+side))return std::nullopt;
+  for(View c:cells)if(!c.empty()&&(!TaskCellSafe(c)||c.find('"')!=View::npos))return std::nullopt;
+  Row row{{std::string(cells[0]),std::string(cells[1]),std::string(cells[2])},side==1?std::string(cells[3]):"",rows[side].size()+1};
+  if(std::none_of(row.key.begin(),row.key.end(),[](const auto& v){return v.empty();})){
+   auto& pair=joined[row.key];(side==0?pair.targets:pair.observed).push_back(row.n);
+  }
+  rows[side].push_back(std::move(row));
+ }
+ if(side!=1||header||rows[0].empty())return std::nullopt;
+ DeploymentReview result;auto& [summary,groups,all,action,held,extra,invalid]=result.outputs;
+ const std::string detail_header="範囲\t端末\t更新ID\t照合状態\t対象元行\t実績元行";
+ all=action=held=extra=detail_header;
+ groups="範囲\t更新ID\t対象組数\t成功\t失敗\t処理中\t未適用\t対象外\t不明\t未収録\t不整合\t成功率（全対象）";
+ invalid="区分\t元行\t範囲\t端末\t更新ID\t入力状態\t確認理由";
+ std::map<std::pair<std::string,std::string>,std::array<size_t,8>> totals;
+ std::array<size_t,8> global{};size_t outside=0,invalid_count=0,repeat_groups=0;
+ auto keytext=[](const Key& k){return k[0]+"\t"+k[1]+"\t"+k[2];};
+ auto list=[](const std::vector<size_t>& ids){std::string s;for(size_t i:ids){if(!s.empty())s+=',';s+=std::to_string(i);}return s;};
+ auto emit_invalid=[&](int s,const Row& r,View reason){
+  ++invalid_count;invalid+="\n"+std::string(s==0?"対象":"実績")+"\t"+std::to_string(r.n)+"\t"+keytext(r.key)+"\t"+r.status+"\t"+std::string(reason);
+ };
+ for(int s=0;s<2;++s)for(const auto& r:rows[s]){
+  if(std::any_of(r.key.begin(),r.key.end(),[](const auto& v){return v.empty();}))emit_invalid(s,r,"照合キー空欄");
+  else if(s==1&&std::find(states.begin(),states.end(),r.status)==states.end())emit_invalid(s,r,"状態不明または未定義");
+ }
+ for(const auto& [key,m]:joined){
+  size_t status=6;
+  if(!m.observed.empty()){
+   const auto& first=rows[1][m.observed.front()-1].status;
+   auto st=std::find(states.begin(),states.end(),first);
+   status=st==states.end()?7:static_cast<size_t>(st-states.begin());
+   for(size_t n:m.observed)if(rows[1][n-1].status!=first)status=7;
+  }
+  if(m.targets.size()>1){++repeat_groups;for(size_t n:m.targets)emit_invalid(0,rows[0][n-1],"対象の反復（組数は1）");}
+  if(m.observed.size()>1){++repeat_groups;for(size_t n:m.observed)emit_invalid(1,rows[1][n-1],status==7?"実績反復・状態不整合":"同一状態の実績反復");}
+  const View label=status<states.size()?states[status]:status==6?"未収録":"不整合・保留";
+  const std::string line="\n"+keytext(key)+"\t"+std::string(label)+"\t"+list(m.targets)+"\t"+list(m.observed);
+  if(m.targets.empty()){++outside;extra+=line;continue;}
+  ++global[status];++totals[{key[0],key[2]}][status];all+=line;
+  if(status>=1&&status<=4)action+=line;
+  else if(status>=5)held+=line;
+ }
+ auto count=[](const auto& a){size_t n=0;for(size_t v:a)n+=v;return n;};
+ auto rate=[&](const auto& a){size_t n=count(a);if(!n)return std::string("算出不可");size_t p=(1000*a[0]+n/2)/n;return std::to_string(p/10)+"."+std::to_string(p%10)+"%";};
+ for(const auto& [key,a]:totals){
+  groups+="\n"+key.first+"\t"+key.second+"\t"+std::to_string(count(a));
+  for(size_t v:a)groups+="\t"+std::to_string(v);
+  groups+="\t"+rate(a);
+ }
+ summary="配布対象・実績照合（貼付データのみ）\n対象入力 "+std::to_string(rows[0].size())+"行 / 実績入力 "+std::to_string(rows[1].size())+
+  "行 / 有効な対象 "+std::to_string(count(global))+"組 / 成功率（全対象） "+rate(global);
+ for(size_t i=0;i<global.size();++i){summary+="\n";summary+=i<states.size()?states[i]:i==6?"未収録":"不整合・保留";summary+=" "+std::to_string(global[i])+"組";}
+ summary+="\n予定外の実績 "+std::to_string(outside)+"組 / 反復 "+std::to_string(repeat_groups)+"組 / 確認元行 "+std::to_string(invalid_count)+"行（理由別）";
+ summary+="\n※ 範囲・端末・更新IDの完全一致。欠けた実績は失敗・未適用と断定しません。対象外も成功に含めず、成功率は全有効対象が分母です。同じキーの異なる状態は保留。反復は組数1で元行を保持。範囲の異なる同名端末・大文字小文字・先頭ゼロは別扱い。実際のWSUSや端末に接続・変更しません。Excelの識別子列は文字列形式にしてください。";
+ for(const auto& v:result.outputs)if(v.empty()||v.size()>32768)return std::nullopt;
  return result;
 }
 

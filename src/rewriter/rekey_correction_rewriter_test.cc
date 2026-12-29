@@ -4307,6 +4307,153 @@ TEST_F(RekeyCorrectionTest, LongBusinessCompositionExplicitOnlyAndAllSurfacesPre
   build(4,false);EXPECT_FALSE(Run(reading)); // no internal punctuation
   build(6);EXPECT_FALSE(Run(reading+"あ")); // incomplete query witness
 }
+
+TEST_F(RekeyCorrectionTest, NativeProcedureLexicalHeadsKeepBothObjectsAndExactConnective) {
+  struct U{std::string k,v,ck,cv;};
+  const auto noun=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId();
+  for(bool multi:{false,true})for(bool split:{false,true})for(int mode=0;mode<8;++mode){
+    segments_.Clear();dictionary_.extra_tokens.clear();config_.clear_rekey_typo_rules();
+    config_.set_rekey_correction_level(mode==3?3:4);
+    request_.set_rekey_app_style(0);context_.set_is_private_input(mode==4);
+    options_.request_type=mode==5?RequestType::SUGGESTION:RequestType::CONVERSION;
+    const std::string first=mode==1?"かにくん":"かくくにん";
+    const std::string second=mode==2?"ていししゅつ":"ていしゅつ";
+    const std::string second_value=mode==2?second:"提出";
+    const std::string tail=mode==6?"しませんでし":"しませんでした";
+    dictionary_.extra_tokens.emplace_back("しりょう","資料",1200,noun,noun,dictionary::Token::NONE);
+    dictionary_.extra_tokens.emplace_back("たんとう","担当",1200,noun,noun,dictionary::Token::NONE);
+    dictionary_.extra_tokens.emplace_back("を","を",100,particle,particle,dictionary::Token::NONE);
+    if(mode!=7)dictionary_.extra_tokens.emplace_back("に","に",100,particle,particle,dictionary::Token::NONE);
+    std::vector<U> a,b;
+    if(split){
+      a={{"しりょう","資料","しりょう","資料"},{"を","を","を","を"},
+         {first,first,first,first},{"してから","してから","",""}};
+      b={{"たんとう","担当","たんとう","担当"},{"に","に","に","に"},
+         {second,second_value,second,second_value},{tail,tail,"",""}};
+    }else{
+      a={{"しりょうを","資料を","しりょう","資料"},{first+"してから",first+"してから",first,first}};
+      b={{"たんとうに","担当に","たんとう","担当"},{second+tail,second_value+tail,second,second_value}};
+    }
+    auto add=[&](const std::vector<U>& units){
+      std::string k,v;for(const auto& u:units){k+=u.k;v+=u.v;}
+      auto* top=Add(k,v);top->lid=noun;top->rid=pos_.GetFunctionalId();
+      for(const auto& u:units){
+        const auto encoded=converter::EncodeLengths(u.k.size(),u.v.size(),u.ck.size(),u.cv.size());
+        EXPECT_TRUE(encoded);if(encoded)top->inner_segment_boundary.push_back(*encoded);
+      }
+    };
+    if(multi){add(a);add(b);}else{a.insert(a.end(),b.begin(),b.end());add(a);}
+    const std::string typed="しりょうを"+first+"してからたんとうに"+second+tail;
+    const std::string fixed="資料を確認してから担当に提出"+tail;
+    const std::string original="資料を"+first+"してから"+(multi?"":"担当に"+second_value+tail);
+    Run(typed);
+    const auto& seg=segments_.conversion_segment(0);
+    EXPECT_EQ(seg.candidate(0).value,original);
+    const converter::Candidate* observed=nullptr;
+    for(const auto& candidate:seg.candidates())if(candidate->value==fixed)observed=candidate;
+    const bool valid=mode<=2;
+    EXPECT_EQ(observed!=nullptr,valid)<<multi<<"/"<<split<<"/"<<mode;
+    if(!valid||!observed)continue;
+    EXPECT_EQ(observed->key,typed);
+    EXPECT_EQ(observed->effective_converted_segment_count(),multi?2:1);
+    EXPECT_TRUE(observed->ranking_constraints&converter::RankingConstraint::NO_TOP);
+    EXPECT_EQ(bool(observed->ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW),!multi&&mode==0);
+    EXPECT_TRUE(observed->attributes&converter::Attribute::NO_LEARNING);
+  }
+}
+
+
+
+TEST_F(RekeyCorrectionTest, DoubleRawWorkLexicalHeadsAreIndependentAndExplicit) {
+ struct U{std::string k,v,ck,cv;};
+ const auto noun=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId();
+ for(bool multi:{false,true})for(bool split:{false,true})for(bool joined:{false,true})for(int mode=0;mode<9;++mode){
+  segments_.Clear();dictionary_.extra_tokens.clear();config_.clear_rekey_typo_rules();
+  config_.set_rekey_correction_level(mode==2?3:4);context_.set_is_private_input(mode==3);
+  request_.set_rekey_app_style(0);options_.request_type=mode==4?RequestType::SUGGESTION:RequestType::CONVERSION;
+  const std::string n=mode==1?"しょりう":"しりりょう";
+  const std::string a=mode==1?"かにくん":"かくくにん";
+  const std::string tail=mode==5?"してくださ":mode==6?"してくたさい":"しませんでした";
+  dictionary_.extra_tokens.emplace_back("しりょう","資料",1200,noun,noun,dictionary::Token::NONE);
+  if(mode!=7)dictionary_.extra_tokens.emplace_back("を","を",100,particle,particle,dictionary::Token::NONE);
+  if(mode==8)dictionary_.extra_tokens.emplace_back(n,n,1000,noun,noun,dictionary::Token::USER_DICTIONARY);
+  std::vector<U> left,right;
+  if(split)left={{n,n,n,n},{"を","を","を","を"}};
+  else left={{n+"を",n+"を",n,n}};
+  if(joined)right={{a+tail,a+tail,a,a}};
+  else right={{a,a,a,a},{tail,tail,"",""}};
+  auto add=[&](const std::vector<U>& parts){
+    std::string k,v;for(const auto& u:parts){k+=u.k;v+=u.v;}
+    auto* top=Add(k,v);top->lid=noun;top->rid=pos_.GetFunctionalId();
+    for(const auto& u:parts){const auto encoded=converter::EncodeLengths(u.k.size(),u.v.size(),u.ck.size(),u.cv.size());
+      EXPECT_TRUE(encoded);if(encoded)top->inner_segment_boundary.push_back(*encoded);}
+  };
+  if(multi){add(left);add(right);}else{left.insert(left.end(),right.begin(),right.end());add(left);}
+  const std::string typed=n+"を"+a+tail,fixed="資料を確認"+tail;
+  Run(typed);
+  const auto& seg=segments_.conversion_segment(0);
+  EXPECT_EQ(seg.candidate(0).value,multi?n+"を":typed);
+  const converter::Candidate* whole=nullptr;
+  for(const auto& c:seg.candidates())if(c->value==fixed&&c->key==typed)whole=c;
+  EXPECT_EQ(whole!=nullptr,mode<=1)<<multi<<"/"<<split<<"/"<<joined<<"/"<<mode;
+  if(!whole)continue;
+  EXPECT_EQ(whole->effective_converted_segment_count(),multi?2:1);
+  EXPECT_TRUE(whole->ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(whole->ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(whole->attributes&converter::Attribute::NO_LEARNING);
+ }
+}
+TEST_F(RekeyCorrectionTest, NativeProcedureLexicalAndFinalAuxiliaryStayExplicit) {
+ struct U{std::string k,v,ck,cv;};
+ const auto noun=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId();
+ for(bool multi:{false,true})for(bool split:{false,true})for(int mode=0;mode<8;++mode){
+  segments_.Clear();dictionary_.extra_tokens.clear();config_.clear_rekey_typo_rules();
+  config_.set_rekey_correction_level(mode==3?3:4);
+  context_.set_is_private_input(mode==4);
+  request_.set_rekey_app_style(0);
+  options_.request_type=mode==5?RequestType::SUGGESTION:RequestType::CONVERSION;
+  const std::string bad=mode==1?"かにくん":"かくくにん";
+  const std::string tail=mode==2?"しまました":mode==6?"してくださ":"してくたさい";
+  const std::string fixed_tail=mode==2?"しました":"してください";
+  dictionary_.extra_tokens.emplace_back("しりょう","資料",1200,noun,noun,dictionary::Token::NONE);
+  dictionary_.extra_tokens.emplace_back("たんとう","担当",1200,noun,noun,dictionary::Token::NONE);
+  dictionary_.extra_tokens.emplace_back("を","を",100,particle,particle,dictionary::Token::NONE);
+  if(mode!=7)dictionary_.extra_tokens.emplace_back("に","に",100,particle,particle,dictionary::Token::NONE);
+  std::vector<U> a,b;
+  if(split){
+   a={{"しりょう","資料","しりょう","資料"},{"を","を","を","を"},{bad,bad,bad,bad},{"してから","してから","",""}};
+   b={{"たんとう","担当","たんとう","担当"},{"に","に","に","に"},{"ていしゅつ","提出","ていしゅつ","提出"},{tail,tail,"",""}};
+  }else{
+   a={{"しりょうを","資料を","しりょう","資料"},{bad+"してから",bad+"してから",bad,bad}};
+   b={{"たんとうに","担当に","たんとう","担当"},{"ていしゅつ"+tail,"提出"+tail,"ていしゅつ","提出"}};
+  }
+  auto add=[&](const std::vector<U>& units){
+   std::string k,v;for(const auto& u:units){k+=u.k;v+=u.v;}
+   auto* top=Add(k,v);top->lid=noun;top->rid=pos_.GetFunctionalId();
+   for(const auto& u:units){
+    const auto encoded=converter::EncodeLengths(u.k.size(),u.v.size(),u.ck.size(),u.cv.size());
+    EXPECT_TRUE(encoded);if(encoded)top->inner_segment_boundary.push_back(*encoded);
+   }
+  };
+  if(multi){add(a);add(b);}else{a.insert(a.end(),b.begin(),b.end());add(a);}
+  const std::string typed="しりょうを"+bad+"してからたんとうにていしゅつ"+tail;
+  const std::string expected="資料を確認してから担当に提出"+fixed_tail;
+  const std::string original="資料を"+bad+"してから"+(multi?"":"担当に提出"+tail);
+  Run(typed);
+  const auto& seg=segments_.conversion_segment(0);
+  EXPECT_EQ(seg.candidate(0).value,original);
+  const converter::Candidate* whole=nullptr;
+  for(const auto& c:seg.candidates())if(c->value==expected&&c->key==typed)whole=c;
+  const bool valid=mode<=2;
+  EXPECT_EQ(whole!=nullptr,valid)<<multi<<"/"<<split<<"/"<<mode;
+  if(!whole)continue;
+  EXPECT_EQ(whole->effective_converted_segment_count(),multi?2:1);
+  EXPECT_TRUE(whole->ranking_constraints&converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(whole->ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+  EXPECT_TRUE(whole->attributes&converter::Attribute::NO_LEARNING);
+ }
+}
+
 TEST_F(RekeyCorrectionTest, CollapsedRawWorkActionRetainsExactNativeCaseAndFiniteTail) {
   struct U{std::string k,v,ck,cv;};
   const auto noun=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId();

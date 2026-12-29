@@ -1946,5 +1946,217 @@ TEST(DraftTest, MembershipSnapshotsRequireExplicitEmptyAndPreserveExactText) {
  EXPECT_TRUE(Suggestions("table-membership-review",prefix+"A\tG\t\"001\"\t全件"+next).isEmpty());
  EXPECT_TRUE(Suggestions("table-membership-review",prefix+"A\tG\t001"+next).isEmpty());
 }
+TEST(DraftTest, DeploymentCoverageDistinguishesAllStatusesAndMissingEvidence) {
+ const auto input=QStringLiteral("【対象】\n範囲\t端末\t更新ID\n"
+  "本社\t001\tKB1\n本社\t001\tKB1\n本社\t002\tKB1\n本社\t003\tKB1\n本社\t004\tKB1\n"
+  "本社\t005\tKB1\n本社\t006\tKB1\n本社\t007\tKB1\n本社\t008\tKB1\n本社\t009\tKB1\n"
+  "支店\t001\tKB1\n本社\t001\tKB2\n\t001\tKB1\n【実績】\n範囲\t端末\t更新ID\t状態\n"
+  "本社\t001\tKB1\t成功\n本社\t001\tKB1\t成功\n本社\t002\tKB1\t失敗\n本社\t003\tKB1\t処理中\n"
+  "本社\t004\tKB1\t未適用\n本社\t005\tKB1\t対象外\n本社\t006\tKB1\t不明\n"
+  "本社\t008\tKB1\t成功\n本社\t008\tKB1\t失敗\n本社\t009\tKB1\t未定義\n"
+  "支店\t001\tKB1\t成功\n本社\t001\tKB2\t失敗\n本社\t010\tKB1\t成功\n本社\t\tKB1\t成功");
+ ASSERT_TRUE(IsLocalRule("table-deployment-review"));
+ EXPECT_TRUE(AssistantTaskMatches("table-deployment-review","更新配布","WSUS",1));
+ const auto out=Suggestions("table-deployment-review",input);ASSERT_EQ(out.size(),7);
+ EXPECT_TRUE(out[0].contains("対象入力 13行 / 実績入力 14行 / 有効な対象 11組 / 成功率（全対象） 18.2%"));
+ EXPECT_TRUE(out[1].contains("本社\tKB1\t9\t1\t1\t1\t1\t1\t1\t1\t2\t11.1%"));
+ EXPECT_TRUE(out[1].contains("本社\tKB2\t1\t0\t1")&&out[1].contains("支店\tKB1\t1\t1\t0"));
+ EXPECT_TRUE(out[2].contains("本社\t001\tKB1\t成功\t1,2\t1,2"));
+ EXPECT_TRUE(out[3].contains("本社\t002\tKB1\t失敗")&&out[3].contains("本社\t005\tKB1\t対象外"));
+ EXPECT_FALSE(out[3].contains("本社\t007\tKB1"));
+ EXPECT_TRUE(out[4].contains("本社\t007\tKB1\t未収録")&&out[4].contains("本社\t008\tKB1\t不整合・保留")&&out[4].contains("本社\t006\tKB1\t不明"));
+ EXPECT_TRUE(out[5].contains("本社\t010\tKB1\t成功")&&!out[2].contains("本社\t010\tKB1"));
+ EXPECT_TRUE(out[6].contains("対象\t13\t\t001\tKB1\t\t照合キー空欄"));
+ EXPECT_TRUE(out[6].contains("実績\t10\t本社\t009\tKB1\t未定義\t状態不明または未定義"));
+}
+TEST(DraftTest, DeploymentCoverageExactIdentityAndInputSafety) {
+ const auto a=QStringLiteral("【対象】\n範囲\t端末\t更新ID\n");
+ const auto b=QStringLiteral("\n【実績】\n範囲\t端末\t更新ID\t状態\n");
+ auto out=Suggestions("table-deployment-review",a+"A\t001\tKB1\nA\tPC1\tKB1"+b+"A\t1\tKB1\t成功\nA\tpc1\tKB1\t成功");
+ ASSERT_EQ(out.size(),7);EXPECT_TRUE(out[0].contains("有効な対象 2組 / 成功率（全対象） 0.0%")&&out[0].contains("未収録 2組")&&out[0].contains("予定外の実績 2組"));
+ out=Suggestions("table-deployment-review",a+"A\t001\tKB1"+b);
+ ASSERT_EQ(out.size(),7);EXPECT_TRUE(out[4].contains("A\t001\tKB1\t未収録\t1\t")&&out[3].count(QChar('\n'))==0);
+ EXPECT_TRUE(Suggestions("table-deployment-review",a+"A\t001\tKB1").isEmpty());
+ EXPECT_TRUE(Suggestions("table-deployment-review",a+"A\t＝1\tKB1"+b).isEmpty());
+ EXPECT_TRUE(Suggestions("table-deployment-review",a+"A\t\"001\"\tKB1"+b).isEmpty());
+ EXPECT_TRUE(Suggestions("table-deployment-review",a+"A\t001"+b).isEmpty());
+ EXPECT_TRUE(Suggestions("table-deployment-review",a+"A\t001\tKB1"+b+"A\t001\tKB1\t成功\nA\t001\tKB1\t失敗").at(4).contains("不整合"));
+}
+TEST(DraftTest, PairedTableDraftSupportsExactKeyAndOptionalColumnSelection) {
+ const QString first="ID\t部署\t状態\r\n001\t本社\t旧\r\n";
+ const QString second="状態\tID\t部署\n新\t001\t本社\n";
+ const auto out=ComposePairedTableDraft("table-compare",first,second,"ID\n部署\n","状態\n");
+ ASSERT_EQ(out,QStringLiteral("照合列：ID\t部署\n比較列：状態\n【前回】\nID\t部署\t状態\n001\t本社\t旧\n【今回】\n状態\tID\t部署\n新\t001\t本社"));
+ EXPECT_EQ(Suggestions("table-compare",out).size(),5);
+ EXPECT_EQ(Suggestions("table-change-plan",ComposePairedTableDraft("table-change-plan",first,second,"ID\n部署","状態")).size(),7);
+ const auto join=ComposePairedTableDraft("reference-table-join","ID\t部署\n001\t本社","ID\t状態\n001\t新","ID","状態");
+ EXPECT_EQ(join,QStringLiteral("照合列：ID\n追加列：状態\n【元表】\nID\t部署\n001\t本社\n【参照表】\nID\t状態\n001\t新"));
+ EXPECT_TRUE(Suggestions("reference-table-join",join)[1].contains("001\t本社\t新"));
+ EXPECT_TRUE(ComposePairedTableDraft("table-compare",first,second,"ID\nID","状態").isEmpty());
+ EXPECT_TRUE(ComposePairedTableDraft("table-compare",first,second,"不明","状態").isEmpty());
+ EXPECT_TRUE(ComposePairedTableDraft("table-compare",first,second,"ID","ID").isEmpty());
+}
+TEST(DraftTest, PairedTableDraftSupportsFixedSchemasAndHeaderOnlyEvidence) {
+ const QString a="範囲\t端末\t更新ID\nA\t001\tKB1";
+ const QString b="範囲\t端末\t更新ID\t状態";
+ const auto out=ComposePairedTableDraft("table-deployment-review",a,b,"","");
+ ASSERT_FALSE(out.isEmpty());EXPECT_TRUE(Suggestions("table-deployment-review",out)[4].contains("A\t001\tKB1\t未収録"));
+ const QString h=QStringLiteral("範囲\tグループ\tメンバー\t収録状態\n");
+ const auto m=ComposePairedTableDraft("table-membership-review",h+"A\tG\t001\t全件",h+"A\tG\t\t空集合\n","","");
+ ASSERT_FALSE(m.isEmpty());EXPECT_TRUE(Suggestions("table-membership-review",m)[2].contains("A\tG\t001"));
+ EXPECT_TRUE(ComposePairedTableDraft("table-deployment-review",a,b,"ID","").isEmpty());
+ EXPECT_TRUE(ComposePairedTableDraft("table-deployment-review",a+"\n【実績】",b,"","").isEmpty());
+ EXPECT_TRUE(ComposePairedTableDraft("table-deployment-review",a,b+"\nA\t＝1\tKB1\t成功","","").isEmpty());
+ EXPECT_TRUE(ComposePairedTableDraft("fix",a,b,"","").isEmpty());
+ EXPECT_FALSE(SupportsPairedTableInput("proof"));
+}
+TEST(DraftTest, TableMessageDraftsPreserveExactTemplateAndIndividualRows) {
+ const auto input=QStringLiteral("【テンプレート】\n［担当］さん\n端末［端末］の対応期限は［期限］です。\n［端末］を確認してください。\n【データ】\n"
+   "端末\t担当\t期限\t補足\n001\t山田\t2027/01/12\t\n002\t佐藤\t2027/01/19\t対象\n003\t\t2027/01/26\t\n"
+   "004\t鈴木\t2027/02/02\t\n004\t鈴木\t2027/02/02\t\n01\t［元の担当］\t2027/02/09\t");
+ ASSERT_TRUE(IsLocalRule("table-message-drafts"));
+ EXPECT_TRUE(AssistantTaskMatches("table-message-drafts","個別下書き","差し込み Excel",1));
+ EXPECT_TRUE(AssistantTaskMatches("table-message-drafts","個別下書き","チャット",5));
+ EXPECT_FALSE(AssistantTaskMatches("table-message-drafts","個別下書き","",3));
+ ASSERT_TRUE(structured_notes::StructuredMemoTemplate("table-message-drafts").has_value());
+ const auto out=Suggestions("table-message-drafts",input);ASSERT_EQ(out.size(),9);
+ EXPECT_TRUE(out[0].contains("入力 6行 / 作成済み 3行 / 保留 3行"));
+ EXPECT_TRUE(out[0].contains("空欄 1行 / 同一入力の反復 2行"));
+ EXPECT_EQ(out[3],QStringLiteral("山田さん\n端末001の対応期限は2027/01/12です。\n001を確認してください。"));
+ EXPECT_EQ(out[4],QStringLiteral("佐藤さん\n端末002の対応期限は2027/01/19です。\n002を確認してください。"));
+ EXPECT_EQ(out[8],QStringLiteral("［元の担当］さん\n端末01の対応期限は2027/02/09です。\n01を確認してください。"));
+ EXPECT_TRUE(out[1].contains("■ データ行 1\n"+out[3])&&out[1].contains("■ データ行 6\n"+out[8]));
+ EXPECT_FALSE(out[1].contains("■ データ行 3"));EXPECT_FALSE(out[1].contains("■ データ行 4"));
+ EXPECT_TRUE(out[2].contains("3\t保留\t空欄：担当\t003\t\t2027/01/26\t"));
+ EXPECT_TRUE(out[2].contains("4\t保留\t入力行が完全に反復\t004\t鈴木")&&out[2].contains("5\t保留"));
+ EXPECT_EQ(out[5],QStringLiteral("作成保留（データ行 3）\n空欄：担当"));
+ EXPECT_TRUE(out[6].contains("作成保留")&&out[7].contains("作成保留"));
+}
+TEST(DraftTest, TableMessageDraftsRejectAmbiguityAndUnsafeTableValues) {
+ const QString task="table-message-drafts";
+ const QString marker=QStringLiteral("【テンプレート】\n");
+ const QString section=QStringLiteral("\n【データ】\n");
+ auto input=[&](const QString& format,const QString& rows){return marker+format+section+rows;};
+ for(const auto& bad:QStringList{"［ID", "ID］", "［［ID］］", "［id］", "［ない列］", "［］","ただの文字"})
+  EXPECT_TRUE(Suggestions(task,input(bad,"ID\n001")).isEmpty())<<bad.toStdString();
+ for(const auto& bad:QStringList{"ID\tID\n001\t002","ID\t担当\n001","ID\n＝1","ID\n+1","ID\n\"001\"","ID\n001\n\n002","ID\n001\n【データ】","ID\n＜a＞"})
+  EXPECT_TRUE(Suggestions(task,input("［ID］",bad)).isEmpty())<<bad.toStdString();
+ EXPECT_TRUE(Suggestions(task,input("［ID］","ID\n001")+"\n【データ】").isEmpty());
+ auto out=Suggestions(task,input("ID：［ID］\n- 確認",QStringLiteral("ID\t備考\n001\t\n　\t未記入")));
+ ASSERT_EQ(out.size(),5);EXPECT_TRUE(out[0].contains("作成済み 1行 / 保留 1行"));
+ EXPECT_EQ(out[3],QStringLiteral("ID：001\n- 確認"));EXPECT_TRUE(out[4].contains("空欄：ID"));
+ out=Suggestions(task,input("［ID］",QStringLiteral("ID\t備考\n\t空欄\n　\t空欄2")));
+ ASSERT_EQ(out.size(),5);EXPECT_TRUE(out[1].contains("作成できた文面はありません"));
+ QString many="ID";for(int i=0;i<41;++i)many+="\n"+QString::number(i);
+ EXPECT_TRUE(Suggestions(task,input("［ID］",many)).isEmpty());
+ EXPECT_TRUE(SupportsPairedTableInput(task));
+ const auto paired=ComposePairedTableDraft(task,"［ID］を確認\r\n","ID\r\n001\r\n","","");
+ EXPECT_EQ(paired,QStringLiteral("【テンプレート】\n［ID］を確認\n\n【データ】\nID\n001"));
+ EXPECT_EQ(Suggestions(task,paired)[3],QStringLiteral("001を確認\n"));
+ EXPECT_TRUE(ComposePairedTableDraft(task,"［id］","ID\n001","","").isEmpty());
+ EXPECT_TRUE(ComposePairedTableDraft(task,"［ID］","ID\n001","ID","").isEmpty());
+}
+
+
+TEST(DraftTest, BackupFreshnessUsesActualPrecisionAndExplicitThreshold) {
+ const QString task="table-backup-freshness";
+ const auto input=QStringLiteral("基準時刻：2027/01/01 00:00:30\n範囲\t対象\t最終成功時刻\t許容間隔分\n"
+  "NAS-A\t001\t2026/12/31 23:00:30\t60\n"
+  "NAS-A\t002\t2026/12/31 23:00:29\t60\n"
+  "NAS-A\t003\t2026/12/31 23:00\t60\n"
+  "NAS-A\t004\t2026/12/31 22:59\t60\n"
+  "NAS-B\t005\t2026/12/31 23:01\t60\n"
+  "NAS-B\t006\t2027/01/01 00:00\t60\n"
+  "NAS-B\t007\t2027/01/01 00:00:31\t60\n"
+  "NAS-B\t008\t未記録\t60\n"
+  "NAS-B\t009\t\t60\n"
+  "NAS-B\t010\t2026/02/29 00:00:00\t60\n"
+  "NAS-B\t011\t2026/12/31 23:00:00\t0\n"
+  "NAS-B\t012\t2026/12/31 23:00:00\t60\n"
+  "NAS-B\t012\t2026/12/31 22:00:00\t60\n"
+  "NAS-C\t012\t2026/12/31 23:00:30\t60\n"
+  "\t013\t2026/12/31 23:00:30\t60");
+ ASSERT_TRUE(IsLocalRule(task));EXPECT_TRUE(AssistantTaskMatches(task,"記録確認","NAS 許容間隔",1));
+ ASSERT_TRUE(structured_notes::StructuredMemoTemplate("table-backup-freshness"));
+ const auto out=Suggestions(task,input);ASSERT_EQ(out.size(),5);
+ EXPECT_TRUE(out[0].contains("入力 15行 / 許容以内 3行 / 期限超過 2行 / 保留 9行 / 未記録 1行"))<<out[0].toStdString();
+ EXPECT_TRUE(out[1].contains("1\t許容以内\t記録上の経過が許容以内\t3600\t3600\tNAS-A\t001"));
+ EXPECT_TRUE(out[1].contains("2\t期限超過\t記録上の経過が許容超過\t3601\t3601\tNAS-A\t002"));
+ EXPECT_TRUE(out[1].contains("3\t保留\t分精度のため境界を判定不能\t3571\t3630\tNAS-A\t003"));
+ EXPECT_TRUE(out[1].contains("4\t期限超過\t記録上の経過が許容超過\t3631\t3690\tNAS-A\t004"));
+ EXPECT_TRUE(out[2].contains("NAS-A\t4\t1\t2\t1\t0"));
+ EXPECT_TRUE(out[3].contains("NAS-A\t002")&&out[3].contains("NAS-A\t004")&&!out[3].contains("NAS-A\t003"));
+ EXPECT_TRUE(out[4].contains("分精度のため未来か未確定")&&out[4].contains("基準より未来")&&out[4].contains("最終成功記録なし")&&out[4].contains("最終成功時刻空欄")&&out[4].contains("対象キー重複"));
+ EXPECT_FALSE(out[4].contains("NAS-C\t012"));
+}
+TEST(DraftTest, BackupFreshnessRejectsUnsafeOrAmbiguousInputs) {
+ const QString task="table-backup-freshness";
+ const QString prefix=QStringLiteral("基準時刻：2027-01-01 00:00:30\n範囲\t対象\t最終成功時刻\t許容間隔分\n");
+ auto valid=prefix+"NAS\t0001\t2026-12-31T23:00:30\t0060";
+ auto out=Suggestions(task,valid);ASSERT_EQ(out.size(),5);
+ EXPECT_TRUE(out[1].contains("NAS\t0001\t2026-12-31T23:00:30\t0060"));
+ EXPECT_TRUE(Suggestions(task,QString(valid).replace("00:00:30\n","00:00\n")).isEmpty());
+ EXPECT_TRUE(Suggestions(task,QString(valid).replace("2027-01-01","2027-02-29")).isEmpty());
+ EXPECT_TRUE(Suggestions(task,QString(valid).replace("許容間隔分","分")).isEmpty());
+ EXPECT_TRUE(Suggestions(task,QString(valid).replace("0001","＝1")).isEmpty());
+ EXPECT_TRUE(Suggestions(task,QString(valid).replace("0001","\"001\"")).isEmpty());
+ EXPECT_TRUE(Suggestions(task,QString(valid)+"\nNAS\t002").isEmpty());
+ EXPECT_TRUE(Suggestions(task,prefix).isEmpty());
+ auto bad=Suggestions(task,prefix+"NAS\t001\t2026-12-31 23:00:30\t60.5");ASSERT_EQ(bad.size(),5);
+ EXPECT_TRUE(bad[4].contains("許容間隔不明・形式対象外"));
+ QString many=prefix;for(int i=0;i<101;++i)many+="NAS\t"+QString::number(i)+"\t未記録\t60\n";
+ EXPECT_TRUE(Suggestions(task,many).isEmpty());
+}
+
+
+TEST(DraftTest, ChangeVerificationPreservesExactBeforePlanObservedAndEmpty) {
+ const QString task="table-change-verification";
+ const auto input=QStringLiteral("範囲\t項目\t変更前\t予定値\t実績値\n"
+  "NAS-A\t001\tOFF\tON\tON\n"
+  "NAS-A\t002\tOFF\tON\tOFF\n"
+  "NAS-A\t003\tOFF\tON\t保留値\n"
+  "NAS-A\t004\tON\tON\tON\n"
+  "NAS-B\t005\tON\tON\tOFF\n"
+  "NAS-B\t006\t【空値】\t001\t001\n"
+  "NAS-B\t007\t001\t【空値】\t【空値】\n"
+  "NAS-B\t008\t001\t002\t\n"
+  "NAS-B\t009\t\t002\t002\n"
+  "NAS-B\t010\t001\t\t001\n"
+  "NAS-B\t011\t001\t002\t002\n"
+  "NAS-B\t011\t001\t003\t003\n"
+  "NAS-C\t011\t001\t002\t002\n"
+  "NAS-C\t012\t001\t01\t1\n"
+  "\t013\t同じ\t同じ\t同じ");
+ ASSERT_TRUE(IsLocalRule(task));EXPECT_TRUE(AssistantTaskMatches(task,"設定変更","FortiGate 予定 実績",1));
+ ASSERT_TRUE(structured_notes::StructuredMemoTemplate("table-change-verification"));
+ const auto out=Suggestions(task,input);ASSERT_EQ(out.size(),7);
+ EXPECT_TRUE(out[0].contains("入力 15行 / 予定値一致 4行 / 変更なし予定一致 1行 / 旧値一致 1行 / 予定外の値 3行 / 保留 6行"))<<out[0].toStdString();
+ EXPECT_TRUE(out[1].contains("4\t変更なし予定一致\t変更前・予定値・実績値の一致\tNAS-A\t004\tON\tON\tON"));
+ EXPECT_TRUE(out[1].contains("7\t予定値一致\t変更前と異なる予定値に実績値が一致\tNAS-B\t007\t001\t【空値】\t【空値】"));
+ EXPECT_TRUE(out[2].contains("NAS-A\t4\t1\t1\t1\t1\t0"));
+ EXPECT_TRUE(out[3].contains("NAS-A\t001")&&out[3].contains("NAS-B\t006")&&out[3].contains("NAS-B\t007")&&out[3].contains("NAS-C\t011"));
+ EXPECT_FALSE(out[3].contains("NAS-B\t011"));
+ EXPECT_TRUE(out[4].contains("NAS-A\t002")&&!out[4].contains("NAS-A\t001"));
+ EXPECT_TRUE(out[5].contains("変更なし予定と異なる実績値")&&out[5].contains("NAS-C\t012\t001\t01\t1"));
+ EXPECT_TRUE(out[6].contains("未記入：実績値")&&out[6].contains("未記入：変更前")&&out[6].contains("未記入：予定値")&&out[6].contains("同一範囲・項目が重複"));
+ EXPECT_FALSE(SupportsPairedTableInput(task));
+}
+TEST(DraftTest, ChangeVerificationRejectsUnsafeMalformedAndOverLimit) {
+ const QString task="table-change-verification";
+ const QString prefix=QStringLiteral("範囲\t項目\t変更前\t予定値\t実績値\n");
+ auto valid=prefix+"A\t0001\tABC\tabc\tabc";
+ auto out=Suggestions(task,valid);ASSERT_EQ(out.size(),7);EXPECT_TRUE(out[1].contains("A\t0001\tABC\tabc\tabc"));
+ for(const auto& bad:QStringList{"A\t001\t＝1\t2\t2","A\t001\t1\t2\t\"2\"","A\t001\t1\t2","A\t001\t1\t2\t3\t4","A\t【空値】\t1\t2\t2","A\t001\t1\t2\t@name"})
+  EXPECT_TRUE(Suggestions(task,prefix+bad).isEmpty())<<bad.toStdString();
+ EXPECT_TRUE(Suggestions(task,QString(valid).replace("実績値","実績")).isEmpty());
+ EXPECT_TRUE(Suggestions(task,prefix).isEmpty());
+ QString many=prefix;for(int i=0;i<101;++i)many+="A\t"+QString::number(i)+"\t1\t2\t2\n";
+ EXPECT_TRUE(Suggestions(task,many).isEmpty());
+ auto blank=Suggestions(task,prefix+"A\t001\t\t\t");ASSERT_EQ(blank.size(),7);
+ EXPECT_TRUE(blank[6].contains("未記入：変更前、予定値、実績値"));
+ auto exact=Suggestions(task,prefix+"A\t001\t【空値】\t【空値】\t【空値】");ASSERT_EQ(exact.size(),7);
+ EXPECT_TRUE(exact[0].contains("変更なし予定一致 1行"));
+}
+
 }  // namespace
 }  // namespace mozc::gui::assist

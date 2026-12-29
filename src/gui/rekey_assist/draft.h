@@ -27,6 +27,10 @@ ProtectedLiteralSelection AddProtectedLiterals(const QString& task,const QString
     const QString& existing,const QStringList& selected);
 QStringList QuotedProtectedLiterals(const QString& task,const QString& source,
                                    const QString& existing);
+// Build an explicit two-table draft with no inferred mapping or source edit.
+bool SupportsPairedTableInput(const QString& task);
+QString ComposePairedTableDraft(const QString& task,const QString& first,
+    const QString& second,const QString& keys,const QString& columns);
 QStringList Suggestions(const QString& task, const QString& source);
 }  // namespace mozc::gui::assist
 #endif

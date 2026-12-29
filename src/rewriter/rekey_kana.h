@@ -400,7 +400,21 @@ std::optional<Suggestion> RepairCollapsedWorkObject(
 // A reviewed raw action reading behind an exact, decoded noun+case and
 // complete unchanged finite ending. Ordinary collapsed repeat may preview;
 // multi-outer and other single edits are explicit only.
+// Two distinct raw lexical slips, one independently corroborated noun
+// and one independently corroborated action. Complete exact finite tail
+// and actual inner case boundary are required. Explicit only.
+std::optional<Suggestion> RepairCollapsedObjectAndAction(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& nominals,
+    const StemDictionary& actions,const CollapsedCaseWitness& witness);
 std::optional<Suggestion> RepairCollapsedWorkAction(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
+    const CollapsedCaseWitness& witness,bool allow_reversible_preview=false);
+// Independently witnessed action-noun head repairs in a complete procedure.
+// Preserve real case phrases, connectors, and finite ending, with at most
+// two lexical edits. A single confirmed internal repeat alone may preview.
+std::optional<Suggestion> RepairNativeProcedureWorkActions(
     std::string_view typed,std::string_view native,
     std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
     const CollapsedCaseWitness& witness,bool allow_reversible_preview=false);

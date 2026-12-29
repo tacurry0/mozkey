@@ -72,6 +72,18 @@ RawTechnicalCandidate RawTechnicalSpelling(const ConversionRequest& request) {
   if (const auto exact = rekey::FindRawTechnicalSpelling(raw); !exact.empty())
     return {exact, false};
   if (!rekey::Policy(config).aggressive_candidates()) return {};
+  if(const auto compound=rekey::FindRawTechnicalCompound(raw);!compound.empty()){
+    const auto equal=[&](std::string_view a,std::string_view b){
+      return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),
+          [&](char x,char y){return lower(x)==lower(y);});
+    };
+    for(const auto& entry:config.english_input_exceptions())
+      if(same(entry.preferred())||equal(compound,entry.input())||
+         equal(compound,entry.preferred()))return {};
+    for(const auto& rule:config.rekey_typo_rules())
+      if(rule.typed()==request.key())return {};
+    return {compound,false};
+  }
   const auto fixed = rekey::FindRawTechnicalTypo(raw);
   if (config.rekey_custom_english_typo_candidates()) {
     std::vector<rekey::PersonalRawTechnicalRule> personal;

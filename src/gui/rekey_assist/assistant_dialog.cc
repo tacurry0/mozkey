@@ -98,21 +98,25 @@ class DraftDialog final : public QDialog {
     add("checklist", "チェックリストにする");
     add("unique-lines", "重複する行を整理");
     add("tidy-lines", "余分な空行・末尾の空白を整理");
+    add("table-message-drafts","Excel用TSV・定型文の差し込み／個別下書き一括作成");
     add("table-evidence-values","Excel用TSV・複数資料の期待値と実績値の照合");
     add("table-evidence-coverage","Excel用TSV・複数資料の対象照合（別の列名に対応）");
     add("table-snapshot-history","Excel用TSV・3〜5時点の台帳履歴・変化");
     add("table-network-identity","IT台帳・ホスト名／IPv4／MACの対応確認");
+    add("table-deployment-review","更新配布／配布対象・実績の照合");
     add("table-membership-review","AD・アクセス管理台帳／グループ所属の2時点比較");
     add("table-capacity-review","NAS・容量の単位換算／増減／残容量");
     add("table-ipv4-ranges","IT台帳・IPv4アドレスを指定範囲で分類");
     add("table-sort-select","Excel用TSV・複数列で並べ替え／必要列だけ出力");
     add("table-filter","Excel用TSV・複数条件で行を抽出");
+    add("table-backup-freshness","バックアップ／最終成功記録と許容間隔の確認");
     add("table-duration","Excel用TSV・開始／終了の所要時間と重複区間");
     add("table-numeric-change","Excel用TSV・前回／今回の数値増減");
     add("table-numeric-rollup","Excel用TSV・分類別の数値合計／最大・最小");
     add("table-cross-count","Excel用TSV・2列のクロス集計");
     add("table-value-audit", "Excel用TSV・列の値別件数／重複・空欄を確認");
     add("table-compare","Excel用TSV・前回と今回の表を照合");
+    add("table-change-verification","設定変更／変更前・予定値・実績値の照合");
     add("table-change-plan","Excel用TSV・変更行の前回値／今回値を抽出");
     add("reference-table-join","Excel用TSV・参照表から列を追加");
     add("change-work-plan","設定変更・作業計画／確認／切戻し準備");
@@ -338,6 +342,10 @@ class DraftDialog final : public QDialog {
     template_view_=Button("assistTemplateView","ひな形を見る");
     template_view_->setToolTip(QStringLiteral("空の入力欄を別枠に表示します。既存の下書き・候補は変更しません。"));
     reply_bar->addWidget(template_view_);
+    paired_input_=Button("assistPairedInput","2表を貼り付ける");
+    paired_input_->setToolTip(QStringLiteral("2つの見出し付きTSVを別々に貼り付け、照合列を指定。空の下書きにのみ明示反映します。"));
+    reply_bar->addWidget(paired_input_);
+    paired_input_->hide();
     template_preview_=new QPlainTextEdit;
     template_preview_->setObjectName("assistTemplatePreview");
     template_preview_->setAccessibleName(QStringLiteral("空の入力ひな形（読み取り専用）"));
@@ -522,8 +530,16 @@ class DraftDialog final : public QDialog {
       source_->setPlainText(QString::fromUtf8(skeleton->data(),static_cast<qsizetype>(skeleton->size())));
       auto cursor=source_->textCursor();cursor.movePosition(QTextCursor::Start);
       if(task=="quick-reply"||task=="task-compare"||task=="verification-compare")cursor.movePosition(QTextCursor::NextBlock);
-      cursor.movePosition(QTextCursor::EndOfBlock);source_->setTextCursor(cursor);source_->setFocus();
-      if(task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="table-cross-count"||task=="table-compare"||task=="table-change-plan"||task=="reference-table-join"||task=="table-value-audit")
+      if(task=="table-change-verification")cursor.movePosition(QTextCursor::End);
+      else cursor.movePosition(QTextCursor::EndOfBlock);
+      source_->setTextCursor(cursor);source_->setFocus();
+      if(task=="table-message-drafts")
+        status_->setText(QStringLiteral("テンプレートに［列名］を記入し、【データ】の下にExcelの見出しと行を貼り付けます。"));
+      else if(task=="table-change-verification")
+        status_->setText(QStringLiteral("固定見出しの下に範囲・項目・変更前・予定値・実績値を記入します。確認済みの空値は【空値】、未取得は空欄のまま。"));
+      else if(task=="table-backup-freshness")
+        status_->setText(QStringLiteral("基準時刻を秒まで記入し、固定見出しの下に実際のTSV行を貼り付けます。成功記録なしは「未記録」、不明は空欄のまま。"));
+      else if(task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-deployment-review"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-backup-freshness"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="table-cross-count"||task=="table-compare"||task=="table-change-verification"||task=="table-change-plan"||task=="reference-table-join"||task=="table-value-audit")
         status_->setText(QStringLiteral("列名を記入し、空の位置に見出しと実際の表を貼り付けます。ひな形にデータ行は含まれていません。"));
       else if(task=="task-dependencies")
         status_->setText(QStringLiteral("見出しの下に実際の作業行を貼り付けてください。前提なしは「なし」と記入。空欄は未確認です。"));
@@ -534,6 +550,7 @@ class DraftDialog final : public QDialog {
       else if(task=="task-deadline-extract"||task=="task-reference-date")
         status_->setText(QStringLiteral("基準日を自分で記入し、実際の記録を入力してください。日付や記録は自動で補いません。"));
     });
+    connect(paired_input_,&QPushButton::clicked,this,[this]{OpenPairedInput();});
     connect(template_view_,&QPushButton::clicked,this,[this]{
       if(job_||microphone_.recording()||!isActiveWindow()||!CheckPrivacy())return;
       const auto task=action_->currentData().toString();
@@ -826,6 +843,54 @@ class DraftDialog final : public QDialog {
     action_->setCurrentIndex(index);
   }
 
+  void OpenPairedInput(){
+    if(job_||microphone_.recording()||!source_->toPlainText().isEmpty()||!isActiveWindow()||!CheckPrivacy())return;
+    const auto task=action_->currentData().toString();if(!SupportsPairedTableInput(task))return;
+    const bool join=task=="reference-table-join",deployment=task=="table-deployment-review";
+    const bool messages=task=="table-message-drafts";
+    const bool fixed=messages||deployment||task=="table-membership-review";
+    QDialog dialog(this);dialog.setObjectName("assistPairedInputDialog");
+    dialog.setWindowTitle(messages?QStringLiteral("テンプレートと表を貼り付ける"):QStringLiteral("2つの表を貼り付ける"));dialog.resize(720,550);
+    auto* layout=new QVBoxLayout(&dialog);
+    auto* hint=new QLabel(QStringLiteral("Excelの見出しを含む2つの範囲を、それぞれ貼り付けてください。元の表は変更しません。"));
+    hint->setWordWrap(true);layout->addWidget(hint);
+    auto* tables=new QHBoxLayout;
+    const auto first_name=messages?"テンプレート":deployment?"配布対象":join?"元表":"前回";
+    const auto second_name=messages?"データ表":deployment?"配布実績":join?"参照表":"今回";
+    auto* first=Panel(tables,"assistPairedFirst",first_name,messages?"［列名］で文面の差し込み箇所を指定":"見出しとデータを貼り付け");
+    auto* second=Panel(tables,"assistPairedSecond",second_name,"見出しとデータを貼り付け");
+    layout->addLayout(tables,1);
+    auto* selectors=new QHBoxLayout;
+    auto* keys=Panel(selectors,"assistPairedKeys","照合列（1行1列名・最大4）","例：端末ID");
+    auto* columns=Panel(selectors,"assistPairedColumns",join?"追加列（任意・1行1列名）":"比較列（任意・1行1列名）","空欄ならキー以外の全列");
+    keys->setMaximumHeight(90);columns->setMaximumHeight(90);
+    auto* selector_widget=new QWidget;selector_widget->setLayout(selectors);layout->addWidget(selector_widget);
+    selector_widget->setVisible(!fixed);
+    if(messages){
+      hint->setText(QStringLiteral("文面には全角の［列名］を使用。データ表の見出しと完全一致させてください。40行まで。個別下書きのみ作成し、自動送信はしません。"));
+    }else if(fixed){
+      hint->setText(deployment?QStringLiteral("対象：範囲・端末・更新ID。実績：範囲・端末・更新ID・状態。見出しも貼り付けてください。"):QStringLiteral("前回・今回：範囲・グループ・メンバー・収録状態。見出しも貼り付けてください。"));
+    }
+    auto* feedback=new QLabel;feedback->setObjectName("assistPairedFeedback");feedback->setWordWrap(true);layout->addWidget(feedback);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto* use=buttons->addButton(QStringLiteral("下書きに入れる"),QDialogButtonBox::AcceptRole);use->setObjectName("assistPairedUse");
+    use->setAutoDefault(false);layout->addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    QString result;
+    connect(use,&QPushButton::clicked,&dialog,[&]{
+      if(!allowed_||!allowed_()){dialog.reject();return;}
+      result=ComposePairedTableDraft(task,first->toPlainText(),second->toPlainText(),keys->toPlainText(),columns->toPlainText());
+      if(result.isEmpty()){feedback->setText(messages?QStringLiteral("全角の［列名］、表の見出し、列数・文字形式、40行と入出力上限を確認してください。下書きは変更していません。"):QStringLiteral("見出し、照合列、TSVの列数・文字形式、入力上限を確認してください。表はそのままです。"));return;}
+      dialog.accept();
+    });
+    first->setFocus();
+    if(dialog.exec()!=QDialog::Accepted||result.isEmpty()||!CheckPrivacy()||action_->currentData().toString()!=task||!source_->toPlainText().isEmpty())return;
+    // Explicit edit only after the exact source, task and privacy are rechecked.
+    auto cursor=source_->textCursor();cursor.beginEditBlock();cursor.insertText(result);cursor.endEditBlock();
+    source_->setTextCursor(cursor);source_->setFocus();
+    status_->setText(messages?QStringLiteral("テンプレートとデータを下書きにまとめました。候補を作ると各行の文面を確認できます。"):QStringLiteral("2表と指定列を下書きにまとめました。候補を作ると結果を確認できます。"));
+  }
+
   void Controls() {
     const bool recording = microphone_.recording();
     const bool free = !recording && !job_;
@@ -840,6 +905,7 @@ class DraftDialog final : public QDialog {
     reply_template_->setEnabled(free);
     reply_fill_->setEnabled(free&&source_->toPlainText().isEmpty());
     template_view_->setEnabled(free);
+    paired_input_->setEnabled(free&&source_->toPlainText().isEmpty());
     memo_clear_empty_->setEnabled(free&&!source_->toPlainText().isEmpty()&&!source_->textCursor().hasSelection());
     memo_append_->setEnabled(free&&!source_->toPlainText().isEmpty()&&!source_->textCursor().hasSelection());
     memo_import_table_->setEnabled(free&&source_->toPlainText().contains(QChar('\t'))&&!source_->textCursor().hasSelection());
@@ -857,7 +923,7 @@ class DraftDialog final : public QDialog {
   }
 
   static bool ReportOnly(const QString& task){
-    return task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-plan"||task=="table-value-audit"||task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract";
+    return task=="table-message-drafts"||task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-deployment-review"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-backup-freshness"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-verification"||task=="table-change-plan"||task=="table-value-audit"||task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract";
   }
   bool IsOllama()const {return action_->currentData().toString().startsWith("ollama-");}
   void UpdateOllamaPresetInfo(){
@@ -974,6 +1040,9 @@ class DraftDialog final : public QDialog {
     const auto memo_action=action_->currentData().toString();
     const bool quick=memo_action=="quick-reply",record=structured_notes::RegisterMemoTask(memo_action.toStdString());
     reply_panel_->setVisible(quick||structured_notes::StructuredMemoTemplate(memo_action.toStdString()).has_value());
+    paired_input_->setVisible(SupportsPairedTableInput(memo_action));
+    paired_input_->setText(memo_action=="table-message-drafts"?QStringLiteral("テンプレートと表を貼り付け"):QStringLiteral("2表を貼り付ける"));
+    paired_input_->setToolTip(memo_action=="table-message-drafts"?QStringLiteral("テンプレートと見出し付きTSVを別々に貼り付けます。空の下書きにのみ明示反映。"):QStringLiteral("2つの見出し付きTSVを別々に貼り付け、照合列を指定。空の下書きにのみ明示反映します。"));
     const bool change_plan=memo_action=="change-work-plan";
     reply_template_->setVisible(quick);memo_actions_->setVisible(record||change_plan);memo_clear_empty_->setVisible(record);memo_append_->setVisible(record||change_plan);memo_import_table_->setVisible(record);
     if(auto* label=findChild<QLabel*>("assistTargetLabel"))
@@ -992,12 +1061,16 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("ローカルモデルを選び、候補を作成してください。原文は確認して反映するまで変更されません。"));
     } else if(audit) {
       status_->setText(QStringLiteral("対象範囲の括弧・連続する同一行・句読点・英数字の全角半角を確認します。原文は変更せず、内容の正しさを保証しません。"));
+    } else if(action_->currentData().toString()=="table-message-drafts"){
+      status_->setText(QStringLiteral("【テンプレート】の下に文面を記入し、差し込み箇所を全角の［列名］で指定。【データ】の下に見出し付きTSVを貼り付けます。最大40行。空欄と完全反復行は保留。自動送信せず、個別の文面をコピーできます。"));
     } else if(action_->currentData().toString()=="table-evidence-values"){
       status_->setText(QStringLiteral("対象表・資料ごとのキー列（1〜4列）を同じ順に指定。各資料に「比較列：期待列名→実績列名」をタブ区切りで最大4行（キー列以外）。2〜4資料で、双方一意のキーだけ実績値を対応付けます。空欄・不明は保留。原文の完全一致だけを比較します。"));
     } else if(action_->currentData().toString()=="table-evidence-coverage"){
       status_->setText(QStringLiteral("【対象表】・キー列：の後に対応する列名（1〜4列）をタブ区切り。次行に見出し付きTSV。各【資料：名前】もキー列：とTSVを記入（2〜4資料）。見出し名が違っても指定順に完全一致。本数・順序を揃えてください。空欄・重複は保留します。"));
     } else if(action_->currentData().toString()=="table-snapshot-history"){
       status_->setText(QStringLiteral("キー列：の後に最大2列、追跡列：の後に最大3列をタブ区切り。入力順に【時点：名前】と同じ見出し付きTSVを3〜5時点貼り付け。未収録・重複・空欄を区別します。"));
+    } else if(action_->currentData().toString()=="table-deployment-review"){
+      status_->setText(QStringLiteral("【対象】範囲・端末・更新ID、【実績】同じ3列と状態のTSVを貼り付けます。状態：成功／失敗／処理中／未適用／対象外／不明。未収録は失敗扱いせず、実績の矛盾は保留します。"));
     } else if(action_->currentData().toString()=="table-membership-review"){
       status_->setText(QStringLiteral("【前回】【今回】に同じ見出し（範囲・グループ・メンバー・収録状態）のTSVを貼り付けます。収録状態は全件／一部／空集合（メンバー欄空欄）。一部や未収録は削除とは判断しません。実際の権限やADにはアクセスしません。"));
     } else if(action_->currentData().toString()=="table-network-identity"){
@@ -1010,6 +1083,8 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("出力列：の後に欲しい列名を出力順にタブ区切り。並べ替え：の後に列名・文字／数値／日時・昇順／降順をタブ区切り（最大4行）。【表】の後に見出し付きTSVを貼り付けます。日時は年/月/日 時:分[:秒]、数値は整数12桁・小数3桁以内。空欄・不正形式の行は保留します。"));
     } else if(action_->currentData().toString()=="table-filter"){
       status_->setText(QStringLiteral("条件結合：すべて またはいずれか。各「条件：列名→比較方法→値」をタブ区切りで最大8行、【表】の後に見出し付きTSV（2～32列）を貼り付けます。比較方法：一致、不一致、含む、含まない、先頭、末尾、空欄、入力あり、数値以上・以下・超・未満・一致。数値の空欄や不正形式は判定保留。空欄・入力ありは値不要です。"));
+    } else if(action_->currentData().toString()=="table-backup-freshness"){
+      status_->setText(QStringLiteral("基準時刻：に同じ現地時刻系の秒までの時刻を入力。範囲・対象・最終成功時刻・許容間隔分のTSVを貼り付けます。分精度は範囲で計算し、境界や重複は保留。実際の復元確認ではありません。"));
     } else if(action_->currentData().toString()=="table-duration"){
       status_->setText(QStringLiteral("分類列（1～2列）、開始列、終了列を指定し、見出し付きTSVを貼り付けます。同一の現地時刻系で YYYY/MM/DD HH:mm:ss または YYYY-MM-DD HH:mm を入力。秒の省略は00として計算します。行別の所要時間、分類別合計、重複除外区間、空欄・逆順・形式対象外を確認できます。"));
     } else if(action_->currentData().toString()=="table-numeric-change"){
@@ -1020,6 +1095,8 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("1行目に「行集計列：拠点」、2行目に「列集計列：状態」、続けて見出し付きTSVを貼り付けます。全行を集計し、行列別合計・元行・空欄を別表に出します。"));
     } else if(action_->currentData().toString()=="reference-table-join"){
       status_->setText(QStringLiteral("1行目に「照合列：端末ID」。複数キーは列名をタブ区切り（最大4列）。任意で次の行に「追加列：」と必要な参照列名をタブ区切りで指定し、【元表】・【参照表】と見出し付きTSVを貼り付けます。全キーが完全一致し一意の場合だけ追加します。"));
+    } else if(action_->currentData().toString()=="table-change-verification"){
+      status_->setText(QStringLiteral("範囲・項目・変更前・予定値・実績値の見出し付きTSV。文字列の完全一致で予定値・旧値・予定外を区別。空欄は不明、【空値】は確認済みの空値。実際の設定は変更しません。"));
     } else if(action_->currentData().toString()=="table-compare"||action_->currentData().toString()=="table-change-plan"){
       status_->setText(QStringLiteral("1行目に「照合列：端末ID」（1～4列、タブ区切り）、任意で「比較列：」に対象列を指定し、【前回】【今回】と見出し付きTSVを貼り付けます。変更行の抽出では確認用の前回値・今回値の表も用意します。重複・空欄は保留し自動更新しません。"));
     } else if(action_->currentData().toString()=="table-value-audit"){
@@ -1234,6 +1311,9 @@ class DraftDialog final : public QDialog {
       if(task_=="meeting-followup"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("決定事項・対応事項の明示見出し、記載内容、入力・出力上限を確認してください。原文は変更していません。"));return;
       }
+      if(task_=="table-message-drafts"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("【テンプレート】【データ】、全角の［列名］、見出しの完全一致、TSV形式（最大40行）と入出力上限を確認してください。原文は変更していません。"));return;
+      }
       if(task_=="table-evidence-values"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("資料ごとのキー列と比較列の指定（期待列・実績列、タブ区切り）、見出し付きTSV、入出力上限を確認してください。原文は変更していません。"));return;
       }
@@ -1242,6 +1322,9 @@ class DraftDialog final : public QDialog {
       }
       if(task_=="table-snapshot-history"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("キー列・追跡列・3〜5個の時点名、各表の同じ見出し、入力と出力上限を確認してください。原文は変更していません。"));return;
+      }
+      if(task_=="table-deployment-review"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("【対象】【実績】の指定見出し、TSV、入出力上限を確認してください。原文は変更していません。"));return;
       }
       if(task_=="table-membership-review"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("【前回】【今回】、範囲・グループ・メンバー・収録状態の見出し、TSV形式と入出力上限を確認してください。原文は変更していません。"));return;
@@ -1261,6 +1344,9 @@ class DraftDialog final : public QDialog {
       if(task_=="table-filter"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("条件結合、条件行のタブ区切り、列名・比較方法、【表】、見出しと入力上限を確認してください。原文は変更していません。"));return;
       }
+      if(task_=="table-backup-freshness"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("基準時刻（秒まで）、固定見出し・見出し付きTSV、入力上限を確認してください。原文は変更していません。"));return;
+      }
       if(task_=="table-duration"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("分類列・開始列・終了列、重複のない見出し、TSV形式、入力と出力の上限を確認してください。原文は変更していません。"));return;
       }
@@ -1275,6 +1361,9 @@ class DraftDialog final : public QDialog {
       }
       if(task_=="reference-table-join"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("照合列（1～4列）、任意の追加列、元表・参照表の見出し、TSV形式、出力上限を確認してください。原文は変更していません。"));return;
+      }
+      if(task_=="table-change-verification"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("固定見出し、見出し付きTSV（最大100行）、予約語【空値】と入出力上限を確認してください。原文は変更していません。"));return;
       }
       if((task_=="table-compare"||task_=="table-change-plan")&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("照合列、【前回】【今回】、重複のない同じ列見出し、各行の列数と出力上限を確認してください。数式・引用符を含む表は処理しません。原文は変更していません。"));return;
@@ -1591,6 +1680,17 @@ class DraftDialog final : public QDialog {
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
       status_->setText(QStringLiteral("明記された事項だけを転記しました。確認保留と空欄は別のまま、課題メモは課題管理表に貼り付けできます。Excelへの貼り付け先は文字列形式にしてください。"));return;
     }
+    if(task_=="table-message-drafts"){
+      if(candidates.size()<4||candidates.size()>43){Invalidate();return;}
+      variations_->addItem(QStringLiteral("作成の概要"),candidates.at(0));
+      variations_->addItem(QStringLiteral("作成済み文面まとめ"),candidates.at(1));
+      variations_->addItem(QStringLiteral("元データ行別の確認表"),candidates.at(2));
+      for(int i=3;i<candidates.size();++i)
+        variations_->addItem(QStringLiteral("データ行 %1").arg(i-2),candidates.at(i));
+      variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("差し込み文面を作成しました。候補を選んで確認し、必要なものだけコピーしてください。通信・自動送信は行いません。"));return;
+    }
     if(task_=="table-evidence-values"){
       if(candidates.size()!=static_cast<int>(structured_notes::kEvidenceValuesLabels.size())){Invalidate();return;}
       for(int i=0;i<candidates.size();++i){
@@ -1620,6 +1720,13 @@ class DraftDialog final : public QDialog {
       variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
       status_->setText(QStringLiteral("時点履歴・隣接時点の変化・直近2時点・元行を分離しました。未収録は削除とは断定せず、重複は保留します。Excelの識別子列は文字列形式に。"));return;
+    }
+    if(task_=="table-deployment-review"){
+      if(candidates.size()!=static_cast<int>(structured_notes::kDeploymentReviewLabels.size())){Invalidate();return;}
+      for(int i=0;i<candidates.size();++i){const auto label=structured_notes::kDeploymentReviewLabels[i];variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size())),candidates.at(i));}
+      variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("配布実績の状態・未収録・不整合・予定外を区別。実際の端末へ接続せず、結果のみコピーできます。"));return;
     }
     if(task_=="table-membership-review"){
       if(candidates.size()!=static_cast<int>(structured_notes::kMembershipReviewLabels.size())){Invalidate();return;}
@@ -1672,6 +1779,13 @@ class DraftDialog final : public QDialog {
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
       status_->setText(QStringLiteral("該当・非該当・判定保留を別表にしました。行順と元の列・値は変更しません。判定根拠・条件別件数も確認できます。Excelでは識別子列を文字列形式へ。"));return;
     }
+    if(task_=="table-backup-freshness"){
+      if(candidates.size()!=static_cast<int>(structured_notes::kBackupFreshnessLabels.size())){Invalidate();return;}
+      for(int i=0;i<candidates.size();++i){const auto label=structured_notes::kBackupFreshnessLabels[i];variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size())),candidates.at(i));}
+      variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("入力記録の経過と許容間隔を確認しました。実際の復元や完全性は検証していません。結果のみコピーできます。"));return;
+    }
     if(task_=="table-duration"){
       if(candidates.size()!=static_cast<int>(structured_notes::kTableDurationLabels.size())){Invalidate();return;}
       for(int i=0;i<candidates.size();++i){
@@ -1721,6 +1835,13 @@ class DraftDialog final : public QDialog {
       variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
       status_->setText(QStringLiteral("元表の各行を保持し、参照表の一意な完全一致だけで列を追加しました。未照合は状態列で区別します。Excelへの貼り付け先は文字列形式にしてください。"));return;
+    }
+    if(task_=="table-change-verification"){
+      if(candidates.size()!=static_cast<int>(structured_notes::kChangeVerificationLabels.size())){Invalidate();return;}
+      for(int i=0;i<candidates.size();++i){const auto label=structured_notes::kChangeVerificationLabels[i];variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size())),candidates.at(i));}
+      variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("入力の前・予定・実績を比較し、確認対象を分離しました。現地の設定変更・成功・切戻し要否を判断する処理ではありません。結果だけをコピーできます。"));return;
     }
     if(task_=="table-compare"||task_=="table-change-plan"){
       const int ordinary=static_cast<int>(structured_notes::kGenericTableComparisonLabels.size());
@@ -1977,6 +2098,7 @@ class DraftDialog final : public QDialog {
   QComboBox* reply_template_=nullptr;
   QPushButton* reply_fill_=nullptr;
   QPushButton* template_view_=nullptr;
+  QPushButton* paired_input_=nullptr;
   QPlainTextEdit* template_preview_=nullptr;
   QPushButton *memo_clear_empty_=nullptr,*memo_append_=nullptr;
   QPushButton* memo_import_table_=nullptr;

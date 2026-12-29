@@ -654,6 +654,75 @@ TEST_F(RekeyLexiconRewriterTest, PhysicalEmbeddedTechnicalTokenKeepsJapanesePart
   }
 }
 
+TEST_F(RekeyLexiconRewriterTest, CompactPhysicalTechnicalCompoundExplicitOnly) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_enable_english_input_exceptions(true);
+  config_.set_preedit_method(config::Config::ROMAN);
+  config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);
+  config_.set_use_spelling_correction(true);
+  config_.set_rekey_correction_level(4);
+  const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
+  for(const auto& [raw,want]:std::vector<std::pair<std::string,std::string>>{
+      {"activedirectory","Active Directory"},{"windowsupdate","Windows Update"},
+      {"hyperbackup","Hyper Backup"},{"snapshotreplication","Snapshot Replication"},
+      {"microsoftstore","Microsoft Store"},{"skyseaclientview","SKYSEA Client View"}}){
+    composer::Composer composer(table,request_,config_);
+    for(char ch:raw){commands::KeyEvent key;key.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(key));}
+    ASSERT_EQ(composer.GetRawString(),raw);
+    const std::string reading(composer.GetQueryForConversion());
+    auto check=[&](bool expected){
+      auto req=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_).SetContext(context_)
+          .SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+      Segments segments;auto* first=Add(segments,reading);
+      const auto original=first->candidate(0).value;
+      rewriter_.Rewrite(req,&segments);
+      const converter::Candidate* found=nullptr;
+      for(const auto& c:first->candidates())if(c->value==want)found=c;
+      EXPECT_EQ(found!=nullptr,expected)<<raw;
+      EXPECT_EQ(first->candidate(0).value,original);
+      if(found){EXPECT_EQ(found->key,reading);EXPECT_TRUE(found->ranking_constraints&converter::RankingConstraint::NO_TOP);EXPECT_TRUE(found->attributes&converter::Attribute::NO_LEARNING);}
+    };
+    check(true);
+    config_.set_rekey_correction_level(3);check(false);config_.set_rekey_correction_level(4);
+    context_.set_is_private_input(true);check(false);context_.Clear();
+    auto* entry=config_.add_english_input_exceptions();entry->set_input("reservedword");entry->set_preferred(want);entry->set_enabled(false);
+    check(false);config_.clear_english_input_exceptions();
+  }
+}
+TEST_F(RekeyLexiconRewriterTest, CompactPhysicalCompoundRetainsActualJapaneseParticle) {
+  config_.set_enable_rekey_lexicon(true);config_.set_enable_english_input_exceptions(true);
+  config_.set_preedit_method(config::Config::ROMAN);config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);config_.set_use_spelling_correction(true);config_.set_rekey_correction_level(4);
+  const auto table=std::make_shared<composer::Table>();ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
+  composer::Composer composer(table,request_,config_);
+  for(char ch:std::string("microsoftstore")){commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));}
+  const std::string term=composer.GetQueryForConversion();const size_t chars=composer.GetLength();
+  for(char ch:std::string("wokakuninnsimasu")){commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));}
+  ASSERT_EQ(composer.GetQueryForConversion(),term+"をかくにんします");ASSERT_EQ(composer.GetRawSubString(0,chars),"microsoftstore");
+  for(bool attached:{false,true}){
+    auto check=[&](bool expected){
+      Segments seg;auto* part=Add(seg,term+(attached?"を":""));auto* top=part->mutable_candidate(0);
+      top->value=term+(attached?"を":"");top->content_key=top->content_value=term;
+      if(!attached)Add(seg,"を")->mutable_candidate(0)->value="を";
+      auto* action=Add(seg,"かくにんします");action->mutable_candidate(0)->value="確認します";
+      auto req=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_).SetContext(context_)
+          .SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+      rewriter_.Rewrite(req,&seg);
+      const std::string want=attached?"Microsoft Storeを":"Microsoft Store";
+      const converter::Candidate* found=nullptr;
+      for(const auto& c:part->candidates())if(c->value==want)found=c;
+      EXPECT_EQ(found!=nullptr,expected)<<attached;
+      EXPECT_EQ(part->candidate(0).value,term+(attached?"を":""));EXPECT_EQ(action->candidate(0).value,"確認します");
+      if(found){EXPECT_EQ(found->content_value,"Microsoft Store");EXPECT_EQ(found->effective_converted_segment_count(),1);EXPECT_TRUE(found->ranking_constraints&converter::RankingConstraint::NO_TOP);EXPECT_TRUE(found->attributes&converter::Attribute::NO_LEARNING);}
+    };
+    check(true);config_.set_rekey_correction_level(3);check(false);config_.set_rekey_correction_level(4);
+    auto* entry=config_.add_english_input_exceptions();entry->set_input("otherword");entry->set_preferred("Microsoft Store");entry->set_enabled(false);
+    check(false);config_.clear_english_input_exceptions();
+  }
+}
+
 TEST_F(RekeyLexiconRewriterTest, FusedPhysicalObjectMarkerOnlyWithCompletedNativePredicate) {
   config_.set_enable_rekey_lexicon(true);
   config_.set_enable_english_input_exceptions(true);

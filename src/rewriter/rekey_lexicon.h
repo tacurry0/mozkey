@@ -30,6 +30,9 @@ struct Term {
 std::span<const Term> Lexicon();
 // Exact raw Roman technical token, never a prefix or fuzzy match.
 std::string_view FindRawTechnicalSpelling(std::string_view raw);
+// Exact physical compact English spelling of a uniquely cataloged IT label.
+// Canonical internal ASCII spaces only; no spelling edits or partial match.
+std::string_view FindRawTechnicalCompound(std::string_view raw);
 // Validate an entire physical ASCII IT token; preserve all user-entered
 // digits and value-bearing separators. Only known identifier prefixes
 // (KB, CVE, IPv6, etc.) have a canonical capitalization.
