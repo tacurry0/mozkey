@@ -130,8 +130,8 @@ bool SafeResultPreview(const QString& task,const QString& result,
 bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
-         task == "checklist" || task == "unique-lines" || task == "tidy-lines" || task == "table-evidence-values" || task == "table-evidence-coverage" || task == "table-snapshot-history" || task == "table-ipv4-ranges" || task == "table-sort-select" || task == "table-filter" || task == "table-duration" || task == "table-numeric-change" || task == "table-numeric-rollup" || task == "table-cross-count" || task == "table-value-audit" || task == "table-compare" || task == "table-change-plan" || task == "reference-table-join" ||
-         task == "change-work-plan" || task == "work-report" || task == "meeting-notes" || task == "meeting-followup" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "verification-register" || task == "verification-compare" || task == "verification-handoff" || task == "task-compare" || task == "task-reference-date" || task == "task-progress" || task == "verification-target" || task == "verification-extract" || task == "task-scope" || task == "task-deadline-extract";
+         task == "checklist" || task == "unique-lines" || task == "tidy-lines" || task == "table-evidence-values" || task == "table-evidence-coverage" || task == "table-snapshot-history" || task == "table-membership-review" || task == "table-network-identity" || task == "table-capacity-review" || task == "table-ipv4-ranges" || task == "table-sort-select" || task == "table-filter" || task == "table-duration" || task == "table-numeric-change" || task == "table-numeric-rollup" || task == "table-cross-count" || task == "table-value-audit" || task == "table-compare" || task == "table-change-plan" || task == "reference-table-join" ||
+         task == "change-work-plan" || task == "work-report" || task == "meeting-notes" || task == "meeting-followup" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "task-dependencies" || task == "verification-register" || task == "verification-compare" || task == "verification-handoff" || task == "task-compare" || task == "task-reference-date" || task == "task-progress" || task == "verification-target" || task == "verification-extract" || task == "task-scope" || task == "task-deadline-extract";
 }
 
 bool AssistantTaskMatches(const QString& id,const QString& label,
@@ -161,6 +161,7 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   else if(id=="quick-reply")alias=QStringLiteral("返信 チャット 受領 日程調整");
   else if(id=="task-deadline-extract")alias=QStringLiteral("課題 タスク 台帳 期限 基準日 期日 抽出 今日 期限別");
   else if(id=="task-scope")alias=QStringLiteral("課題 タスク 台帳 担当 状態 期限 条件 抽出 絞り込み 引継ぎ");
+  else if(id=="task-dependencies")alias=QStringLiteral("作業 課題 タスク 依存関係 前提ID 手順 順序 後続 影響 循環 着手 保留 Excel TSV");
   else if(id=="task-progress")alias=QStringLiteral("課題 タスク チケット 台帳 担当 状態 件数 進捗 集計 引継ぎ 次回 完了 保管 アーカイブ");
   else if(id=="task-reference-date")alias=QStringLiteral("課題 タスク チケット 台帳 期限 基準日 日数 期日 進捗");
   else if(id=="task-compare")alias=QStringLiteral("課題 タスク チケット 台帳 前回 今回 差分 比較 進捗 完了");
@@ -178,6 +179,9 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   else if(id=="table-evidence-values")alias=QStringLiteral("Excel TSV 期待値 実績値 複数資料 証跡 実績 比較 検証 台帳 端末 確認 設定");
   else if(id=="table-evidence-coverage")alias=QStringLiteral("Excel TSV 複数資料 照合 証跡 対象 台帳 端末 ID 未照合 棚卸し 確認");
   else if(id=="table-snapshot-history")alias=QStringLiteral("Excel TSV 台帳 履歴 複数時点 スナップショット 前回 今回 経過 状態 差分 比較");
+  else if(id=="table-membership-review")alias=QStringLiteral("AD Active Directory グループ 所属 メンバー 権限 棚卸し 差分 前回 今回 アカウント 共有フォルダ");
+  else if(id=="table-network-identity")alias=QStringLiteral("端末 資産 台帳 IP IPv4 MAC ホスト名 セグメント 重複 DHCP 複数対応 照合");
+  else if(id=="table-capacity-review")alias=QStringLiteral("NAS 容量 使用量 残容量 使用率 バックアップ GB TB GiB TiB 増減");
   else if(id=="table-ipv4-ranges")alias=QStringLiteral("IP IPv4 CIDR ネットワーク サブネット 範囲 セグメント 台帳 分類");
   else if(id=="table-sort-select")alias=QStringLiteral("Excel TSV 表 台帳 並べ替え ソート 昇順 降順 列選択 出力列 順番 日時 数値");
   else if(id=="table-filter")alias=QStringLiteral("Excel TSV 表 台帳 行 抽出 絞り込み フィルター AND OR 条件 含む 一致 空欄 数値 条件別");
@@ -240,7 +244,7 @@ bool SafeRuleSelection(const QString& task, const QString& text, const QString& 
   if(task.startsWith("ollama-"))return FindOllamaTask(task.toStdString())&&SafeSelection(text);
   // Explicit user-supplied glossary rules also support ASCII-only business
   // terms. Keep the existing business secret/URL/code refusal.
-  if(task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-plan"||task=="table-value-audit"||task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract")return SafeBusinessProse(text,false);
+  if(task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-plan"||task=="table-value-audit"||task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract")return SafeBusinessProse(text,false);
   // These four operations only rearrange explicit draft lines in memory.
   // No model invocation, inference, history or automatic clipboard reading.
   // Keep the existing stricter selection gate for all other tasks.
@@ -306,7 +310,7 @@ QStringList QuotedProtectedLiterals(const QString& task,const QString& source,co
 QStringList Suggestions(const QString& task, const QString& source) {
   if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
-  if(task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="table-cross-count"||task=="table-value-audit"||task=="table-compare"||task=="table-change-plan"||task=="reference-table-join"){
+  if(task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="table-cross-count"||task=="table-value-audit"||task=="table-compare"||task=="table-change-plan"||task=="reference-table-join"){
     // Check each original field again after NFKC solely for spreadsheet
     // safety, not as a grouping key. Reject ambiguous quoting or line breaks.
     for(auto line:source.split(QChar('\n'),Qt::KeepEmptyParts)){
@@ -336,11 +340,23 @@ QStringList Suggestions(const QString& task, const QString& source) {
     const auto input=source.toUtf8();
     const std::string_view view(input.constData(),input.size());
     std::vector<std::string> outputs;
-    if(task=="table-evidence-coverage"||task=="table-evidence-values"){
+    if(task=="task-dependencies"){
+      const auto result=structured_notes::ReviewTaskDependencies(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="table-evidence-coverage"||task=="table-evidence-values"){
       const auto result=structured_notes::ReconcileEvidenceCoverage(view,task=="table-evidence-values");if(!result)return {};
       outputs.assign(result->outputs.begin(),result->outputs.end());
     }else if(task=="table-snapshot-history"){
       const auto result=structured_notes::TraceTableSnapshots(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="table-membership-review"){
+      const auto result=structured_notes::ReviewMembershipSnapshots(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="table-network-identity"){
+      const auto result=structured_notes::ReviewNetworkIdentity(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="table-capacity-review"){
+      const auto result=structured_notes::ReviewCapacityTable(view);if(!result)return {};
       outputs.assign(result->outputs.begin(),result->outputs.end());
     }else if(task=="table-ipv4-ranges"){
       const auto result=structured_notes::ClassifyTableIpv4(view);if(!result)return {};

@@ -7,6 +7,221 @@
 
 namespace mozc::gui::assist {
 namespace {
+TEST(DraftTest, NetworkIdentityKeepsScopeAndAllSixRelations) {
+  const QString header=QStringLiteral("セグメント\tホスト名\tIPv4\tMAC\n");
+  const QString input=header+QStringLiteral(
+      "VLAN10\tPC01.EXAMPLE.\t192.0.2.10\t02-00-00-00-00-01\n"
+      "VLAN10\tpc01.example\t192.0.2.10\t0200.0000.0001\n"
+      "VLAN10\tpc02.example\t192.0.2.10\t02:00:00:00:00:02\n"
+      "VLAN10\tpc01.example\t192.0.2.11\t020000000001\n"
+      "VLAN10\talias.example\t192.0.2.11\t02:00:00:00:00:01\n"
+      "VLAN10\tpc01.example\t192.0.2.12\t02:00:00:00:00:03\n"
+      "VLAN20\tpc02.example\t192.0.2.10\t02:00:00:00:00:02\n"
+      "VLAN10\t\t192.0.2.10\t02:00:00:00:00:04\n"
+      "VLAN10\tpc03\t192.0.2.13\t01:00:00:00:00:01\n"
+      "\tpc01.example\t192.0.2.10\t02:00:00:00:00:01");
+  const auto out=Suggestions("table-network-identity",input);
+  ASSERT_EQ(out.size(),6);
+  EXPECT_TRUE(out[0].contains("入力 10行 / 複数対応 7グループ・7行 / 同一対応反復 1グループ・2行 / 確認保留 3行"));
+  EXPECT_TRUE(out[0].contains("IPv4→複数MAC：1グループ"));
+  EXPECT_TRUE(out[0].contains("IPv4→複数ホスト名：2グループ"));
+  EXPECT_TRUE(out[0].contains("MAC→複数IPv4：1グループ"));
+  EXPECT_TRUE(out[0].contains("MAC→複数ホスト名：1グループ"));
+  EXPECT_TRUE(out[0].contains("ホスト名→複数IPv4：1グループ"));
+  EXPECT_TRUE(out[0].contains("ホスト名→複数MAC：1グループ"));
+  EXPECT_TRUE(out[1].contains("PC01.EXAMPLE.\t192.0.2.10\t02-00-00-00-00-01\tpc01.example\t192.0.2.10\t02:00:00:00:00:01"));
+  EXPECT_TRUE(out[1].contains("7\tVLAN20\tpc02.example\t192.0.2.10\t02:00:00:00:00:02\tpc02.example\t192.0.2.10\t02:00:00:00:00:02\t提示範囲に複数対応なし"));
+  EXPECT_TRUE(out[2].contains("VLAN10\tIPv4→複数MAC\t192.0.2.10\t3\t4"));
+  EXPECT_FALSE(out[2].contains("VLAN20"));
+  EXPECT_TRUE(out[3].contains("8\tVLAN10\t\t192.0.2.10\t02:00:00:00:00:04\t02:00:00:00:00:04"));
+  EXPECT_FALSE(out[3].contains("VLAN20"));
+  EXPECT_TRUE(out[4].contains("R1\t1\tVLAN10\tPC01.EXAMPLE."));
+  EXPECT_TRUE(out[4].contains("R1\t2\tVLAN10\tpc01.example"));
+  EXPECT_FALSE(out[4].contains("VLAN20"));
+  EXPECT_TRUE(out[5].contains("ホスト名空欄"));
+  EXPECT_TRUE(out[5].contains("MAC形式対象外または端末アドレス対象外"));
+  EXPECT_TRUE(out[5].contains("セグメント空欄"));
+  EXPECT_TRUE(AssistantTaskMatches("table-network-identity","端末対応","DHCP MAC セグメント",1));
+}
+TEST(DraftTest, NetworkIdentityStrictNormalizationAndUnsafeInput) {
+  using namespace structured_notes;
+  EXPECT_EQ(NormalizeInventoryHost("HOST-001.Example."),"host-001.example");
+  EXPECT_EQ(NormalizeInventoryHost("001"),"001");
+  EXPECT_FALSE(NormalizeInventoryHost("a..b"));
+  EXPECT_FALSE(NormalizeInventoryHost("a-.b"));
+  EXPECT_FALSE(NormalizeInventoryHost("a_01"));
+  EXPECT_FALSE(NormalizeInventoryHost("192.0.2.1"));
+  EXPECT_FALSE(NormalizeInventoryHost("HOST "));
+  EXPECT_FALSE(NormalizeInventoryHost("ホスト"));
+  EXPECT_EQ(NormalizeInventoryIpv4("192.0.2.1"),"192.0.2.1");
+  EXPECT_FALSE(NormalizeInventoryIpv4("192.0.002.1"));
+  EXPECT_FALSE(NormalizeInventoryIpv4("127.0.0.1"));
+  EXPECT_FALSE(NormalizeInventoryIpv4("224.0.0.1"));
+  EXPECT_FALSE(NormalizeInventoryIpv4("0.0.0.0"));
+  EXPECT_FALSE(NormalizeInventoryIpv4("255.255.255.255"));
+  for(const auto& mac:{"02:ab:cd:ef:00:12","02-AB-CD-EF-00-12","02ab.cdef.0012","02abcdef0012"})
+    EXPECT_EQ(NormalizeInventoryMac(mac),"02:AB:CD:EF:00:12");
+  EXPECT_FALSE(NormalizeInventoryMac("02:ab-cd:ef:00:12"));
+  EXPECT_FALSE(NormalizeInventoryMac("01:00:5e:00:00:01"));
+  EXPECT_FALSE(NormalizeInventoryMac("FF:FF:FF:FF:FF:FF"));
+  EXPECT_FALSE(NormalizeInventoryMac("000000000000"));
+  EXPECT_FALSE(NormalizeInventoryMac("02000000ZZ01"));
+  const QString h=QStringLiteral("セグメント\tホスト名\tIPv4\tMAC\n");
+  EXPECT_TRUE(Suggestions("table-network-identity",h+QStringLiteral("＝1\tPC\t192.0.2.1\t020000000001")).isEmpty());
+  EXPECT_TRUE(Suggestions("table-network-identity",h+QStringLiteral("A\tPC\t192.0.2.1\t020000000001\t追加")).isEmpty());
+  EXPECT_TRUE(Suggestions("table-network-identity",QStringLiteral("セグメント\tIP\tMAC\nA\t192.0.2.1\t020000000001")).isEmpty());
+  const auto clean=Suggestions("table-network-identity",h+QStringLiteral("A\tPC\t192.0.2.1\t020000000001\na\tpc\t192.0.2.1\t020000000002"));
+  ASSERT_EQ(clean.size(),6);
+  EXPECT_TRUE(clean[0].contains("複数対応 0グループ・0行"));
+  const auto partial=Suggestions("table-network-identity",h+QStringLiteral("A\tPC\t\t020000000001\nA\tpc\t\t020000000002"));
+  ASSERT_EQ(partial.size(),6);
+  EXPECT_TRUE(partial[0].contains("複数対応 1グループ・2行"));
+  EXPECT_TRUE(partial[0].contains("確認保留 2行"));
+}
+
+TEST(DraftTest, CapacityReviewMixedUnitsAndPartialRecords) {
+  const QString header=QStringLiteral("対象\t前回使用量\t今回使用量\t総容量\n");
+  const QString data=header+QStringLiteral(
+      "NAS-A\t787.69 GB\t12.177 TB\t20 TB\n"
+      "NAS-B\t1 TiB\t1024 GiB\t2 TiB\n"
+      "NAS-C\t1 TB\t1.1 TB\t1 TB\n"
+      "NAS-D\t100 GB\t99 GB\t\n"
+      "NAS-E\t\t0 B\t1 GB\n"
+      "NAS-F\t10 GB\t12\t20 GB\n"
+      "NAS-G\t1.1 GiB\t2 GiB\t4 GiB\n"
+      "NAS-H\t1 B\t2 B\t0 B\n"
+      "NAS-I\t1 GB\t2 GB\t3 GB\n"
+      "NAS-I\t1 GB\t2 GB\t3 GB");
+  const auto out=Suggestions("table-capacity-review",data);
+  ASSERT_EQ(out.size(),5);
+  EXPECT_TRUE(out[0].contains("入力 10行"));
+  EXPECT_TRUE(out[0].contains("前回・今回比較可能 6行"));
+  EXPECT_TRUE(out[0].contains("今回容量判定可能 5行"));
+  EXPECT_TRUE(out[0].contains("容量超過 1行"));
+  EXPECT_TRUE(out[0].contains("バイト端数丸め 1行"));
+  EXPECT_TRUE(out[1].contains("変化なし 0 B\t1099511627776 B\t50.00%"));
+  EXPECT_TRUE(out[1].contains("増加 100000000000 B\t超過 100000000000 B\t\t容量超過"));
+  EXPECT_TRUE(out[1].contains("減少 1000000000 B\t\t\t容量判定保留"));
+  EXPECT_TRUE(out[1].contains("1181116006 B（換算丸め）"));
+  EXPECT_TRUE(out[1].contains("0.00%"));
+  EXPECT_TRUE(out[1].contains("対象名重複"));
+  EXPECT_TRUE(out[2].contains("NAS-D"));
+  EXPECT_FALSE(out[2].contains("NAS-I"));
+  EXPECT_TRUE(out[3].contains("NAS-C"));
+  EXPECT_FALSE(out[3].contains("NAS-A"));
+  EXPECT_TRUE(out[4].contains("NAS-F\t10 GB\t12\t20 GB"));
+  EXPECT_TRUE(out[4].contains("今回形式対象外"));
+  EXPECT_TRUE(out[4].contains("総容量ゼロ"));
+  EXPECT_TRUE(AssistantTaskMatches("table-capacity-review","容量確認","NAS GiB 増減",1));
+}
+TEST(DraftTest, CapacityReviewByteBoundariesAndSpreadsheetSafety) {
+  using namespace structured_notes;
+  const auto max=ParseCapacityBytes("9223372036854775807 B");
+  ASSERT_TRUE(max); EXPECT_EQ(max->bytes,9223372036854775807ULL);
+  EXPECT_FALSE(ParseCapacityBytes("9223372036854775808 B"));
+  EXPECT_FALSE(ParseCapacityBytes("9223372036854775 PB"));
+  EXPECT_FALSE(ParseCapacityBytes("1000"));
+  EXPECT_FALSE(ParseCapacityBytes("1.0001 GB"));
+  EXPECT_FALSE(ParseCapacityBytes("1 Gb"));
+  EXPECT_FALSE(ParseCapacityBytes("1..1 GB"));
+  EXPECT_FALSE(ParseCapacityBytes("1,000 GB"));
+  EXPECT_FALSE(ParseCapacityBytes("1  GB"));
+  EXPECT_FALSE(ParseCapacityBytes("1 GB "));
+  const auto round=ParseCapacityBytes("0.5 B");ASSERT_TRUE(round);
+  EXPECT_EQ(round->bytes,1);EXPECT_TRUE(round->rounded);
+  EXPECT_EQ(CapacityPercent(1,3),"33.33%");
+  EXPECT_EQ(CapacityPercent(2,3),"66.66%");
+  EXPECT_EQ(CapacityPercent(9223372036854775806ULL,9223372036854775807ULL),"99.99%");
+  EXPECT_EQ(CapacityPercent(9223372036854775807ULL,9223372036854775807ULL),"100.00%");
+  EXPECT_EQ(CapacityPercent(0,9223372036854775807ULL),"0.00%");
+  EXPECT_TRUE(CapacityPercent(1,0).empty());
+  EXPECT_TRUE(CapacityPercent(2,1).empty());
+  const QString header=QStringLiteral("対象\t前回使用量\t今回使用量\t総容量\n");
+  EXPECT_TRUE(Suggestions("table-capacity-review",header+QStringLiteral("＝1\t1 B\t1 B\t2 B")).isEmpty());
+  EXPECT_TRUE(Suggestions("table-capacity-review",header+QStringLiteral("NAS\t1 B\t1 B\t2 B\t追加")).isEmpty());
+  EXPECT_TRUE(Suggestions("table-capacity-review",header+QStringLiteral("NAS\t1 B\n")).isEmpty());
+  EXPECT_TRUE(Suggestions("table-capacity-review",QStringLiteral("対象\t前回\t今回\t総容量\nNAS\t1 B\t2 B\t3 B")).isEmpty());
+  EXPECT_EQ(Suggestions("table-capacity-review",header+QStringLiteral("NAS\t1 B\t2 B\t3 B")).size(),5);
+}
+
+TEST(DraftTest, TaskDependenciesIdentifyReadyWaitCycleAndTransitiveConflicts) {
+ const auto input=QStringLiteral(
+ "ID\t作業\t担当\t状態\t前提ID\t期限\n"
+ "001\t作業A\t田中\t完了\tなし\t12/28\n"
+ "01\t作業別\t田中\t未着手\tなし\t\n"
+ "B\t確認\t佐藤\t未着手\t001\t12/29\n"
+ "C\t照合\t佐藤\t未着手\t001,01\t\n"
+ "D\t集計\t佐藤\t未着手\tC\t\n"
+ "E\t報告\t佐藤\t完了\tC\t\n"
+ "F\t後続報告\t佐藤\t未着手\tE\t\n"
+ "G\t確認中\t田中\t進行中\t001\t\n"
+ "H\t保留理由確認\t田中\t保留\tなし\t\n"
+ "X\t循環X\t田中\t未着手\tY\t\n"
+ "Y\t循環Y\t田中\t未着手\tX\t\n"
+ "Z\t循環後続\t田中\t未着手\tX\t\n"
+ "U\t不明前提\t田中\t未着手\tMISSING\t\n"
+ "Q\t後続不明\t田中\t未着手\tU\t\n"
+ "dup\t重複1\t田中\t完了\tなし\t\n"
+ "dup\t重複2\t田中\t未着手\tなし\t\n"
+ "R\t重複参照\t田中\t未着手\tdup\t\n"
+ "V\t前提不明\t田中\t未着手\t\t\n"
+ "W\t状態不明\t田中\t確認中\t001\t\n"
+ "WW\t記録不明後続\t田中\t未着手\tW\t\n"
+ "S\t自己循環\t田中\t未着手\tS\t\n"
+ "\t未記入ID\t田中\t未着手\tなし\t\n"
+ "K\t前提二重指定\t田中\t未着手\t001,001\t\n"
+ "N\t前提不正\t田中\t未着手\t001,=9\t\n"
+ "O\t担当未記入\t\t未着手\tなし\t\n"
+ "T\t状態未記入\t田中\t\tなし\t\n"
+ "T2\t未記入後続\t田中\t未着手\tT\t\n"
+ "M\t\t田中\t未着手\t001\t");
+ const auto r=Suggestions("task-dependencies",input);ASSERT_EQ(r.size(),7);
+ EXPECT_TRUE(r[0].contains("作業前提の入力記録：28行\n前提条件充足 3行\n進行中記載 1行\n完了記載 1行\n前提待ち 2行\n保留記載 1行\n構造保留 13行\n記録保留 6行\n記録矛盾 1行"));
+ EXPECT_TRUE(r[0].contains("循環の構成行 3行 / 担当未記入 1行"));
+ EXPECT_TRUE(r[0].contains("依存段階の最大 4"));
+ EXPECT_EQ(r[1].count(QChar('\n')),28);EXPECT_EQ(r[2].count(QChar('\n')),3);
+ EXPECT_EQ(r[3].count(QChar('\n')),23);EXPECT_EQ(r[5].count(QChar('\n')),15);
+ EXPECT_TRUE(r[1].contains("4\t前提待ち\t2\t2\t2\t未完了前提元行 2\tC"));
+ EXPECT_TRUE(r[1].contains("5\t前提待ち\t3\t1\t2,4\t未完了前提元行 2,4\tD"));
+ EXPECT_TRUE(r[1].contains("6\t記録矛盾\t3\t1\t2,4"));
+ EXPECT_TRUE(r[1].contains("7\t記録保留\t4\t1\t2,4\t記録矛盾の前提元行 6"));
+ EXPECT_TRUE(r[1].contains("12\t構造保留\t\t1"));
+ EXPECT_TRUE(r[1].contains("14\t構造保留\t\t1"));
+ EXPECT_TRUE(r[2].contains("\t01\t作業別"));EXPECT_TRUE(r[2].contains("\tB\t確認"));
+ EXPECT_TRUE(r[2].contains("\tO\t担当未記入\t\t未着手\tなし"));
+ EXPECT_FALSE(r[2].contains("\tC\t照合"));
+ EXPECT_TRUE(r[4].contains("17\tR\t1\tdup\t前提ID重複\t15,16"));
+ EXPECT_TRUE(r[4].contains("23\tK\t2\t001\t前提ID重複指定"));
+ EXPECT_TRUE(r[4].contains("24\tN\t2\t\t前提ID形式不正"));
+ EXPECT_FALSE(r[4].contains("\t=9\t"));
+ EXPECT_TRUE(r[6].contains("1\t001\t完了記載\t7\t3,4,8,19,23,24,28\t11\t3,4,5,6,7,8,19,20,23,24,28"));
+ EXPECT_TRUE(r[6].contains("10\tX\t構造保留\t2\t11,12\t2\t11,12"));
+ EXPECT_TRUE(IsLocalRule("task-dependencies"));
+ EXPECT_TRUE(AssistantTaskMatches("task-dependencies","作業","依存関係 循環",6));
+ auto tpl=structured_notes::StructuredMemoTemplate("task-dependencies");ASSERT_TRUE(tpl);
+ EXPECT_EQ(*tpl,"ID\t作業\t担当\t状態\t前提ID\n");
+}
+TEST(DraftTest, TaskDependenciesPreserveColumnOrderAndRefuseUnsafeOrUnclearShape) {
+ const auto input=QStringLiteral("作業\t前提ID\tID\t状態\t担当\n確認\t001\tA\t未着手\t佐藤\n準備\tなし\t001\t完了\t田中");
+ const auto r=Suggestions("task-dependencies",input);ASSERT_EQ(r.size(),7);
+ EXPECT_TRUE(r[2].contains("1\t前提条件充足\t2\t1\t\t\t確認\t001\tA\t未着手\t佐藤"));
+ EXPECT_TRUE(r[5].indexOf("2\t完了記載")<r[5].indexOf("1\t前提条件充足"));
+ EXPECT_TRUE(r[4].contains("1\tA\t1\t001\t一意照合\t2\t完了\t完了記載"));
+ for(const auto& bad:{QString(input).replace("前提ID","前提"),
+    QString(input).replace("作業\t前提ID","ID\t前提ID"),
+    QString(input).replace("確認\t","＝1\t"),
+    QString(input).replace("確認\t","\"確認\t"),
+    QString(input).replace("佐藤","password"),
+    QString(input).replace("佐藤","https://example.invalid"),
+    QString(input).replace("佐藤\n","\n不足\n"),
+    QString(input).replace("担当\n","元データ行\n"),
+    QString(input).replace("確認\t001\t","確認\t001,002,003,004,005,006,007,008,009,010,011,012,013\t"),
+    QString("ID\t作業\t担当\t状態\t前提ID\n")})
+  EXPECT_TRUE(Suggestions("task-dependencies",bad).isEmpty())<<bad.toStdString();
+ const auto only=Suggestions("task-dependencies",QStringLiteral("ID\t作業\t担当\t状態\t前提ID\n1\t確認\t担当\t完了\tなし"));
+ ASSERT_EQ(only.size(),7);EXPECT_EQ(only[2].count(QChar('\n')),0);
+ EXPECT_EQ(only[4].count(QChar('\n')),0);
+}
 TEST(DraftTest, EvidenceValueComparisonMapsDifferentColumnsAndPreservesBlanks) {
  const auto input=QStringLiteral("【対象表】\nキー列：ID\nID\t期待OS\t期待状態\n001\t22\t有効\n01\t22\t有効\n002\t\t無効\n003\t22\t無効\n003\t21\t無効\n\t22\t有効\n004\t23\t有効\n005\t\t\n【資料：台帳】\nキー列：端末\n比較列：期待OS\tOS\nOS\t端末\n22\t001\n21\t01\n22\t002\n22\t003\n23\t004\n24\t004\n\t005\n20\t999\n22\t\n【資料：設定】\nキー列:Name\n比較列:期待状態\tState\nName\tState\n001\t有効\n01\t有効\n002\t\n003\t無効\n004\t無効\n005\t");
  const auto r=Suggestions("table-evidence-values",input);ASSERT_EQ(r.size(),6);
@@ -1683,5 +1898,53 @@ TEST(DraftTest, TaskReferenceOwnerPriorityPreservesExactDateAndSourceRows) {
   EXPECT_FALSE(out[3].contains("\t8\t未定"));
 }
 
+
+TEST(DraftTest, MembershipSnapshotsSeparateObservedChangesFromUnknownCoverage) {
+ const auto input=QStringLiteral("【前回】\n範囲\tグループ\tメンバー\t収録状態\n"
+  "D1\tG\t001\t全件\nD1\tG\t002\t全件\nD1\tG\t002\t全件\nD1\tH\t003\t全件\nD1\tI\t004\t一部\n"
+  "D1\tJ\t\t空集合\nD1\tK\t006\t全件\nD1\tM\t007\t全件\nD1\tM\t\t空集合\nD2\tG\t001\t全件\n"
+  "D1\tZ\t\t一部\n\tG\t009\t全件\n【今回】\n範囲\tグループ\tメンバー\t収録状態\n"
+  "D1\tG\t001\t全件\nD1\tG\t005\t全件\nD1\tH\t009\t一部\nD1\tI\t008\t全件\nD1\tJ\t010\t全件\n"
+  "D1\tK\t\t空集合\nD1\tM\t007\t全件\nD2\tG\t001\t全件\nD1\tN\t011\t全件\nD1\tZ\t012\t全件\nD1\tU\t\t空集合");
+ ASSERT_TRUE(IsLocalRule("table-membership-review"));
+ EXPECT_TRUE(AssistantTaskMatches("table-membership-review","AD・アクセス管理台帳","所属",1));
+ const auto out=Suggestions("table-membership-review",input);ASSERT_EQ(out.size(),7);
+ EXPECT_TRUE(out[0].contains("前回 12行 / 今回 11行 / グループ 10組 / 両側全件または空集合 4組"));
+ EXPECT_TRUE(out[0].contains("前回のみ（今回全件確認） 3組 / 今回のみ（前回全件確認） 3組 / 両時点で確認 3組 / 片側のみ・相手不明 4組"));
+ EXPECT_TRUE(out[0].contains("保留明細 8行")&&out[0].contains("反復 1組"));
+ EXPECT_TRUE(out[1].contains("D1\tM\t状態不整合・保留\t全件\t1\t1\t8,9\t7"));
+ EXPECT_TRUE(out[1].contains("D1\tJ\t明示空集合\t全件\t0\t1"));
+ EXPECT_TRUE(out[1].contains("D1\tU\t未収録\t明示空集合\t0\t0"));
+ EXPECT_TRUE(out[2].contains("D1\tG\t002\t2,3\t\t今回の全件"));
+ EXPECT_TRUE(out[2].contains("D1\tK\t006\t7\t\t今回の全件"));
+ EXPECT_TRUE(out[2].contains("D1\tI\t004\t5\t\t今回の全件"));
+ EXPECT_FALSE(out[2].contains("D1\tH\t003"));
+ EXPECT_TRUE(out[3].contains("D1\tJ\t010\t\t5\t前回の全件"));
+ EXPECT_TRUE(out[3].contains("D1\tH\t009\t\t3\t前回の全件"));
+ EXPECT_FALSE(out[3].contains("D1\tI\t008"));
+ EXPECT_TRUE(out[4].contains("D2\tG\t001\t10\t8\t両時点"));
+ EXPECT_TRUE(out[5].contains("前回\t4\tD1\tH\t003\t全件\t今回の収録状態：一部"));
+ EXPECT_TRUE(out[5].contains("今回\t9\tD1\tN\t011\t全件\t前回の収録状態：未収録"));
+ EXPECT_TRUE(out[5].contains("前回\t11\tD1\tZ\t\t一部\t収録状態またはメンバー欄不整合"));
+ EXPECT_TRUE(out[6].contains("前回\tD1\tG\t002\t2,3\t2"));
+}
+
+TEST(DraftTest, MembershipSnapshotsRequireExplicitEmptyAndPreserveExactText) {
+ const auto prefix=QStringLiteral("【前回】\n範囲\tグループ\tメンバー\t収録状態\n");
+ const auto next=QStringLiteral("\n【今回】\n範囲\tグループ\tメンバー\t収録状態\n");
+ auto out=Suggestions("table-membership-review",prefix+"A\tG\t001\t全件\nA\tG\tPC01\t全件"+next+"A\tG\t1\t全件\nA\tG\tpc01\t全件");
+ ASSERT_EQ(out.size(),7);EXPECT_TRUE(out[0].contains("前回のみ（今回全件確認） 2組 / 今回のみ（前回全件確認） 2組 / 両時点で確認 0組"));
+ EXPECT_TRUE(out[2].contains("A\tG\t001"));EXPECT_TRUE(out[3].contains("A\tG\t1"));
+ out=Suggestions("table-membership-review",prefix+"A\tG\t001\t全件"+next);
+ ASSERT_EQ(out.size(),7);EXPECT_EQ(out[2].count(QChar('\n')),0);EXPECT_TRUE(out[5].contains("今回の収録状態：未収録"));
+ out=Suggestions("table-membership-review",prefix+"A\tG\t001\t全件"+next+"A\tG\t\t空集合");
+ ASSERT_EQ(out.size(),7);EXPECT_EQ(out[2].count(QChar('\n')),1);
+ const auto mixed=Suggestions("table-membership-review",prefix+"A\tG\t001\t全件"+next+"A\tG\t002\t全件\nA\tG\t003\t一部");
+ ASSERT_EQ(mixed.size(),7);EXPECT_EQ(mixed[2].count(QChar('\n')),0);EXPECT_TRUE(mixed[5].contains("状態不整合・保留"));
+ EXPECT_TRUE(Suggestions("table-membership-review",prefix+"A\tG\t001\t全件").isEmpty());
+ EXPECT_TRUE(Suggestions("table-membership-review",prefix+"A\tG\t＝1\t全件"+next).isEmpty());
+ EXPECT_TRUE(Suggestions("table-membership-review",prefix+"A\tG\t\"001\"\t全件"+next).isEmpty());
+ EXPECT_TRUE(Suggestions("table-membership-review",prefix+"A\tG\t001"+next).isEmpty());
+}
 }  // namespace
 }  // namespace mozc::gui::assist

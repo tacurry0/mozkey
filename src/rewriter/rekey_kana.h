@@ -24,6 +24,10 @@ struct Suggestion {
   // If a dynamic ending was repaired, the native surface must corroborate
   // its unchanged lexical head before a preview is safe.
   std::string live_preview_required_prefix = {};
+  // For a fully witnessed compound internal+final grammar repair, the
+  // exact native final-only result. Use only to prefer the compatible
+  // complete repair over its redundant narrower final candidate.
+  std::string compatible_partial_repair = {};
 };
 
 struct Input {
@@ -309,6 +313,9 @@ std::optional<std::string> RepairNativeHonorificAuxiliary(
 struct CollapsedGrammarUnit {
   std::string_view reading,surface,content_reading,content_surface;
   uint32_t flags=0;
+  // True only for a unit decoded from an actual native inner boundary,
+  // not a synthetic outer-segment aggregate.
+  bool exact_inner=false;
 };
 // A complete repeated lexical action in real collapsed inner units.
 // Both native surfaces must agree with the unique system verbal-noun
@@ -374,19 +381,37 @@ std::optional<Suggestion> RepairNativeProceduralTail(
     std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
     const CollapsedCaseWitness* witness=nullptr,bool allow_reversible_preview=false);
 // Complete, independently witnessed procedure with up to two raw internal
-// spelling errors; keep every lexical action/object and the finite ending.
-// Explicit selection only.
+// spelling errors, or one internal spelling error and one finite auxiliary
+// repair. Keep every lexical action/object. A single verified reversible
+// edit may preview only in the ordinary native caller; combined edits do not.
 std::optional<Suggestion> RepairNativeProcedureConnectors(
     std::string_view typed,std::string_view native,
     std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
-    const CollapsedCaseWitness& witness);
+    const CollapsedCaseWitness& witness,bool allow_reversible_preview=false);
+// Recover a reviewed raw work-object typo inside actual collapsed native
+// boundaries, with a separate independent case-marker and action witness.
+// Only actual decoded inner units may establish the raw object/particle.
+// Multi-outer callers must disable reversible preview.
+std::optional<Suggestion> RepairCollapsedWorkObject(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& nominals,
+    const StemDictionary& actions,const CollapsedCaseWitness& witness,
+    bool allow_reversible_preview=false);
+// A reviewed raw action reading behind an exact, decoded noun+case and
+// complete unchanged finite ending. Ordinary collapsed repeat may preview;
+// multi-outer and other single edits are explicit only.
+std::optional<Suggestion> RepairCollapsedWorkAction(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
+    const CollapsedCaseWitness& witness,bool allow_reversible_preview=false);
 // Compare the independently witnessed duplicate repairs over a full
 // native multi-segment window. All output is explicit; conflicting repairs
 // are declined rather than picking one.
 std::optional<Suggestion> RepairNativeBoundaryWindow(
     std::string_view typed,std::string_view native,
     std::span<const CollapsedGrammarUnit> units,
-    const StemDictionary& dictionary,const CollapsedCaseWitness& witness);
+    const StemDictionary& dictionary,const CollapsedCaseWitness& witness,
+    const StemDictionary* nominals=nullptr);
 // The optional reversible-marker path is only for ordinary native kana
 // input with the exact independent marker proof. Mixed prefixes retain
 // explicit selection; the default deliberately preserves that behavior.

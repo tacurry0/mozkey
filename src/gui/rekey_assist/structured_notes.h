@@ -119,6 +119,7 @@ inline std::optional<View> StructuredMemoTemplate(View task) {
   if(task=="change-work-plan")return "作業名：\n予定日時：\n対象範囲：\n担当：\n影響：\n実施条件：\n中止条件：\n連絡方法：\n\n変更項目：\n対象：\n変更前：\n変更後：\n実施手順：\n確認方法：\n期待結果：\n切戻し手順：\n切戻し確認：\n備考：";
   if(task=="meeting-followup")return "日時：\n議題：\n【決定事項】\n\n対応事項：\n  担当：\n  期限：\n  状態：\n  対応：\n  補足：";
   if(task=="meeting-notes")return "日時：\n参加者：\n議題：\n確認・共有事項：\n決定事項：\n対応事項：\n補足：";
+  if(task=="task-dependencies")return "ID\t作業\t担当\t状態\t前提ID\n";
   if(task=="task-register")return "課題：\n担当：\n期限：\n状態：\n対応：\n補足：";
   if(task=="verification-register")return "検証項目：\n対象：\n検証条件：\n期待結果：\n実際の結果：\n判定：\n根拠：\n次の対応：\n備考：";
   // Input scaffolds, never example records or fabricated dates/values.
@@ -126,6 +127,9 @@ inline std::optional<View> StructuredMemoTemplate(View task) {
   if(task=="table-evidence-values")return "【対象表】\nキー列：\n【資料：】\nキー列：\n比較列：\t\n【資料：】\nキー列：\n比較列：\t\n";
   if(task=="table-evidence-coverage")return "【対象表】\nキー列：\n【資料：】\nキー列：\n【資料：】\nキー列：\n";
   if(task=="table-snapshot-history")return "キー列：\n追跡列：\n【時点：】\n【時点：】\n【時点：】\n";
+  if(task=="table-network-identity")return "セグメント\tホスト名\tIPv4\tMAC\n";
+  if(task=="table-membership-review")return "【前回】\n範囲\tグループ\tメンバー\t収録状態\n\n【今回】\n範囲\tグループ\tメンバー\t収録状態\n";
+  if(task=="table-capacity-review")return "対象\t前回使用量\t今回使用量\t総容量\n";
   if(task=="table-ipv4-ranges")return "IP列：\n範囲：\t\n【表】\n";
   if(task=="table-sort-select")return "出力列：\n並べ替え：\t文字\t昇順\n【表】\n";
   if(task=="table-filter")return "条件結合：すべて\n条件：\t一致\t\n【表】\n";
@@ -1732,6 +1736,230 @@ inline std::optional<TaskComparison> CompareTaskRegisters(const TaskComparisonIn
   return out;
 }
 
+// Explicit task dependency map. This is a local review aid, not an
+// execution plan, approval check or claim that a task really completed.
+// No dependency or status is inferred from prose, names or dates.
+inline constexpr std::array<View,7> kTaskDependencyLabels={
+    "前提確認概要","全作業の判定","前提条件を満たす未着手候補",
+    "前提待ち・保留・矛盾の作業","前提ID別の参照確認",
+    "依存関係上の段階","後続作業への影響範囲"};
+struct TaskDependencyReview{std::array<std::string,7> outputs;};
+inline std::optional<TaskDependencyReview> ReviewTaskDependencies(View source){
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  const auto next=[&](){
+    const auto p=source.find('\n');View line=source.substr(0,p);
+    source.remove_prefix(p==View::npos?source.size():p+1);
+    if(line.ends_with('\r'))line.remove_suffix(1);return line;
+  };
+  auto safe=[](View value){return value.empty()||(TaskCellSafe(value)&&value.find('"')==View::npos);};
+  auto id_ok=[](View id){
+    if(id.empty()||id.size()>64)return false;
+    auto alnum=[](char c){return (c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9');};
+    return alnum(id.front())&&std::all_of(id.begin(),id.end(),[&](char c){
+      return alnum(c)||c=='.'||c=='_'||c=='-';
+    });
+  };
+  constexpr std::array<View,5> required={"ID","作業","担当","状態","前提ID"};
+  constexpr std::array<View,6> extra={"元データ行","前提判定","依存段階","直接前提数","未完了の前提元行","確認理由"};
+  const auto header=next();const auto heads=RegisterTSVCells(header);
+  if(heads.size()<required.size()||heads.size()>32)return std::nullopt;
+  std::array<size_t,5> fields{};fields.fill(heads.size());
+  for(size_t i=0;i<heads.size();++i){
+    if(heads[i].empty()||!safe(heads[i])||
+       std::find(heads.begin(),heads.begin()+i,heads[i])!=heads.begin()+i||
+       std::find(extra.begin(),extra.end(),heads[i])!=extra.end())return std::nullopt;
+    for(size_t j=0;j<required.size();++j)if(heads[i]==required[j])fields[j]=i;
+  }
+  for(auto x:fields)if(x==heads.size())return std::nullopt;
+  enum State {kUnknown,kTodo,kRunning,kDone,kHeld};
+  struct Edge {View id;std::vector<size_t> refs;View status;};
+  struct Row {
+    View line,id,work,owner,state,deps;State mode=kUnknown;
+    bool valid_id=false,structural=true,record=true,cycle=false,graph_ok=false,contradiction=false;
+    size_t level=0;
+    std::vector<Edge> edges;
+    std::vector<size_t> links;
+    std::string why,waiting;
+    View verdict;
+  };
+  std::vector<Row> rows;
+  std::map<View,std::vector<size_t>> by_id;
+  auto reason=[](Row& row,View what){
+    if(!row.why.empty())row.why+=" / ";row.why+=what;
+  };
+  while(!source.empty()){
+    if(rows.size()>=100)return std::nullopt;
+    const auto line=next();const auto cells=RegisterTSVCells(line);
+    if(line.empty()||cells.size()!=heads.size())return std::nullopt;
+    for(auto cell:cells)if(!safe(cell))return std::nullopt;
+    Row row;
+    row.line=line;row.id=cells[fields[0]];row.work=cells[fields[1]];row.owner=cells[fields[2]];
+    row.state=cells[fields[3]];row.deps=cells[fields[4]];
+    row.valid_id=id_ok(row.id);
+    if(!row.valid_id){row.structural=false;reason(row,row.id.empty()?"ID空欄":"ID形式不正");}
+    else by_id[row.id].push_back(rows.size());
+    if(row.work.empty()){row.record=false;reason(row,"作業未記入");}
+    if(row.state=="未着手")row.mode=kTodo;
+    else if(row.state=="進行中")row.mode=kRunning;
+    else if(row.state=="完了")row.mode=kDone;
+    else if(row.state=="保留")row.mode=kHeld;
+    else{row.record=false;reason(row,row.state.empty()?"状態空欄":"状態対象外");}
+    rows.push_back(std::move(row));
+  }
+  if(rows.empty())return std::nullopt;
+  const size_t n=rows.size();
+  auto refs=[](const std::vector<size_t>& items){
+    std::string out;
+    for(size_t i:items){if(!out.empty())out+=",";out+=std::to_string(i+1);}
+    return out;
+  };
+  for(size_t i=0;i<n;++i){
+    auto& row=rows[i];
+    if(row.valid_id&&by_id.at(row.id).size()!=1){row.structural=false;reason(row,"ID重複");}
+    if(row.deps=="なし")continue;
+    if(row.deps.empty()){
+      row.structural=false;reason(row,"前提未記入（なしと区別）");row.edges.push_back({{},{},"前提未記入"});continue;
+    }
+    View remaining=row.deps;
+    for(;;){
+      if(row.edges.size()>=12)return std::nullopt;
+      const auto p=remaining.find(',');const auto id=remaining.substr(0,p);
+      Edge edge{};
+      if(!id_ok(id)){
+        // Never export an unsafe or malformed subcell separately. The
+        // original full dependency cell remains in the all-rows report.
+        edge.status="前提ID形式不正";row.structural=false;reason(row,edge.status);
+      }else{
+        edge.id=id;
+        if(std::any_of(row.edges.begin(),row.edges.end(),[&](const Edge& e){return e.id==id;})){
+          edge.status="前提ID重複指定";row.structural=false;reason(row,edge.status);
+        }else{
+          const auto found=by_id.find(id);
+          if(found==by_id.end()){edge.status="前提ID未収録";row.structural=false;reason(row,edge.status);}
+          else{
+            edge.refs=found->second;
+            if(edge.refs.size()!=1){edge.status="前提ID重複";row.structural=false;reason(row,edge.status);}
+            else{edge.status="一意照合";row.links.push_back(edge.refs.front());}
+          }
+        }
+      }
+      row.edges.push_back(std::move(edge));
+      if(p==View::npos)break;remaining.remove_prefix(p+1);
+    }
+  }
+  // Reachability is exact for the explicitly resolved edges. No inferred
+  // ordering. Cycles and all tasks depending on one are held separately;
+  // duplicate/missing references never turn into zero prerequisites.
+  std::vector<std::vector<bool>> reach(n,std::vector<bool>(n,false));
+  for(size_t i=0;i<n;++i)for(auto j:rows[i].links)reach[i][j]=true;
+  for(size_t k=0;k<n;++k)for(size_t i=0;i<n;++i)if(reach[i][k])
+    for(size_t j=0;j<n;++j)if(reach[k][j])reach[i][j]=true;
+  for(size_t i=0;i<n;++i)rows[i].cycle=reach[i][i];
+  for(size_t i=0;i<n;++i){
+    auto& row=rows[i];std::vector<size_t> broken,cycles,unclear,waiting;
+    for(size_t j=0;j<n;++j)if(i!=j&&reach[i][j]){
+      if(!rows[j].structural)broken.push_back(j);
+      if(rows[j].cycle)cycles.push_back(j);
+      if(!rows[j].record)unclear.push_back(j);
+      if(rows[j].mode!=kDone)waiting.push_back(j);
+    }
+    row.waiting=refs(waiting);
+    row.graph_ok=row.structural&&!row.cycle&&broken.empty()&&cycles.empty();
+    if(row.cycle)reason(row,"循環の構成行");
+    if(!broken.empty())reason(row,"構造保留の前提元行 "+refs(broken));
+    if(!cycles.empty())reason(row,"循環前提元行 "+refs(cycles));
+    if(!unclear.empty())reason(row,"記録保留の前提元行 "+refs(unclear));
+    // A claimed started/finished task with incomplete predecessors is a
+    // record conflict, not evidence that the task actually ran or failed.
+    row.contradiction=row.graph_ok&&row.record&&unclear.empty()&&
+        (row.mode==kDone||row.mode==kRunning)&&!waiting.empty();
+    if(row.contradiction)reason(row,"進行・完了記載と未完了前提の不一致");
+    if(!row.graph_ok)row.verdict="構造保留";
+    else if(!row.record||!unclear.empty())row.verdict="記録保留";
+    else if(row.contradiction)row.verdict="記録矛盾";
+  }
+  for(size_t i=0;i<n;++i){
+    auto& row=rows[i];std::vector<size_t> conflicts;
+    for(size_t j=0;j<n;++j)if(i!=j&&reach[i][j]&&rows[j].contradiction)conflicts.push_back(j);
+    if(!conflicts.empty()){
+      reason(row,"記録矛盾の前提元行 "+refs(conflicts));
+      if(row.verdict.empty())row.verdict="記録保留";
+    }
+    if(row.verdict.empty()){
+      if(row.mode==kDone)row.verdict="完了記載";
+      else if(row.mode==kHeld)row.verdict="保留記載";
+      else if(!row.waiting.empty())row.verdict="前提待ち";
+      else if(row.mode==kRunning)row.verdict="進行中記載";
+      else if(row.mode==kTodo)row.verdict="前提条件充足";
+      else return std::nullopt;
+    }
+    if(!row.waiting.empty())reason(row,"未完了前提元行 "+row.waiting);
+    if(row.owner.empty())reason(row,"担当未記入");
+  }
+  // Stages are graph depth from a root with an explicit 'なし', not
+  // dates, durations, staffing capacity, approval or a proposed execution.
+  for(size_t pass=0;pass<n;++pass)for(auto& row:rows){
+    if(!row.graph_ok||row.level)continue;
+    size_t level=1;bool ready=true;
+    for(auto j:row.links){if(!rows[j].level){ready=false;break;}level=std::max(level,rows[j].level+1);}
+    if(ready)row.level=level;
+  }
+  TaskDependencyReview result;
+  auto& [summary,all,ready,held,edges,layers,impact]=result.outputs;
+  const std::string table_header="元データ行\t前提判定\t依存段階\t直接前提数\t未完了の前提元行\t確認理由\t"+std::string(header);
+  all=ready=held=layers=table_header;
+  edges="元データ行\t作業ID\t前提番号\t前提ID\t照合\t参照元行\t参照先の入力状態\t参照先の前提判定";
+  impact="元データ行\t作業ID\t前提判定\t直接後続数\t直接後続元行\t全後続数\t全後続元行";
+  const auto row_text=[&](size_t i){
+    const auto& r=rows[i];
+    return std::to_string(i+1)+"\t"+std::string(r.verdict)+"\t"+
+      (r.level?std::to_string(r.level):"")+"\t"+
+      (r.deps=="なし"?"0":r.deps.empty()?"":std::to_string(r.edges.size()))+"\t"+
+      r.waiting+"\t"+r.why+"\t"+std::string(r.line);
+  };
+  constexpr std::array<View,8> classifications={"前提条件充足","進行中記載","完了記載",
+      "前提待ち","保留記載","構造保留","記録保留","記録矛盾"};
+  std::array<size_t,8> counts{};size_t no_owner=0,cycle_members=0,max_level=0;
+  for(size_t i=0;i<n;++i){
+    const auto& row=rows[i];
+    const auto cls=std::find(classifications.begin(),classifications.end(),row.verdict);
+    if(cls==classifications.end()||(row.graph_ok&&!row.level))return std::nullopt;
+    ++counts[cls-classifications.begin()];no_owner+=row.owner.empty();cycle_members+=row.cycle;
+    all+="\n"+row_text(i);
+    if(row.verdict=="前提条件充足")ready+="\n"+row_text(i);
+    else if(row.verdict!="完了記載"&&row.verdict!="進行中記載")held+="\n"+row_text(i);
+    max_level=std::max(max_level,row.level);
+    for(size_t k=0;k<row.edges.size();++k){
+      const auto& e=row.edges[k];
+      edges+="\n"+std::to_string(i+1)+"\t"+(row.valid_id?std::string(row.id):"")+"\t"+std::to_string(k+1)+"\t"+
+        std::string(e.id)+"\t"+std::string(e.status)+"\t"+refs(e.refs)+"\t";
+      if(e.refs.size()==1)edges+=rows[e.refs.front()].state;
+      edges+='\t';if(e.refs.size()==1)edges+=rows[e.refs.front()].verdict;
+    }
+    if(row.valid_id&&by_id.at(row.id).size()==1){
+      std::vector<size_t> direct,all_after;
+      for(size_t j=0;j<n;++j)if(i!=j){
+        if(std::find(rows[j].links.begin(),rows[j].links.end(),i)!=rows[j].links.end())direct.push_back(j);
+        if(reach[j][i])all_after.push_back(j);
+      }
+      impact+="\n"+std::to_string(i+1)+"\t"+std::string(row.id)+"\t"+std::string(row.verdict)+"\t"+
+          std::to_string(direct.size())+"\t"+refs(direct)+"\t"+std::to_string(all_after.size())+"\t"+refs(all_after);
+    }
+  }
+  for(size_t stage=1;stage<=max_level;++stage)for(size_t i=0;i<n;++i)
+    if(rows[i].level==stage)layers+="\n"+row_text(i);
+  summary="作業前提の入力記録："+std::to_string(n)+"行";
+  for(size_t i=0;i<classifications.size();++i)
+    summary+="\n"+std::string(classifications[i])+" "+std::to_string(counts[i])+"行";
+  summary+="\n循環の構成行 "+std::to_string(cycle_members)+"行 / 担当未記入 "+std::to_string(no_owner)+"行";
+  summary+="\n依存段階の最大 "+std::to_string(max_level)+"（構造を確認できた行のみ）";
+  summary+="\n前提IDは半角のIDをカンマ区切りで完全一致。なし・空欄は別。完了・進行中は記載のみです。";
+  summary+="\n前提条件充足は着手指示・承認ではありません。後続範囲は一意に照合できた入力リンクのみで、欠落や重複も含まないため部分的な場合があります。";
+  summary+="\n元データ行は見出しの次を1行目とします。日程・実際の完了・優先順位・担当者の空きは推定しません。";
+  for(const auto& output:result.outputs)if(output.size()>32768)return std::nullopt;
+  return result;
+}
+
 // Audit an explicitly named column of plain TSV. No numeric/type inference,
 // trim, case folding, deduplication, sorting or mutation of source rows.
 inline constexpr std::array<View,4> kTableValueAuditLabels={
@@ -2811,6 +3039,397 @@ inline std::optional<TableIpv4Ranges> ClassifyTableIpv4(View source){
   summary+="\n※ 指定されたCIDRの数値上の包含だけを判定します。通信可否・実際の経路・機器の所属・ネットワーク／ブロードキャストアドレスの使用可否は推定しません。重複範囲はすべて表示し、最長一致で勝手に選びません。範囲別件数は重複計上があります。CIDRのホスト部は0、IPv4は半角4オクテット・先頭ゼロなし。元行・重複は保持し、見出しの次を1行目とします。";
   for(const auto& v:out.outputs)if(v.size()>32768)return std::nullopt;
   return out;
+}
+
+// Offline comparison of an explicit same-scope device inventory. Multiple
+// observations are potential review points, never device identity or an
+// assertion of duplicate active IPs, due to DHCP, aliases, VM/NIC changes.
+inline constexpr std::array<View,6> kNetworkIdentityLabels={
+ "端末台帳照合概要","全行・正規化と確認事項TSV","複数対応グループTSV",
+ "複数対応・元行証跡TSV","同一対応の反復元行TSV","確認保留元行TSV"
+};
+struct NetworkIdentityReview {std::array<std::string,6> outputs;};
+inline std::optional<std::string> NormalizeInventoryHost(View value){
+ if(value.size()>254||value.empty())return std::nullopt;
+ if(value.ends_with("."))value.remove_suffix(1);
+ if(value.empty()||value.size()>253)return std::nullopt;
+ std::string out;size_t label=0;char last=0;
+ for(char c:value){
+  if(c=='.'){
+   if(!label||label>63||last=='-')return std::nullopt;
+   out+=c;label=0;last=c;continue;
+  }
+  const bool alpha=(c>='a'&&c<='z')||(c>='A'&&c<='Z'),digit=c>='0'&&c<='9';
+  if(!alpha&&!digit&&c!='-')return std::nullopt;
+  if(!label&&c=='-')return std::nullopt;
+  out+=c>='A'&&c<='Z'?static_cast<char>(c-'A'+'a'):c;
+  ++label;last=c;
+ }
+ if(!label||label>63||last=='-')return std::nullopt;
+ // Numeric dotted addresses are not host identifiers in this lane.
+ if(ParseTableIpv4(out))return std::nullopt;
+ return out;
+}
+inline std::optional<std::string> NormalizeInventoryIpv4(View value){
+ auto ip=ParseTableIpv4(value);if(!ip)return std::nullopt;
+ const auto first=*ip>>24;
+ if(first==0||first==127||first>=224)return std::nullopt;
+ return std::to_string(first)+"."+std::to_string((*ip>>16)&255)+"."+
+   std::to_string((*ip>>8)&255)+"."+std::to_string(*ip&255);
+}
+inline std::optional<std::string> NormalizeInventoryMac(View value){
+ const auto hex=[](char c)->int {
+  return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:c>='A'&&c<='F'?c-'A'+10:-1;
+ };
+ std::array<unsigned,6> bytes{};
+ auto fill=[&](View digits){
+   if(digits.size()!=12)return false;
+   for(size_t i=0;i<6;++i){
+    const int a=hex(digits[i*2]),b=hex(digits[i*2+1]);
+    if(a<0||b<0)return false;bytes[i]=static_cast<unsigned>(a*16+b);
+   }
+   return true;
+ };
+ std::string digits;
+ if(value.size()==12){if(!fill(value))return std::nullopt;}
+ else if(value.size()==17||value.size()==14){
+  const char sep=value.size()==14?'.':value[2];
+  if(value.size()==17&&sep!=':'&&sep!='-')return std::nullopt;
+  const size_t len=sep=='.'?4:2,groups=sep=='.'?3:6;
+  for(size_t i=0;i<groups;++i){
+   digits+=value.substr(i*(len+1),len);
+   if(i+1<groups&&value[i*(len+1)+len]!=sep)return std::nullopt;
+  }
+  if(!fill(digits))return std::nullopt;
+ }else return std::nullopt;
+ if((bytes[0]&1)||std::all_of(bytes.begin(),bytes.end(),[](auto b){return b==0;}))return std::nullopt;
+ std::string result;
+ for(auto b:bytes){if(!result.empty())result+=':';result+="0123456789ABCDEF"[b>>4];result+="0123456789ABCDEF"[b&15];}
+ return result;
+}
+inline std::optional<NetworkIdentityReview> ReviewNetworkIdentity(View source){
+ if(source.empty()||source.size()>32768)return std::nullopt;
+ auto next=[&](){const auto end=source.find('\n');auto line=source.substr(0,end);source.remove_prefix(end==View::npos?source.size():end+1);if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+ const auto header=next();
+ if(header!="セグメント\tホスト名\tIPv4\tMAC")return std::nullopt;
+ struct Row{View line,scope;std::array<std::optional<std::string>,3> values;std::string notes;std::vector<std::string> flags;};
+ std::vector<Row> rows;
+ const std::array<View,3> labels={"ホスト名","IPv4","MAC"};
+ using FullKey=std::tuple<std::string,std::string,std::string,std::string>;
+ std::map<FullKey,std::vector<size_t>> duplicates;
+ struct Relation{size_t anchor,target;View label;};
+ constexpr std::array<Relation,6> relations{{
+  {1,2,"IPv4→複数MAC"},{1,0,"IPv4→複数ホスト名"},{2,1,"MAC→複数IPv4"},
+  {2,0,"MAC→複数ホスト名"},{0,1,"ホスト名→複数IPv4"},{0,2,"ホスト名→複数MAC"}}};
+ using GroupKey=std::tuple<size_t,std::string,std::string>;
+ std::map<GroupKey,std::map<std::string,std::vector<size_t>>> groups;
+ auto add=[](std::string& text,View v){if(!text.empty())text+=" / ";text+=v;};
+ while(!source.empty()){
+  const auto line=next();if(line.empty()||rows.size()>=300)return std::nullopt;
+  const auto f=RegisterTSVCells(line);
+  if(f.size()!=4)return std::nullopt;
+  for(auto v:f)if(!v.empty()&&(!TaskCellSafe(v)||v.find('"')!=View::npos))return std::nullopt;
+  Row row{line,f[0],{NormalizeInventoryHost(f[1]),NormalizeInventoryIpv4(f[2]),NormalizeInventoryMac(f[3])},{},{}};
+  if(row.scope.empty())add(row.notes,"セグメント空欄");
+  for(size_t j=0;j<3;++j)if(!row.values[j])add(row.notes,std::string(labels[j])+(f[j+1].empty()?"空欄":"形式対象外または端末アドレス対象外"));
+  const auto n=rows.size();
+  if(!row.scope.empty()){
+   for(size_t r=0;r<relations.size();++r){
+    const auto rel=relations[r];
+    if(row.values[rel.anchor]&&row.values[rel.target])
+     groups[{r,std::string(row.scope),*row.values[rel.anchor]}][*row.values[rel.target]].push_back(n);
+   }
+   if(std::all_of(row.values.begin(),row.values.end(),[](const auto& x){return x.has_value();}))
+    duplicates[{std::string(row.scope),*row.values[0],*row.values[1],*row.values[2]}].push_back(n);
+  }
+  rows.push_back(std::move(row));
+ }
+ if(rows.empty())return std::nullopt;
+ NetworkIdentityReview result;auto& [summary,all,many,evidence,repeat,held]=result.outputs;
+ all="元データ行\tセグメント\tホスト名原文\tIPv4原文\tMAC原文\tホスト名照合値\tIPv4照合値\tMAC照合値\t確認事項";
+ many="対応グループID\tセグメント\t確認区分\t基準照合値\t相手値の種類数\t元行数";
+ evidence="対応グループID\t元データ行\tセグメント\tホスト名原文\tIPv4原文\tMAC原文\t相手照合値";
+ repeat="反復ID\t元データ行\tセグメント\tホスト名\tIPv4\tMAC";
+ held="元データ行\tセグメント\tホスト名\tIPv4\tMAC\t保留理由";
+ size_t conflict_groups=0,repeat_groups=0,conflict_rows=0,repeated_rows=0,held_rows=0;
+ std::array<size_t,6> categories{};
+ for(const auto& [key,targets]:groups){
+  if(targets.size()<2)continue;
+  const auto& [r,scope,value]=key;
+  ++conflict_groups;++categories[r];
+  const std::string id="G"+std::to_string(conflict_groups);
+  size_t lines=0;
+  for(const auto& [target,indices]:targets){
+   lines+=indices.size();
+   for(size_t i:indices){
+    rows[i].flags.push_back(std::string(relations[r].label)+"（"+id+"）");
+    evidence+="\n"+id+"\t"+std::to_string(i+1)+"\t"+std::string(rows[i].line)+"\t"+target;
+   }
+  }
+  many+="\n"+id+"\t"+scope+"\t"+std::string(relations[r].label)+"\t"+value+"\t"+std::to_string(targets.size())+"\t"+std::to_string(lines);
+ }
+ for(const auto& [key,indices]:duplicates){
+  if(indices.size()<2)continue;
+  const std::string id="R"+std::to_string(++repeat_groups);
+  for(size_t i:indices){
+   ++repeated_rows;rows[i].flags.push_back("同一対応反復（"+id+"）");
+   repeat+="\n"+id+"\t"+std::to_string(i+1)+"\t"+std::string(rows[i].line);
+  }
+ }
+ for(size_t i=0;i<rows.size();++i){
+  const auto& row=rows[i];
+  if(std::any_of(row.flags.begin(),row.flags.end(),[](const auto& f){return f.starts_with("IPv4→")||f.starts_with("MAC→")||f.starts_with("ホスト名→");}))++conflict_rows;
+  std::string notes=row.notes;
+  if(!row.notes.empty()){++held_rows;held+="\n"+std::to_string(i+1)+"\t"+std::string(row.line)+"\t"+row.notes;}
+  for(const auto& f:row.flags)add(notes,f);
+  all+="\n"+std::to_string(i+1)+"\t"+std::string(row.line);
+  for(const auto& v:row.values)all+="\t"+v.value_or("");
+  all+="\t"+(notes.empty()?"提示範囲に複数対応なし":notes);
+ }
+ summary="端末台帳・アドレス対応の確認\n入力 "+std::to_string(rows.size())+"行 / 複数対応 "+std::to_string(conflict_groups)+
+ "グループ・"+std::to_string(conflict_rows)+"行 / 同一対応反復 "+std::to_string(repeat_groups)+"グループ・"+
+ std::to_string(repeated_rows)+"行 / 確認保留 "+std::to_string(held_rows)+"行";
+ for(size_t r=0;r<relations.size();++r)summary+="\n"+std::string(relations[r].label)+"："+std::to_string(categories[r])+"グループ";
+ summary+="\n※ 同じ明示セグメント内の貼付記録だけを比較します。ホスト名はASCIIの大文字小文字・末尾ドット、MACは区切り表記を統一します。IPとMACの端末アドレス対象外・空欄は保留し、判明した項目だけでも比較。DHCP再割当、複数NIC、別名、仮想端末などの正常な事情もあり、実際の二重IP・同一端末・障害とは断定しません。DNS・通信・実機確認なし。元行と反復は保持し、グループ間の行は重複します。";
+ for(const auto& v:result.outputs)if(v.size()>32768)return std::nullopt;
+ return result;
+}
+
+// Compare directly observed membership pairs, not effective permission.
+// Every group is scoped by exact input strings; only explicit full
+// enumeration or an explicitly empty group supports absence inference.
+inline constexpr std::array<View,7> kMembershipReviewLabels={
+ "比較の概要","グループ別の収録状況","前回のみ（今回全件確認）","今回のみ（前回全件確認）",
+ "両時点で確認","保留・未確定","反復行"};
+struct MembershipReview {std::array<std::string,7> outputs;};
+inline std::optional<MembershipReview> ReviewMembershipSnapshots(View source){
+ if(source.empty()||source.size()>32768)return std::nullopt;
+ constexpr View header="範囲\tグループ\tメンバー\t収録状態";
+ using Key=std::pair<std::string,std::string>;
+ struct Row{size_t index=0;View scope,group,member,status;std::string reason;};
+ struct Side{
+  std::vector<size_t> rows;
+  std::map<std::string,std::vector<size_t>> members;
+  bool full=false,partial=false,empty=false,invalid=false;
+ };
+ std::array<std::vector<Row>,2> rows;
+ std::map<Key,std::array<Side,2>> groups;
+ int section=-1;bool needs_header=false;
+ while(!source.empty()){
+  const size_t end=source.find('\n');View line=source.substr(0,end);
+  source.remove_prefix(end==View::npos?source.size():end+1);
+  if(line.ends_with("\r"))line.remove_suffix(1);
+  if(line.empty())continue;
+  if(line=="【前回】"||line=="【今回】"){
+   const int expected=line=="【前回】"?0:1;
+   if(expected!=section+1||needs_header)return std::nullopt;
+   section=expected;needs_header=true;continue;
+  }
+  if(section<0)return std::nullopt;
+  if(needs_header){if(line!=header)return std::nullopt;needs_header=false;continue;}
+  if(rows[section].size()>=200)return std::nullopt;
+  const auto cells=RegisterTSVCells(line);
+  if(cells.size()!=4)return std::nullopt;
+  for(View cell:cells)if(!cell.empty()&&(!TaskCellSafe(cell)||cell.find('"')!=View::npos))return std::nullopt;
+  Row row{rows[section].size()+1,cells[0],cells[1],cells[2],cells[3],{}};
+  if(row.scope.empty()||row.group.empty())row.reason="範囲またはグループ空欄";
+  else{
+   auto& side=groups[{std::string(row.scope),std::string(row.group)}][section];
+   side.rows.push_back(row.index);
+   if(row.status=="空集合"&&row.member.empty())side.empty=true;
+   else if((row.status=="全件"||row.status=="一部")&&!row.member.empty()){
+    if(row.status=="全件")side.full=true;else side.partial=true;
+    side.members[std::string(row.member)].push_back(row.index);
+   }else{
+    side.invalid=true;row.reason="収録状態またはメンバー欄不整合";
+   }
+  }
+  rows[section].push_back(std::move(row));
+ }
+ if(section!=1||needs_header||(rows[0].empty()&&rows[1].empty()))return std::nullopt;
+ auto complete=[](const Side& s){return !s.invalid&&!s.partial&&
+  ((s.full&&!s.empty)||(!s.full&&s.empty));};
+ auto label=[&](const Side& s)->View {
+  if(s.rows.empty())return "未収録";
+  if(s.invalid||(s.empty&&(s.full||s.partial))||(s.full&&s.partial))return "状態不整合・保留";
+  if(s.empty)return "明示空集合";
+  if(s.full)return "全件";
+  if(s.partial)return "一部";
+  return "不明";
+ };
+ auto numbers=[](const std::vector<size_t>& v){
+  std::string out;for(size_t n:v){if(!out.empty())out+=',';out+=std::to_string(n);}return out;
+ };
+ MembershipReview result;auto& [summary,overview,prior,now,both,held,repeats]=result.outputs;
+ overview="範囲\tグループ\t前回の収録状態\t今回の収録状態\t前回確認メンバー数\t今回確認メンバー数\t前回データ行\t今回データ行";
+ prior=now=both="範囲\tグループ\tメンバー\t前回データ行\t今回データ行\t比較根拠";
+ held="時点\t元データ行\t範囲\tグループ\tメンバー\t入力収録状態\t保留理由";
+ repeats="時点\t範囲\tグループ\tメンバー\t反復元データ行\t確認件数";
+ size_t prior_count=0,now_count=0,both_count=0,unresolved=0,held_rows=0,repeat_count=0,comparable=0;
+ auto emit_held=[&](int k,const Row& r,View reason){
+  ++held_rows;held+="\n"+std::string(k==0?"前回":"今回")+"\t"+std::to_string(r.index)+"\t"+
+    std::string(r.scope)+"\t"+std::string(r.group)+"\t"+std::string(r.member)+"\t"+std::string(r.status)+"\t"+std::string(reason);
+ };
+ for(int k=0;k<2;++k)for(const auto& r:rows[k])if(!r.reason.empty())emit_held(k,r,r.reason);
+ for(const auto& [key,pair]:groups){
+  const auto& [scope,group]=key;const auto& a=pair[0];const auto& b=pair[1];
+  const std::string prefix="\n"+scope+"\t"+group+"\t";
+  const bool ca=complete(a),cb=complete(b);if(ca&&cb)++comparable;
+  overview+=prefix+std::string(label(a))+"\t"+std::string(label(b))+"\t"+std::to_string(a.members.size())+
+    "\t"+std::to_string(b.members.size())+"\t"+numbers(a.rows)+"\t"+numbers(b.rows);
+  std::map<std::string,std::array<std::vector<size_t>,2>> union_members;
+  for(int k=0;k<2;++k){
+   const auto& side=pair[k];
+   if(label(side)=="状態不整合・保留"){
+    // Even valid observations remain observations; they cannot prove absence
+    // on this side. Preserve every implicated original row separately.
+    for(size_t i:side.rows){const auto& r=rows[k][i-1];if(r.reason.empty())emit_held(k,r,"同一グループ内の収録状態不整合");}
+   }
+   for(const auto& [member,ids]:side.members){
+    union_members[member][k]=ids;
+    if(ids.size()>1){
+     ++repeat_count;
+     repeats+="\n"+std::string(k==0?"前回":"今回")+"\t"+scope+"\t"+group+"\t"+member+"\t"+numbers(ids)+"\t"+std::to_string(ids.size());
+    }
+   }
+  }
+  for(const auto& [member,ids]:union_members){
+   const bool pa=!ids[0].empty(),pb=!ids[1].empty();
+   const std::string detail=prefix+member+"\t"+numbers(ids[0])+"\t"+numbers(ids[1])+"\t";
+   if(pa&&pb){++both_count;both+=detail+"両時点の入力に収録";}
+   else if(pa&&cb){++prior_count;prior+=detail+"今回の全件または明示空集合に未収録";}
+   else if(pb&&ca){++now_count;now+=detail+"前回の全件または明示空集合に未収録";}
+   else{
+    ++unresolved;const int k=pa?0:1;const auto opposite=label(pair[1-k]);
+    for(size_t i:ids[k]){
+     const auto& r=rows[k][i-1];
+     // Rows already held for an inconsistent group keep their original
+     // reason; the opposite-side absence remains represented as unknown.
+     emit_held(k,r,std::string(k==0?"今回":"前回")+"の収録状態："+std::string(opposite)+" / 片側のみ確認");
+    }
+   }
+  }
+ }
+ summary="グループ所属の2時点比較（入力の直接所属のみ）\n前回 "+std::to_string(rows[0].size())+"行 / 今回 "+std::to_string(rows[1].size())+
+   "行 / グループ "+std::to_string(groups.size())+"組 / 両側全件または空集合 "+std::to_string(comparable)+"組";
+ summary+="\n前回のみ（今回全件確認） "+std::to_string(prior_count)+"組 / 今回のみ（前回全件確認） "+std::to_string(now_count)+
+   "組 / 両時点で確認 "+std::to_string(both_count)+"組 / 片側のみ・相手不明 "+std::to_string(unresolved)+"組";
+ summary+="\n保留明細 "+std::to_string(held_rows)+"行（理由別・同一元行の再掲あり） / 反復 "+std::to_string(repeat_count)+"組";
+ summary+="\n※ 範囲・グループ・メンバーを完全一致で比較。同名別範囲、大小文字、先頭ゼロは別扱い。全件は入力者が全件取得したと明示した行、空集合はメンバーなしの明示。一部・未収録・不整合の相手側に存在しないとは判断しません。実際の権限変更・入れ子展開・継承・有効アクセスを確認する機能ではありません。ADやファイルサーバーへの接続・操作なし。Excelへの転記は識別子列を文字列形式にしてください。";
+ for(const auto& out:result.outputs)if(out.empty()||out.size()>32768)return std::nullopt;
+ return result;
+}
+
+// Offline storage capacity review. The suffix defines the unit; bare numbers
+// and ambiguous suffixes are held. Displayed input values are not measurements.
+inline constexpr std::array<View,5> kCapacityReviewLabels={
+ "容量確認概要","全行容量比較TSV","前回・今回比較可能行TSV","容量超過行TSV","確認保留元行TSV"
+};
+struct CapacityReview{std::array<std::string,5> outputs;};
+struct CapacityBytes{uint64_t bytes;bool rounded;};
+inline std::optional<CapacityBytes> ParseCapacityBytes(View v){
+ constexpr std::array<std::pair<View,uint64_t>,11> units={{
+  {"B",1},{"KB",1000},{"MB",1000000},{"GB",1000000000},{"TB",1000000000000ULL},{"PB",1000000000000000ULL},
+  {"KiB",1024},{"MiB",1048576},{"GiB",1073741824},{"TiB",1099511627776ULL},{"PiB",1125899906842624ULL}
+ }};
+ const auto end=v.find_first_not_of("0123456789.");
+ if(end==View::npos||end==0)return std::nullopt;
+ const auto number=v.substr(0,end);v.remove_prefix(end);
+ if(v.starts_with(" "))v.remove_prefix(1);
+ const auto unit=std::find_if(units.begin(),units.end(),[&](const auto& x){return x.first==v;});
+ if(unit==units.end())return std::nullopt;
+ const auto dot=number.find('.');
+ const auto whole=number.substr(0,dot),frac=dot==View::npos?View{}:number.substr(dot+1);
+ if(whole.empty()||whole.size()>19||(dot!=View::npos&&(frac.empty()||frac.size()>3)))return std::nullopt;
+ constexpr uint64_t max=9223372036854775807ULL;
+ uint64_t n=0,f=0,scale=1;
+ for(char c:whole){if(c<'0'||c>'9'||n>(max-static_cast<unsigned>(c-'0'))/10)return std::nullopt;n=n*10+c-'0';}
+ for(char c:frac){if(c<'0'||c>'9')return std::nullopt;f=f*10+c-'0';scale*=10;}
+ const auto factor=unit->second;
+ if(n>max/factor)return std::nullopt;
+ const uint64_t fraction=f*factor,extra=fraction/scale+((fraction%scale)*2>=scale);
+ const uint64_t base=n*factor;
+ if(extra>max-base)return std::nullopt;
+ return CapacityBytes{base+extra,fraction%scale!=0};
+}
+inline std::string CapacityText(uint64_t bytes){return std::to_string(bytes)+" B";}
+inline std::string CapacityDelta(uint64_t old,uint64_t now){
+ return (now>old?"増加 ":now<old?"減少 ":"変化なし ")+CapacityText(now>=old?now-old:old-now);
+}
+// Utilization only for used<=capacity. Compute truncated four fractional
+// decimal digits without multiplying potentially huge uint64_t operands.
+inline std::string CapacityPercent(uint64_t used,uint64_t cap){
+ if(!cap||used>cap)return {};
+ const uint64_t integer=used/cap;
+ uint64_t r=used%cap,digits=0;
+ for(int j=0;j<4;++j){
+  uint64_t next=0,digit=0;
+  for(int i=0;i<10;++i){
+   if(next>=cap-r){next-=cap-r;++digit;}else next+=r;
+  }
+  digits=digits*10+digit;r=next;
+ }
+ const auto hundredths=integer*10000+digits;
+ return std::to_string(hundredths/100)+"."+((hundredths%100)<10?"0":"")+std::to_string(hundredths%100)+"%";
+}
+inline std::optional<CapacityReview> ReviewCapacityTable(View source){
+ if(source.empty()||source.size()>32768)return std::nullopt;
+ auto next=[&](){const auto end=source.find('\n');auto line=source.substr(0,end);source.remove_prefix(end==View::npos?source.size():end+1);if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+ const auto header=next();
+ if(header!="対象\t前回使用量\t今回使用量\t総容量")return std::nullopt;
+ struct Row{View line;std::array<View,4> fields;std::array<std::optional<CapacityBytes>,3> values;};
+ std::vector<Row> rows;std::map<View,size_t> names;
+ while(!source.empty()){
+  const auto line=next();if(line.empty()||rows.size()>=300)return std::nullopt;
+  const auto fields=RegisterTSVCells(line);
+  if(fields.size()!=4||fields[0].empty())return std::nullopt;
+  for(const auto v:fields)if(!v.empty()&&(!TaskCellSafe(v)||v.find('"')!=View::npos))return std::nullopt;
+  Row row{line,{fields[0],fields[1],fields[2],fields[3]},{}};
+  for(size_t i=0;i<3;++i)row.values[i]=ParseCapacityBytes(fields[i+1]);
+  ++names[fields[0]];rows.push_back(row);
+ }
+ if(rows.empty())return std::nullopt;
+ CapacityReview result;auto& [summary,all,comparable,exceeded,held]=result.outputs;
+ all=comparable=exceeded="元データ行\t対象\t前回原文\t今回原文\t総容量原文\t前回換算\t今回換算\t総容量換算\t使用量増減\t今回残容量\t今回使用率（切捨て）\t判定";
+ held="元データ行\t対象\t前回使用量\t今回使用量\t総容量\t保留理由";
+ size_t compared=0,over=0,holds=0,rounded=0,valid_capacity=0;
+ for(size_t i=0;i<rows.size();++i){
+  const auto& row=rows[i];const auto& [old,now,cap]=row.values;
+  std::string reason;auto add=[&](View s){if(!reason.empty())reason+=" / ";reason+=s;};
+  const bool unique=names[row.fields[0]]==1;
+  if(!unique)add("対象名重複");
+  constexpr std::array<View,3> labels={"前回","今回","総容量"};
+  for(size_t j=0;j<3;++j){
+   if(!row.values[j]){add(std::string(labels[j])+(row.fields[j+1].empty()?"空欄":"形式対象外"));}
+   else if(row.values[j]->rounded){add(std::string(labels[j])+"のバイト端数丸め");}
+  }
+  const bool is_rounded=(old&&old->rounded)||(now&&now->rounded)||(cap&&cap->rounded);
+  if(is_rounded)++rounded;
+  if(cap&&cap->bytes==0)add("総容量ゼロ");
+  const bool compare=unique&&old&&now;
+  const bool usable=unique&&now&&cap&&cap->bytes>0;
+  const bool overflow=usable&&now->bytes>cap->bytes;
+  if(compare)++compared;if(usable)++valid_capacity;if(overflow)++over;
+  std::string output=std::to_string(i+1)+"\t"+std::string(row.line);
+  for(const auto& val:row.values){output+='\t';if(val)output+=CapacityText(val->bytes)+(val->rounded?"（換算丸め）":"");}
+  output+='\t';if(compare)output+=CapacityDelta(old->bytes,now->bytes);
+  output+='\t';if(usable)output+=overflow?"超過 "+CapacityText(now->bytes-cap->bytes):CapacityText(cap->bytes-now->bytes);
+  output+='\t';if(usable&&!overflow)output+=CapacityPercent(now->bytes,cap->bytes);
+  output+='\t';output+=overflow?"容量超過（入力値）":unique&&usable?"容量内（入力値）":"容量判定保留";
+  if(!reason.empty())output+=" / "+reason;
+  all+='\n';all+=output;
+  if(compare){comparable+='\n';comparable+=output;}
+  if(overflow){exceeded+='\n';exceeded+=output;}
+  if(!reason.empty()||!usable||!compare){
+   ++holds;held+="\n"+std::to_string(i+1)+"\t"+std::string(row.line)+"\t"+(reason.empty()?"判定に必要な値不足":reason);
+  }
+ }
+ summary="容量・増減の確認\n入力 "+std::to_string(rows.size())+"行 / 前回・今回比較可能 "+std::to_string(compared)+
+ "行 / 今回容量判定可能 "+std::to_string(valid_capacity)+"行 / 容量超過 "+std::to_string(over)+"行 / 確認保留・注記 "+std::to_string(holds)+
+ "行 / バイト端数丸め "+std::to_string(rounded)+"行";
+ summary+="\n※ B・KB・MB・GB・TB・PBは10進、KiB・MiB・GiB・TiB・PiBは2進。単位のない値は保留。小数3桁まで、バイト端数は四捨五入。使用率は小数2桁で切捨て。原文の表示値からの換算で、実測値の精度や将来の容量を推定しません。対象名重複は比較保留、共有領域の重複を避けるため異なる対象間の合算はしません。各表は重複して表示される場合があります。";
+ for(const auto& s:result.outputs)if(s.size()>32768)return std::nullopt;
+ return result;
 }
 
 // Explicitly ordered three-to-five inventory observations. Absence is

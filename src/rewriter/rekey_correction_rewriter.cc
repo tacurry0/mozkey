@@ -258,7 +258,7 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
     if(!Util::IsValidUtf8(key)||!Util::IsValidUtf8(value)||
        (!ck.empty()&&!Util::IsValidUtf8(ck))||(!cv.empty()&&!Util::IsValidUtf8(cv))||
        ck.empty()!=cv.empty()||(ck.empty()&&key!=value))return std::nullopt;
-    units.push_back({key,value,ck,cv,0});ka+=len.key_len;va+=len.value_len;
+    units.push_back({key,value,ck,cv,0,!mixed_prefix.first&&!mixed_prefix.second});ka+=len.key_len;va+=len.value_len;
   }
   if(ka!=top.key.size()||va!=top.value.size())return std::nullopt;
   // This function is entered only for maximum explicit conversion. The
@@ -290,6 +290,9 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
       const bool ordinary_preview=!mixed_prefix.first&&!mixed_prefix.second&&
           Util::GetScriptType(reading)==Util::HIRAGANA;
       auto procedural=rekey::RepairNativeProceduralTail(reading.substr(k),native_suffix,suffix_units,stems,&cases,ordinary_preview);
+      auto internal_procedure=rekey::RepairNativeProcedureConnectors(
+          reading.substr(k),native_suffix,suffix_units,stems,cases,ordinary_preview);
+      if(procedural&&internal_procedure&&internal_procedure->compatible_partial_repair==procedural->value)procedural.reset();
       if(duplicate&&procedural&&duplicate->value!=procedural->value)return std::nullopt;
       if(!duplicate)duplicate=std::move(procedural);
       else if(procedural&&(!procedural->reversible_live_preview||
@@ -297,11 +300,27 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
         duplicate->reversible_live_preview=false;
         duplicate->live_preview_required_prefix.clear();
       }
-      auto internal_procedure=rekey::RepairNativeProcedureConnectors(
-          reading.substr(k),native_suffix,suffix_units,stems,cases);
       if(duplicate&&internal_procedure&&duplicate->value!=internal_procedure->value)return std::nullopt;
       if(!duplicate)duplicate=std::move(internal_procedure);
-      else if(internal_procedure){
+      else if(internal_procedure&&(!internal_procedure->reversible_live_preview||
+          duplicate->live_preview_required_prefix!=internal_procedure->live_preview_required_prefix)){
+        duplicate->reversible_live_preview=false;
+        duplicate->live_preview_required_prefix.clear();
+      }
+      const MozcWorkNominals nouns(dictionary,pos,options);
+      auto object=ordinary_preview?rekey::RepairCollapsedWorkObject(reading.substr(k),native_suffix,suffix_units,nouns,stems,cases,true):std::nullopt;
+      if(duplicate&&object&&duplicate->value!=object->value)return std::nullopt;
+      if(!duplicate)duplicate=std::move(object);
+      else if(object&&(!object->reversible_live_preview||
+          duplicate->live_preview_required_prefix!=object->live_preview_required_prefix)){
+        duplicate->reversible_live_preview=false;
+        duplicate->live_preview_required_prefix.clear();
+      }
+      auto action=ordinary_preview?rekey::RepairCollapsedWorkAction(reading.substr(k),native_suffix,suffix_units,stems,cases,true):std::nullopt;
+      if(duplicate&&action&&duplicate->value!=action->value)return std::nullopt;
+      if(!duplicate)duplicate=std::move(action);
+      else if(action&&(!action->reversible_live_preview||
+          duplicate->live_preview_required_prefix!=action->live_preview_required_prefix)){
         duplicate->reversible_live_preview=false;
         duplicate->live_preview_required_prefix.clear();
       }
@@ -599,17 +618,17 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
 std::optional<rekey::Suggestion> RepairNativeMultiBoundary(
     const Segments& segments,size_t last,std::string_view reading,
     const DictionaryInterface& dictionary,dictionary::PosMatcher pos,
-    ConversionOptions options,bool prediction=false){
-  if((last==0&&!prediction)||last>=rekey::kShortClauseUnits||Util::GetScriptType(reading)!=Util::HIRAGANA)
+    ConversionOptions options,bool prediction=false,bool connectors_only=false){
+  if((last==0&&!prediction&&!connectors_only)||last>=rekey::kShortClauseUnits||Util::GetScriptType(reading)!=Util::HIRAGANA)
     return std::nullopt;
   std::vector<rekey::CollapsedGrammarUnit> units;
   std::string native,keys;
-  auto append=[&](std::string_view key,std::string_view value,std::string_view ck,std::string_view cv){
+  auto append=[&](std::string_view key,std::string_view value,std::string_view ck,std::string_view cv,bool exact_inner=false){
     if(units.size()>=rekey::kShortClauseUnits||key.empty()||value.empty()||
        !Util::IsValidUtf8(key)||!Util::IsValidUtf8(value)||ck.empty()!=cv.empty()||
        (!ck.empty()&&(!Util::IsValidUtf8(ck)||!Util::IsValidUtf8(cv)))||
        !key.starts_with(ck)||!value.starts_with(cv)||(ck.empty()&&key!=value))return false;
-    units.push_back({key,value,ck,cv,0});
+    units.push_back({key,value,ck,cv,0,exact_inner});
     return true;
   };
   for(size_t i=0;i<=last;++i){
@@ -635,7 +654,7 @@ std::optional<rekey::Suggestion> RepairNativeMultiBoundary(
          va+len.value_len>top.value.size())return std::nullopt;
       const auto key=std::string_view(top.key).substr(ka,len.key_len);
       const auto value=std::string_view(top.value).substr(va,len.value_len);
-      if(!append(key,value,key.substr(0,len.content_key_len),value.substr(0,len.content_value_len)))return std::nullopt;
+      if(!append(key,value,key.substr(0,len.content_key_len),value.substr(0,len.content_value_len),true))return std::nullopt;
       ka+=len.key_len;va+=len.value_len;
     }
     if(ka!=top.key.size()||va!=top.value.size())return std::nullopt;
@@ -648,7 +667,9 @@ std::optional<rekey::Suggestion> RepairNativeMultiBoundary(
     if(!completion&&units.size()>=2)completion=rekey::PredictNativeActionCompletion(reading,native,stems,true);
     return completion;
   }
-  return rekey::RepairNativeBoundaryWindow(reading,native,units,stems,witness);
+  if(connectors_only)return rekey::RepairNativeProcedureConnectors(reading,native,units,stems,witness,true);
+  const MozcWorkNominals nouns(dictionary,pos,options);
+  return rekey::RepairNativeBoundaryWindow(reading,native,units,stems,witness,&nouns);
 }
 
 // Predict a productive work phrase after an exact native IT/Web context.
@@ -1336,6 +1357,19 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
         {reading, policy, predict, request.request().rekey_app_style(),
          polite, action_top}, action_offset, dictionary);
   }
+  // If a narrower tail-only candidate already exists, an independently
+  // proven whole procedure may additionally repair its internal connector.
+  // Do not replace personal choices or a conflicting generic alternative.
+  // Single native/compound preview metadata is carried only by that exact
+  // whole-window witness, never by a speculative completion.
+  bool native_te=false;
+  size_t te_start=0,te_offset=0;
+  if(suggestion&&!personal&&!punctuated&&aggressive&&exact_native_keys&&suggestion->kind==rekey::Kind::kReading){
+    auto procedure=RepairNativeMultiBoundary(*segments,last,reading,dictionary_,pos_,request.options(),false,true);
+    if(procedure&&(procedure->value.ends_with(suggestion->value)||(!procedure->compatible_partial_repair.empty()&&procedure->compatible_partial_repair==suggestion->value))){
+      suggestion=std::move(procedure);native_te=true;
+    }
+  }
   if(!suggestion&&!punctuated&&aggressive&&last==0&&exact_native_keys){
     const auto& segment=segments->conversion_segment(0);
     suggestion=RepairCollapsedTop(segment.candidate(0),reading,dictionary_,pos_,request.options());
@@ -1380,8 +1414,6 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
     }
   }
   // Preserve the unchanged actual native verb and all preceding segments.
-  bool native_te=false;
-  size_t te_start=0,te_offset=0;
   if(!suggestion&&aggressive&&exact_native_keys&&Util::GetScriptType(reading)==Util::HIRAGANA){
     std::array<rekey::NativeParticleUnit,8> units{};
     auto particle=[&](uint16_t id){return pos_.IsAdverbSegmentSuffix(id)||pos_.IsAcceptableParticleAtBeginOfSegment(id);};

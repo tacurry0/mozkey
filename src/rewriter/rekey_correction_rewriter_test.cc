@@ -1103,6 +1103,56 @@ TEST_F(RekeyCorrectionTest, InternalProcedureKeepsFinalGrammarAndIndependentObje
   }
 }
 
+TEST_F(RekeyCorrectionTest, NativeInternalProcedurePreviewAndIndependentFinalRepair) {
+  const auto nominal=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId(),action=pos_.GetUnknownId();
+  for(bool collapsed:{false,true})for(bool compound:{false,true})for(bool private_input:{false,true})for(bool witnessed:{false,true}){
+    segments_.Clear();dictionary_.extra_tokens.clear();
+    dictionary_.extra_tokens.emplace_back("せってい","設定",2300,action,action,dictionary::Token::NONE);
+    if(witnessed){
+      dictionary_.extra_tokens.emplace_back("しりょう","資料",1200,nominal,nominal,dictionary::Token::NONE);
+      dictionary_.extra_tokens.emplace_back("を","を",100,particle,particle,dictionary::Token::NONE);
+    }
+    context_.set_is_private_input(private_input);
+    config_.set_rekey_correction_level(4);
+    options_.request_type=RequestType::CONVERSION;
+    const std::string tail=compound?"してくたさい":"しませんでした";
+    const std::string end=compound?"してください":"しませんでした";
+    const std::string key="かくにんしたうえでせっていしてかからしりょうをていしゅつ"+tail;
+    const std::string value="確認した上で設定してかから資料を提出"+tail;
+    const std::string corrected="確認した上で設定してから資料を提出"+end;
+    const std::array<std::array<std::string,4>,5> units{{
+      {{"かくにんしたうえで","確認した上で","かくにん","確認"}},
+      {{"せっていしてかから","設定してかから","せってい","設定"}},
+      {{"しりょうを","資料を","しりょう","資料"}},
+      {{"ていしゅつ","提出","ていしゅつ","提出"}},
+      {{tail,tail,"",""}}}};
+    if(collapsed){
+      auto* top=Add(key,value);top->lid=nominal;top->rid=pos_.GetFunctionalId();
+      for(auto& u:units){
+        auto len=converter::EncodeLengths(u[0].size(),u[1].size(),u[2].size(),u[3].size());
+        ASSERT_TRUE(len);top->inner_segment_boundary.push_back(*len);
+      }
+    }else for(size_t i=0;i<units.size();++i){
+      const auto& u=units[i];auto* top=Add(u[0],u[1]);
+      top->content_key=u[2];top->content_value=u[3];
+      top->lid=i==2?nominal:action;top->rid=i==2?particle:pos_.GetFunctionalId();
+    }
+    Run(key);
+    const auto& first=segments_.conversion_segment(0);
+    EXPECT_EQ(first.candidate(0).value,collapsed?value:units[0][1]);
+    size_t count=0;
+    for(const auto& c:first.candidates())if(c->value==corrected){
+      ++count;
+      EXPECT_EQ(c->key,key);
+      EXPECT_EQ(c->effective_converted_segment_count(),collapsed?1:5);
+      EXPECT_TRUE(c->ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_EQ(bool(c->ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW),!compound);
+      EXPECT_TRUE(c->attributes&converter::Attribute::NO_LEARNING);
+    }
+    EXPECT_EQ(count,private_input||!witnessed?0:1)<<collapsed<<compound<<private_input<<witnessed;
+  }
+}
+
 TEST_F(RekeyCorrectionTest, NativeProcedureKeepsConvertedConnectorSpellings) {
   const auto action=pos_.GetUnknownId(),nominal=pos_.GetGeneralNounId();
   for(bool collapsed:{false,true})for(bool private_input:{false,true}){
@@ -4257,6 +4307,135 @@ TEST_F(RekeyCorrectionTest, LongBusinessCompositionExplicitOnlyAndAllSurfacesPre
   build(4,false);EXPECT_FALSE(Run(reading)); // no internal punctuation
   build(6);EXPECT_FALSE(Run(reading+"あ")); // incomplete query witness
 }
+TEST_F(RekeyCorrectionTest, CollapsedRawWorkActionRetainsExactNativeCaseAndFiniteTail) {
+  struct U{std::string k,v,ck,cv;};
+  const auto noun=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId();
+  for(bool split:{false,true})for(bool joined:{false,true})for(bool multi:{false,true})
+   for(int mode=0;mode<13;++mode){
+    segments_.Clear();dictionary_.extra_tokens.clear();config_.clear_rekey_typo_rules();
+    config_.set_rekey_correction_level(mode==1?3:4);
+    request_.set_rekey_app_style(mode==12?4:0);context_.set_is_private_input(mode==2);
+    options_.request_type=mode==3?RequestType::SUGGESTION:RequestType::CONVERSION;
+    const std::string bad=mode==4?"かくにん":mode==11?"かにくん":"かくくにん";
+    const std::string mk="を",nk="しりょう",nv=mode==5?"不詳":"資料";
+    const std::string shown=mode==7?"確認":bad;
+    const std::string tail=mode==8?"しませんでし":"しませんでした";
+    if(mode!=6)dictionary_.extra_tokens.emplace_back(mk,mk,100,particle,particle,dictionary::Token::NONE);
+    dictionary_.extra_tokens.emplace_back(nk,"資料",1200,noun,noun,dictionary::Token::NONE);
+    if(mode==9)dictionary_.extra_tokens.emplace_back(bad,bad,1000,noun,noun,dictionary::Token::USER_DICTIONARY);
+    const std::string pk="きょうの",pv="今日の";
+    std::vector<U> before{{pk,pv,pk,pv}};
+    if(split){before.push_back({nk,nv,nk,nv});before.push_back({mk,mk,mk,mk});}
+    else before.push_back({nk+mk,nv+mk,nk,nv});
+    std::vector<U> after;
+    if(joined)after.push_back({bad+tail,shown+tail,bad,shown});
+    else {after.push_back({bad,shown,bad,shown});after.push_back({tail,tail,"",""});}
+    auto add_units=[&](const std::vector<U>& units){
+      std::string k,v;for(const auto& u:units){k+=u.k;v+=u.v;}
+      auto* top=Add(k,v);top->lid=noun;top->rid=pos_.GetFunctionalId();
+      for(const auto& u:units){
+        const auto len=converter::EncodeLengths(u.k.size(),u.v.size(),u.ck.size(),u.cv.size());
+        EXPECT_TRUE(len);if(len)top->inner_segment_boundary.push_back(*len);
+      }
+      if(mode==10&&!top->inner_segment_boundary.empty())top->inner_segment_boundary[0]=0;
+    };
+    if(multi){
+      add_units(before);
+      // Keep the actual raw action and its finite tail as a genuinely
+      // decoded second outer candidate, not a synthetic split.
+      if(joined){
+        // The original key has a complete raw action and finite tail in one
+        // actual inner unit; one recorded decoded boundary is still real.
+        const auto& a=after.front();auto* top=Add(a.k,a.v);
+        top->lid=top->rid=pos_.GetFunctionalId();
+        auto len=converter::EncodeLengths(a.k.size(),a.v.size(),a.ck.size(),a.cv.size());
+        ASSERT_TRUE(len);top->inner_segment_boundary.push_back(*len);
+      }else add_units(after);
+    }else{
+      before.insert(before.end(),after.begin(),after.end());add_units(before);
+    }
+    const std::string k=pk+nk+mk+bad+tail;
+    const bool valid=mode==0||mode==11;
+    EXPECT_EQ(Run(k),valid)<<split<<"/"<<joined<<"/"<<multi<<"/"<<mode;
+    const auto& first=segments_.conversion_segment(0);
+    EXPECT_EQ(first.candidate(0).value,pv+nv+mk+(multi?"":shown+tail));
+    if(valid){
+      ASSERT_EQ(first.candidates_size(),2);
+      const auto& c=first.candidate(1);
+      EXPECT_EQ(c.key,k);EXPECT_EQ(c.value,pv+"資料を確認"+tail);
+      EXPECT_EQ(c.effective_converted_segment_count(),multi?2:1);
+      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_EQ(bool(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW),!multi&&mode==0);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);EXPECT_FALSE(Run(k));
+    }else EXPECT_EQ(first.candidates_size(),1);
+   }
+}
+
+TEST_F(RekeyCorrectionTest, ActualCollapsedWorkObjectKeepsNativePredicateAndPrefix) {
+  struct U {std::string k,v,ck,cv;};
+  const auto noun=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId();
+  for(bool split:{false,true})for(bool joined:{false,true})for(bool multi:{false,true})
+   for(int mode=0;mode<14;++mode){
+    segments_.Clear();dictionary_.extra_tokens.clear();config_.clear_rekey_typo_rules();
+    config_.set_rekey_correction_level(mode==1?3:4);
+    context_.set_is_private_input(mode==2);
+    request_.set_rekey_app_style(mode==12?4:0);
+    options_.request_type=mode==3?RequestType::SUGGESTION:RequestType::CONVERSION;
+    const std::string bad=mode==4?"しりょう":mode==13?"しょりう":"しりりょう";
+    const std::string shown=mode==7?"既知":bad,mark="を";
+    const std::string ending=mode==8?"してくださ":"してください",head="かくにん",surface=mode==9?"確任":"確認";
+    if(mode!=5)dictionary_.extra_tokens.emplace_back(mark,mark,100,particle,particle,dictionary::Token::NONE);
+    dictionary_.extra_tokens.emplace_back("しりょう","資料",1200,noun,noun,dictionary::Token::NONE);
+    if(mode==6)dictionary_.extra_tokens.emplace_back("しりょう","史料",1220,noun,noun,dictionary::Token::NONE);
+    if(mode==10)dictionary_.extra_tokens.emplace_back(bad,bad,1100,noun,noun,dictionary::Token::USER_DICTIONARY);
+    std::vector<U> objects;
+    if(split){objects.push_back({bad,shown,bad,shown});objects.push_back({mark,mark,mark,mark});}
+    else objects.push_back({bad+mark,shown+mark,bad,shown});
+    std::vector<U> actions;
+    if(joined)actions.push_back({head+ending,surface+ending,head,surface});
+    else{actions.push_back({head,surface,head,surface});actions.push_back({ending,ending,"",""});}
+    const std::string pk="きょうの",pv="今日の";
+    auto add_units=[&](const std::vector<U>& units){
+      std::string k,v;for(const auto& u:units){k+=u.k;v+=u.v;}
+      auto* top=Add(k,v);
+      top->lid=noun;top->rid=pos_.GetFunctionalId();
+      for(const auto& u:units){
+        const auto len=converter::EncodeLengths(u.k.size(),u.v.size(),u.ck.size(),u.cv.size());
+        EXPECT_TRUE(len);if(len)top->inner_segment_boundary.push_back(*len);
+      }
+      if(mode==11&&!top->inner_segment_boundary.empty())top->inner_segment_boundary[0]=0;
+    };
+    // Multi-outer: raw object/particle lives in an independently collapsed
+    // unit with a native prefix, never an invented synthetic inner boundary.
+    if(multi){
+      std::vector<U> first{{pk,pv,pk,pv}};first.insert(first.end(),objects.begin(),objects.end());
+      add_units(first);
+      for(const auto& u:actions){
+        auto* top=Add(u.k,u.v);top->content_key=u.ck;top->content_value=u.cv;
+        top->lid=top->rid=pos_.GetFunctionalId();
+      }
+    }else{
+      std::vector<U> all{{pk,pv,pk,pv}};
+      all.insert(all.end(),objects.begin(),objects.end());
+      all.insert(all.end(),actions.begin(),actions.end());add_units(all);
+    }
+    const std::string key=pk+bad+mark+head+ending;
+    const bool valid=mode==0||mode==13;
+    EXPECT_EQ(Run(key),valid)<<split<<"/"<<joined<<"/"<<multi<<"/"<<mode;
+    const auto& first=segments_.conversion_segment(0);
+    EXPECT_EQ(first.candidate(0).value,pv+shown+mark+(multi?"":surface+ending));
+    if(valid){
+      ASSERT_EQ(first.candidates_size(),2);
+      const auto& c=first.candidate(1);
+      EXPECT_EQ(c.key,key);EXPECT_EQ(c.value,pv+"資料を"+surface+ending);
+      EXPECT_EQ(c.effective_converted_segment_count(),multi?(joined?2:3):1);
+      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_EQ(bool(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW),!multi&&mode==0);
+      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);EXPECT_FALSE(Run(key));
+    }else EXPECT_EQ(first.candidates_size(),1);
+  }
+}
+
 TEST_F(RekeyCorrectionTest, WorkObjectMistypePreservesNativePredicate) {
   const auto nominal=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId();
   for(bool merged:{false,true})for(bool prefix:{false,true})

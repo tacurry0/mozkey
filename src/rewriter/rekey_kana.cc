@@ -5954,11 +5954,12 @@ std::optional<NativeMixedSpan> MixedCorrectionSpan(
 
 // Correct a mistyped *internal* connective only in a complete procedure.
 // Keep the actual action nouns, intervening case phrases, already converted
-// connectors and final ending byte-for-byte. No live preview, generated
-// action, unconstrained edit-distance spelling, or tense/polarity change.
+// connectors and grammatical meaning. One witnessed internal edit can
+// qualify for reversible preview; combined independent internal/final
+// repairs stay explicit. No generated action or unconstrained spelling.
 std::optional<Suggestion> RepairNativeProcedureConnectors(
     View typed,View native,std::span<const CollapsedGrammarUnit> units,
-    const StemDictionary& dictionary,const CollapsedCaseWitness& witness){
+    const StemDictionary& dictionary,const CollapsedCaseWitness& witness,bool allow_reversible_preview){
   if(units.size()<2||units.size()>kShortClauseUnits||typed.size()>kShortClauseReadingBytes||
      native.empty()||native.size()>kShortClauseSurfaceBytes||!IsKana(typed))return std::nullopt;
   std::array<size_t,kShortClauseUnits+1> keys{},values{};
@@ -6060,10 +6061,56 @@ std::optional<Suggestion> RepairNativeProcedureConnectors(
     auto next=case_phrase(first);if(!next)break;first=*next;
   }
   if(!action(first))return std::nullopt;
-  struct Edit{size_t start,end;View value;};
+  // Reuse only the existing complete finite grammar repair families at
+  // the final *raw* auxiliary boundary. Never infer a second lexical head
+  // or regenerate a previously converted tail. Combined edits are explicit.
+  auto final_repair=[](View tail)->std::optional<std::string>{
+    std::optional<std::string> found;bool conflict=false;
+    auto offer=[&](View prefix,auto repair){
+      if(!tail.starts_with(prefix)||tail.size()<=prefix.size())return;
+      const auto suffix=tail.substr(prefix.size());
+      bool preview=false;
+      auto change=repair(suffix,suffix,&preview);
+      if(!change||*change==suffix)return;
+      std::string candidate(prefix);candidate+=*change;
+      if(found&&*found!=candidate)conflict=true;
+      else found=std::move(candidate);
+    };
+    if(tail.starts_with("して"))offer("して",RepairTeFormAuxiliary);
+    else if(tail.starts_with("する"))offer("する",RepairNativeTerminalClause);
+    else if(tail.starts_with("し")){
+      offer("した",RepairNativePastClause);
+      offer("し",RepairNativePoliteAuxiliary);
+      offer("し",RepairNativeNegativeAuxiliary);
+      offer("し",RepairNativeDesireAuxiliary);
+    }
+    if(conflict)return std::nullopt;
+    return found;
+  };
+  struct Edit{size_t start,end;View value;bool preview;};
   std::vector<Edit> edits;
   std::optional<std::string> result;
-  bool ambiguous=false;
+  std::string required_prefix,compatible_partial;
+  bool ambiguous=false,preview_ok=false;
+  auto finish=[&](size_t tail_start,const std::optional<std::string>& changed_tail){
+    std::string out;size_t cursor=0;
+    for(auto e:edits){out.append(native.substr(cursor,e.start-cursor));out.append(e.value);cursor=e.end;}
+    if(changed_tail){out.append(native.substr(cursor,tail_start-cursor));out.append(*changed_tail);}
+    else out.append(native.substr(cursor));
+    // The very same complete parse must independently prove the action
+    // heads, any objects, the other connectors, and the unmodified ending.
+    // Only one very conservative kana edit may be previewed.
+    const bool reversible=allow_reversible_preview&&!changed_tail&&edits.size()==1&&edits.front().preview;
+    const std::string witness_prefix=reversible?std::string(native.substr(0,edits.front().start)):std::string();
+    const std::string partial=changed_tail?std::string(native.substr(0,tail_start))+*changed_tail:std::string();
+    if(result){
+      if(*result!=out){ambiguous=true;return;}
+      if(!reversible||witness_prefix!=required_prefix){preview_ok=false;required_prefix.clear();}
+      if(compatible_partial!=partial)compatible_partial.clear();
+    }else{
+      result=std::move(out);preview_ok=reversible;required_prefix=witness_prefix;compatible_partial=partial;
+    }
+  };
   auto search=[&](auto&& self,size_t at,size_t steps)->void{
     if(ambiguous||!action(at)||steps>4)return;
     const auto& head=units[at];
@@ -6071,14 +6118,18 @@ std::optional<Suggestion> RepairNativeProcedureConnectors(
     const size_t v=values[at]+head.content_surface.size();
     bool rest_raw=typed.substr(k)==native.substr(v);
     for(size_t j=at+1;j<units.size();++j)rest_raw&=raw(units[j]);
-    if(rest_raw&&std::find(std::begin(endings),std::end(endings),typed.substr(k))!=std::end(endings)){
-      if(steps<2)return;
-      std::string out;size_t cursor=0;
-      for(auto e:edits){out.append(native.substr(cursor,e.start-cursor));out.append(e.value);cursor=e.end;}
-      out.append(native.substr(cursor));
-      if(result&&*result!=out)ambiguous=true;
-      else result=std::move(out);
-      return;
+    if(rest_raw&&steps>=2){
+      if(std::find(std::begin(endings),std::end(endings),typed.substr(k))!=std::end(endings)){
+        finish(v,std::nullopt);return;
+      }
+      // One internal spelling error plus one independent finite ending
+      // repair. The untouched native stem and every intervening unit stay.
+      // Do not turn an unfinished prefix or an arbitrary string into a
+      // completed sentence, and never combine more than two corrections.
+      if(edits.size()==1){
+        auto tail=final_repair(typed.substr(k));
+        if(tail){finish(v,tail);return;}
+      }
     }
     if(steps==4)return;
     for(size_t end=at+1;end<units.size();++end){
@@ -6097,19 +6148,208 @@ std::optional<Suggestion> RepairNativeProcedureConnectors(
         auto after=case_phrase(next);if(!after)break;next=*after;
       }
       if(!action(next))continue;
-      if(changed)edits.push_back({v,values[end],*fix});
+      if(changed)edits.push_back({v,values[end],*fix,IsReversibleLiveReadingEdit(cv,*fix)});
       self(self,next,steps+1);
       if(changed)edits.pop_back();
     }
   };
   search(search,first,1);
   if(ambiguous||!result||*result==native||result->size()>kShortClauseSurfaceBytes)return std::nullopt;
-  return Suggestion{Kind::kReading,std::move(*result),false,false};
+  return Suggestion{Kind::kReading,std::move(*result),false,preview_ok,std::move(required_prefix),std::move(compatible_partial)};
+}
+
+// A verified native collapsed inner noun+case boundary can have no outer
+// POS IDs of its own. Require the exact raw lexical unit, independent
+// system particle witness and an independently converted action head before
+// reusing the ordinary reviewed lexical repair. No invented segmentation.
+std::optional<Suggestion> RepairCollapsedWorkObject(View typed,View native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& nominals,
+    const StemDictionary& actions,const CollapsedCaseWitness& witness,
+    bool allow_reversible_preview){
+  if(!IsKana(typed)||units.size()<2||units.size()>kShortClauseUnits||
+     native.empty()||native.size()>kShortClauseSurfaceBytes)return std::nullopt;
+  std::array<size_t,kShortClauseUnits> values{};
+  size_t ka=0,va=0;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(!IsKana(u.reading)||u.surface.empty()||u.reading.size()>typed.size()-ka||
+       u.surface.size()>native.size()-va||typed.substr(ka,u.reading.size())!=u.reading||
+       native.substr(va,u.surface.size())!=u.surface||
+       u.content_reading.empty()!=u.content_surface.empty()||
+       !u.reading.starts_with(u.content_reading)||!u.surface.starts_with(u.content_surface)||
+       (u.content_reading.empty()&&u.reading!=u.surface))return std::nullopt;
+    values[i]=va;ka+=u.reading.size();va+=u.surface.size();
+  }
+  if(ka!=typed.size()||va!=native.size())return std::nullopt;
+  std::optional<Suggestion> answer;
+  constexpr View markers[]={"を","に","へ","で","と"};
+  for(size_t i=0;i+1<units.size();++i){
+    const auto& u=units[i];
+    if(!u.exact_inner||u.reading!=u.surface||u.content_reading!=u.content_surface||
+       u.content_reading.size()<3*kKana||u.content_reading.size()>9*kKana)continue;
+    for(View marker:markers){
+      const bool attached=u.reading.size()==u.content_reading.size()+marker.size()&&
+                          u.reading.ends_with(marker);
+      bool split=false;
+      if(!attached&&i+2<units.size()&&u.reading==u.content_reading){
+        const auto& p=units[i+1];
+        split=p.exact_inner&&p.reading==marker&&p.surface==marker&&
+                (p.content_reading.empty()||p.content_reading==marker);
+      }
+      if(!attached&&!split)continue;
+      const size_t action_start=i+(split?2:1);
+      const auto& a=units[action_start];
+      // A separately converted content unit must be the complete lexical
+      // action at the beginning of the suffix, not a guessed substring.
+      if(a.content_reading.size()<3*kKana||a.content_reading==a.content_surface||
+         a.content_surface.empty()||!IsActionSurface(a.content_surface))continue;
+      std::array<NativeParticleUnit,kShortClauseUnits> scoped{};
+      for(size_t j=i;j<units.size();++j){
+        const auto& part=units[j];
+        scoped[j-i]={part.reading,part.surface,part.content_reading,part.content_surface};
+      }
+      // The raw object is still not accepted as a known word: the ordinary
+      // repair checks the original dictionary (including protected entries),
+      // unique reviewed target/cost and exact complete native predicate.
+      scoped[0].noun_left=true;
+      scoped[0].noun_right=split;
+      scoped[0].particle_right=attached;
+      if(split){scoped[1].particle_left=true;scoped[1].particle_right=true;}
+      auto repair=RepairNativeWorkObject(
+          std::span<const NativeParticleUnit>(scoped.data(),units.size()-i),
+          CorrectionPolicy{true,4},0,nominals,actions);
+      if(!repair||repair->offset!=0)continue;
+      // A plausible lexical repair is not enough. Verify the independent
+      // actual inner action and case marker only for a complete candidate.
+      if(!witness.Confirms(marker,marker,CollapsedCaseRole::kParticle))continue;
+      const auto action=actions.Lookup(a.content_reading);
+      if(action.surface!=a.content_surface||action.cost>4200)continue;
+      if(answer)return std::nullopt;
+      repair->suggestion.value=std::string(native.substr(0,values[i]))+repair->suggestion.value;
+      if(repair->suggestion.value.size()>kShortClauseSurfaceBytes||repair->suggestion.value==native)return std::nullopt;
+      repair->suggestion.reversible_live_preview=allow_reversible_preview&&repair->suggestion.reversible_live_preview;
+      answer=std::move(repair->suggestion);
+    }
+  }
+  return answer;
+}
+
+// Actual inner case+raw action unit, complete unchanged finite ending.
+// The target is a unique reviewed exact system action reading, never a
+// generic unbounded edit or a grammar guess.
+std::optional<Suggestion> RepairCollapsedWorkAction(View typed,View native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
+    const CollapsedCaseWitness& witness,bool allow_reversible_preview){
+  if(!IsKana(typed)||units.size()<2||units.size()>kShortClauseUnits||
+     native.empty()||native.size()>kShortClauseSurfaceBytes)return std::nullopt;
+  std::array<size_t,kShortClauseUnits> keys{},values{};
+  size_t ka=0,va=0;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(!IsKana(u.reading)||u.surface.empty()||u.reading.size()>typed.size()-ka||
+       u.surface.size()>native.size()-va||typed.substr(ka,u.reading.size())!=u.reading||
+       native.substr(va,u.surface.size())!=u.surface||
+       u.content_reading.empty()!=u.content_surface.empty()||
+       !u.reading.starts_with(u.content_reading)||!u.surface.starts_with(u.content_surface)||
+       (u.content_reading.empty()&&u.reading!=u.surface))return std::nullopt;
+    keys[i]=ka;values[i]=va;ka+=u.reading.size();va+=u.surface.size();
+  }
+  if(ka!=typed.size()||va!=native.size())return std::nullopt;
+  std::optional<Suggestion> answer;
+  constexpr View markers[]={"を","に","へ","で","と"};
+  for(size_t i=1;i<units.size();++i){
+    const auto& a=units[i];
+    if(!a.exact_inner||a.reading!=a.surface||
+       a.content_reading!=a.content_surface||a.content_reading.size()<3*kKana||
+       a.content_reading.size()>8*kKana)continue;
+    const View raw=a.content_reading;
+    const View tail=typed.substr(keys[i]+raw.size());
+    if(tail.empty()||native.substr(values[i]+raw.size())!=tail)continue;
+    bool complete=false;
+    auto exact=[&](const Pair& p){
+      if((p.key.starts_with("して")||p.key.starts_with("いたし")||
+          p.key.starts_with("しま")||p.key.starts_with("しませ")||
+          p.key.starts_with("でき")||p.key.starts_with("する")||
+          p.key.starts_with("しない"))&&p.key==tail&&p.surface==tail)
+        complete=true;
+    };
+    for(const auto& p:kEndings)exact(p);
+    for(const auto& p:kLongAuxiliaryEndings)exact(p);
+    if(!complete)continue;
+    View marker,noun_key,noun_value;
+    const auto& preceding=units[i-1];
+    if(!preceding.exact_inner)continue;
+    for(View m:markers){
+      if(preceding.reading==m&&preceding.surface==m&&
+         (preceding.content_reading.empty()||preceding.content_reading==m)&&i>=2){
+        const auto& n=units[i-2];
+        if(n.exact_inner&&n.content_reading==n.reading&&n.content_surface==n.surface&&
+           n.reading!=n.surface){marker=m;noun_key=n.reading;noun_value=n.surface;}
+      }else if(preceding.reading.size()==preceding.content_reading.size()+m.size()&&
+         preceding.surface.size()==preceding.content_surface.size()+m.size()&&
+         preceding.reading.ends_with(m)&&preceding.surface.ends_with(m)&&
+         !preceding.content_reading.empty()&&preceding.content_reading!=preceding.content_surface){
+        marker=m;noun_key=preceding.content_reading;noun_value=preceding.content_surface;
+      }
+    }
+    if(marker.empty()||noun_key.size()<2*kKana||noun_key.size()>9*kKana||noun_value.empty())continue;
+    View target;bool reviewed_repeat=false,ambiguous=false;
+    for(View candidate:kWorkStemReadings){
+      if(candidate==raw||candidate.size()<3*kKana||candidate.size()>8*kKana||
+         raw.substr(0,kKana)!=candidate.substr(0,kKana)||
+         raw.substr(raw.size()-kKana)!=candidate.substr(candidate.size()-kKana))continue;
+      const int cost=EditCost(raw,candidate,true);
+      if(cost<=0||cost>=kNoMatch)continue;
+      // Only an internal repeated non-sokuon kana, adjacent swap, omission
+      // or one conservative kana-modifier/bare-vowel substitution.
+      bool repeat=false,swap=false,omission=false,substitution=false;
+      if(raw.size()==candidate.size()+kKana){
+        for(size_t j=kKana;j+kKana<raw.size();j+=kKana)
+          if(raw.substr(j,kKana)==raw.substr(j-kKana,kKana)&&raw.substr(j,kKana)!="っ"&&
+             raw.substr(0,j)==candidate.substr(0,j)&&raw.substr(j+kKana)==candidate.substr(j))repeat=true;
+      }else if(raw.size()+kKana==candidate.size()){
+        for(size_t j=kKana;j+kKana<candidate.size();j+=kKana)
+          if(raw.substr(0,j)==candidate.substr(0,j)&&raw.substr(j)==candidate.substr(j+kKana))omission=true;
+      }else if(raw.size()==candidate.size()){
+        for(size_t j=kKana;j+kKana<candidate.size();j+=kKana){
+          if(raw.substr(0,j)!=candidate.substr(0,j))continue;
+          if(raw.substr(j+kKana)==candidate.substr(j+kKana)&&raw.substr(j,kKana)!=candidate.substr(j,kKana)&&cost<=3)substitution=true;
+          if(j+2*kKana<candidate.size()&&raw.substr(j,kKana)==candidate.substr(j+kKana,kKana)&&
+             raw.substr(j+kKana,kKana)==candidate.substr(j,kKana)&&raw.substr(j+2*kKana)==candidate.substr(j+2*kKana))swap=true;
+        }
+      }
+      if(!repeat&&!swap&&!omission&&!substitution)continue;
+      if(!target.empty()&&target!=candidate){ambiguous=true;break;}
+      target=candidate;reviewed_repeat=repeat;
+    }
+    if(target.empty()||ambiguous)continue;
+    LookupBudget lookup(dictionary);
+    const auto* original=lookup.Get(raw);
+    if(!original||original->known)continue;
+    const auto* corrected=lookup.Get(target);
+    if(!corrected||corrected->surface.empty()||corrected->cost>4200)continue;
+    const std::string repaired=corrected->surface;
+    bool competing=false;
+    const auto ordinary=RepairStem(raw,true,lookup,&competing);
+    const auto missing=RepairMissingWorkStem(raw,lookup);
+    if((competing&&ordinary.empty())||(!ordinary.empty()&&ordinary!=repaired)||
+       (missing.plausible&&missing.surface!=repaired))continue;
+    if(!witness.Confirms(marker,marker,CollapsedCaseRole::kParticle)||
+       !witness.Confirms(noun_key,noun_value,CollapsedCaseRole::kNominal))continue;
+    if(answer)return std::nullopt;
+    const bool preview=allow_reversible_preview&&reviewed_repeat&&
+       IsReversibleLiveReadingEdit(raw,target,true);
+    std::string value(native.substr(0,values[i]));
+    value+=repaired;value+=tail;
+    if(value==native||value.size()>kShortClauseSurfaceBytes)return std::nullopt;
+    answer=Suggestion{Kind::kReading,std::move(value),false,preview};
+  }
+  return answer;
 }
 
 std::optional<Suggestion> RepairNativeBoundaryWindow(View typed,View native,
     std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
-    const CollapsedCaseWitness& witness){
+    const CollapsedCaseWitness& witness,const StemDictionary* nominals){
   std::optional<Suggestion> chosen;bool conflict=false;
   auto offer=[&](std::optional<Suggestion> value){
     if(!value)return;
@@ -6125,8 +6365,18 @@ std::optional<Suggestion> RepairNativeBoundaryWindow(View typed,View native,
   offer(RepairCollapsedRepeatedCasePhrase(typed,native,units,witness));
   offer(RepairCollapsedDuplicateParticle(typed,native,units,witness,false));
   offer(RepairCollapsedDuplicateConnective(typed,native,units,witness));
-  offer(RepairNativeProceduralTail(typed,native,units,dictionary,&witness,true));
-  offer(RepairNativeProcedureConnectors(typed,native,units,dictionary,witness));
+  auto final_only=RepairNativeProceduralTail(typed,native,units,dictionary,&witness,true);
+  auto procedure=RepairNativeProcedureConnectors(typed,native,units,dictionary,witness,true);
+  // The compound result independently proves that exact same terminal
+  // repair and a separate connector edit. Keep the complete alternative,
+  // but preserve the usual ambiguity veto for any different result.
+  if(final_only&&procedure&&procedure->compatible_partial_repair==final_only->value)final_only.reset();
+  offer(std::move(final_only));
+  offer(std::move(procedure));
+  if(nominals){
+    offer(RepairCollapsedWorkObject(typed,native,units,*nominals,dictionary,witness,false));
+    offer(RepairCollapsedWorkAction(typed,native,units,dictionary,witness,false));
+  }
   if(conflict||!chosen)return std::nullopt;
   return chosen;
 }
