@@ -95,11 +95,13 @@ class DraftDialog final : public QDialog {
     add("checklist", "チェックリストにする");
     add("unique-lines", "重複する行を整理");
     add("tidy-lines", "余分な空行・末尾の空白を整理");
+    add("table-cross-count","Excel用TSV・2列のクロス集計");
     add("table-value-audit", "Excel用TSV・列の値別件数／重複・空欄を確認");
     add("table-compare","Excel用TSV・前回と今回の表を照合");
     add("reference-table-join","Excel用TSV・参照表から列を追加");
     add("work-report", "ラベル付きメモ→作業報告");
     add("meeting-notes", "ラベル付きメモ→議事録");
+    add("meeting-followup","議事録・決定事項と対応事項を抽出");
     add("quick-reply", "ラベル付きメモ→業務チャット返信");
     add("task-register", "ラベル付きメモ→課題管理表・共有文");
     add("task-compare", "課題管理表の前回・今回比較");
@@ -476,7 +478,7 @@ class DraftDialog final : public QDialog {
       auto cursor=source_->textCursor();cursor.movePosition(QTextCursor::Start);
       if(task=="quick-reply"||task=="task-compare"||task=="verification-compare")cursor.movePosition(QTextCursor::NextBlock);
       cursor.movePosition(QTextCursor::EndOfBlock);source_->setTextCursor(cursor);source_->setFocus();
-      if(task=="table-compare"||task=="reference-table-join"||task=="table-value-audit")
+      if(task=="table-cross-count"||task=="table-compare"||task=="reference-table-join"||task=="table-value-audit")
         status_->setText(QStringLiteral("列名を記入し、空の位置に見出しと実際の表を貼り付けます。ひな形にデータ行は含まれていません。"));
       else if(task=="task-compare"||task=="verification-compare")
         status_->setText(QStringLiteral("【前回】【今回】の直後に、実際の記録または見出し付きTSVを貼り付けます。"));
@@ -726,7 +728,7 @@ class DraftDialog final : public QDialog {
   }
 
   static bool ReportOnly(const QString& task){
-    return task=="reference-table-join"||task=="table-compare"||task=="table-value-audit"||task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract";
+    return task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-value-audit"||task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract";
   }
   bool IsOllama()const {return action_->currentData().toString().startsWith("ollama-");}
   void UpdateOllamaPresetInfo(){
@@ -860,8 +862,10 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("ローカルモデルを選び、候補を作成してください。原文は確認して反映するまで変更されません。"));
     } else if(audit) {
       status_->setText(QStringLiteral("対象範囲の括弧・連続する同一行・句読点・英数字の全角半角を確認します。原文は変更せず、内容の正しさを保証しません。"));
+    } else if(action_->currentData().toString()=="table-cross-count"){
+      status_->setText(QStringLiteral("1行目に「行集計列：拠点」、2行目に「列集計列：状態」、続けて見出し付きTSVを貼り付けます。全行を集計し、行列別合計・元行・空欄を別表に出します。"));
     } else if(action_->currentData().toString()=="reference-table-join"){
-      status_->setText(QStringLiteral("1行目に「照合列：端末ID」、次に「【元表】」と見出し付きTSV、「【参照表】」と見出し付きTSVを貼り付けます。参照表の一意なキーだけで元表に列を追加し、未照合・重複・空欄を別表に残します。"));
+      status_->setText(QStringLiteral("1行目に「照合列：端末ID」。複数キーは列名をタブ区切り（最大4列）。任意で次の行に「追加列：」と必要な参照列名をタブ区切りで指定し、【元表】・【参照表】と見出し付きTSVを貼り付けます。全キーが完全一致し一意の場合だけ追加します。"));
     } else if(action_->currentData().toString()=="table-compare"){
       status_->setText(QStringLiteral("1行目に「照合列：端末ID」、次に「【前回】」と見出し付きTSV、「【今回】」と見出し付きTSVを貼り付けます。見出しは一致が必要ですが列順は異なっても比較できます。双方で一意の値だけ照合し、変更セル・片側のみ・重複／空欄保留を元行つきで出力します。原文は変更しません。"));
     } else if(action_->currentData().toString()=="table-value-audit"){
@@ -892,6 +896,8 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("例：検証項目：SMB接続確認\n対象：PC-001\n検証条件：社内接続\n期待結果：接続可能\n実際の結果：接続可能\n判定：合格\n根拠：確認記録01\n次の対応：別環境で確認\n次の項目は再び「検証項目：」から。判定は合格・OK／不合格・NG／未実施／要確認／保留（任意）を明記。結果・根拠の未記入を集計し、合否は推定しません。Excel用TSVと報告文を選んでコピーできます。"));
     } else if(action_->currentData().toString()=="work-report") {
       status_->setText(QStringLiteral("例：対象：FW 7.6.9\n作業内容：設定確認\n結果：異常なし\n次回対応：再確認。分類ラベルを付け、続きは・または字下げ。事実の追記はしません。"));
+    } else if(action_->currentData().toString()=="meeting-followup"){
+      status_->setText(QStringLiteral("決定事項：や対応事項：、【決定事項】【対応事項】、議事録の■見出しから抽出します。担当・期限・状態は対応事項の直後に明記された欄のみ転記し、不明・重複は保留。原文は変更しません。"));
     } else if(action_->currentData().toString()=="meeting-notes") {
       status_->setText(QStringLiteral("例：議題：設定確認\n決定事項：A案\n対応事項：12/29に確認。分類ラベルを付け、続きは・または字下げ。事実の追記はしません。"));
     } else {
@@ -1064,8 +1070,14 @@ class DraftDialog final : public QDialog {
       }
     } else if (IsLocalRule(task_)) {
       const auto candidates=Suggestions(task_,original_);
+      if(task_=="meeting-followup"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("決定事項・対応事項の明示見出し、記載内容、入力・出力上限を確認してください。原文は変更していません。"));return;
+      }
+      if(task_=="table-cross-count"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("2つの異なる集計列と見出し付きTSV、出力上限を確認してください。原文は変更していません。"));return;
+      }
       if(task_=="reference-table-join"&&candidates.isEmpty()){
-        Invalidate();status_->setText(QStringLiteral("照合列、元表・参照表の見出し、TSV形式、出力上限を確認してください。原文は変更していません。"));return;
+        Invalidate();status_->setText(QStringLiteral("照合列（1～4列）、任意の追加列、元表・参照表の見出し、TSV形式、出力上限を確認してください。原文は変更していません。"));return;
       }
       if(task_=="table-compare"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("照合列、【前回】【今回】、重複のない同じ列見出し、各行の列数と出力上限を確認してください。数式・引用符を含む表は処理しません。原文は変更していません。"));return;
@@ -1358,6 +1370,26 @@ class DraftDialog final : public QDialog {
       status_->setText(
           QStringLiteral("この処理で提案できる変更はありません。"));
       return;
+    }
+    if(task_=="meeting-followup"){
+      if(candidates.size()!=static_cast<int>(structured_notes::kMeetingFollowupLabels.size())){Invalidate();return;}
+      for(int i=0;i<candidates.size();++i){
+        const auto label=structured_notes::kMeetingFollowupLabels[i];
+        variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size())),candidates.at(i));
+      }
+      variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("明記された事項だけを転記しました。確認保留と空欄は別のまま、課題メモは課題管理表に貼り付けできます。Excelへの貼り付け先は文字列形式にしてください。"));return;
+    }
+    if(task_=="table-cross-count"){
+      if(candidates.size()!=static_cast<int>(structured_notes::kTableCrossCountLabels.size())){Invalidate();return;}
+      for(int i=0;i<candidates.size();++i){
+        const auto label=structured_notes::kTableCrossCountLabels[i];
+        variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size())),candidates.at(i));
+      }
+      variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("元の全行を集計し、行列別合計と元行番号を保持しました。Excelへの貼り付け先は文字列形式にしてください。"));return;
     }
     if(task_=="reference-table-join"){
       if(candidates.size()!=static_cast<int>(structured_notes::kReferenceTableJoinLabels.size())){Invalidate();return;}

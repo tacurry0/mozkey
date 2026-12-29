@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 #include <utility>
+#include <tuple>
 namespace mozc::gui::assist::structured_notes {
 using View=std::string_view;
 struct Section {View title;std::array<View,5> labels;};
@@ -111,11 +112,13 @@ inline std::optional<View> QuickReplyTemplate(View kind) {
 }
 inline std::optional<View> StructuredMemoTemplate(View task) {
   if(task=="work-report")return "日時：\n対象：\n作業内容：\n結果：\n課題・影響：\n次の対応：\n補足：";
+  if(task=="meeting-followup")return "日時：\n議題：\n【決定事項】\n\n対応事項：\n  担当：\n  期限：\n  状態：\n  対応：\n  補足：";
   if(task=="meeting-notes")return "日時：\n参加者：\n議題：\n確認・共有事項：\n決定事項：\n対応事項：\n補足：";
   if(task=="task-register")return "課題：\n担当：\n期限：\n状態：\n対応：\n補足：";
   if(task=="verification-register")return "検証項目：\n対象：\n検証条件：\n期待結果：\n実際の結果：\n判定：\n根拠：\n次の対応：\n備考：";
   // Input scaffolds, never example records or fabricated dates/values.
   // For Excel sections leave the table slots empty for whole-table paste.
+  if(task=="table-cross-count")return "行集計列：\n列集計列：\n";
   if(task=="table-value-audit")return "集計列：\n";
   if(task=="table-compare")return "照合列：\n【前回】\n\n【今回】\n";
   if(task=="reference-table-join")return "照合列：\n【元表】\n\n【参照表】\n";
@@ -1928,24 +1931,41 @@ inline std::optional<ReferenceTableJoin> JoinReferenceTable(View source){
   if(key.starts_with("照合列："))key.remove_prefix(View("照合列：").size());
   else if(key.starts_with("照合列:"))key.remove_prefix(View("照合列:").size());
   else return std::nullopt;
-  if(key.empty()||next()!="【元表】"||source.empty())return std::nullopt;
+  const auto keys=RegisterTSVCells(key);
+  auto marker=next();
+  std::vector<View> requested;
+  if(marker.starts_with("追加列：")||marker.starts_with("追加列:")){
+    marker.remove_prefix(marker.starts_with("追加列：")?View("追加列：").size():View("追加列:").size());
+    requested=RegisterTSVCells(marker);marker=next();
+    if(requested.empty()||requested.size()>32)return std::nullopt;
+  }
+  if(keys.empty()||keys.size()>4||marker!="【元表】"||source.empty())return std::nullopt;
   const auto safe=[](View cell){return cell.empty()||(TaskCellSafe(cell)&&cell.find('"')==View::npos);};
   using Row=std::vector<View>;
   std::array<Row,2> headers;
   std::array<std::vector<Row>,2> rows;
-  std::array<size_t,2> cols{};
+  const auto valid_names=[&](const Row& names){
+    for(size_t i=0;i<names.size();++i)if(names[i].empty()||!safe(names[i])||
+      std::find(names.begin(),names.begin()+i,names[i])!=names.begin()+i)return false;
+    return true;
+  };
+  if(!valid_names(keys)||!valid_names(requested))return std::nullopt;
+  std::array<std::vector<size_t>,2> cols;
   for(size_t side=0;side<2;++side){
     if(source.empty())return std::nullopt;
     headers[side]=RegisterTSVCells(next());
     const auto& h=headers[side];
     if(h.size()<2||h.size()>32)return std::nullopt;
-    cols[side]=h.size();
+
     for(size_t j=0;j<h.size();++j){
       if(h[j].empty()||!safe(h[j])||h[j]=="元データ行"||h[j]=="参照元行"||h[j]=="照合状態"||
          h[j].starts_with("参照：")||std::find(h.begin(),h.begin()+j,h[j])!=h.begin()+j)return std::nullopt;
-      if(h[j]==key)cols[side]=j;
+
     }
-    if(cols[side]==h.size())return std::nullopt;
+    for(View name:keys){
+      const auto it=std::find(h.begin(),h.end(),name);if(it==h.end())return std::nullopt;
+      cols[side].push_back(static_cast<size_t>(it-h.begin()));
+    }
     bool separator=false;
     while(!source.empty()){
       const View line=next();
@@ -1957,51 +1977,360 @@ inline std::optional<ReferenceTableJoin> JoinReferenceTable(View source){
     }
     if(side==0&&!separator)return std::nullopt;
   }
-  std::map<View,std::vector<size_t>> index;
-  for(size_t i=0;i<rows[1].size();++i)index[rows[1][i][cols[1]]].push_back(i);
+  const auto make_key=[&](size_t side,const Row& row){
+    Row tuple;for(const auto col:cols[side])tuple.push_back(row[col]);return tuple;
+  };
+  const auto incomplete=[](const Row& tuple){return std::any_of(tuple.begin(),tuple.end(),[](View v){return v.empty();});};
+  std::vector<size_t> output_cols;
+  const auto is_key=[&](size_t i){return std::find(cols[1].begin(),cols[1].end(),i)!=cols[1].end();};
+  if(requested.empty()){
+    for(size_t i=0;i<headers[1].size();++i)if(!is_key(i))output_cols.push_back(i);
+  }else{
+    for(View name:requested){
+      const auto it=std::find(headers[1].begin(),headers[1].end(),name);
+      if(it==headers[1].end())return std::nullopt;
+      const size_t i=static_cast<size_t>(it-headers[1].begin());
+      if(is_key(i))return std::nullopt;
+      output_cols.push_back(i);
+    }
+  }
+  if(output_cols.empty())return std::nullopt;
+  std::map<Row,std::vector<size_t>> index;
+  for(size_t i=0;i<rows[1].size();++i)index[make_key(1,rows[1][i])].push_back(i);
   std::vector<bool> used(rows[1].size(),false);
   ReferenceTableJoin result;
   auto& [summary,joined,unmatched,unused,invalid]=result.outputs;
   auto append_cells=[](std::string& dst,const Row& row){for(View cell:row){dst+='\t';dst+=cell;}};
   joined="元データ行\t照合状態\t参照元行";append_cells(joined,headers[0]);
-  for(size_t j=0;j<headers[1].size();++j)if(j!=cols[1]){joined+="\t参照：";joined+=headers[1][j];}
+  for(const size_t j:output_cols){joined+="\t参照：";joined+=headers[1][j];}
   unmatched="元データ行\t照合状態";append_cells(unmatched,headers[0]);
   unused="参照元行";append_cells(unused,headers[1]);
   invalid="参照元行\t照合状態";append_cells(invalid,headers[1]);
   size_t matched=0,missing=0,blank=0,ambiguous=0,unused_count=0,invalid_count=0;
   for(size_t i=0;i<rows[0].size();++i){
-    const auto& row=rows[0][i];const View value=row[cols[0]];
+    const auto& row=rows[0][i];const auto value=make_key(0,row);
     const auto it=index.find(value);std::optional<size_t> ref;
     View status;
-    if(value.empty()){status="元表キー空欄";++blank;}
+    if(incomplete(value)){status="元表キー空欄";++blank;}
     else if(it==index.end()){status="参照なし";++missing;}
     else if(it->second.size()!=1){status="参照キー重複";++ambiguous;}
     else{status="一致";ref=it->second.front();used[*ref]=true;++matched;}
     joined+='\n';joined+=std::to_string(i+1);joined+='\t';joined+=status;joined+='\t';
     if(ref)joined+=std::to_string(*ref+1);
     append_cells(joined,row);
-    for(size_t j=0;j<headers[1].size();++j)if(j!=cols[1]){
+    for(const size_t j:output_cols){
       joined+='\t';if(ref)joined+=rows[1][*ref][j];
     }
     if(!ref){unmatched+='\n';unmatched+=std::to_string(i+1);unmatched+='\t';unmatched+=status;append_cells(unmatched,row);}
     if(joined.size()>32768||unmatched.size()>32768)return std::nullopt;
   }
   for(size_t i=0;i<rows[1].size();++i){
-    const auto& row=rows[1][i];const View value=row[cols[1]];
-    if(value.empty()||index.at(value).size()>1){
+    const auto& row=rows[1][i];const auto value=make_key(1,row);
+    if(incomplete(value)||index.at(value).size()>1){
       ++invalid_count;invalid+='\n';invalid+=std::to_string(i+1);invalid+='\t';
-      invalid+=value.empty()?"参照キー空欄":"参照キー重複";append_cells(invalid,row);
+      invalid+=incomplete(value)?"参照キー空欄":"参照キー重複";append_cells(invalid,row);
     }else if(!used[i]){++unused_count;unused+='\n';unused+=std::to_string(i+1);append_cells(unused,row);}
   }
-  summary="参照表の列を追加：照合列 "+std::string(key)+"\n元表 "+std::to_string(rows[0].size())+
+  std::string key_description;
+  for(View name:keys){if(!key_description.empty())key_description+=" ＋ ";key_description+=name;}
+  summary="参照表の列を追加：照合列 "+key_description+"\n元表 "+std::to_string(rows[0].size())+
     "行 / 参照表 "+std::to_string(rows[1].size())+"行\n一致 "+std::to_string(matched)+
     "行 / 参照なし "+std::to_string(missing)+"行\n元表キー空欄 "+std::to_string(blank)+
     "行 / 参照キー重複で未照合 "+std::to_string(ambiguous)+"行\n未使用の一意参照 "+
     std::to_string(unused_count)+"行 / 重複・空欄参照 "+std::to_string(invalid_count)+
     "行\n※ 元表の全行を保持し、一意な参照キーのみ列を追加。元表の同じキーは複数行でも可。未照合の参照欄は空欄、照合状態を別列に保持。参照列名には「参照：」を付けます。行番号は各見出しの次を1行目とします。";
+  if(keys.size()>1)summary+="\n複合キー："+std::to_string(keys.size())+"列すべての完全一致。1列でも空欄なら未照合。";
+  if(!requested.empty()){summary+="\n指定した追加列：";for(size_t i=0;i<requested.size();++i){if(i)summary+=" / ";summary+=requested[i];}}
   for(const auto& output:result.outputs)if(output.size()>32768)return std::nullopt;
   return result;
 }
+// Count explicitly selected two-dimensional categories; every original row,
+// including duplicates and blanks, contributes exactly once.
+inline constexpr std::array<View,4> kTableCrossCountLabels={
+  "集計概要","クロス集計表","組み合わせ別の元行番号","集計項目空欄の元行"
+};
+struct TableCrossCount {std::array<std::string,4> outputs;};
+inline std::optional<TableCrossCount> CrossCountTable(View source){
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  auto next=[&](){const auto pos=source.find('\n');View line=source.substr(0,pos);
+    source.remove_prefix(pos==View::npos?source.size():pos+1);
+    if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+  auto directive=[&](View jp,View ascii)->std::optional<View>{
+    View line=next();if(line.starts_with(jp))line.remove_prefix(jp.size());
+    else if(line.starts_with(ascii))line.remove_prefix(ascii.size());
+    else return std::nullopt;
+    return line.empty()?std::nullopt:std::optional<View>(line);
+  };
+  const auto row_key=directive("行集計列：","行集計列:");
+  const auto col_key=directive("列集計列：","列集計列:");
+  if(!row_key||!col_key||*row_key==*col_key||source.empty())return std::nullopt;
+  const View header=next();const auto heads=RegisterTSVCells(header);
+  if(heads.size()<2||heads.size()>32)return std::nullopt;
+  const auto safe=[](View cell){return cell.empty()||(TaskCellSafe(cell)&&cell.find('"')==View::npos);};
+  size_t rcol=heads.size(),ccol=heads.size();
+  for(size_t i=0;i<heads.size();++i){
+    const auto h=heads[i];
+    if(h.empty()||h=="元データ行"||!safe(h)||
+      std::find(heads.begin(),heads.begin()+i,h)!=heads.begin()+i)return std::nullopt;
+    if(h==*row_key)rcol=i;if(h==*col_key)ccol=i;
+  }
+  if(rcol==heads.size()||ccol==heads.size())return std::nullopt;
+  std::vector<View> row_values,col_values;
+  auto index=[](std::vector<View>& values,View value){
+    auto it=std::find(values.begin(),values.end(),value);
+    if(it==values.end()){values.push_back(value);return values.size()-1;}
+    return static_cast<size_t>(it-values.begin());
+  };
+  std::map<std::pair<size_t,size_t>,std::vector<size_t>> pairs;
+  std::vector<size_t> row_total,col_total;
+  TableCrossCount out;
+  auto& [summary,matrix,detail,blanks]=out.outputs;
+  blanks="元データ行\t"+std::string(header);
+  size_t n=0,blank_row=0,blank_col=0,both=0;
+  while(!source.empty()){
+    const View line=next();
+    if(line.empty()||n>=500)return std::nullopt;
+    const auto cells=RegisterTSVCells(line);
+    if(cells.size()!=heads.size()||!std::all_of(cells.begin(),cells.end(),safe))return std::nullopt;
+    const size_t r=index(row_values,cells[rcol]),c=index(col_values,cells[ccol]);
+    // Bound matrix size independently of source length.
+    if(row_values.size()*col_values.size()>10000)return std::nullopt;
+    row_total.resize(row_values.size());col_total.resize(col_values.size());
+    ++row_total[r];++col_total[c];pairs[{r,c}].push_back(++n);
+    if(cells[rcol].empty())++blank_row;
+    if(cells[ccol].empty())++blank_col;
+    if(cells[rcol].empty()&&cells[ccol].empty())++both;
+    if(cells[rcol].empty()||cells[ccol].empty()){
+      blanks+='\n';blanks+=std::to_string(n);blanks+='\t';blanks+=line;
+    }
+  }
+  if(n==0)return std::nullopt;
+  matrix="行値\t行値の状態";
+  for(const auto v:col_values){matrix+='\t';if(v.empty())matrix+="列空欄";else{matrix+="列値：";matrix+=v;}}
+  matrix+="\t合計";
+  detail="行値\t行値の状態\t列値\t列値の状態\t件数\t元データ行";
+  for(size_t r=0;r<row_values.size();++r){
+    matrix+='\n';matrix+=row_values[r];matrix+='\t';matrix+=row_values[r].empty()?"空欄":"記入";
+    for(size_t c=0;c<col_values.size();++c){
+      const auto it=pairs.find({r,c});
+      matrix+='\t';matrix+=std::to_string(it==pairs.end()?0:it->second.size());
+      if(it==pairs.end())continue;
+      detail+='\n';detail+=row_values[r];detail+='\t';detail+=row_values[r].empty()?"空欄":"記入";
+      detail+='\t';detail+=col_values[c];detail+='\t';detail+=col_values[c].empty()?"空欄":"記入";
+      detail+='\t';detail+=std::to_string(it->second.size());detail+='\t';
+      bool first=true;for(const size_t i:it->second){if(!first)detail+=',';first=false;detail+=std::to_string(i);}
+    }
+    matrix+='\t';matrix+=std::to_string(row_total[r]);
+    if(matrix.size()>32768||detail.size()>32768)return std::nullopt;
+  }
+  matrix+="\n\t合計";for(const auto n:col_total){matrix+='\t';matrix+=std::to_string(n);}
+  matrix+='\t';matrix+=std::to_string(n);
+  summary="2列のクロス集計：行 "+std::string(*row_key)+" / 列 "+std::string(*col_key)+
+    "\n入力 "+std::to_string(n)+"行 / 実在の組み合わせ "+std::to_string(pairs.size())+
+    "種類\n行 "+std::to_string(row_values.size())+"区分 / 列 "+std::to_string(col_values.size())+
+    "区分（空欄を含む）\n行集計列空欄 "+std::to_string(blank_row)+"行 / 列集計列空欄 "+
+    std::to_string(blank_col)+"行 / 両方空欄 "+std::to_string(both)+
+    "行\n※ 全データ行を1回ずつ集計。元の文字列で完全一致し、先頭ゼロ・全角半角・大文字小文字・空白を区別。元データ行は見出しの次を1行目とします。0件は集計対象表内に該当行がない意味です。";
+  for(const auto& v:out.outputs)if(v.size()>32768)return std::nullopt;
+  return out;
+}
+// Turn expressly labeled meeting decisions/actions into copy-only outputs.
+// No dates, people, statuses or facts are inferred from prose. Keep the
+// physical source line and hold ambiguous nested details instead of guessing.
+inline constexpr std::array<View,5> kMeetingFollowupLabels={
+  "抽出概要","決定事項TSV","対応事項TSV","課題メモへの転記","確認保留（原文行付き）"
+};
+struct MeetingFollowup {
+  std::array<std::string,5> outputs;
+  std::vector<std::string> cells;
+};
+inline std::optional<MeetingFollowup> ExtractMeetingFollowup(View source){
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  struct Item {
+    std::array<std::string,6> values;
+    std::array<bool,6> seen{};
+    size_t line=0;
+    std::vector<std::pair<size_t,std::string>> raw;
+    std::string reason;
+  };
+  std::vector<Item> actions;
+  std::vector<std::pair<size_t,std::string>> decisions;
+  std::vector<std::tuple<size_t,std::string,std::string>> held;
+  int section=-1;
+  bool heading_block=false;
+  std::optional<size_t> active;
+  size_t physical=0,ignored=0;
+  const auto safe=[](View v){return !v.empty()&&TaskCellSafe(v)&&v.find('"')==View::npos;};
+  const auto blank=[](View v){
+    while(!v.empty()&&(v.starts_with(" ")||v.starts_with("\t")||v.starts_with("　")))
+      v.remove_prefix(v.starts_with("　")?View("　").size():1);
+    return v.empty();
+  };
+  const auto trim_leading=[](View v){
+    while(v.starts_with(" ")||v.starts_with("\t")||v.starts_with("　"))
+      v.remove_prefix(v.starts_with("　")?View("　").size():1);
+    return v;
+  };
+  const auto label_value=[](View line,View label)->std::optional<View>{
+    if(!line.starts_with(label))return std::nullopt;
+    View rest=line.substr(label.size());
+    if(rest.starts_with("："))rest.remove_prefix(View("：").size());
+    else if(rest.starts_with(":"))rest.remove_prefix(1);
+    else return std::nullopt;
+    if(rest.starts_with(" "))rest.remove_prefix(1);
+    return rest;
+  };
+  auto hold=[&](size_t line,View reason,View raw){
+    held.emplace_back(line,std::string(reason),std::string(raw));
+  };
+  auto new_action=[&](View value,size_t line,View raw)->bool{
+    active.reset();
+    if(blank(value))return true;
+    if(actions.size()>=100)return false;
+    Item item;item.line=line;item.values[0]=std::string(value);item.seen[0]=true;
+    item.raw.emplace_back(line,std::string(raw));
+    if(!safe(value))item.reason="対応事項の形式を確認";
+    actions.push_back(std::move(item));active=actions.size()-1;
+    return true;
+  };
+  auto new_decision=[&](View value,size_t line,View raw)->bool{
+    if(blank(value))return true;
+    if(decisions.size()>=100)return false;
+    if(!safe(value)){hold(line,"決定事項の形式を確認",raw);return true;}
+    decisions.emplace_back(line,std::string(value));return true;
+  };
+  while(!source.empty()){
+    if(++physical>1000)return std::nullopt;
+    const auto e=source.find('\n');
+    View raw=source.substr(0,e);
+    source.remove_prefix(e==View::npos?source.size():e+1);
+    if(raw.ends_with("\r"))raw.remove_suffix(1);
+    if(blank(raw)){active.reset();continue;}
+    View line=trim_leading(raw);
+    const bool indented=line.size()!=raw.size();
+    // Only subordinate action labels, including explicit empty fields.
+    // A top-level 補足/備考 belongs to the meeting, not the prior action.
+    int field=-1;std::optional<View> detail;
+    for(size_t k=1;k<kTaskLabels.size();++k){
+      if(k==5&&!indented)continue;
+      if(auto v=label_value(line,kTaskLabels[k])){field=static_cast<int>(k);detail=v;break;}
+    }
+    if(field>=0){
+      if(section!=5||!active){
+        // A blank input scaffold is not an orphaned factual assignment.
+        if(!blank(*detail))hold(physical,"対応事項との紐付けが不明",raw);
+        continue;
+      }
+      auto& item=actions[*active];
+      item.raw.emplace_back(physical,std::string(raw));
+      if(item.seen[field])item.reason="同一対応事項に項目重複";
+      else if(!blank(*detail)&&!safe(*detail))item.reason="対応項目の形式を確認";
+      else {item.seen[field]=true;if(!blank(*detail))item.values[field]=std::string(*detail);}
+      continue;
+    }
+    // Exact top-level labels, including the existing formatted minutes
+    // heading (■ 決定事項 / ■ 対応事項) and bracketed labels.
+    int next=-1;View payload;bool labeled=false;
+    if(!indented){
+      View marker=raw;
+      const bool square=marker.starts_with("【");
+      const bool heading=marker.starts_with("■");
+      if(heading){marker.remove_prefix(View("■").size());marker=trim_leading(marker);}
+      for(size_t i=0;i<kMinutes.size();++i)for(View name:kMinutes[i].labels){
+        if(name.empty())continue;
+        if(square){
+          const std::string start="【"+std::string(name)+"】";
+          if(!marker.starts_with(start))continue;
+          payload=marker.substr(start.size());
+          if(payload.starts_with("："))payload.remove_prefix(View("：").size());
+          else if(payload.starts_with(":"))payload.remove_prefix(1);
+          if(payload.starts_with(" "))payload.remove_prefix(1);
+          next=static_cast<int>(i);labeled=true;
+        }else if(heading&&marker==name){next=static_cast<int>(i);payload={};labeled=true;}
+        else if(auto v=label_value(marker,name)){next=static_cast<int>(i);payload=*v;labeled=true;}
+      }
+      if(!labeled&&(square||heading)){section=-1;heading_block=false;active.reset();++ignored;continue;}
+    }
+    if(labeled){
+      section=next;heading_block=blank(payload);active.reset();
+      if(section==4){if(!new_decision(payload,physical,raw))return std::nullopt;}
+      else if(section==5){if(!new_action(payload,physical,raw))return std::nullopt;}
+      else ++ignored;
+      continue;
+    }
+    // A bullet is an explicit entry in a decision/action section; a
+    // plain unindented line is accepted only inside an explicit heading
+    // block. An unclassified indented continuation is held, not attached
+    // as a guessed action or silently discarded.
+    const bool bullet=line.starts_with("・");
+    if(bullet){line.remove_prefix(View("・").size());if(line.starts_with(" "))line.remove_prefix(1);}
+    if(section==4||section==5){
+      if(bullet||(heading_block&&!indented)){
+        // A new unfamiliar label is not a task inferred from that label.
+        // An explicitly bullet-marked item may contain a colon as prose.
+        const size_t c=std::min(line.find(':'),line.find("："));
+        if(!bullet&&c!=View::npos&&c<=36){
+          hold(physical,"未対応の項目名・区切りを確認",raw);active.reset();continue;
+        }
+        if(section==4){if(!new_decision(line,physical,raw))return std::nullopt;}
+        else if(!new_action(line,physical,raw))return std::nullopt;
+      }else if(section==5&&active&&indented){
+        auto& item=actions[*active];item.raw.emplace_back(physical,std::string(raw));
+        if(item.reason.empty())item.reason="対応事項の続き・項目名を確認";
+      }else {hold(physical,"決定・対応の区切りを確認",raw);active.reset();}
+    }else ++ignored;
+  }
+  if(decisions.empty()&&actions.empty()&&held.empty())return std::nullopt;
+  MeetingFollowup out;
+  auto& [summary,decision_table,action_table,task_memo,hold_text]=out.outputs;
+  decision_table="元の行番号\t決定事項";
+  action_table="元の行番号\t課題\t担当\t期限\t状態\t対応\t補足";
+  size_t exported=0,bad=0,missing_owner=0,missing_due=0,missing_state=0;
+  for(const auto& [line,value]:decisions){
+    decision_table+='\n';decision_table+=std::to_string(line);decision_table+='\t';decision_table+=value;
+    out.cells.push_back(value);
+  }
+  for(const auto& item:actions){
+    if(!item.reason.empty()){
+      ++bad;for(const auto& [line,value]:item.raw)hold(line,item.reason,value);
+      continue;
+    }
+    ++exported;
+    missing_owner+=item.values[1].empty();missing_due+=item.values[2].empty();missing_state+=item.values[3].empty();
+    action_table+='\n';action_table+=std::to_string(item.line);
+    for(const auto& value:item.values){action_table+='\t';action_table+=value;if(!value.empty())out.cells.push_back(value);}
+    if(!task_memo.empty())task_memo+="\n\n";
+    for(size_t j=0;j<item.values.size();++j){
+      if(item.values[j].empty())continue;
+      if(j)task_memo+='\n';
+      task_memo+=kTaskLabels[j];task_memo+="：";
+      // BuildTaskRegister consumes one formatting space after the label.
+      // Preserve a genuine leading ASCII space in the extracted value.
+      if(item.values[j].starts_with(" "))task_memo+=' ';
+      task_memo+=item.values[j];
+    }
+  }
+  if(task_memo.empty())task_memo="転記できる対応事項はありません。";
+  std::stable_sort(held.begin(),held.end(),[](const auto& a,const auto& b){return std::get<0>(a)<std::get<0>(b);});
+  hold_text="確認保留の原文行："+std::to_string(held.size())+"行";
+  for(const auto& [line,reason,raw]:held){
+    hold_text+="\n\n行 "+std::to_string(line)+"：";hold_text+=reason;
+    // Plain-text report, not an Excel formula cell. Keep real line
+    // number and visible original content; display indentation tabs.
+    hold_text+="\n原文：";
+    for(const char ch:raw){if(ch=='\t')hold_text+="［TAB］";else hold_text+=ch;}
+  }
+  summary="議事録から明記された事項を抽出\n決定事項 "+std::to_string(decisions.size())+
+    "件 / 転記できる対応事項 "+std::to_string(exported)+
+    "件 / 保留対応事項 "+std::to_string(bad)+"件\n転記対象の空欄：担当 "+
+    std::to_string(missing_owner)+"件 / 期限 "+std::to_string(missing_due)+
+    "件 / 状態 "+std::to_string(missing_state)+"件\n確認保留の原文 "+
+    std::to_string(held.size())+"行 / 他の記載 "+std::to_string(ignored)+
+    "行\n※ 決定・対応の明記された欄のみ転記。担当・期限・状態を推定しません。確認保留は原文行で確認してください（タブは［TAB］表示）。元の行番号は空行を含む入力内の行番号です。";
+  for(const auto& value:out.outputs)if(value.size()>32768)return std::nullopt;
+  return out;
+}
+
 inline bool CanAppendMemoRecord(View text,View task) {
   if(task=="task-register")if(const auto report=BuildTaskRegister(text);report)return report->rows.size()<100;
   if(task=="verification-register")if(const auto report=BuildVerificationRegister(text);report)return report->rows.size()<100;

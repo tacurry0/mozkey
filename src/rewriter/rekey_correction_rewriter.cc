@@ -109,6 +109,43 @@ class MozcStems final : public rekey::StemDictionary {
   ConversionOptions options_;
 };
 
+// Exact common nominal dictionary, not a phonetic lookup or correction.
+// All exact entries are observed so known readings and protected names
+// cannot be "corrected". The same conservative cost/ambiguity ranker is
+// used for ordinary kanji nouns as for action nouns.
+class MozcWorkNominals final : public rekey::StemDictionary {
+ public:
+  MozcWorkNominals(const DictionaryInterface& dictionary,
+                   dictionary::PosMatcher pos,ConversionOptions options)
+      :dictionary_(dictionary),pos_(pos),options_(options){
+    options_.kana_modifier_insensitive_conversion=false;
+    options_.enable_hyphenless_zipcode_alias=false;
+  }
+  rekey::Stem Lookup(std::string_view reading) const override {
+    rekey::StemRanker ranker;
+    dictionary::InlineCallback callback;
+    callback.OnToken([&](absl::string_view key,absl::string_view actual,
+                         const dictionary::Token& token){
+      if(key!=reading||actual!=reading||token.key!=reading)
+        return DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+      const bool nominal=pos_.IsRekeyCopulaNominal(token.lid)&&
+          pos_.IsRekeyCopulaNominal(token.rid)&&token.lid==token.rid&&
+          token.attributes==dictionary::Token::NONE;
+      const bool user=token.attributes&dictionary::Token::USER_DICTIONARY;
+      const bool proper=pos_.IsUniqueNoun(token.lid)||pos_.IsUniqueNoun(token.rid);
+      return ranker.Consider(token.value,token.cost,nominal,user,proper)?
+          DictionaryInterface::Callback::TRAVERSE_CONTINUE:
+          DictionaryInterface::Callback::TRAVERSE_DONE;
+    });
+    dictionary_.LookupExact(reading,options_,&callback);
+    return ranker.Finish();
+  }
+ private:
+  const DictionaryInterface& dictionary_;
+  dictionary::PosMatcher pos_;
+  ConversionOptions options_;
+};
+
 // Exact independent inner lexical/particle witnesses. Inner segment lengths
 // do not include POS, so spelling by itself is never sufficient.
 class MozcCollapsedCaseWitness final : public rekey::CollapsedCaseWitness {
@@ -1211,6 +1248,12 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       }
       match=rekey::RepairNativeRepeatedAction(
           std::span<const rekey::NativeParticleUnit>(units.data(),last+1));
+    }
+    if(!match&&!punctuated){
+      const MozcWorkNominals nouns(dictionary_,pos_,request.options());
+      match=rekey::RepairNativeWorkObject(
+          std::span<const rekey::NativeParticleUnit>(units.data(),last+1),
+          policy,request.request().rekey_app_style(),nouns,dictionary);
     }
     if(!match&&!punctuated)match=rekey::RepairNativeCaseAction(
         std::span<const rekey::NativeParticleUnit>(units.data(),last+1),

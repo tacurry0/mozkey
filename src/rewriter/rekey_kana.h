@@ -177,6 +177,15 @@ std::optional<PersonalSuffixMatch> RepairNativeDuplicateParticle(
 // Verified native noun + case particle に/へ/で/と, followed by a
 // dictionary-proven, reversible action-ending repair. The case phrase
 // itself never enters the candidate span. No guessed case boundaries.
+// Repair a common raw-kana object before an independently witnessed case
+// marker and exactly converted complete work action. One internal repeat
+// or transpose only; live preview is a reviewed exact noun repeat subset.
+// Also accepts a single omitted internal kana or bare-vowel typo in a
+// reviewed exact work noun with a complete independently proven predicate.
+std::optional<PersonalSuffixMatch> RepairNativeWorkObject(
+    std::span<const NativeParticleUnit> units, CorrectionPolicy policy,
+    uint32_t app_style, const StemDictionary& nominals,
+    const StemDictionary& actions);
 std::optional<PersonalSuffixMatch> RepairNativeCaseAction(
     std::span<const NativeParticleUnit> units, CorrectionPolicy policy,
     uint32_t app_style, const StemDictionary& dictionary);

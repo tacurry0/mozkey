@@ -1340,7 +1340,7 @@ struct ProductiveWorkPrediction {
   std::optional<std::string> value;
   std::string native_head,typed_tail;
 };
-ProductiveWorkPrediction ExactProductiveWorkPrediction(View key,LookupBudget& lookup){
+ProductiveWorkPrediction ExactSingleWorkPrediction(View key,LookupBudget& lookup){
   // Exact, sufficiently specific unfinished action grammar is a prediction,
   // not a reading repair. Search all endings for each possible stem split;
   // do not decide between possible tense, negation, politeness or next
@@ -1384,6 +1384,42 @@ ProductiveWorkPrediction ExactProductiveWorkPrediction(View key,LookupBudget& lo
   exact_action(key,{});
   if(key.starts_with("ご")&&key.size()>=10*kKana)
     exact_action(key.substr(kKana),"ご");
+  return result;
+}
+// Two complete dictionary action heads joined by one typed connective.
+// No new lexical word or connective is invented. The second action must
+// qualify for the same exact, unique unfinished grammar as a single one.
+ProductiveWorkPrediction ExactProductiveWorkPrediction(View key,LookupBudget& lookup){
+  auto single=ExactSingleWorkPrediction(key,lookup);
+  if(single.witnessed)return single;  // Existing complete/ambiguous veto.
+  ProductiveWorkPrediction result;
+  if(key.size()>144||!IsKana(key))return result;
+  constexpr View connectors[]={"してから","したうえで","しながら"};
+  size_t splits=0;
+  for(View first:kWorkStemReadings){
+    if(!key.starts_with(first)||key.size()<=first.size())continue;
+    for(View connector:connectors){
+      if(!key.substr(first.size()).starts_with(connector))continue;
+      const auto second=key.substr(first.size()+connector.size());
+      if(second.size()<9*kKana)continue;
+      // Bound work independently of dictionary size: require an already
+      // complete reviewed second action head before considering its grammar.
+      const bool second_head=std::any_of(std::begin(kWorkStemReadings),std::end(kWorkStemReadings),
+         [&](View word){return second.starts_with(word)&&second.size()>=word.size()+6*kKana;});
+      if(!second_head)continue;
+      if(++splits>1){result.witnessed=true;result.conflict=true;return result;}
+      auto tail=ExactSingleWorkPrediction(second,lookup);
+      if(!tail.witnessed)continue;
+      result.witnessed=true;
+      const auto* head=lookup.Get(first);
+      if(!head||!head->known||head->surface.empty()||head->cost>4200||
+         tail.conflict||!tail.value){result.conflict=true;continue;}
+      result.native_head=head->surface+std::string(connector)+tail.native_head;
+      result.typed_tail=std::move(tail.typed_tail);
+      result.value=head->surface+std::string(connector)+*tail.value;
+      if(result.value->size()>192)result.conflict=true;
+    }
+  }
   return result;
 }
 std::optional<Suggestion> CompleteWorkPrefix(View key,LookupBudget& lookup){
@@ -4746,6 +4782,162 @@ std::optional<Suggestion> Suggest(const Input& input,
     }
   }
   return std::nullopt;
+}
+
+// A common work object can itself contain a repeated/transposed or omitted internal
+// kana. Earlier native repair paths only repair what follows the particle.
+// These are intended readings, not hard-coded typo pairs. The exact system
+// noun dictionary must corroborate the correction and the native predicate.
+constexpr Pair kWorkObjectReadings[] = {
+  {"しりょう","資料"},{"せってい","設定"},{"じょうほう","情報"},
+  {"ないよう","内容"},{"てじゅん","手順"},{"てじゅんしょ","手順書"},
+  {"けっか","結果"},{"がめん","画面"},{"かんきょう","環境"},
+  {"こうせい","構成"},{"げんいん","原因"},{"じょうたい","状態"},
+  {"きろく","記録"},{"ほうこく","報告"},{"けいかく","計画"},
+  {"ちゅうい","注意"},{"たいしょう","対象"},{"けんしょう","検証"},
+  {"せつめい","説明"},{"れんらく","連絡"},{"ちょうさ","調査"},
+  {"てんぷ","添付"},{"こうしん","更新"},{"せつぞく","接続"},
+  {"しょうさい","詳細"},{"しようしょ","仕様書"},{"せきにん","責任"},
+  {"しゅうけい","集計"},{"けんさく","検索"},{"ほぞん","保存"},
+  {"きょうゆう","共有"},{"ていしゅつ","提出"},{"たいおう","対応"},
+  {"しんせい","申請"},{"とうろく","登録"},{"かくてい","確定"},
+  {"かくにん","確認"},{"しゅうせい","修正"},{"へんこう","変更"},
+  {"さいきどう","再起動"},{"ふくげん","復元"},{"しょり","処理"},
+  {"せっけい","設計"},{"こうちく","構築"},{"しょうにん","承認"},
+  {"しゅとく","取得"},{"しゅつりょく","出力"},{"にゅうりょく","入力"},
+};
+std::optional<PersonalSuffixMatch> RepairNativeWorkObject(
+    std::span<const NativeParticleUnit> units,CorrectionPolicy policy,
+    uint32_t app_style,const StemDictionary& nominals,const StemDictionary& actions){
+  if(!policy.aggressive_candidates()||app_style>=4||
+     units.size()<2||units.size()>kShortClauseUnits)return std::nullopt;
+  std::array<size_t,kShortClauseUnits> offsets{};
+  size_t bytes=0,surface_bytes=0;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];offsets[i]=bytes;
+    if(!IsKana(u.reading)||u.surface.empty()||
+       u.reading.size()>kShortClauseReadingBytes-bytes||
+       u.surface.size()>kShortClauseSurfaceBytes-surface_bytes)return std::nullopt;
+    bytes+=u.reading.size();surface_bytes+=u.surface.size();
+  }
+  std::optional<PersonalSuffixMatch> answer;
+  for(size_t i=0;i+1<units.size();++i){
+    const auto& u=units[i];
+    if(!u.noun_left||u.reading!=u.surface)continue;
+    for(View marker:{"を","に","へ","で","と"}){
+      View typed;size_t action_start=0;
+      if(u.particle_right&&u.reading.ends_with(marker)&&
+         u.content_key==u.content_value&&
+         u.reading.size()==u.content_key.size()+marker.size()&&
+         u.reading.starts_with(u.content_key)){
+        typed=u.content_key;action_start=i+1;
+      }else if(i+2<units.size()&&u.noun_right&&
+               u.content_key==u.reading&&u.content_value==u.surface){
+        const auto& p=units[i+1];
+        if(p.reading!=marker||p.surface!=marker||
+           !p.particle_left||!p.particle_right)continue;
+        typed=u.reading;action_start=i+2;
+      }else continue;
+      if(typed.size()<3*kKana||typed.size()>9*kKana)continue;
+      // Only one strictly internal edit. Omitted whole kana and a bare
+      // vowel caused by a missing consonant are considered jointly with
+      // duplicate/swap alternatives. Do not choose among competing nouns.
+      // New omission candidates require reviewed exact noun surface below.
+      View target;bool repeated=false,omitted=false,vowel=false,ambiguous=false;
+      View missing_kana;
+      auto offer=[&](View k){
+        if(k.size()<3*kKana||k.size()>8*kKana||k==typed||
+           !IsKana(k)||typed.substr(0,kKana)!=k.substr(0,kKana)||
+           typed.substr(typed.size()-kKana)!=k.substr(k.size()-kKana))return;
+        bool repeat=false,swap=false,missing=false,bare_vowel=false;
+        View removed;
+        if(typed.size()>=4*kKana&&typed.size()==k.size()+kKana){
+          for(size_t j=kKana;j+kKana<typed.size();j+=kKana){
+            if(typed.substr(j-kKana,kKana)!=typed.substr(j,kKana)||
+               typed.substr(j,kKana)=="っ")continue;
+            if(typed.substr(0,j)==k.substr(0,j)&&
+               typed.substr(j+kKana)==k.substr(j))repeat=true;
+          }
+        }else if(typed.size()==k.size()&&typed.size()>=4*kKana){
+          for(size_t j=kKana;j+2*kKana<typed.size();j+=kKana){
+            if(typed.substr(j,kKana)==typed.substr(j+kKana,kKana))continue;
+            if(typed.substr(0,j)==k.substr(0,j)&&
+               typed.substr(j,kKana)==k.substr(j+kKana,kKana)&&
+               typed.substr(j+kKana,kKana)==k.substr(j,kKana)&&
+               typed.substr(j+2*kKana)==k.substr(j+2*kKana))swap=true;
+          }
+        }
+        if(k.size()==typed.size()+kKana){
+          for(size_t j=kKana;j+kKana<k.size();j+=kKana){
+            if(k.substr(0,j)==typed.substr(0,j)&&k.substr(j+kKana)==typed.substr(j)){
+              missing=true;removed=k.substr(j,kKana);
+            }
+          }
+        }else if(k.size()==typed.size()&&k.size()>=4*kKana){
+          constexpr View groups[]={"あかさたなはまやらわがざだばぱ",
+            "いきしちにひみりぎじぢびぴ","うくすつぬふむゆるぐずづぶぷ",
+            "えけせてねへめれげぜでべぺ","おこそとのほもよろごぞどぼぽ"};
+          for(size_t j=kKana;j+kKana<k.size();j+=kKana){
+            const View bare=typed.substr(j,kKana),full=k.substr(j,kKana);
+            if(bare==full||typed.substr(0,j)!=k.substr(0,j)||
+               typed.substr(j+kKana)!=k.substr(j+kKana))continue;
+            for(View group:groups)
+              if(bare==group.substr(0,kKana)&&group.find(full)!=View::npos)bare_vowel=true;
+          }
+        }
+        if(!repeat&&!swap&&!missing&&!bare_vowel)return;
+        if(!target.empty()&&target!=k){ambiguous=true;return;}
+        target=k;repeated=repeat;omitted=missing;vowel=bare_vowel;missing_kana=removed;
+      };
+      for(const auto& object:kWorkObjectReadings)offer(object.key);
+      for(View noun:kWorkStemReadings)offer(noun);
+      if(target.empty()||ambiguous)continue;
+      if(nominals.Lookup(typed).known)continue;
+      const auto noun=nominals.Lookup(target);
+      if(noun.surface.empty()||noun.cost>4200||!IsActionSurface(noun.surface))continue;
+      bool reviewed=false;
+      for(const auto& p:kWorkObjectReadings)
+        if(p.key==target&&p.surface==noun.surface)reviewed=true;
+      // A new lexical omission/vowel correction must match the explicitly
+      // reviewed dictionary surface, not just any action-shaped homophone.
+      if((omitted||vowel)&&!reviewed)continue;
+      // The predicate is unchanged and actually converted. A known
+      // low-cost action and complete business ending must account for
+      // the whole tail; no inferred action, partial input or mixed text.
+      std::string action,native;
+      for(size_t j=action_start;j<units.size();++j){
+        action+=units[j].reading;native+=units[j].surface;
+      }
+      std::optional<Pair> ending;
+      auto ending_candidate=[&](const Pair& p){
+        if(!(p.key.starts_with("して")||p.key.starts_with("いたし")||
+             p.key.starts_with("しま")||p.key.starts_with("しませ")||
+             p.key.starts_with("でき")||p.key.starts_with("する")))return;
+        if(action.size()<p.key.size()+3*kKana||!action.ends_with(p.key))return;
+        if(!ending||p.key.size()>ending->key.size())ending=p;
+      };
+      for(const auto& p:kEndings)ending_candidate(p);
+      for(const auto& p:kLongAuxiliaryEndings)ending_candidate(p);
+      if(!ending)continue;
+      const View action_head=View(action).substr(0,action.size()-ending->key.size());
+      const auto stem=actions.Lookup(action_head);
+      if(stem.surface.empty()||stem.cost>4200||
+         native!=stem.surface+std::string(ending->surface))continue;
+      if(answer)return std::nullopt;
+      // Reversible display is restricted to reviewed exact noun, one
+      // repeat or a well-anchored omitted small kana/long vowel. General
+      // omission, bare-vowel substitutions, transposes are explicit only.
+      const bool small_omission=omitted&&(missing_kana=="っ"||missing_kana=="ゃ"||
+          missing_kana=="ゅ"||missing_kana=="ょ"||missing_kana=="う");
+      const bool preview=reviewed&&(repeated||small_omission)&&
+          IsReversibleLiveReadingEdit(typed,target,true);
+      std::string result=noun.surface+std::string(marker)+native;
+      if(result.size()>kShortClauseSurfaceBytes)return std::nullopt;
+      answer=PersonalSuffixMatch{offsets[i],Suggestion{Kind::kReading,
+          std::move(result),false,preview}};
+    }
+  }
+  return answer;
 }
 
 std::optional<PersonalSuffixMatch> RepairNativeCaseAction(

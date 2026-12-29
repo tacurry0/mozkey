@@ -95,6 +95,90 @@ TEST(DraftTest, GenericTableComparisonUsesExactKeysAndOriginalCells) {
   EXPECT_EQ(one[3],QStringLiteral("元データ行\tID\t担当\n1\t001\tA"));
 }
 
+TEST(DraftTest, MeetingFollowupKeepsOnlyExplicitDecisionsActionsAndLineNumbers) {
+  const auto source=QStringLiteral(
+    "日時：2026/12/29\n議題：定例会\n"
+    "【決定事項】\n・本社から開始\n・1/12に実施\n"
+    "■ 対応事項\n・設定の確認\n  担当：高橋\n  期限：1/12\n  状態：未着手\n  補足：現行設定\n"
+    "・資料の共有\n  期限：\n"
+    "・復元の検証\n  担当：A\n  担当：B\n"
+    "■ 補足\n次回共有\n担当：C");
+  const auto out=Suggestions("meeting-followup",source);
+  ASSERT_EQ(out.size(),5);
+  EXPECT_TRUE(out[0].contains(QStringLiteral("決定事項 2件 / 転記できる対応事項 2件 / 保留対応事項 1件")));
+  EXPECT_TRUE(out[0].contains(QStringLiteral("担当 1件 / 期限 1件 / 状態 1件")));
+  EXPECT_EQ(out[1],QStringLiteral("元の行番号\t決定事項\n4\t本社から開始\n5\t1/12に実施"));
+  EXPECT_EQ(out[2],QStringLiteral("元の行番号\t課題\t担当\t期限\t状態\t対応\t補足\n7\t設定の確認\t高橋\t1/12\t未着手\t\t現行設定\n12\t資料の共有\t\t\t\t\t"));
+  EXPECT_EQ(out[3],QStringLiteral("課題：設定の確認\n担当：高橋\n期限：1/12\n状態：未着手\n補足：現行設定\n\n課題：資料の共有"));
+  EXPECT_TRUE(out[4].contains(QStringLiteral("確認保留の原文行：4行")));
+  EXPECT_TRUE(out[4].contains(QStringLiteral("行 14：同一対応事項に項目重複\n原文：・復元の検証")));
+  EXPECT_TRUE(out[4].contains(QStringLiteral("行 19：対応事項との紐付けが不明\n原文：担当：C")));
+  const auto task=structured_notes::BuildTaskRegister(out[3].toUtf8().toStdString());
+  ASSERT_TRUE(task);EXPECT_EQ(task->rows.size(),2);
+  EXPECT_EQ(task->rows[0][2],"1/12");EXPECT_TRUE(task->rows[1][2].empty());
+  EXPECT_TRUE(IsLocalRule("meeting-followup"));
+  EXPECT_TRUE(AssistantTaskMatches("meeting-followup","議事録・決定事項と対応事項を抽出","議事録 宿題",5));
+  EXPECT_FALSE(AssistantTaskMatches("meeting-followup","議事録・決定事項と対応事項を抽出","",7));
+}
+TEST(DraftTest, MeetingFollowupDoesNotInferFromNarrativeOrUnsafeFields) {
+  const auto inline_notes=Suggestions("meeting-followup",QStringLiteral(
+    "決定事項：夜間に実施\n対応事項：端末の確認\n担当：A\n期限：\n"
+    "\n担当：B\n補足：会議全体の補足\n対応事項：資料の作成\n\t補足：仕様書を参考に作成"));
+  ASSERT_EQ(inline_notes.size(),5);
+  EXPECT_EQ(inline_notes[1],QStringLiteral("元の行番号\t決定事項\n1\t夜間に実施"));
+  EXPECT_TRUE(inline_notes[2].contains(QStringLiteral("2\t端末の確認\tA\t\t\t\t")));
+  EXPECT_TRUE(inline_notes[2].contains(QStringLiteral("8\t資料の作成\t\t\t\t\t仕様書を参考に作成")));
+  EXPECT_TRUE(inline_notes[4].contains(QStringLiteral("行 6：対応事項との紐付けが不明")));
+  EXPECT_FALSE(inline_notes[3].contains(QStringLiteral("会議全体の補足")));
+  const auto held=Suggestions("meeting-followup",QStringLiteral(
+    "【対応事項】\n・端末の確認\n\t補足：未確認\n\t不明欄：追記\n担当者：C\n・＝1\n"
+    "【決定事項】\n・=1"));
+  ASSERT_EQ(held.size(),5);
+  EXPECT_EQ(held[1],QStringLiteral("元の行番号\t決定事項"));
+  EXPECT_EQ(held[2],QStringLiteral("元の行番号\t課題\t担当\t期限\t状態\t対応\t補足"));
+  EXPECT_TRUE(held[4].contains(QStringLiteral("原文：［TAB］不明欄：追記")));
+  EXPECT_TRUE(held[4].contains(QStringLiteral("原文：・=1")));
+  EXPECT_TRUE(held[4].contains(QStringLiteral("未対応の項目名")));
+  EXPECT_TRUE(Suggestions("meeting-followup",QStringLiteral("次回までに田中さんが確認する。")).isEmpty());
+  EXPECT_TRUE(Suggestions("meeting-followup",QStringLiteral("対応事項：パスワードの確認")).isEmpty());
+  EXPECT_TRUE(Suggestions("meeting-followup",QStringLiteral("対応事項：全角＂引用＂")).isEmpty());
+  const auto spaces=Suggestions("meeting-followup",QStringLiteral("対応事項：  端末確認\n担当：  A"));
+  ASSERT_EQ(spaces.size(),5);
+  const auto roundtrip=structured_notes::BuildTaskRegister(spaces[3].toUtf8().toStdString());
+  ASSERT_TRUE(roundtrip);
+  EXPECT_EQ(roundtrip->rows[0][0]," 端末確認");
+  EXPECT_EQ(roundtrip->rows[0][1]," A");
+  const auto t=structured_notes::StructuredMemoTemplate("meeting-followup");ASSERT_TRUE(t);
+  EXPECT_TRUE(Suggestions("meeting-followup",QString::fromUtf8(t->data(),t->size())).isEmpty());
+}
+
+TEST(DraftTest, CrossCountPreservesExactGroupsTotalsAndOriginalRows) {
+  const QString source=QStringLiteral("行集計列：拠点\n列集計列：状態\n拠点\t状態\tID\n本社\t稼働\t001\n本社\t停止\t002\n本社\t稼働\t003\n生麦\t稼働\t004\n\t停止\t005\n生麦\t\t006\n\t\t007\n本社\t空欄\t008");
+  const auto out=Suggestions("table-cross-count",source);
+  ASSERT_EQ(out.size(),4);
+  EXPECT_TRUE(out[0].contains(QStringLiteral("入力 8行 / 実在の組み合わせ 7種類")));
+  EXPECT_TRUE(out[0].contains(QStringLiteral("行集計列空欄 2行 / 列集計列空欄 2行 / 両方空欄 1行")));
+  EXPECT_EQ(out[1],QStringLiteral("行値\t行値の状態\t列値：稼働\t列値：停止\t列空欄\t列値：空欄\t合計\n本社\t記入\t2\t1\t0\t1\t4\n生麦\t記入\t1\t0\t1\t0\t2\n\t空欄\t0\t1\t1\t0\t2\n\t合計\t3\t2\t2\t1\t8"));
+  EXPECT_EQ(out[2],QStringLiteral("行値\t行値の状態\t列値\t列値の状態\t件数\t元データ行\n本社\t記入\t稼働\t記入\t2\t1,3\n本社\t記入\t停止\t記入\t1\t2\n本社\t記入\t空欄\t記入\t1\t8\n生麦\t記入\t稼働\t記入\t1\t4\n生麦\t記入\t\t空欄\t1\t6\n\t空欄\t停止\t記入\t1\t5\n\t空欄\t\t空欄\t1\t7"));
+  EXPECT_EQ(out[3],QStringLiteral("元データ行\t拠点\t状態\tID\n5\t\t停止\t005\n6\t生麦\t\t006\n7\t\t\t007"));
+  EXPECT_TRUE(IsLocalRule("table-cross-count"));
+  EXPECT_TRUE(AssistantTaskMatches("table-cross-count","2列のクロス集計","Excel ピボット",4));
+  EXPECT_TRUE(structured_notes::StructuredMemoTemplate("table-cross-count"));
+  for(const auto& invalid:QStringList{
+    "行集計列：ID\n列集計列：ID\nID\t状態\n001\tA",
+    "行集計列：X\n列集計列：状態\nID\t状態\n001\tA",
+    "行集計列：ID\n列集計列：状態\nID\tID\n001\tA",
+    "行集計列：ID\n列集計列：状態\nID\t状態\n001",
+    "行集計列：ID\n列集計列：状態\nID\t状態\n001\t＝１",
+    "行集計列：ID\n列集計列：状態\nID\t状態\n001\tパスワード",
+    "行集計列：ID\n列集計列：状態\nID\t状態"}) {
+    EXPECT_TRUE(Suggestions("table-cross-count",invalid).isEmpty());
+  }
+  const auto distinct=Suggestions("table-cross-count",QStringLiteral("行集計列:ID\n列集計列:状態\nID\t状態\n01\tA\n1\tA\n０１\tA\n01 \tA"));
+  ASSERT_EQ(distinct.size(),4);
+  EXPECT_TRUE(distinct[1].contains(QStringLiteral("01\t記入\t1\t1\n1\t記入\t1\t1\n０１\t記入\t1\t1\n01 \t記入\t1\t1")));
+}
+
 TEST(DraftTest, ReferenceTableJoinKeepsEveryBaseRowAndRejectsAmbiguity) {
   const QString source=QStringLiteral("照合列：ID\n【元表】\nID\t端末\n001\tPC-A\n001\tPC-B\n002\tPC-C\n003\tPC-D\n\tPC-E\n1\tPC-F\n【参照表】\n拠点\tID\t担当\n東京\t001\tA\n大阪\t002\tB\n京都\t002\tC\n新潟\t1\t\n札幌\t004\tD\n静岡\t\tE");
   const auto out=Suggestions("reference-table-join",source);
@@ -118,6 +202,30 @@ TEST(DraftTest, ReferenceTableJoinKeepsEveryBaseRowAndRejectsAmbiguity) {
   const auto empty=Suggestions("reference-table-join",QStringLiteral("照合列：ID\n【元表】\nID\t端末\n001\tA\n【参照表】\nID\t担当"));
   ASSERT_EQ(empty.size(),5);
   EXPECT_TRUE(empty[1].endsWith(QStringLiteral("1\t参照なし\t\t001\tA\t")));
+}
+
+TEST(DraftTest, ReferenceTableJoinMultipleKeysAndSelectedColumns) {
+  const auto source=QStringLiteral("照合列：拠点\tID\n追加列：担当\t部署\n【元表】\nID\t拠点\t端末\n001\t本社\tA\n001\t辰巳\tB\n001\t本社\tC\n002\t本社\tD\n001\t\tE\n001\t生麦\tF\n1\t本社\tG\n【参照表】\n部署\t担当\t拠点\tID\t備考\n情シス\t甲\t本社\t001\t対象外\n運用\t乙\t辰巳\t001\t別\n総務\t丙\t本社\t002\t\n総務\t丁\t本社\t002\t\n\t戊\t\t001\t\n管理\t己\t本社\t1\t\n空き\t庚\t本社\t003\t");
+  const auto out=Suggestions("reference-table-join",source);ASSERT_EQ(out.size(),5);
+  EXPECT_TRUE(out[0].contains("一致 4行 / 参照なし 1行"));
+  EXPECT_TRUE(out[0].contains("複合キー：2列"));
+  EXPECT_TRUE(out[0].contains("指定した追加列：担当 / 部署"));
+  EXPECT_EQ(out[1],QStringLiteral("元データ行\t照合状態\t参照元行\tID\t拠点\t端末\t参照：担当\t参照：部署\n1\t一致\t1\t001\t本社\tA\t甲\t情シス\n2\t一致\t2\t001\t辰巳\tB\t乙\t運用\n3\t一致\t1\t001\t本社\tC\t甲\t情シス\n4\t参照キー重複\t\t002\t本社\tD\t\t\n5\t元表キー空欄\t\t001\t\tE\t\t\n6\t参照なし\t\t001\t生麦\tF\t\t\n7\t一致\t6\t1\t本社\tG\t己\t管理"));
+  EXPECT_TRUE(out[3].contains("7\t空き\t庚\t本社\t003"));
+  EXPECT_TRUE(out[4].contains("5\t参照キー空欄"));
+  auto all=source;all.replace("追加列：担当\t部署\n","");
+  const auto result=Suggestions("reference-table-join",all);ASSERT_EQ(result.size(),5);
+  EXPECT_TRUE(result[1].contains("参照：部署\t参照：担当\t参照：備考"));
+  for(const auto& directive:QStringList{"照合列：ID\tID","照合列：ID\t不明","照合列：ID\t","照合列：ID\t拠点\tX\tY\tZ"}){
+    auto invalid=source;invalid.replace("照合列：拠点\tID",directive);
+    EXPECT_TRUE(Suggestions("reference-table-join",invalid).isEmpty());
+  }
+  for(const auto& directive:QStringList{"追加列：担当\t担当","追加列：ID","追加列：不明","追加列：","追加列：担当\t＝１"}){
+    auto invalid=source;invalid.replace("追加列：担当\t部署",directive);
+    EXPECT_TRUE(Suggestions("reference-table-join",invalid).isEmpty());
+  }
+  const auto tuples=Suggestions("reference-table-join",QStringLiteral("照合列：A\tB\n【元表】\nA\tB\t値\nab\tc\t1\na\tbc\t2\n【参照表】\nB\tA\t結果\nc\tab\tX\nbc\ta\tY"));
+  ASSERT_EQ(tuples.size(),5);EXPECT_TRUE(tuples[1].endsWith("2\t一致\t2\ta\tbc\t2\tY"));
 }
 
 TEST(DraftTest, WorkInputTemplatesContainOnlyExplicitBlankFieldsAndSectionMarkers) {

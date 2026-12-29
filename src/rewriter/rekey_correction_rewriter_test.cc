@@ -780,6 +780,55 @@ TEST_F(RekeyCorrectionTest, NativeCaseWorkPredictionPreservesEarlierUnits) {
   }
 }
 
+TEST_F(RekeyCorrectionTest, ChainedWorkPredictionPreservesTwoNativeActions) {
+  const std::string noun="しりょう",noun_value="資料",marker="を";
+  const std::string first="かくにん",second="ていしゅつ",connector="してから";
+  const auto nominal=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId();
+  for(bool merged:{false,true})for(bool collapsed:{false,true})for(int mode=0;mode<8;++mode){
+    segments_.Clear();dictionary_.extra_tokens.clear();
+    config_.set_rekey_correction_level(mode==1?3:4);
+    options_.request_type=mode==2?RequestType::CONVERSION:RequestType::SUGGESTION;
+    context_.set_is_private_input(mode==3);
+    dictionary_.extra_tokens.emplace_back(noun,noun_value,1200,nominal,nominal,dictionary::Token::NONE);
+    if(mode!=4)dictionary_.extra_tokens.emplace_back(marker,marker,100,particle,particle,dictionary::Token::NONE);
+    const std::string first_value=mode==5?"確任":"確認";
+    const std::string second_value=mode==6?"提術":"提出";
+    const std::string tail=mode==7?"しておいてください":"しておいてくだ";
+    const std::string key=noun+marker+first+connector+second+tail;
+    const std::string value=noun_value+marker+first_value+connector+second_value+tail;
+    if(collapsed){
+      auto* top=Add(key,value);top->lid=nominal;top->rid=pos_.GetFunctionalId();
+      auto unit=[&](size_t k,size_t v,size_t ck,size_t cv){
+        const auto len=converter::EncodeLengths(k,v,ck,cv);EXPECT_TRUE(len);if(len)top->inner_segment_boundary.push_back(*len);
+      };
+      if(merged)unit(noun.size()+marker.size(),noun_value.size()+marker.size(),noun.size(),noun_value.size());
+      else{unit(noun.size(),noun_value.size(),noun.size(),noun_value.size());unit(marker.size(),marker.size(),0,0);}
+      unit(first.size()+connector.size(),first_value.size()+connector.size(),first.size(),first_value.size());
+      unit(second.size(),second_value.size(),second.size(),second_value.size());unit(tail.size(),tail.size(),0,0);
+    }else{
+      auto* n=Add(merged?noun+marker:noun,merged?noun_value+marker:noun_value);
+      n->content_key=noun;n->content_value=noun_value;n->lid=nominal;n->rid=merged?particle:nominal;
+      if(!merged){auto* m=Add(marker,marker);m->content_key.clear();m->content_value.clear();m->lid=m->rid=particle;}
+      auto* a=Add(first+connector,first_value+connector);a->content_key=first;a->content_value=first_value;a->lid=a->rid=pos_.GetUnknownId();
+      auto* b=Add(second,second_value);b->lid=b->rid=pos_.GetUnknownId();
+      Add(tail,tail);
+    }
+    EXPECT_EQ(Run(key),mode==0)<<merged<<"/"<<collapsed<<"/"<<mode;
+    const auto& last=segments_.conversion_segment(segments_.conversion_segments_size()-1);
+    if(mode==0){
+      ASSERT_EQ(last.candidates_size(),2);
+      EXPECT_EQ(last.candidate(1).value,collapsed?"資料を確認してから提出しておいてください":"しておいてください");
+      EXPECT_EQ(last.candidate(1).description,"Rekey 予測");
+      EXPECT_TRUE(last.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_FALSE(last.candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+      EXPECT_TRUE(last.candidate(1).attributes&converter::Attribute::NO_LEARNING);
+      EXPECT_EQ(last.candidate(1).effective_converted_segment_count(),1);
+      EXPECT_FALSE(Run(key));
+    }else EXPECT_EQ(last.candidates_size(),1);
+    EXPECT_EQ(last.candidate(0).value,collapsed?value:tail);
+  }
+}
+
 TEST_F(RekeyCorrectionTest, TechnicalWorkPredictionPreservesExactNativeTerms) {
   const std::string term="ふぉーてぃげーと", value="FortiGate", head="かくにん", stem="確認";
   const auto nominal_pos=pos_.GetGeneralNounId(),particle_pos=pos_.GetAdverbSegmentSuffixId();
@@ -3755,6 +3804,95 @@ TEST_F(RekeyCorrectionTest, LongBusinessCompositionExplicitOnlyAndAllSurfacesPre
   build(4,false);EXPECT_FALSE(Run(reading)); // no internal punctuation
   build(6);EXPECT_FALSE(Run(reading+"あ")); // incomplete query witness
 }
+TEST_F(RekeyCorrectionTest, WorkObjectMistypePreservesNativePredicate) {
+  const auto nominal=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId();
+  for(bool merged:{false,true})for(bool prefix:{false,true})
+   for(bool swapped:{false,true})for(int mode=0;mode<10;++mode){
+    segments_.Clear();dictionary_.extra_tokens.clear();
+    config_.set_rekey_correction_level(mode==1?3:4);
+    context_.set_is_private_input(mode==2);
+    options_.request_type=RequestType::CONVERSION;
+    const std::string typed=swapped?"しょりう":"しりりょう";
+    const std::string marker="を";
+    const std::string key=(prefix?"きょうの":"")+typed+marker+
+       (mode==7?"かくにんしてくださ":"かくにんしてください");
+    dictionary_.extra_tokens.emplace_back("しりょう","資料",1200,nominal,nominal,dictionary::Token::NONE);
+    if(mode==3)dictionary_.extra_tokens.emplace_back(typed,typed,1100,nominal,nominal,dictionary::Token::NONE);
+    if(mode==4)dictionary_.extra_tokens.emplace_back("しりょう","史料",1220,nominal,nominal,dictionary::Token::NONE);
+    if(mode==5)dictionary_.extra_tokens.emplace_back("しりょう","資料",900,nominal,nominal,dictionary::Token::USER_DICTIONARY);
+    if(prefix)Add("きょうの","今日の");
+    const size_t start=prefix?1:0;
+    const std::string visible=mode==6?"尻料":typed;
+    auto* n=Add(merged?typed+marker:typed,merged?visible+marker:visible);
+    n->content_key=typed;n->content_value=visible;n->lid=nominal;
+    n->rid=merged?(mode==8?nominal:particle):nominal;
+    if(!merged){auto* p=Add(marker,marker);p->content_key.clear();p->content_value.clear();p->lid=p->rid=mode==8?nominal:particle;}
+    auto* action=Add("かくにん",mode==9?"確任":"確認");
+    action->lid=action->rid=pos_.GetUnknownId();
+    Add(mode==7?"してくださ":"してください",mode==7?"してくださ":"してください");
+    EXPECT_EQ(Run(key),mode==0)<<merged<<"/"<<prefix<<"/"<<swapped<<"/"<<mode;
+    const auto& segment=segments_.conversion_segment(start);
+    if(mode==0){
+      ASSERT_EQ(segment.candidates_size(),2);
+      const auto& repair=segment.candidate(1);
+      EXPECT_EQ(repair.value,"資料を確認してください");
+      EXPECT_EQ(repair.key,typed+marker+"かくにんしてください");
+      EXPECT_EQ(repair.effective_converted_segment_count(),merged?3:4);
+      EXPECT_TRUE(repair.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_EQ(bool(repair.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW),!swapped);
+      EXPECT_TRUE(repair.attributes&converter::Attribute::NO_LEARNING);
+      EXPECT_FALSE(Run(key));
+    }else EXPECT_EQ(segment.candidates_size(),1);
+    EXPECT_EQ(segment.candidate(0).value,merged?visible+marker:visible);
+    if(prefix)EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"今日の");
+  }
+}
+
+TEST_F(RekeyCorrectionTest, WorkObjectOmittedKanaAndBareVowelPreserveNativePredicate) {
+  const auto nominal=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId();
+  for(bool merged:{false,true})for(bool prefix:{false,true})
+   for(bool omitted:{false,true})for(int mode=0;mode<10;++mode){
+    segments_.Clear();dictionary_.extra_tokens.clear();
+    config_.set_rekey_correction_level(mode==1?3:4);
+    context_.set_is_private_input(mode==2);
+    options_.request_type=RequestType::CONVERSION;
+    const std::string typed=omitted?"じうほう":"しいょう";
+    const std::string target=omitted?"じょうほう":"しりょう";
+    const std::string corrected=omitted?"情報":"資料";
+    const std::string marker="を",ending=mode==7?"してくださ":"してください";
+    const std::string key=(prefix?"きょうの":"")+typed+marker+"かくにん"+ending;
+    dictionary_.extra_tokens.emplace_back(target,corrected,1200,nominal,nominal,dictionary::Token::NONE);
+    if(mode==3)dictionary_.extra_tokens.emplace_back(typed,typed,1100,nominal,nominal,dictionary::Token::NONE);
+    if(mode==4)dictionary_.extra_tokens.emplace_back(target,omitted?"上方":"史料",1220,nominal,nominal,dictionary::Token::NONE);
+    if(mode==5)dictionary_.extra_tokens.emplace_back(target,corrected,900,nominal,nominal,dictionary::Token::USER_DICTIONARY);
+    if(prefix)Add("きょうの","今日の");
+    const size_t start=prefix?1:0;
+    const std::string visible=mode==6?"既知":typed;
+    auto* n=Add(merged?typed+marker:typed,merged?visible+marker:visible);
+    n->content_key=typed;n->content_value=visible;n->lid=nominal;
+    n->rid=merged?(mode==8?nominal:particle):nominal;
+    if(!merged){auto* p=Add(marker,marker);p->content_key.clear();p->content_value.clear();p->lid=p->rid=mode==8?nominal:particle;}
+    auto* action=Add("かくにん",mode==9?"確任":"確認");
+    action->lid=action->rid=pos_.GetUnknownId();
+    Add(ending,ending);
+    EXPECT_EQ(Run(key),mode==0)<<merged<<"/"<<prefix<<"/"<<omitted<<"/"<<mode;
+    const auto& segment=segments_.conversion_segment(start);
+    if(mode==0){
+      ASSERT_EQ(segment.candidates_size(),2);
+      const auto& repair=segment.candidate(1);
+      EXPECT_EQ(repair.value,corrected+"を確認してください");
+      EXPECT_EQ(repair.key,typed+marker+"かくにんしてください");
+      EXPECT_EQ(repair.effective_converted_segment_count(),merged?3:4);
+      EXPECT_TRUE(repair.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_EQ(bool(repair.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW),omitted);
+      EXPECT_TRUE(repair.attributes&converter::Attribute::NO_LEARNING);
+      EXPECT_FALSE(Run(key));
+    }else EXPECT_EQ(segment.candidates_size(),1);
+    EXPECT_EQ(segment.candidate(0).value,merged?visible+marker:visible);
+    if(prefix)EXPECT_EQ(segments_.conversion_segment(0).candidate(0).value,"今日の");
+  }
+}
+
 TEST_F(RekeyCorrectionTest, NativeCaseActionKeepsDestinationAndQualifiesPreview) {
   config_.set_rekey_correction_level(4);
   auto* noun=Add("かいぎで","会議で");
