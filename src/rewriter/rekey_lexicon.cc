@@ -592,6 +592,30 @@ bool DecimalBound(std::string_view s,unsigned max) {
   const auto r=std::from_chars(s.data(),s.data()+s.size(),value);
   return r.ec==std::errc()&&r.ptr==s.data()+s.size()&&value<=max;
 }
+// A whole, explicitly typed decimal capacity or transfer-rate notation.
+// The suffix determines recognition only: preserve its actual case because
+// B/b and decimal/binary prefixes are value-bearing, never infer a unit.
+bool ExactTechnicalQuantity(std::string_view raw,std::string_view lower) {
+  const auto at=raw.find_first_not_of("0123456789.");
+  if(at==raw.npos||at==0)return false;
+  const auto number=raw.substr(0,at);
+  const auto dot=number.find('.');
+  if(dot==number.npos){
+    if(!AllDigits(number,1,16))return false;
+  }else if(!AllDigits(number.substr(0,dot),1,16)||
+           !AllDigits(number.substr(dot+1),1,8))return false;
+  auto unit=lower.substr(at);
+  bool rate=false;
+  if(unit.ends_with("/s")){unit.remove_suffix(2);rate=true;}
+  else if(unit.ends_with("ps")){unit.remove_suffix(2);rate=true;}
+  // Single-letter b is too ambiguous in ordinary text, except explicitly
+  // marked per-second units. Recognize decimal/binary storage prefixes
+  // without normalizing them or assigning a conversion factor.
+  if(unit=="b")return rate;
+  constexpr std::string_view prefixes[]={"kb","mb","gb","tb","pb","eb",
+      "kib","mib","gib","tib","pib","eib"};
+  return std::find(std::begin(prefixes),std::end(prefixes),unit)!=std::end(prefixes);
+}
 bool ExactIPv4(std::string_view s) {
   for(int i=0;i<4;++i){
     const auto dot=s.find('.');
@@ -603,6 +627,35 @@ bool ExactIPv4(std::string_view s) {
 bool HexChars(std::string_view s,size_t lo,size_t hi) {
   return s.size()>=lo&&s.size()<=hi&&std::all_of(s.begin(),s.end(),[](char c){
     return (c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F');});
+}
+// Windows identifiers and hexadecimal codes are exact physical spellings,
+ // not inferred or canonicalized. Do not interpret their meaning.
+bool ExactGuid(std::string_view s) {
+  if(s.size()!=36)return false;
+  for(const auto pos:{8u,13u,18u,23u})if(s[pos]!='-')return false;
+  return HexChars(s.substr(0,8),8,8)&&HexChars(s.substr(9,4),4,4)&&
+      HexChars(s.substr(14,4),4,4)&&HexChars(s.substr(19,4),4,4)&&
+      HexChars(s.substr(24),12,12);
+}
+bool ExactUnsignedDecimal(std::string_view s,uint64_t bound) {
+  if(!AllDigits(s,1,15))return false;
+  uint64_t value=0;
+  const auto result=std::from_chars(s.data(),s.data()+s.size(),value);
+  return result.ec==std::errc()&&result.ptr==s.data()+s.size()&&value<=bound;
+}
+bool ExactWindowsSid(std::string_view raw,std::string_view lower) {
+  if(!lower.starts_with("s-1-"))return false;
+  auto fields=raw.substr(4);
+  auto dash=fields.find('-');
+  if(dash==fields.npos||!ExactUnsignedDecimal(fields.substr(0,dash),0xffffffffffffULL))return false;
+  fields.remove_prefix(dash+1);
+  size_t count=0;
+  while(true){
+    dash=fields.find('-');
+    if(++count>15||!ExactUnsignedDecimal(fields.substr(0,dash),0xffffffffULL))return false;
+    if(dash==fields.npos)return true;
+    fields.remove_prefix(dash+1);
+  }
 }
 bool ExactMAC(std::string_view s) {
   if(s.size()!=17||(s[2]!=':'&&s[2]!='-'))return false;
@@ -654,7 +707,11 @@ std::string FindRawStructuredTechnicalToken(std::string_view raw) {
   if(lower.starts_with("cve-")&&raw.size()>=13&&raw[8]=='-'&&
      AllDigits(raw.substr(4,4),4,4)&&raw[4]!='0'&&AllDigits(raw.substr(9),4,8))
     return "CVE-"+std::string(raw.substr(4));
+  if((lower.starts_with("0x")&&HexChars(raw.substr(2),1,16))||
+      ExactGuid(raw)||ExactWindowsSid(raw,lower))return std::string(raw);
   if(ExactMAC(raw))return std::string(raw);
+  if(ExactTechnicalQuantity(raw,lower))return std::string(raw);
+
   const auto slash=raw.find('/');
   if(slash!=raw.npos&&raw.find('/',slash+1)!=raw.npos)return {};
   const auto ip=raw.substr(0,slash);

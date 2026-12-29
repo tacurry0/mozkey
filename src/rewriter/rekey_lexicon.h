@@ -35,7 +35,10 @@ std::string_view FindRawTechnicalSpelling(std::string_view raw);
 std::string_view FindRawTechnicalCompound(std::string_view raw);
 // Validate an entire physical ASCII IT token; preserve all user-entered
 // digits and value-bearing separators. Only known identifier prefixes
-// (KB, CVE, IPv6, etc.) have a canonical capitalization.
+// (KB, CVE, IPv6, etc.) have a canonical capitalization. Decimal storage/
+// transfer-rate quantities preserve every digit, decimal point and unit case.
+// Explicit hexadecimal codes, GUIDs and numeric Windows SIDs preserve all
+// typed characters; no lookup, interpretation, or guessed missing fields.
 std::string FindRawStructuredTechnicalToken(std::string_view raw);
 
 // Strongest-mode, explicit secondary candidate only: one interior adjacent

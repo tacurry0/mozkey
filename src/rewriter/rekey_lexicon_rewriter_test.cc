@@ -429,7 +429,10 @@ TEST_F(RekeyLexiconRewriterTest, RawStructuredTechnicalTokenIsSecondary) {
   ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
   for(const auto& [raw,want]:{std::pair{"kb5143579","KB5143579"},
     {"ipv6","IPv6"},{"sha256","SHA256"},{"192.0.2.8","192.0.2.8"},
-    {"v7.6.9","v7.6.9"}}){
+    {"v7.6.9","v7.6.9"},{"11.39tb","11.39tb"},
+    {"001.60gib","001.60gib"},{"250mbps","250mbps"},{"1.5mb/s","1.5mb/s"},{"0x80070005","0x80070005"},
+    {"01234567-89ab-cdef-0123-456789abcdef","01234567-89ab-cdef-0123-456789abcdef"},
+    {"s-1-5-21-1000-2000-3000-500","s-1-5-21-1000-2000-3000-500"}}){
     composer::Composer composer(table,request_,config_);
     for(char ch:std::string_view(raw)){commands::KeyEvent ke;ke.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(ke));}
     ASSERT_EQ(composer.GetRawString(),raw);
@@ -471,7 +474,10 @@ TEST_F(RekeyLexiconRewriterTest, StructuredTechnicalClauseRetainsEveryTypedDigit
   ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
   for(const auto& [raw,want]:{std::pair{"kb5143579","KB5143579"},
        {"ipv6","IPv6"},{"sha256","SHA256"},{"192.0.2.8","192.0.2.8"},
-       {"v7.6.9","v7.6.9"}}){
+       {"v7.6.9","v7.6.9"},{"11.39tb","11.39tb"},
+       {"001.60gib","001.60gib"},{"2.50gb","2.50gb"},{"0x80070005","0x80070005"},
+       {"01234567-89ab-cdef-0123-456789abcdef","01234567-89ab-cdef-0123-456789abcdef"},
+       {"s-1-5-21-1000-2000-3000-500","s-1-5-21-1000-2000-3000-500"}}){
     composer::Composer composer(table,request_,config_);
     for(char ch:std::string_view(raw)){
       commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));

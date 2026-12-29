@@ -31,6 +31,14 @@ QStringList QuotedProtectedLiterals(const QString& task,const QString& source,
 bool SupportsPairedTableInput(const QString& task);
 QString ComposePairedTableDraft(const QString& task,const QString& first,
     const QString& second,const QString& keys,const QString& columns);
+// Explicit three-source union for change verification. No inferred key,
+// duplicate assignment, absent-as-zero or source modification.
+QString ComposeTripleChangeDraft(const QString& before,const QString& planned,
+    const QString& observed);
+// Build plain-text, labelled report sections in their original order. No
+// spreadsheet merge, generated content, storage or clipboard action.
+QString ComposeReportBundle(const QString& task,const QString& original,
+    const QStringList& labels,const QStringList& outputs,const QList<int>& selected);
 QStringList Suggestions(const QString& task, const QString& source);
 }  // namespace mozc::gui::assist
 #endif

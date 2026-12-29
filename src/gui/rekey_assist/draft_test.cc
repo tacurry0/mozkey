@@ -2158,5 +2158,105 @@ TEST(DraftTest, ChangeVerificationRejectsUnsafeMalformedAndOverLimit) {
  EXPECT_TRUE(exact[0].contains("変更なし予定一致 1行"));
 }
 
+TEST(DraftTest, ComposeSelectedReportSections){
+ const QString task="table-change-verification";
+ const QString original="範囲\t項目\t変更前\t予定値\t実績値\nA\t001\tOFF\tON\tON\nA\t002\t001\t01\t1";
+ const QStringList outputs=Suggestions(task,original);
+ ASSERT_EQ(outputs.size(),7);
+ QStringList labels;for(int i=0;i<outputs.size();++i)labels<<QString("確認%1").arg(i);
+ const auto combined=ComposeReportBundle(task,original,labels,outputs,{5,0,3});
+ EXPECT_EQ(combined,QString("■ 確認0\n")+outputs[0]+"\n\n■ 確認3\n"+outputs[3]+"\n\n■ 確認5\n"+outputs[5]);
+ EXPECT_TRUE(combined.contains("A\t002\t001\t01\t1"));
+ EXPECT_TRUE(ComposeReportBundle(task,original,labels,outputs,{}).isEmpty());
+ EXPECT_TRUE(ComposeReportBundle(task,original,labels,outputs,{0,0}).isEmpty());
+ EXPECT_TRUE(ComposeReportBundle(task,original,labels,outputs,{-1}).isEmpty());
+ EXPECT_TRUE(ComposeReportBundle(task,original,labels,outputs,{7}).isEmpty());
+ EXPECT_TRUE(ComposeReportBundle("table-message-drafts",original,labels,outputs,{0}).isEmpty());
+ EXPECT_TRUE(ComposeReportBundle(task,"password secret",labels,outputs,{0}).isEmpty());
+ auto bad=labels;bad[0]="a\nb";EXPECT_TRUE(ComposeReportBundle(task,original,bad,outputs,{0}).isEmpty());
+ auto large=outputs;large[0]=QString(12000,QChar(0x3042));EXPECT_TRUE(ComposeReportBundle(task,original,labels,large,{0}).isEmpty());
+ auto malformed=outputs;malformed[0]="<think>xx";EXPECT_TRUE(ComposeReportBundle(task,original,labels,malformed,{0}).isEmpty());
+ EXPECT_EQ(ComposeReportBundle(task,original,labels,malformed,{5}),QString("■ 確認5\n")+outputs[5]);
+}
+
+TEST(DraftTest, IncidentReportPreservesRecordsAndTimingUncertainty){
+ const QString task="incident-report";
+ const QString input=QStringLiteral(
+   "件名：共有接続障害\n時刻系：JST\n発生時刻：2026/12/29 09:10\n"
+   "検知時刻：2026/12/29 09:12:30\n対象範囲：拠点A\n影響：PC-001の接続不可\n"
+   "現在の状態：調査中\n原因：未確認\n復旧時刻：2026/12/29 10:02\n"
+   "復旧確認：未確認\n【時系列】\n時刻\t種別\t記録\n"
+   "2026/12/29 10:02\t観測\t接続試行\n"
+   "2026/12/29 09:12:30\t検知\t問い合わせ001\n"
+   "2026/12/29 09:12\t確認\t記録002\n"
+   "未確認\t記録\t時刻不明\n"
+   "\t観測\t記録003\n"
+   "2026/02/30 01:00\t確認\t日付不明\n"
+   "2026/12/29 09:12:30\t\t種別なし");
+ ASSERT_TRUE(IsLocalRule(task));EXPECT_TRUE(AssistantTaskMatches(task,"障害連絡","インシデント",1));
+ const auto out=Suggestions(task,input);ASSERT_EQ(out.size(),5);
+ EXPECT_TRUE(out[0].contains("現在の状態：調査中"));EXPECT_TRUE(out[0].contains("原因：未確認"));
+ EXPECT_TRUE(out[0].contains("検知まで（入力時刻の差）：00:01:31～00:02:30"));
+ EXPECT_TRUE(out[0].contains("復旧時刻まで（入力時刻の差）：00:51:01～00:52:59"));
+ EXPECT_TRUE(out[0].contains("実停止時間を自動判定していません"));
+ EXPECT_LT(out[1].indexOf("記録002"),out[1].indexOf("問い合わせ001"));
+ EXPECT_LT(out[1].indexOf("問い合わせ001"),out[1].indexOf("接続試行"));
+ EXPECT_TRUE(out[2].contains("時刻未確認の記載"));EXPECT_TRUE(out[2].contains("時刻空欄"));
+ EXPECT_TRUE(out[2].contains("時刻形式対象外"));EXPECT_TRUE(out[2].contains("種別または記録空欄"));
+ EXPECT_TRUE(out[3].contains("秒精度 1行 / 分精度 2行 / 保留 4行"));
+ EXPECT_TRUE(out[3].contains("分精度は同分内順序未確定"));
+ EXPECT_LT(out[4].indexOf("接続試行"),out[4].indexOf("問い合わせ001"));
+ const auto no_zone=Suggestions(task,QString(input).replace("時刻系：JST","時刻系：混在"));
+ ASSERT_EQ(no_zone.size(),5);EXPECT_FALSE(no_zone[0].contains("入力時刻の差"));
+ EXPECT_TRUE(no_zone[2].contains("時刻系未確定"));
+ const auto reverse=Suggestions(task,QString(input).replace("2026/12/29 10:02\n","2026/12/29 09:00\n"));
+ ASSERT_EQ(reverse.size(),5);EXPECT_TRUE(reverse[3].contains("時刻の前後関係が確定しません"));
+}
+TEST(DraftTest, IncidentReportRefusesMalformedAndDoesNotInventCompletion){
+ const QString task="incident-report";
+ const QString head="件名：共有障害\n現在の状態：確認中\n【時系列】\n時刻\t種別\t記録\n";
+ const auto empty=Suggestions(task,head);ASSERT_EQ(empty.size(),5);
+ EXPECT_TRUE(empty[0].contains("確認中"));EXPECT_FALSE(empty[0].contains("復旧確認："));
+ EXPECT_TRUE(empty[3].contains("復旧確認：未記入"));
+ EXPECT_TRUE(empty[3].contains("入力 0行"));
+ EXPECT_TRUE(Suggestions(task,"件名：共有障害\n【時系列】\n時刻\t種別\t記録").isEmpty());
+ EXPECT_TRUE(Suggestions(task,QString(head).replace("件名：共有障害","件名：共有障害\n件名：重複")).isEmpty());
+ EXPECT_TRUE(Suggestions(task,QString(head).replace("種別\t記録","種別\t内容")).isEmpty());
+ EXPECT_TRUE(Suggestions(task,head+"2026/12/29 09:00\t確認\t＝1").isEmpty());
+ EXPECT_TRUE(Suggestions(task,head+"2026/12/29 09:00\t確認\tpassword").isEmpty());
+ EXPECT_TRUE(Suggestions(task,head+"2026/12/29 09:00\t確認").isEmpty());
+ QString many=head;for(int i=0;i<101;++i)many+="2026/12/29 09:00\t確認\t記録\n";
+ EXPECT_TRUE(Suggestions(task,many).isEmpty());
+}
+
+TEST(DraftTest, TripleChangeExactUnionAndUnknown){
+ const QString a=QStringLiteral("範囲\t項目\t変更前\r\nA\t001\tOFF\r\nA\t002\t001\r\nA\t003\t【空値】\r\nA\t006\t【空値】\r\n");
+ const QString b=QStringLiteral("範囲\t項目\t値\nA\t002\t01\nA\t001\tON\nA\t004\t0\nA\t006\t【空値】");
+ const QString c=QStringLiteral("範囲\t項目\t実績値\nA\t005\t1\nA\t001\tON\nA\t002\t001\nA\t003\t【空値】\nA\t006\t【空値】");
+ const auto merged=ComposeTripleChangeDraft(a,b,c);
+ EXPECT_EQ(merged,QStringLiteral("範囲\t項目\t変更前\t予定値\t実績値\nA\t001\tOFF\tON\tON\nA\t002\t001\t01\t001\nA\t003\t【空値】\t\t【空値】\nA\t006\t【空値】\t【空値】\t【空値】\nA\t004\t\t0\t\nA\t005\t\t\t1"));
+ const auto out=Suggestions("table-change-verification",merged);ASSERT_EQ(out.size(),7);
+ EXPECT_TRUE(out[0].contains("予定値一致 1行 / 変更なし予定一致 1行 / 旧値一致 1行 / 予定外の値 0行 / 保留 3行"));
+ EXPECT_TRUE(out[6].contains("未記入：予定値\tA\t003\t【空値】\t\t【空値】"));
+ const auto h=QStringLiteral("範囲\t項目\t値");
+ EXPECT_EQ(ComposeTripleChangeDraft(h,h,h+"\nA\t0001\t01"),QStringLiteral("範囲\t項目\t変更前\t予定値\t実績値\nA\t0001\t\t\t01"));
+ const auto distinct=Suggestions("table-change-verification",ComposeTripleChangeDraft(h+"\nA\t001\t1",h+"\nA\t01\t2",h+"\nA\t1\t3"));ASSERT_EQ(distinct.size(),7);EXPECT_TRUE(distinct[0].contains("保留 3行"));
+}
+TEST(DraftTest, TripleChangeRejectsConflictingAndUnsafeInputs){
+ const QString h=QStringLiteral("範囲\t項目\t値"),v=h+"\nA\t001\tON";
+ EXPECT_FALSE(SupportsPairedTableInput("table-change-verification"));
+ EXPECT_TRUE(ComposePairedTableDraft("table-change-verification",v,v,"","").isEmpty());
+ EXPECT_TRUE(ComposeTripleChangeDraft(v,v,v+"\nA\t001\tOFF").isEmpty());
+ EXPECT_TRUE(ComposeTripleChangeDraft(v,h+"\nA\t\tON",v).isEmpty());
+ EXPECT_TRUE(ComposeTripleChangeDraft(v,h+"\n【空値】\t001\tON",v).isEmpty());
+ EXPECT_TRUE(ComposeTripleChangeDraft(v,v,h+"\nA\t001\t＝1").isEmpty());
+ EXPECT_TRUE(ComposeTripleChangeDraft(v,v,h+"\nA\t001\tpassword").isEmpty());
+ EXPECT_TRUE(ComposeTripleChangeDraft(v,v,QString(v).replace("値","予定値")).isEmpty());
+ EXPECT_TRUE(ComposeTripleChangeDraft(v,v,v+"\nA\t002").isEmpty());
+ EXPECT_TRUE(ComposeTripleChangeDraft(h,h,h).isEmpty());
+ QString a=h,b=h;for(int i=0;i<60;++i){a+="\nA\t"+QString::number(i)+"\t1";b+="\nB\t"+QString::number(i)+"\t1";}
+ EXPECT_TRUE(ComposeTripleChangeDraft(a,b,h).isEmpty());
+}
+
 }  // namespace
 }  // namespace mozc::gui::assist

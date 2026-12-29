@@ -127,11 +127,34 @@ bool SafeResultPreview(const QString& task,const QString& result,
   return prose&&SafePreview(task,QString::fromUtf8(prose->data(),static_cast<qsizetype>(prose->size())));
 }
 
+QString ComposeReportBundle(const QString& task,const QString& original,
+    const QStringList& labels,const QStringList& outputs,const QList<int>& selected){
+  if(labels.size()!=outputs.size()||labels.size()<2||labels.size()>43||
+     selected.isEmpty()||selected.size()>labels.size()||!IsLocalRule(task)||
+     task=="table-message-drafts"||!SafeRuleSelection(task,original))return {};
+  QSet<int> indices;
+  for(int i:selected){
+    if(i<0||i>=labels.size()||indices.contains(i))return {};
+    indices.insert(i);
+  }
+  QString report;
+  for(int i=0;i<labels.size();++i){
+    if(!indices.contains(i))continue;
+    const auto& label=labels.at(i);const auto& body=outputs.at(i);
+    if(label.size()>120||label.contains(QChar('\n'))||label.contains(QChar('\t'))||
+       !Plain(label)||!SafeResultPreview(task,body,original,{}))return {};
+    if(!report.isEmpty())report+=QStringLiteral("\n\n");
+    report+=QStringLiteral("■ ")+label+QStringLiteral("\n")+body;
+    if(report.size()>16384||report.toUtf8().size()>32768)return {};
+  }
+  return report;
+}
+
 bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
          task == "checklist" || task == "unique-lines" || task == "tidy-lines" || task == "table-message-drafts" || task == "table-evidence-values" || task == "table-evidence-coverage" || task == "table-snapshot-history" || task == "table-deployment-review" || task == "table-membership-review" || task == "table-network-identity" || task == "table-capacity-review" || task == "table-ipv4-ranges" || task == "table-sort-select" || task == "table-filter" || task == "table-backup-freshness" || task == "table-duration" || task == "table-numeric-change" || task == "table-numeric-rollup" || task == "table-cross-count" || task == "table-value-audit" || task == "table-compare" || task == "table-change-verification" || task == "table-change-plan" || task == "reference-table-join" ||
-         task == "change-work-plan" || task == "work-report" || task == "meeting-notes" || task == "meeting-followup" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "task-dependencies" || task == "verification-register" || task == "verification-compare" || task == "verification-handoff" || task == "task-compare" || task == "task-reference-date" || task == "task-progress" || task == "verification-target" || task == "verification-extract" || task == "task-scope" || task == "task-deadline-extract";
+         task == "incident-report" || task == "change-work-plan" || task == "work-report" || task == "meeting-notes" || task == "meeting-followup" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "task-dependencies" || task == "verification-register" || task == "verification-compare" || task == "verification-handoff" || task == "task-compare" || task == "task-reference-date" || task == "task-progress" || task == "verification-target" || task == "verification-extract" || task == "task-scope" || task == "task-deadline-extract";
 }
 
 bool AssistantTaskMatches(const QString& id,const QString& label,
@@ -142,7 +165,7 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   if(group>=1&&group<=3&&group!=lane)return false;
   const bool translation=id=="ja"||id=="en"||id=="tw"||id=="ko"||
       (FindOllamaTask(id.toStdString())&&(id.endsWith("-ja")||id.endsWith("-en")||id.endsWith("-tw")||id.endsWith("-ko")));
-  const bool notes=id=="table-message-drafts"||id=="change-work-plan"||id=="work-report"||id=="meeting-notes"||id=="meeting-followup"||id=="quick-reply"||id=="mail"||
+  const bool notes=id=="incident-report"||id=="table-message-drafts"||id=="change-work-plan"||id=="work-report"||id=="meeting-notes"||id=="meeting-followup"||id=="quick-reply"||id=="mail"||
       id=="ollama-mail"||id=="ollama-protected-mail"||id=="ollama-protected-bullets";
   const bool tasks=id.startsWith("task-")&&IsLocalRule(id);
   const bool checks=id.startsWith("verification-")&&IsLocalRule(id);
@@ -158,6 +181,7 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   else if(id=="meeting-followup")alias=QStringLiteral("会議 議事録 決定事項 宿題 対応事項 課題 担当 期限 次回 引継ぎ 一覧 Excel TSV");
   else if(id=="meeting-notes")alias=QStringLiteral("会議 議事録 決定事項 議題");
   else if(id=="change-work-plan")alias=QStringLiteral("設定変更 作業計画 当日 手順 事前確認 影響 切戻し 切り戻し 検証 承認 変更前 変更後");
+  else if(id=="incident-report")alias=QStringLiteral("障害 インシデント 障害連絡 影響 復旧 時系列 初報 経過 発生 検知 原因 暫定 対応 共有 TSV");
   else if(id=="work-report")alias=QStringLiteral("作業 報告 進捗");
   else if(id=="quick-reply")alias=QStringLiteral("返信 チャット 受領 日程調整");
   else if(id=="task-deadline-extract")alias=QStringLiteral("課題 タスク 台帳 期限 基準日 期日 抽出 今日 期限別");
@@ -249,7 +273,7 @@ bool SafeRuleSelection(const QString& task, const QString& text, const QString& 
   // Explicit user-supplied glossary rules also support ASCII-only business
   // terms. Keep the existing business secret/URL/code refusal.
   if(task=="table-message-drafts")return SafeBusinessProse(text,false);
-  if(task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-deployment-review"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-backup-freshness"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-verification"||task=="table-change-plan"||task=="table-value-audit"||task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract")return SafeBusinessProse(text,false);
+  if(task=="incident-report"||task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-deployment-review"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-backup-freshness"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-verification"||task=="table-change-plan"||task=="table-value-audit"||task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract")return SafeBusinessProse(text,false);
   // These four operations only rearrange explicit draft lines in memory.
   // No model invocation, inference, history or automatic clipboard reading.
   // Keep the existing stricter selection gate for all other tasks.
@@ -347,7 +371,7 @@ QStringList Suggestions(const QString& task, const QString& source) {
     return candidates;
   }
 
-  if(task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-deployment-review"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-backup-freshness"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="table-cross-count"||task=="table-value-audit"||task=="table-compare"||task=="table-change-verification"||task=="table-change-plan"||task=="reference-table-join"){
+  if(task=="incident-report"||task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-deployment-review"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-backup-freshness"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="table-cross-count"||task=="table-value-audit"||task=="table-compare"||task=="table-change-verification"||task=="table-change-plan"||task=="reference-table-join"){
     // Check each original field again after NFKC solely for spreadsheet
     // safety, not as a grouping key. Reject ambiguous quoting or line breaks.
     for(auto line:source.split(QChar('\n'),Qt::KeepEmptyParts)){
@@ -377,7 +401,10 @@ QStringList Suggestions(const QString& task, const QString& source) {
     const auto input=source.toUtf8();
     const std::string_view view(input.constData(),input.size());
     std::vector<std::string> outputs;
-    if(task=="task-dependencies"){
+    if(task=="incident-report"){
+      const auto result=structured_notes::BuildIncidentReport(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="task-dependencies"){
       const auto result=structured_notes::ReviewTaskDependencies(view);if(!result)return {};
       outputs.assign(result->outputs.begin(),result->outputs.end());
     }else if(task=="table-evidence-coverage"||task=="table-evidence-values"){
@@ -923,6 +950,57 @@ QStringList Suggestions(const QString& task, const QString& source) {
       ProtectedBusinessTokens(source)!=ProtectedBusinessTokens(text))return {};
   return {text};
 }
+QString ComposeTripleChangeDraft(const QString& before,const QString& planned,
+    const QString& observed){
+  const QString task="table-change-verification";
+  if(before.toUtf8().size()+planned.toUtf8().size()+observed.toUtf8().size()>32768)return {};
+  const std::array<QString,3> sources={before,planned,observed};
+  const std::array<QString,3> labels={"変更前","予定値","実績値"};
+  std::map<QString,std::array<QString,3>> values;
+  QStringList order;
+  const auto cell_safe=[](const QString& cell){
+    if(cell.isEmpty())return true;
+    const auto norm=cell.normalized(QString::NormalizationForm_KC);
+    if(norm.contains(QChar('"'))||norm.contains(QChar(0x2028))||
+       norm.contains(QChar(0x2029))||norm.contains(QChar(0x0085)))return false;
+    const auto a=cell.toUtf8(),b=norm.trimmed().toUtf8();
+    return structured_notes::TaskCellSafe(std::string_view(a.constData(),a.size()))&&
+           structured_notes::TaskCellSafe(std::string_view(b.constData(),b.size()));
+  };
+  for(size_t slot=0;slot<sources.size();++slot){
+    auto table=sources[slot];table.replace(QStringLiteral("\r\n"),QStringLiteral("\n"));
+    if(table.endsWith(QChar('\n')))table.chop(1);
+    if(!SafeRuleSelection(task,table))return {};
+    auto rows=table.split(QChar('\n'),Qt::KeepEmptyParts);
+    if(rows.isEmpty()||rows.size()>101)return {};
+    const auto header=rows.takeFirst();
+    if(header!=QStringLiteral("範囲\t項目\t値")&&header!=QStringLiteral("範囲\t項目\t")+labels[slot])return {};
+    QSet<QString> seen;
+    for(const auto& row:rows){
+      const auto cells=row.split(QChar('\t'),Qt::KeepEmptyParts);
+      if(cells.size()!=3||cells[0].isEmpty()||cells[1].isEmpty()||
+         cells[0]==QStringLiteral("【空値】")||cells[1]==QStringLiteral("【空値】"))return {};
+      for(const auto& cell:cells)if(!cell_safe(cell))return {};
+      const auto key=cells[0]+QChar('\t')+cells[1];
+      // Duplicates in any source must be resolved before merging. Never
+      // pick the first value or create a Cartesian join.
+      if(seen.contains(key))return {};
+      seen.insert(key);
+      if(!values.contains(key)){if(order.size()>=100)return {};order<<key;}
+      values[key][slot]=cells[2];
+    }
+  }
+  if(order.isEmpty())return {};
+  QString result=QStringLiteral("範囲\t項目\t変更前\t予定値\t実績値");
+  for(const auto& key:order){
+    result+=QChar('\n')+key;
+    for(const auto& cell:values.at(key))result+=QChar('\t')+cell;
+  }
+  // Existing exact verification validates the complete combined draft.
+  // Unmatched source keys remain empty (unknown), not confirmed empty.
+  return Suggestions(task,result).isEmpty()?QString():result;
+}
+
 bool SupportsPairedTableInput(const QString& task){
   return task=="table-message-drafts"||task=="table-compare"||task=="table-change-plan"||
       task=="reference-table-join"||task=="table-membership-review"||

@@ -120,6 +120,7 @@ class DraftDialog final : public QDialog {
     add("table-change-plan","Excel用TSV・変更行の前回値／今回値を抽出");
     add("reference-table-join","Excel用TSV・参照表から列を追加");
     add("change-work-plan","設定変更・作業計画／確認／切戻し準備");
+    add("incident-report","障害連絡／状況・時系列・復旧確認");
     add("work-report", "ラベル付きメモ→作業報告");
     add("meeting-notes", "ラベル付きメモ→議事録");
     add("meeting-followup","議事録・決定事項と対応事項を抽出");
@@ -389,7 +390,31 @@ class DraftDialog final : public QDialog {
     variations_->setObjectName("assistAlternatives");
     variations_->setAccessibleName(QStringLiteral("言い換えの候補"));
     variations_->hide();
-    root->addWidget(variations_);
+    auto* variations_bar=new QHBoxLayout;
+    variations_bar->addWidget(variations_,1);
+    report_bundle_toggle_=Button("assistReportBundleToggle","複数の結果をまとめる");
+    report_bundle_toggle_->setCheckable(true);report_bundle_toggle_->hide();
+    report_bundle_toggle_->setToolTip(QStringLiteral("確認結果を選び、見出し付きの共有用テキストにまとめます。Excel用の単一表ではありません。"));
+    variations_bar->addWidget(report_bundle_toggle_);
+    root->addLayout(variations_bar);
+    report_bundle_panel_=new QWidget;
+    report_bundle_panel_->setObjectName("assistReportBundlePanel");
+    auto* bundle_layout=new QVBoxLayout(report_bundle_panel_);bundle_layout->setContentsMargins(0,0,0,0);
+    auto* bundle_hint=new QLabel(QStringLiteral("共有したい結果にチェック。元の各表・値は変えません。文章用（Excelには個別結果をコピー）。"));
+    bundle_hint->setWordWrap(true);bundle_layout->addWidget(bundle_hint);
+    report_bundle_list_=new QListWidget;
+    report_bundle_list_->setObjectName("assistReportBundleList");
+    report_bundle_list_->setMaximumHeight(120);bundle_layout->addWidget(report_bundle_list_);
+    auto* bundle_bar=new QHBoxLayout;
+    auto* bundle_all=Button("assistReportBundleAll","すべて");
+    auto* bundle_none=Button("assistReportBundleNone","解除");
+    bundle_bar->addWidget(bundle_all);bundle_bar->addWidget(bundle_none);bundle_bar->addStretch();
+    bundle_layout->addLayout(bundle_bar);
+    report_bundle_panel_->hide();root->addWidget(report_bundle_panel_);
+    connect(report_bundle_toggle_,&QPushButton::toggled,this,[this](bool open){if(open)OpenReportBundle();else CloseReportBundle(true);});
+    connect(report_bundle_list_,&QListWidget::itemChanged,this,[this](QListWidgetItem*){RefreshReportBundle();});
+    connect(bundle_all,&QPushButton::clicked,this,[this]{SelectReportBundle(true);});
+    connect(bundle_none,&QPushButton::clicked,this,[this]{SelectReportBundle(false);});
     // Explicit one-slot in-memory candidate comparison. No automatic
     // history, disk write, clipboard or model invocation.
     auto* held_bar=new QHBoxLayout;
@@ -535,6 +560,8 @@ class DraftDialog final : public QDialog {
       source_->setTextCursor(cursor);source_->setFocus();
       if(task=="table-message-drafts")
         status_->setText(QStringLiteral("テンプレートに［列名］を記入し、【データ】の下にExcelの見出しと行を貼り付けます。"));
+      else if(task=="incident-report")
+        status_->setText(QStringLiteral("件名と確認済みの記録だけ記入。時系列の見出しの下に実際の記録を貼り付けます。空欄は未記入のまま。"));
       else if(task=="table-change-verification")
         status_->setText(QStringLiteral("固定見出しの下に範囲・項目・変更前・予定値・実績値を記入します。確認済みの空値は【空値】、未取得は空欄のまま。"));
       else if(task=="table-backup-freshness")
@@ -636,6 +663,9 @@ class DraftDialog final : public QDialog {
       const bool writable=good&&!ReportOnly(task_);
       apply_->setEnabled(writable);
       copy_->setEnabled(good);
+      const bool bundle=ReportBundleAvailable()&&(good||report_bundle_panel_->isVisible());
+      report_bundle_toggle_->setVisible(bundle);
+      if(!bundle)CloseReportBundle(false);
       diff_toggle_->setEnabled(writable);
       if (!writable) diff_toggle_->setChecked(false);
       RefreshDifference();
@@ -643,6 +673,7 @@ class DraftDialog final : public QDialog {
     });
     connect(variations_, &QComboBox::activated, this, [this](int index) {
       if (!Matches() || index<0 || index>=variations_->count()) return;
+      if(report_bundle_panel_->isVisible())CloseReportBundle(false);
       const QVariant data=variations_->itemData(index);
       target_->setPlainText(data.isValid() ? data.toString() : variations_->itemText(index));
     });
@@ -845,20 +876,22 @@ class DraftDialog final : public QDialog {
 
   void OpenPairedInput(){
     if(job_||microphone_.recording()||!source_->toPlainText().isEmpty()||!isActiveWindow()||!CheckPrivacy())return;
-    const auto task=action_->currentData().toString();if(!SupportsPairedTableInput(task))return;
+    const auto task=action_->currentData().toString();if(!SupportsPairedTableInput(task)&&task!="table-change-verification")return;
     const bool join=task=="reference-table-join",deployment=task=="table-deployment-review";
-    const bool messages=task=="table-message-drafts";
-    const bool fixed=messages||deployment||task=="table-membership-review";
+    const bool messages=task=="table-message-drafts",triple=task=="table-change-verification";
+    const bool fixed=triple||messages||deployment||task=="table-membership-review";
     QDialog dialog(this);dialog.setObjectName("assistPairedInputDialog");
-    dialog.setWindowTitle(messages?QStringLiteral("テンプレートと表を貼り付ける"):QStringLiteral("2つの表を貼り付ける"));dialog.resize(720,550);
+    dialog.setWindowTitle(triple?QStringLiteral("変更前・予定・実績の3表を貼り付ける"):messages?QStringLiteral("テンプレートと表を貼り付ける"):QStringLiteral("2つの表を貼り付ける"));dialog.resize(triple?900:720,550);
     auto* layout=new QVBoxLayout(&dialog);
     auto* hint=new QLabel(QStringLiteral("Excelの見出しを含む2つの範囲を、それぞれ貼り付けてください。元の表は変更しません。"));
     hint->setWordWrap(true);layout->addWidget(hint);
     auto* tables=new QHBoxLayout;
-    const auto first_name=messages?"テンプレート":deployment?"配布対象":join?"元表":"前回";
-    const auto second_name=messages?"データ表":deployment?"配布実績":join?"参照表":"今回";
+    const auto first_name=triple?"変更前":messages?"テンプレート":deployment?"配布対象":join?"元表":"前回";
+    const auto second_name=triple?"予定値":messages?"データ表":deployment?"配布実績":join?"参照表":"今回";
     auto* first=Panel(tables,"assistPairedFirst",first_name,messages?"［列名］で文面の差し込み箇所を指定":"見出しとデータを貼り付け");
     auto* second=Panel(tables,"assistPairedSecond",second_name,"見出しとデータを貼り付け");
+    auto* third=triple?Panel(tables,"assistPairedThird","実績値","見出しとデータを貼り付け"):nullptr;
+
     layout->addLayout(tables,1);
     auto* selectors=new QHBoxLayout;
     auto* keys=Panel(selectors,"assistPairedKeys","照合列（1行1列名・最大4）","例：端末ID");
@@ -866,7 +899,9 @@ class DraftDialog final : public QDialog {
     keys->setMaximumHeight(90);columns->setMaximumHeight(90);
     auto* selector_widget=new QWidget;selector_widget->setLayout(selectors);layout->addWidget(selector_widget);
     selector_widget->setVisible(!fixed);
-    if(messages){
+    if(triple){
+      hint->setText(QStringLiteral("各表は範囲・項目・値（または変更前／予定値／実績値）の3列。各表の複合キーは一意に。片側にない記録は空欄（不明）で統合し、確認済みの空値は【空値】のまま。元の表は変更しません。"));
+    }else if(messages){
       hint->setText(QStringLiteral("文面には全角の［列名］を使用。データ表の見出しと完全一致させてください。40行まで。個別下書きのみ作成し、自動送信はしません。"));
     }else if(fixed){
       hint->setText(deployment?QStringLiteral("対象：範囲・端末・更新ID。実績：範囲・端末・更新ID・状態。見出しも貼り付けてください。"):QStringLiteral("前回・今回：範囲・グループ・メンバー・収録状態。見出しも貼り付けてください。"));
@@ -879,8 +914,9 @@ class DraftDialog final : public QDialog {
     QString result;
     connect(use,&QPushButton::clicked,&dialog,[&]{
       if(!allowed_||!allowed_()){dialog.reject();return;}
-      result=ComposePairedTableDraft(task,first->toPlainText(),second->toPlainText(),keys->toPlainText(),columns->toPlainText());
-      if(result.isEmpty()){feedback->setText(messages?QStringLiteral("全角の［列名］、表の見出し、列数・文字形式、40行と入出力上限を確認してください。下書きは変更していません。"):QStringLiteral("見出し、照合列、TSVの列数・文字形式、入力上限を確認してください。表はそのままです。"));return;}
+      result=triple?ComposeTripleChangeDraft(first->toPlainText(),second->toPlainText(),third->toPlainText()):
+        ComposePairedTableDraft(task,first->toPlainText(),second->toPlainText(),keys->toPlainText(),columns->toPlainText());
+      if(result.isEmpty()){feedback->setText(triple?QStringLiteral("3表の見出し、範囲・項目の空欄や重複、文字形式と100キーの上限を確認してください。変更前の下書きはそのままです。"):messages?QStringLiteral("全角の［列名］、表の見出し、列数・文字形式、40行と入出力上限を確認してください。下書きは変更していません。"):QStringLiteral("見出し、照合列、TSVの列数・文字形式、入力上限を確認してください。表はそのままです。"));return;}
       dialog.accept();
     });
     first->setFocus();
@@ -888,7 +924,7 @@ class DraftDialog final : public QDialog {
     // Explicit edit only after the exact source, task and privacy are rechecked.
     auto cursor=source_->textCursor();cursor.beginEditBlock();cursor.insertText(result);cursor.endEditBlock();
     source_->setTextCursor(cursor);source_->setFocus();
-    status_->setText(messages?QStringLiteral("テンプレートとデータを下書きにまとめました。候補を作ると各行の文面を確認できます。"):QStringLiteral("2表と指定列を下書きにまとめました。候補を作ると結果を確認できます。"));
+    status_->setText(triple?QStringLiteral("3表を一意な範囲・項目で統合しました。候補作成後の元データ行は統合表の行番号です。片側にない値は空欄です。"):messages?QStringLiteral("テンプレートとデータを下書きにまとめました。候補を作ると各行の文面を確認できます。"):QStringLiteral("2表と指定列を下書きにまとめました。候補を作ると結果を確認できます。"));
   }
 
   void Controls() {
@@ -922,8 +958,63 @@ class DraftDialog final : public QDialog {
     }
   }
 
+  bool ReportBundleAvailable()const {
+    return Matches()&&ReportOnly(task_)&&task_!="table-message-drafts"&&
+      !job_&&!microphone_.recording()&&variations_->isVisible()&&variations_->count()>=2&&variations_->count()<=43;
+  }
+  void CloseReportBundle(bool restore){
+    if(!report_bundle_panel_)return;
+    const bool was_open=report_bundle_panel_->isVisible();
+    const QSignalBlocker toggle(report_bundle_toggle_),list(report_bundle_list_);
+    report_bundle_toggle_->setChecked(false);report_bundle_list_->clear();
+    report_bundle_panel_->hide();
+    if(restore&&was_open&&ReportBundleAvailable()){
+      const int index=variations_->currentIndex();
+      if(index>=0&&variations_->itemData(index).isValid())target_->setPlainText(variations_->itemData(index).toString());
+    }
+  }
+  void OpenReportBundle(){
+    if(!ReportBundleAvailable()||!CheckPrivacy()){CloseReportBundle(false);return;}
+    {
+      const QSignalBlocker blocker(report_bundle_list_);
+      report_bundle_list_->clear();
+      for(int i=0;i<variations_->count();++i){
+        auto* item=new QListWidgetItem(variations_->itemText(i),report_bundle_list_);
+        item->setFlags(item->flags()|Qt::ItemIsUserCheckable);
+        item->setCheckState(i==variations_->currentIndex()?Qt::Checked:Qt::Unchecked);
+      }
+    }
+    report_bundle_panel_->show();RefreshReportBundle();
+  }
+  QString CurrentReportBundle()const{
+    if(!ReportBundleAvailable()||report_bundle_list_->count()!=variations_->count())return {};
+    QStringList labels,outputs;QList<int> selected;
+    for(int i=0;i<variations_->count();++i){
+      if(report_bundle_list_->item(i)->text()!=variations_->itemText(i)||!variations_->itemData(i).isValid())return {};
+      labels<<variations_->itemText(i);outputs<<variations_->itemData(i).toString();
+      if(report_bundle_list_->item(i)->checkState()==Qt::Checked)selected<<i;
+    }
+    return ComposeReportBundle(task_,original_,labels,outputs,selected);
+  }
+  void RefreshReportBundle(){
+    if(!report_bundle_panel_->isVisible())return;
+    if(!CheckPrivacy())return;
+    const auto result=CurrentReportBundle();
+    target_->setReadOnly(true);target_->setPlainText(result);
+    status_->setText(result.isEmpty()?QStringLiteral("結果を選択してください。まとめが長すぎる場合は件数を減らしてください。"):
+      QStringLiteral("選んだ確認結果を見出し付きで表示中。通常の「確認結果をコピー」でコピーできます。"));
+  }
+  void SelectReportBundle(bool checked){
+    if(!ReportBundleAvailable()||!report_bundle_panel_->isVisible()||!CheckPrivacy())return;
+    {
+      const QSignalBlocker blocker(report_bundle_list_);
+      for(int i=0;i<report_bundle_list_->count();++i)report_bundle_list_->item(i)->setCheckState(checked?Qt::Checked:Qt::Unchecked);
+    }
+    RefreshReportBundle();
+  }
+
   static bool ReportOnly(const QString& task){
-    return task=="table-message-drafts"||task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-deployment-review"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-backup-freshness"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-verification"||task=="table-change-plan"||task=="table-value-audit"||task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract";
+    return task=="incident-report"||task=="table-message-drafts"||task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-deployment-review"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-backup-freshness"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-verification"||task=="table-change-plan"||task=="table-value-audit"||task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract";
   }
   bool IsOllama()const {return action_->currentData().toString().startsWith("ollama-");}
   void UpdateOllamaPresetInfo(){
@@ -1019,6 +1110,7 @@ class DraftDialog final : public QDialog {
     diff_view_->hide();
     diff_summary_->clear();
     diff_summary_->hide();
+    CloseReportBundle(false);report_bundle_toggle_->hide();
     target_->setReadOnly(true);
     target_->clear();
     variations_->hide();
@@ -1040,9 +1132,9 @@ class DraftDialog final : public QDialog {
     const auto memo_action=action_->currentData().toString();
     const bool quick=memo_action=="quick-reply",record=structured_notes::RegisterMemoTask(memo_action.toStdString());
     reply_panel_->setVisible(quick||structured_notes::StructuredMemoTemplate(memo_action.toStdString()).has_value());
-    paired_input_->setVisible(SupportsPairedTableInput(memo_action));
-    paired_input_->setText(memo_action=="table-message-drafts"?QStringLiteral("テンプレートと表を貼り付け"):QStringLiteral("2表を貼り付ける"));
-    paired_input_->setToolTip(memo_action=="table-message-drafts"?QStringLiteral("テンプレートと見出し付きTSVを別々に貼り付けます。空の下書きにのみ明示反映。"):QStringLiteral("2つの見出し付きTSVを別々に貼り付け、照合列を指定。空の下書きにのみ明示反映します。"));
+    paired_input_->setVisible(SupportsPairedTableInput(memo_action)||memo_action=="table-change-verification");
+    paired_input_->setText(memo_action=="table-change-verification"?QStringLiteral("3表を貼り付ける"):memo_action=="table-message-drafts"?QStringLiteral("テンプレートと表を貼り付け"):QStringLiteral("2表を貼り付ける"));
+    paired_input_->setToolTip(memo_action=="table-change-verification"?QStringLiteral("変更前・予定値・実績値の3表を別々に貼り付け、一意キーで統合。空の下書きにのみ明示反映します。"):memo_action=="table-message-drafts"?QStringLiteral("テンプレートと見出し付きTSVを別々に貼り付けます。空の下書きにのみ明示反映。"):QStringLiteral("2つの見出し付きTSVを別々に貼り付け、照合列を指定。空の下書きにのみ明示反映します。"));
     const bool change_plan=memo_action=="change-work-plan";
     reply_template_->setVisible(quick);memo_actions_->setVisible(record||change_plan);memo_clear_empty_->setVisible(record);memo_append_->setVisible(record||change_plan);memo_import_table_->setVisible(record);
     if(auto* label=findChild<QLabel*>("assistTargetLabel"))
@@ -1129,6 +1221,8 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("例：検証項目：SMB接続確認\n対象：PC-001\n検証条件：社内接続\n期待結果：接続可能\n実際の結果：接続可能\n判定：合格\n根拠：確認記録01\n次の対応：別環境で確認\n次の項目は再び「検証項目：」から。判定は合格・OK／不合格・NG／未実施／要確認／保留（任意）を明記。結果・根拠の未記入を集計し、合否は推定しません。Excel用TSVと報告文を選んでコピーできます。"));
     } else if(action_->currentData().toString()=="change-work-plan") {
       status_->setText(QStringLiteral("空の作業計画ひな形に作業名と明記された情報を入力し、対象ごとに「変更項目：」から追加します。未記入と実施・切戻し・確認の手順を分け、検証メモ・Excel用検証TSVにも転記できます。入力にない実施結果や承認、操作手順は補いません。"));
+    } else if(action_->currentData().toString()=="incident-report"){
+      status_->setText(QStringLiteral("件名・時刻系（JST、UTC、KST、日本時間、台湾時間、同一時刻系）・発生／検知／復旧時刻・影響・現在の状態などを記入。【時系列】の下に時刻・種別・記録のTSVを貼り付けます。時刻は年/月/日 時:分[:秒]。入力記録を整理し、原因・復旧・停止時間は推定しません。"));
     } else if(action_->currentData().toString()=="work-report") {
       status_->setText(QStringLiteral("例：対象：FW 7.6.9\n作業内容：設定確認\n結果：異常なし\n次回対応：再確認。分類ラベルを付け、続きは・または字下げ。事実の追記はしません。"));
     } else if(action_->currentData().toString()=="meeting-followup"){
@@ -1164,6 +1258,7 @@ class DraftDialog final : public QDialog {
   }
 
   bool ValidResult(const QString& text) const {
+    if(report_bundle_panel_&&report_bundle_panel_->isVisible()&&text!=CurrentReportBundle())return false;
     const auto terms=OllamaTaskAcceptsLiteralTerms(task_.toStdString())?protected_names_->toPlainText():QString();
     return SafeResultPreview(task_,text,original_,terms);
   }
@@ -1343,6 +1438,9 @@ class DraftDialog final : public QDialog {
       }
       if(task_=="table-filter"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("条件結合、条件行のタブ区切り、列名・比較方法、【表】、見出しと入力上限を確認してください。原文は変更していません。"));return;
+      }
+      if(task_=="incident-report"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("件名、認識できるラベル、【時系列】と時刻・種別・記録の固定見出し、100行と入出力上限を確認してください。原文は変更していません。"));return;
       }
       if(task_=="table-backup-freshness"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("基準時刻（秒まで）、固定見出し・見出し付きTSV、入力上限を確認してください。原文は変更していません。"));return;
@@ -1779,6 +1877,13 @@ class DraftDialog final : public QDialog {
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
       status_->setText(QStringLiteral("該当・非該当・判定保留を別表にしました。行順と元の列・値は変更しません。判定根拠・条件別件数も確認できます。Excelでは識別子列を文字列形式へ。"));return;
     }
+    if(task_=="incident-report"){
+      if(candidates.size()!=static_cast<int>(structured_notes::kIncidentLabels.size())){Invalidate();return;}
+      for(int i=0;i<candidates.size();++i){const auto label=structured_notes::kIncidentLabels[i];variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size())),candidates.at(i));}
+      variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("入力記録から共有案・時系列・保留・未記入欄を作成しました。時刻の差は実停止時間ではありません。結果のみコピーできます。"));return;
+    }
     if(task_=="table-backup-freshness"){
       if(candidates.size()!=static_cast<int>(structured_notes::kBackupFreshnessLabels.size())){Invalidate();return;}
       for(int i=0;i<candidates.size();++i){const auto label=structured_notes::kBackupFreshnessLabels[i];variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size())),candidates.at(i));}
@@ -2129,6 +2234,9 @@ class DraftDialog final : public QDialog {
   QPushButton* task_search_toggle_=nullptr,*task_search_select_=nullptr,*task_search_pin_=nullptr;
 
   QComboBox* variations_ = nullptr;
+  QPushButton *report_bundle_toggle_=nullptr;
+  QWidget* report_bundle_panel_=nullptr;
+  QListWidget* report_bundle_list_=nullptr;
   QPushButton* cancel_ = nullptr;
   QPushButton* preview_ = nullptr;
   QPushButton* apply_ = nullptr;

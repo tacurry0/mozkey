@@ -115,6 +115,7 @@ inline constexpr View ChangeItemTemplate() {
   return "変更項目：\n対象：\n変更前：\n変更後：\n実施手順：\n確認方法：\n期待結果：\n切戻し手順：\n切戻し確認：\n備考：";
 }
 inline std::optional<View> StructuredMemoTemplate(View task) {
+  if(task=="incident-report")return "件名：\n時刻系：\n発生時刻：\n検知時刻：\n対象範囲：\n影響：\n現在の状態：\n暫定対応：\n原因：\n復旧時刻：\n復旧確認：\n対応担当：\n次回連絡：\n【時系列】\n時刻\t種別\t記録\n";
   if(task=="work-report")return "日時：\n対象：\n作業内容：\n結果：\n課題・影響：\n次の対応：\n補足：";
   if(task=="change-work-plan")return "作業名：\n予定日時：\n対象範囲：\n担当：\n影響：\n実施条件：\n中止条件：\n連絡方法：\n\n変更項目：\n対象：\n変更前：\n変更後：\n実施手順：\n確認方法：\n期待結果：\n切戻し手順：\n切戻し確認：\n備考：";
   if(task=="meeting-followup")return "日時：\n議題：\n【決定事項】\n\n対応事項：\n  担当：\n  期限：\n  状態：\n  対応：\n  補足：";
@@ -2706,6 +2707,119 @@ inline std::optional<TableClock> ParseTableClock(View value){
 inline std::string FormatTableDuration(int64_t sec){
   auto pad=[](int64_t v){return (v<10?"0":"")+std::to_string(v);};
   return pad(sec/3600)+":"+pad(sec/60%60)+":"+pad(sec%60);
+}
+
+// Incident communication from explicit user-supplied records. No system
+// access, causal inference, automatic status or sending. Time differences
+// describe supplied timestamps only; minute precision retains uncertainty.
+inline constexpr std::array<View,13> kIncidentFields={
+  "件名","時刻系","発生時刻","検知時刻","対象範囲","影響","現在の状態",
+  "暫定対応","原因","復旧時刻","復旧確認","対応担当","次回連絡"
+};
+inline constexpr std::array<View,5> kIncidentLabels={
+  "共有用の障害状況案","時系列TSV","時刻・記録保留TSV","未記入・確認事項","元行順の全記録TSV"
+};
+struct IncidentReport {std::array<std::string,5> outputs;};
+inline std::optional<IncidentReport> BuildIncidentReport(View input){
+  if(input.empty()||input.size()>32768)return std::nullopt;
+  std::array<View,kIncidentFields.size()> values{};
+  std::array<bool,kIncidentFields.size()> seen{};
+  auto next=[&](){const auto e=input.find('\n');View line=input.substr(0,e);
+    input.remove_prefix(e==View::npos?input.size():e+1);
+    if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+  const auto safe=[](View v){return v.empty()||(TaskCellSafe(v)&&v.find('"')==View::npos);};
+  bool table=false;size_t physical=0;
+  while(!input.empty()){
+    if(++physical>1000)return std::nullopt;
+    auto line=next();
+    if(line=="【時系列】"){table=true;break;}
+    if(line.empty())continue;
+    bool matched=false;
+    for(size_t i=0;i<kIncidentFields.size();++i){
+      const auto field=kIncidentFields[i];if(!line.starts_with(field))continue;
+      auto value=line.substr(field.size());
+      if(value.starts_with("："))value.remove_prefix(View("：").size());
+      else if(value.starts_with(":"))value.remove_prefix(1);
+      else continue;
+      if(value.starts_with(" "))value.remove_prefix(1);
+      if(seen[i]||!safe(value))return std::nullopt;
+      seen[i]=true;values[i]=value;matched=true;break;
+    }
+    if(!matched)return std::nullopt;
+  }
+  if(!table||values[0].empty()||input.empty()||next()!="時刻\t種別\t記録")return std::nullopt;
+  ++physical;
+  const bool clock_scope=values[1]=="JST"||values[1]=="UTC"||values[1]=="KST"||
+    values[1]=="日本時間"||values[1]=="台湾時間"||values[1]=="同一時刻系";
+  struct Row{size_t line;View raw;std::vector<View> cells;std::optional<TableClock> time;View reason;};
+  std::vector<Row> rows;
+  while(!input.empty()){
+    ++physical;if(physical>1100||rows.size()>=100)return std::nullopt;
+    const auto line=next();auto cells=RegisterTSVCells(line);
+    if(cells.size()!=3)return std::nullopt;
+    for(auto cell:cells)if(!safe(cell))return std::nullopt;
+    const auto clock=ParseTableClock(cells[0]);
+    View why;
+    if(cells[0].empty())why="時刻空欄";
+    else if(cells[0]=="未確認"||cells[0]=="未記録")why="時刻未確認の記載";
+    else if(!clock)why="時刻形式対象外";
+    else if(cells[1].empty()||cells[2].empty())why="種別または記録空欄";
+    else if(!clock_scope)why="時刻系未確定";
+    rows.push_back({physical,line,std::move(cells),clock,why});
+  }
+  bool any=!rows.empty();for(size_t i=1;i<values.size();++i)any|=!values[i].empty();
+  if(!any)return std::nullopt;
+  IncidentReport out;auto& [message,timeline,held,gaps,all]=out.outputs;
+  message="障害状況の共有案（入力記録）";
+  gaps="未記入・確認事項";
+  for(size_t i=0;i<values.size();++i){
+    const auto label=kIncidentFields[i],value=values[i];
+    if(value.empty()){
+      gaps+="\n・";gaps+=label;gaps+="：未記入";
+      continue;
+    }
+    message+="\n";message+=label;message+="：";message+=value;
+    if((i==2||i==3||i==9)&&!ParseTableClock(value)){
+      gaps+="\n・";gaps+=label;gaps+="：時刻確定不可（入力：";gaps+=value;gaps+="）";
+    }
+  }
+  if(!clock_scope)gaps+="\n・時刻系：同一時刻系が確認できないため時刻順と時刻差を保留";
+  auto duration=[&](size_t end,View label){
+    if(!clock_scope)return;
+    if(values[2].empty()||values[end].empty())return;
+    const auto start=ParseTableClock(values[2]),finish=ParseTableClock(values[end]);
+    if(!start||!finish)return;
+    const int64_t lo=finish->seconds-start->seconds-(start->minutes_only?59:0);
+    const int64_t hi=finish->seconds-start->seconds+(finish->minutes_only?59:0);
+    if(lo<0){gaps+="\n・";gaps+=label;gaps+="：時刻の前後関係が確定しません";return;}
+    message+="\n";message+=label;message+="（入力時刻の差）：";
+    message+=FormatTableDuration(lo);
+    if(hi!=lo)message+="～"+FormatTableDuration(hi);
+  };
+  duration(3,"検知まで");duration(9,"復旧時刻まで");
+  constexpr View header="元入力行\t整理状態\t時刻精度\t時刻\t種別\t記録";
+  timeline=header;held=header;all=header;
+  std::vector<size_t> sorted;size_t minute=0,seconds=0,unknown=0;
+  for(size_t i=0;i<rows.size();++i){
+    const auto& row=rows[i];
+    const View precision=!row.time?"不明":row.time->minutes_only?"分":"秒";
+    const auto line="\n"+std::to_string(row.line)+"\t"+std::string(row.reason.empty()?"記録あり":row.reason)+"\t"+std::string(precision)+"\t"+std::string(row.raw);
+    all+=line;
+    if(!row.reason.empty()){held+=line;++unknown;}
+    else {sorted.push_back(i);if(row.time->minutes_only)++minute;else ++seconds;}
+  }
+  // Stable original order for identical times; minute-only records use
+  // their minute's lower bound, not an invented exact sequence.
+  std::stable_sort(sorted.begin(),sorted.end(),[&](size_t a,size_t b){return rows[a].time->seconds<rows[b].time->seconds;});
+  for(size_t i:sorted){
+    const auto& row=rows[i];
+    timeline+="\n"+std::to_string(row.line)+"\t記録あり\t"+std::string(row.time->minutes_only?"分":"秒")+"\t"+std::string(row.raw);
+  }
+  gaps+="\n時系列：入力 "+std::to_string(rows.size())+"行 / 秒精度 "+std::to_string(seconds)+"行 / 分精度 "+std::to_string(minute)+"行 / 保留 "+std::to_string(unknown)+"行";
+  gaps+="\n※ 同じ時刻系の記録だけを時刻順に整理。分精度は同分内順序未確定、空欄は未記入です。時刻差は停止時間を意味せず、原因・復旧・完了は判定しません。";
+  message+="\n※ 入力記録を整理した案です。原因・復旧・実停止時間を自動判定していません。";
+  for(const auto& value:out.outputs)if(value.empty()||value.size()>32768)return std::nullopt;
+  return out;
 }
 
 // Explicit last-success evidence, not a backup server query or restore test.
