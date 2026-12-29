@@ -544,8 +544,8 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
 std::optional<rekey::Suggestion> RepairNativeMultiBoundary(
     const Segments& segments,size_t last,std::string_view reading,
     const DictionaryInterface& dictionary,dictionary::PosMatcher pos,
-    ConversionOptions options){
-  if(last==0||last>=rekey::kShortClauseUnits||Util::GetScriptType(reading)!=Util::HIRAGANA)
+    ConversionOptions options,bool prediction=false){
+  if((last==0&&!prediction)||last>=rekey::kShortClauseUnits||Util::GetScriptType(reading)!=Util::HIRAGANA)
     return std::nullopt;
   std::vector<rekey::CollapsedGrammarUnit> units;
   std::string native,keys;
@@ -588,7 +588,118 @@ std::optional<rekey::Suggestion> RepairNativeMultiBoundary(
   if(keys!=reading)return std::nullopt;
   const MozcStems stems(dictionary,pos,options);
   const MozcCollapsedCaseWitness witness(dictionary,pos,options);
+  if(prediction)return rekey::PredictNativeCaseCompletion(reading,native,units,stems,witness);
   return rekey::RepairNativeBoundaryWindow(reading,native,units,stems,witness);
+}
+
+// Predict a productive work phrase after an exact native IT/Web context.
+// Preserve all authored term spellings and all earlier outer segments. The
+// normal prediction path never consumes more than the final outer segment.
+bool TryMixedNativePrediction(const ConversionRequest& request,Segments* segments,
+    const DictionaryInterface& dictionary,dictionary::PosMatcher pos){
+  if(request.request_type()==ConversionRequest::CONVERSION||
+     !rekey::Policy(request.config()).aggressive_candidates()||
+     !request.config().enable_rekey_lexicon()||request.request().rekey_app_style()==2||
+     segments->conversion_segments_size()>rekey::kShortClauseUnits||
+     !rekey_tools::InlineReading(request.key()))return false;
+  bool has_technical=false;
+  for(size_t i=0;i<segments->conversion_segments_size();++i){
+    const auto& part=segments->conversion_segment(i);
+    if(part.candidates_size()&&rekey_tools::InlineNativeHasTechnicalAscii(part.candidate(0).value)){
+      has_technical=true;break;
+    }
+  }
+  if(!has_technical)return false;
+  constexpr uint32_t blocked=Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION|
+      Attribute::COMMAND_CANDIDATE|Attribute::DISABLE_RESCORING|
+      Attribute::PARTIALLY_KEY_CONSUMED|Attribute::NO_LEARNING|Attribute::NUMBER;
+  std::string key,native;
+  std::vector<rekey_tools::InlineNativeUnit> units;
+  const size_t last=segments->conversion_segments_size()-1;
+  size_t outer_prefix=0;
+  for(size_t i=0;i<=last;++i){
+    const auto& part=segments->conversion_segment(i);
+    if(part.segment_type()!=Segment::FREE||part.candidates_size()==0)return false;
+    const auto& top=part.candidate(0);
+    if((top.attributes&blocked)||!top.proper_noun_spans.empty()||
+       pos.IsUniqueNoun(top.lid)||pos.IsUniqueNoun(top.rid)||
+       top.effective_converted_segment_count()!=1||top.key!=part.key()||
+       !Util::IsValidUtf8(top.key)||!Util::IsValidUtf8(top.value))return false;
+    for(const auto& candidate:part.candidates())
+      if(candidate->attributes&(Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION|Attribute::COMMAND_CANDIDATE))return false;
+    for(ConstChar32Iterator it(top.value);!it.Done();it.Next()){
+      const auto cp=it.Get();
+      if((cp>=0x41&&cp<=0x5a)||(cp>=0x61&&cp<=0x7a)||(cp>=0x30&&cp<=0x39)||cp==0x20)continue;
+      const auto script=Util::GetScriptType(cp);
+      if(script!=Util::HIRAGANA&&script!=Util::KATAKANA&&script!=Util::KANJI)return false;
+    }
+    auto add=[&](std::string_view k,std::string_view v,std::string_view ck,std::string_view cv){
+      if(units.size()>=rekey::kShortClauseUnits||k.empty()||v.empty()||
+         !Util::IsValidUtf8(k)||!Util::IsValidUtf8(v)||ck.empty()!=cv.empty()||
+         (!ck.empty()&&!Util::IsValidUtf8(ck))||(!cv.empty()&&!Util::IsValidUtf8(cv))||!k.starts_with(ck)||!v.starts_with(cv))return false;
+      if(ck.empty()){if(k!=v)return false;ck=k;cv=v;}
+      units.push_back({k,v,ck,cv});return true;
+    };
+    if(top.inner_segment_boundary.empty()){
+      if(!add(top.key,top.value,top.content_key,top.content_value))return false;
+    }else{
+      size_t ka=0,va=0;
+      for(auto encoded:top.inner_segment_boundary){
+        const auto len=converter::DecodeLengths(encoded);
+        if(!len.key_len||!len.value_len||len.content_key_len>len.key_len||
+           len.content_value_len>len.value_len||ka+len.key_len>top.key.size()||
+           va+len.value_len>top.value.size())return false;
+        const auto k=std::string_view(top.key).substr(ka,len.key_len),v=std::string_view(top.value).substr(va,len.value_len);
+        if(!add(k,v,k.substr(0,len.content_key_len),v.substr(0,len.content_value_len)))return false;
+        ka+=len.key_len;va+=len.value_len;
+      }
+      if(ka!=top.key.size()||va!=top.value.size())return false;
+    }
+    if(i==last)outer_prefix=native.size();
+    key+=top.key;native+=top.value;
+    if(key.size()>rekey::kShortClauseReadingBytes||native.size()>rekey::kShortClauseSurfaceBytes)return false;
+  }
+  if(key!=request.key()||!rekey_tools::InlineNativeHasTechnicalAscii(native))return false;
+  for(const auto& rule:request.config().rekey_typo_rules())
+    if(!rule.typed().empty()&&key.find(rule.typed())!=key.npos)return false;
+  const auto lookup=[](std::string_view k,std::string_view v){
+    if(!rekey_tools::InlineNativeHasTechnicalAscii(v))return false;
+    for(const auto& term:rekey::FindTerms(k))
+      if((term.domain==rekey::kIT||term.domain==rekey::kWeb)&&term.text==v)return true;
+    return false;
+  };
+  const auto mixed=rekey_tools::UnpunctuatedMixedSuffix(key,native,units,lookup,true);
+  if(!mixed)return false;
+  size_t ka=0,va=0,start=0;
+  std::vector<rekey::CollapsedGrammarUnit> proven;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];ka+=u.key.size();va+=u.value.size();
+    if(ka==mixed->first&&va==mixed->second)start=i+1;
+    proven.push_back({u.key,u.value,u.content_key,u.content_value,0});
+  }
+  if(!start||start>=units.size())return false;
+  const MozcStems stems(dictionary,pos,request.options());
+  const MozcCollapsedCaseWitness witness(dictionary,pos,request.options());
+  const auto& term=units[start-1];
+  auto completion=rekey::PredictMixedWorkCompletion(key,native,proven,mixed->first,mixed->second,
+      lookup(term.content_key,term.content_value),stems,witness);
+  if(!completion||completion->kind!=rekey::Kind::kCompletion)return false;
+  const auto& full=completion->value;
+  if(outer_prefix>=full.size()||!std::string_view(full).starts_with(std::string_view(native).substr(0,outer_prefix)))return false;
+  auto* target=segments->mutable_conversion_segment(last);
+  std::string value=full.substr(outer_prefix);
+  for(const auto& c:target->candidates())if(c->value==value)return false;
+  const auto lid=target->candidate(0).lid,rid=target->candidate(0).rid;
+  const int cost=target->candidate(0).cost;
+  auto* candidate=target->insert_candidate(1);if(!candidate)return false;
+  candidate->lid=lid;candidate->rid=rid;candidate->cost=cost;
+  candidate->key=candidate->content_key=std::string(target->key());
+  candidate->value=candidate->content_value=std::move(value);
+  candidate->category=converter::Candidate::OTHER;candidate->converted_segment_count=1;
+  candidate->ranking_constraints|=converter::RankingConstraint::NO_TOP;
+  candidate->attributes|=Attribute::NO_LEARNING|Attribute::NO_VARIANTS_EXPANSION|Attribute::NO_EXTRA_DESCRIPTION;
+  candidate->description="Rekey 予測";
+  return true;
 }
 
 bool TryMixedCollapsedCorrection(const ConversionRequest& request,Segments* segments,
@@ -726,6 +837,7 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
   const bool extended = segments->conversion_segments_size()>rekey::kShortClauseUnits ||
       request.key().size()>rekey::kShortClauseReadingBytes;
   if(extended&&!aggressive)return false;
+  if(!extended&&predict&&policy.aggressive_candidates()&&TryMixedNativePrediction(request,segments,dictionary_,pos_))return true;
   if(!extended&&aggressive&&TryMixedCollapsedCorrection(request,segments,dictionary_,pos_))return true;
   const size_t full_last = segments->conversion_segments_size() - 1;
   // The earlier punctuation path only supports terminal marks. A separate
@@ -1008,6 +1120,12 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
     suggestion = rekey::Suggest(
         {reading, policy, predict,
          request.request().rekey_app_style(), polite, action_top}, dictionary);
+  }
+  if(!suggestion&&predict&&policy.aggressive_candidates()&&!punctuated&&exact_native_keys){
+    // Full exact native scope, including independent inner boundaries. The
+    // existing prediction insertion still requires every earlier outer
+    // segment to remain an exact prefix; no multi-segment consumption.
+    suggestion=RepairNativeMultiBoundary(*segments,last,reading,dictionary_,pos_,request.options(),true);
   }
   if (!suggestion && !personal && !punctuated && aggressive &&
       exact_native_keys && action_start != 0 && !action_top.empty()) {

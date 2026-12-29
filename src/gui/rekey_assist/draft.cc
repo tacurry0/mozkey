@@ -130,7 +130,7 @@ bool SafeResultPreview(const QString& task,const QString& result,
 bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
-         task == "checklist" || task == "unique-lines" || task == "tidy-lines" ||
+         task == "checklist" || task == "unique-lines" || task == "tidy-lines" || task == "table-value-audit" || task == "table-compare" || task == "reference-table-join" ||
          task == "work-report" || task == "meeting-notes" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "verification-register" || task == "verification-compare" || task == "verification-handoff" || task == "task-compare" || task == "task-reference-date" || task == "task-progress" || task == "verification-target" || task == "verification-extract" || task == "task-scope" || task == "task-deadline-extract";
 }
 
@@ -170,6 +170,9 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   else if(id=="verification-register")alias=QStringLiteral("検証 合否 チェックシート 証拠 点検");
   else if(id=="draft-audit")alias=QStringLiteral("点検 チェック 原文");
   else if(id=="glossary")alias=QStringLiteral("用語 辞書 表記 統一 置換");
+  else if(id=="reference-table-join")alias=QStringLiteral("Excel TSV 表 台帳 参照 マスター 結合 列追加 XLOOKUP VLOOKUP 転記");
+  else if(id=="table-compare")alias=QStringLiteral("Excel TSV 表 台帳 列 差分 比較 前回 今回 照合 棚卸し ID");
+  else if(id=="table-value-audit")alias=QStringLiteral("Excel TSV 表 台帳 列 値 件数 集計 重複 空欄 ID 一覧 棚卸し");
   else if(id=="unique-lines")alias=QStringLiteral("重複 削除 一覧");
   else if(id=="list"||id=="numbered"||id=="checklist")alias=QStringLiteral("リスト 手順 箇条書き");
   else if(id=="en"||id.endsWith("-en"))alias=QStringLiteral("英語 英文 英訳 English");
@@ -224,7 +227,7 @@ bool SafeRuleSelection(const QString& task, const QString& text, const QString& 
   if(task.startsWith("ollama-"))return FindOllamaTask(task.toStdString())&&SafeSelection(text);
   // Explicit user-supplied glossary rules also support ASCII-only business
   // terms. Keep the existing business secret/URL/code refusal.
-  if(task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract")return SafeBusinessProse(text,false);
+  if(task=="reference-table-join"||task=="table-compare"||task=="table-value-audit"||task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract")return SafeBusinessProse(text,false);
   // These four operations only rearrange explicit draft lines in memory.
   // No model invocation, inference, history or automatic clipboard reading.
   // Keep the existing stricter selection gate for all other tasks.
@@ -290,6 +293,41 @@ QStringList QuotedProtectedLiterals(const QString& task,const QString& source,co
 QStringList Suggestions(const QString& task, const QString& source) {
   if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
+  if(task=="table-value-audit"||task=="table-compare"||task=="reference-table-join"){
+    // Check each original field again after NFKC solely for spreadsheet
+    // safety, not as a grouping key. Reject ambiguous quoting or line breaks.
+    for(auto line:source.split(QChar('\n'),Qt::KeepEmptyParts)){
+      if(line.endsWith(QChar('\r')))line.chop(1);
+      for(const auto& cell:line.split(QChar('\t'),Qt::KeepEmptyParts)){
+        if(cell.isEmpty())continue;
+        const auto norm=cell.normalized(QString::NormalizationForm_KC);
+        if(norm.contains(QChar(0x2028))||norm.contains(QChar(0x2029))||
+           norm.contains(QChar(0x0085))||norm.contains(QChar('"')))return {};
+        const auto bytes=norm.trimmed().toUtf8();
+        if(!structured_notes::TaskCellSafe(std::string_view(bytes.constData(),bytes.size())))return {};
+      }
+    }
+    const auto input=source.toUtf8();
+    const std::string_view view(input.constData(),input.size());
+    std::vector<std::string> outputs;
+    if(task=="reference-table-join"){
+      const auto result=structured_notes::JoinReferenceTable(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="table-compare"){
+      const auto result=structured_notes::CompareGenericTables(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else{
+      const auto result=structured_notes::AuditTableValues(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }
+    QStringList answers;
+    for(const auto& value:outputs){
+      const auto candidate=QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size()));
+      if(!SafePreview(task,candidate)||candidate.toUtf8().toStdString()!=value)return {};
+      answers<<candidate;
+    }
+    return answers;
+  }
   if(task=="verification-extract"){
     const auto bytes=source.toUtf8();
     const auto parsed=structured_notes::ParseVerificationScope(std::string_view(bytes.constData(),bytes.size()));

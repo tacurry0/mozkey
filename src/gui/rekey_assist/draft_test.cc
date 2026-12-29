@@ -43,6 +43,106 @@ TEST(DraftTest, AssistantPurposeFiltersRealTasksAndBusinessTerms) {
   }
 }
 
+TEST(DraftTest, ExactColumnAuditPreservesRowsAndSeparatesBlanks) {
+  const QString source=QStringLiteral("集計列：端末ID\n端末ID\t担当\n001\tA\n1\tB\n001\tC\n\tD\n001 \tE\n\tF\n００１\tG");
+  const auto choices=Suggestions("table-value-audit",source);
+  ASSERT_EQ(choices.size(),4);
+  EXPECT_TRUE(choices[0].contains(QStringLiteral("入力 7行 / 記入 5行 / 空欄 2行")));
+  EXPECT_TRUE(choices[0].contains(QStringLiteral("異なる記入値 4種類")));
+  EXPECT_TRUE(choices[0].contains(QStringLiteral("重複値 1種類（2行）")));
+  EXPECT_EQ(choices[1],QStringLiteral("値\t入力状態\t件数\t元データ行\n001\t記入\t2\t1,3\n1\t記入\t1\t2\n\t空欄\t2\t4,6\n001 \t記入\t1\t5\n００１\t記入\t1\t7"));
+  EXPECT_EQ(choices[2],QStringLiteral("元データ行\t端末ID\t担当\n1\t001\tA\n3\t001\tC"));
+  EXPECT_EQ(choices[3],QStringLiteral("元データ行\t端末ID\t担当\n4\t\tD\n6\t\tF"));
+  EXPECT_TRUE(IsLocalRule("table-value-audit"));
+  EXPECT_TRUE(AssistantTaskMatches("table-value-audit","列の値別件数","Excel 重複 空欄",4));
+  EXPECT_FALSE(AssistantTaskMatches("table-value-audit","列の値別件数","",7));
+  for(const auto& invalid:QStringList{
+       "集計列：他\nID\t担当\n001\tA","集計列：ID\nID\tID\n001\tA",
+       "集計列：ID\nID\t担当\n001", "集計列：ID\nID\t元データ行\n001\tA",
+       "集計列：ID\nID\t担当\n001\t＝１", "集計列：ID\nID\t担当\n001\t ＋１",
+       "集計列：ID\nID\t担当\n001\t\"A\"", "集計列：ID\nID\t担当\n001\tパスワード",
+       "集計列：ID\nID\t担当\n001\t　","集計列：ID\nID\t担当"}){
+    EXPECT_TRUE(Suggestions("table-value-audit",invalid).isEmpty());
+  }
+  const auto single=Suggestions("table-value-audit",QStringLiteral("集計列:ID\nID\t担当\n01\tA"));
+  ASSERT_EQ(single.size(),4);
+  EXPECT_EQ(single[2],QStringLiteral("元データ行\tID\t担当"));
+  EXPECT_EQ(single[3],single[2]);
+}
+
+TEST(DraftTest, GenericTableComparisonUsesExactKeysAndOriginalCells) {
+  const QString source=QStringLiteral("照合列：ID\n【前回】\nID\t状態\t担当\n001\t稼働\tA\n002\t停止\tB\nDUP\t稼働\tC\nDUP\t停止\tD\n\t未確認\tE\n1\t稼働\tF\n【今回】\n担当\tID\t状態\nA\t001\t停止\nG\t003\t稼働\nC\tDUP\t稼働\nH\t\t未確認\nF\t1\t稼働");
+  const auto results=Suggestions("table-compare",source);
+  ASSERT_EQ(results.size(),5);
+  EXPECT_TRUE(results[0].contains(QStringLiteral("双方一意で一致 2行（変更なし 1 / 変更あり 1）")));
+  EXPECT_TRUE(results[0].contains(QStringLiteral("前回のみ 1行 / 今回のみ 1行")));
+  EXPECT_TRUE(results[0].contains(QStringLiteral("照合保留 前回 3行 / 今回 2行")));
+  EXPECT_EQ(results[1],QStringLiteral("照合値\t前回元行\t今回元行\t変更列\t前回値\t今回値\n001\t1\t1\t状態\t稼働\t停止"));
+  EXPECT_EQ(results[2],QStringLiteral("元データ行\tID\t状態\t担当\n2\t002\t停止\tB"));
+  EXPECT_EQ(results[3],QStringLiteral("元データ行\tID\t状態\t担当\n2\t003\t稼働\tG"));
+  EXPECT_EQ(results[4],QStringLiteral("照合側\t保留理由\t元データ行\tID\t状態\t担当\n前回\t重複する照合値\t3\tDUP\t稼働\tC\n前回\t重複する照合値\t4\tDUP\t停止\tD\n前回\t照合値空欄\t5\t\t未確認\tE\n今回\t重複する照合値\t3\tDUP\t稼働\tC\n今回\t照合値空欄\t4\t\t未確認\tH"));
+  EXPECT_TRUE(AssistantTaskMatches("table-compare","Excel表を照合","Excel 前回 差分",4));
+  for(const auto& invalid:QStringList{
+    "照合列：ID\n【前回】\nID\t状態\n001\tA\n【今回】\nID\t備考\n001\tA",
+    "照合列：ID\n【前回】\nID\t状態\n001\tA\n【今回】\nID\tID\n001\tA",
+    "照合列：ID\n【前回】\nID\t状態\n001\tA\n【今回】\nID\t状態\n001",
+    "照合列：ID\n【前回】\nID\t状態\n001\tA\n【今回】\nID\t状態\n001\t＝１",
+    "照合列：ID\n【前回】\nID\t状態\n001\tA\n【今回】\nID\t状態\n001\tパスワード"}){
+    EXPECT_TRUE(Suggestions("table-compare",invalid).isEmpty());
+  }
+  const auto one=Suggestions("table-compare",QStringLiteral("照合列:ID\n【前回】\nID\t担当\n【今回】\n担当\tID\nA\t001"));
+  ASSERT_EQ(one.size(),5);
+  EXPECT_EQ(one[3],QStringLiteral("元データ行\tID\t担当\n1\t001\tA"));
+}
+
+TEST(DraftTest, ReferenceTableJoinKeepsEveryBaseRowAndRejectsAmbiguity) {
+  const QString source=QStringLiteral("照合列：ID\n【元表】\nID\t端末\n001\tPC-A\n001\tPC-B\n002\tPC-C\n003\tPC-D\n\tPC-E\n1\tPC-F\n【参照表】\n拠点\tID\t担当\n東京\t001\tA\n大阪\t002\tB\n京都\t002\tC\n新潟\t1\t\n札幌\t004\tD\n静岡\t\tE");
+  const auto out=Suggestions("reference-table-join",source);
+  ASSERT_EQ(out.size(),5);
+  EXPECT_TRUE(out[0].contains(QStringLiteral("一致 3行 / 参照なし 1行")));
+  EXPECT_TRUE(out[0].contains(QStringLiteral("元表キー空欄 1行 / 参照キー重複で未照合 1行")));
+  EXPECT_EQ(out[1],QStringLiteral("元データ行\t照合状態\t参照元行\tID\t端末\t参照：拠点\t参照：担当\n1\t一致\t1\t001\tPC-A\t東京\tA\n2\t一致\t1\t001\tPC-B\t東京\tA\n3\t参照キー重複\t\t002\tPC-C\t\t\n4\t参照なし\t\t003\tPC-D\t\t\n5\t元表キー空欄\t\t\tPC-E\t\t\n6\t一致\t4\t1\tPC-F\t新潟\t"));
+  EXPECT_EQ(out[2],QStringLiteral("元データ行\t照合状態\tID\t端末\n3\t参照キー重複\t002\tPC-C\n4\t参照なし\t003\tPC-D\n5\t元表キー空欄\t\tPC-E"));
+  EXPECT_EQ(out[3],QStringLiteral("参照元行\t拠点\tID\t担当\n5\t札幌\t004\tD"));
+  EXPECT_EQ(out[4],QStringLiteral("参照元行\t照合状態\t拠点\tID\t担当\n2\t参照キー重複\t大阪\t002\tB\n3\t参照キー重複\t京都\t002\tC\n6\t参照キー空欄\t静岡\t\tE"));
+  EXPECT_TRUE(IsLocalRule("reference-table-join"));
+  EXPECT_TRUE(AssistantTaskMatches("reference-table-join","参照表から列を追加","Excel XLOOKUP",4));
+  for(const auto& invalid:QStringList{
+    "照合列：ID\n【元表】\nID\t端末\n001\tA\n【参照表】\nX\t担当\n001\tB",
+    "照合列：ID\n【元表】\nID\t端末\n001\tA\n【参照表】\nID\tID\n001\tB",
+    "照合列：ID\n【元表】\nID\t端末\n001\tA\n【参照表】\nID\t担当\n001\t＝１",
+    "照合列：ID\n【元表】\nID\t参照：担当\n001\tA\n【参照表】\nID\t担当\n001\tB",
+    "照合列：ID\n【元表】\nID\t端末\n001\tA\n【参照表】\nID\t担当\n001\tパスワード"}){
+    EXPECT_TRUE(Suggestions("reference-table-join",invalid).isEmpty());
+  }
+  const auto empty=Suggestions("reference-table-join",QStringLiteral("照合列：ID\n【元表】\nID\t端末\n001\tA\n【参照表】\nID\t担当"));
+  ASSERT_EQ(empty.size(),5);
+  EXPECT_TRUE(empty[1].endsWith(QStringLiteral("1\t参照なし\t\t001\tA\t")));
+}
+
+TEST(DraftTest, WorkInputTemplatesContainOnlyExplicitBlankFieldsAndSectionMarkers) {
+  using structured_notes::StructuredMemoTemplate;
+  EXPECT_EQ(*StructuredMemoTemplate("table-value-audit"),"集計列：\n");
+  EXPECT_EQ(*StructuredMemoTemplate("table-compare"),"照合列：\n【前回】\n\n【今回】\n");
+  EXPECT_EQ(*StructuredMemoTemplate("reference-table-join"),"照合列：\n【元表】\n\n【参照表】\n");
+  for(const auto task:{"task-compare","verification-compare"})
+    EXPECT_EQ(*StructuredMemoTemplate(task),"【前回】\n\n【今回】\n");
+  EXPECT_TRUE(StructuredMemoTemplate("task-scope")->starts_with("抽出担当：\n課題："));
+  EXPECT_EQ(StructuredMemoTemplate("task-progress"),StructuredMemoTemplate("task-register"));
+  for(const auto task:{"task-reference-date","task-deadline-extract"})
+    EXPECT_TRUE(StructuredMemoTemplate(task)->starts_with("基準日：\n課題："));
+  EXPECT_TRUE(StructuredMemoTemplate("verification-extract")->starts_with("抽出対象：\n検証項目："));
+  for(const auto task:{"verification-target","verification-handoff"})
+    EXPECT_EQ(StructuredMemoTemplate(task),StructuredMemoTemplate("verification-register"));
+  for(const auto task:{"table-value-audit","table-compare","reference-table-join","task-compare","task-scope","task-progress","task-reference-date","task-deadline-extract","verification-compare","verification-extract","verification-target","verification-handoff"}){
+    const auto value=StructuredMemoTemplate(task);
+    ASSERT_TRUE(value);
+    EXPECT_TRUE(Suggestions(task,QString::fromUtf8(value->data(),value->size())).isEmpty());
+  }
+  EXPECT_FALSE(StructuredMemoTemplate("proof"));
+  EXPECT_FALSE(StructuredMemoTemplate("ollama-summary"));
+}
+
 TEST(DraftTest, ExplicitRequestVariants) {
   const auto options = Suggestions("request", "確認お願いします。");
   ASSERT_EQ(options.size(), 3);

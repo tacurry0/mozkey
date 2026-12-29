@@ -307,6 +307,22 @@ class CollapsedCaseWitness {
   virtual bool Confirms(std::string_view reading,std::string_view surface,
                         CollapsedCaseRole role) const=0;
 };
+// Exact unfinished productive action prediction following the latest
+// independently witnessed native noun+case boundary. Preserve the earlier
+// native text and unchanged action spelling, never preview or infer a typo.
+std::optional<Suggestion> PredictNativeActionCompletion(
+    std::string_view typed,std::string_view native,const StemDictionary& dictionary);
+std::optional<Suggestion> PredictNativeCaseCompletion(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
+    const CollapsedCaseWitness& witness);
+// Mixed prefix must already have an independent exact native/catalog
+// witness. Offsets must coincide with the actual final mixed unit.
+std::optional<Suggestion> PredictMixedWorkCompletion(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,size_t mixed_key,size_t mixed_value,
+    bool technical_head_verified,const StemDictionary& dictionary,
+    const CollapsedCaseWitness& witness);
 // Only identical complete noun+particle repetitions with independent
 // exact noun, particle, and predicate witnesses.
 std::optional<Suggestion> RepairCollapsedRepeatedCasePhrase(

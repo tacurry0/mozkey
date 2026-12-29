@@ -1335,6 +1335,57 @@ bool MistypedCompletionPrefix(View typed,View full){
   }
   return false;
 }
+struct ProductiveWorkPrediction {
+  bool witnessed=false,conflict=false;
+  std::optional<std::string> value;
+  std::string native_head,typed_tail;
+};
+ProductiveWorkPrediction ExactProductiveWorkPrediction(View key,LookupBudget& lookup){
+  // Exact, sufficiently specific unfinished action grammar is a prediction,
+  // not a reading repair. Search all endings for each possible stem split;
+  // do not decide between possible tense, negation, politeness or next
+  // actions. An already complete reading or a second matching full ending
+  // vetoes a completion, even if one continuation would be shorter.
+  ProductiveWorkPrediction result;
+  auto exact_action=[&](View action,View honorific){
+    for(size_t head=3*kKana;head<=9*kKana&&action.size()>=head+6*kKana;head+=kKana){
+      const View typed=action.substr(head);
+      std::optional<Pair> continuation;
+      bool complete=false,conflict=false;
+      auto consider=[&](const Pair& p){
+        const bool short_honorific=p.key.starts_with("いただ")||p.key.starts_with("くださ");
+        if(short_honorific!=!honorific.empty()||!p.key.starts_with(typed))return;
+        if(p.key==typed){complete=true;return;}
+        if(continuation&&(continuation->key!=p.key||continuation->surface!=p.surface))conflict=true;
+        else continuation=p;
+      };
+      for(const auto& p:kEndings)consider(p);
+      for(const auto& p:kLongAuxiliaryEndings)consider(p);
+      if(!complete&&!continuation)continue;
+      // Consult the system dictionary only after an exact grammar prefix.
+      const auto* stem=lookup.Get(action.substr(0,head));
+      if(!stem||!stem->known)continue;
+      result.witnessed=true;
+      if(complete||conflict||!continuation||stem->surface.empty()||stem->cost>4200||
+         continuation->key.size()<typed.size()+2*kKana||
+         continuation->key.size()>typed.size()+8*kKana){
+        result.conflict=true;continue;
+      }
+      std::string native_head(honorific);native_head+=stem->surface;
+      std::string value=native_head+std::string(continuation->surface);
+      if(result.value&&(*result.value!=value||result.native_head!=native_head||result.typed_tail!=typed))
+        result.conflict=true;
+      else{
+        result.value=std::move(value);result.native_head=std::move(native_head);
+        result.typed_tail=std::string(typed);
+      }
+    }
+  };
+  exact_action(key,{});
+  if(key.starts_with("ご")&&key.size()>=10*kKana)
+    exact_action(key.substr(kKana),"ご");
+  return result;
+}
 std::optional<Suggestion> CompleteWorkPrefix(View key,LookupBudget& lookup){
   if(key.size()<4*kKana||key.size()>144)return std::nullopt;
   // Prefer a unique, exact prefix of a newly supported standard phrase.
@@ -1364,6 +1415,11 @@ std::optional<Suggestion> CompleteWorkPrefix(View key,LookupBudget& lookup){
   for(const auto& p:kExpressions)fixed(p);
   for(const auto& p:kWorkPredictionPhrases)fixed(p);
   if(protected_prefix||ambiguous)return std::nullopt;
+  auto productive=ExactProductiveWorkPrediction(key,lookup);
+  if(productive.witnessed){
+    if(productive.conflict||!productive.value||(answer&&*answer!=*productive.value))return std::nullopt;
+    return Suggestion{Kind::kCompletion,std::move(*productive.value)};
+  }
   // A productive request/plan uses an unchanged dictionary-validated
   // work noun. Only the *unfinished* grammar tail can be corrected.
   // Keep all exact prefix alternatives protected and never choose between
@@ -4862,6 +4918,130 @@ std::optional<NativeClauseRepair> RepairLongNativeObjectTail(
   if(!result||result->kind!=Kind::kReading||!result->after_object||
      result->value==native_action||result->value.empty())return std::nullopt;
   return NativeClauseRepair{target,result->value};
+}
+
+// Exact native prediction after an already proven technical case marker.
+// The caller must verify the earlier technical term and particle separately.
+std::optional<Suggestion> PredictNativeActionCompletion(View typed,View native,
+    const StemDictionary& dictionary){
+  if(!IsKana(typed)||native.empty()||native.size()>kShortClauseSurfaceBytes)
+    return std::nullopt;
+  LookupBudget lookup(dictionary);
+  auto result=ExactProductiveWorkPrediction(typed,lookup);
+  if(!result.witnessed||result.conflict||!result.value||
+     !native.starts_with(result.native_head)||
+     (native!=result.native_head+result.typed_tail&&!result.value->starts_with(native))||
+     *result.value==native||result.value->size()>kShortClauseSurfaceBytes)
+    return std::nullopt;
+  return Suggestion{Kind::kCompletion,std::move(*result.value)};
+}
+
+std::optional<Suggestion> PredictNativeCaseCompletion(View typed,View native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
+    const CollapsedCaseWitness& witness){
+  if(units.size()<2||units.size()>kShortClauseUnits||typed.size()>kShortClauseReadingBytes||
+     native.empty()||native.size()>kShortClauseSurfaceBytes||!IsKana(typed))return std::nullopt;
+  size_t ka=0,va=0;
+  std::array<size_t,kShortClauseUnits> key_ends{},value_ends{};
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||!IsKana(u.reading)||u.surface.empty()||
+       u.reading.size()>typed.size()-ka||u.surface.size()>native.size()-va||
+       typed.substr(ka,u.reading.size())!=u.reading||native.substr(va,u.surface.size())!=u.surface||
+       !u.reading.starts_with(u.content_reading)||!u.surface.starts_with(u.content_surface)||
+       u.content_reading.empty()!=u.content_surface.empty()||
+       (u.content_reading.empty()&&u.reading!=u.surface))return std::nullopt;
+    ka+=u.reading.size();va+=u.surface.size();key_ends[i]=ka;value_ends[i]=va;
+  }
+  if(ka!=typed.size()||va!=native.size())return std::nullopt;
+  const auto nominal_shape=[](const CollapsedGrammarUnit& u){
+    return u.content_reading.size()>=2*kKana&&u.content_reading.size()<=9*kKana&&
+      IsKana(u.content_reading)&&u.content_reading!=u.content_surface&&
+      IsActionSurface(u.content_surface);
+  };
+  struct Boundary {size_t end;View noun,surface,marker;};
+  std::optional<Boundary> boundary;
+  for(size_t i=0;i+1<units.size();++i){
+    const auto& u=units[i];
+    for(View marker:{"を","に","へ","で","と","は","が","も"}){
+      if(nominal_shape(u)&&u.reading.substr(u.content_reading.size())==marker&&
+         u.surface.substr(u.content_surface.size())==marker)
+        boundary=Boundary{i,u.content_reading,u.content_surface,marker};
+      else if(i>0&&u.reading==marker&&u.surface==marker&&
+              (u.content_reading.empty()||(u.content_reading==marker&&u.content_surface==marker))){
+        const auto& prev=units[i-1];
+        if(nominal_shape(prev)&&prev.reading==prev.content_reading&&prev.surface==prev.content_surface)
+          boundary=Boundary{i,prev.content_reading,prev.content_surface,marker};
+      }
+    }
+  }
+  if(!boundary)return std::nullopt;
+  const size_t key=key_ends[boundary->end],value=value_ends[boundary->end];
+  const auto tail=typed.substr(key),native_tail=native.substr(value);
+  // No guessed boundary if the latest actual nominal/particle pairing is
+  // not independently confirmed. Do not fall back to an earlier object.
+  if(!witness.Confirms(boundary->noun,boundary->surface,CollapsedCaseRole::kNominal)||
+     !witness.Confirms(boundary->marker,boundary->marker,CollapsedCaseRole::kParticle))return std::nullopt;
+  LookupBudget lookup(dictionary);
+  auto result=ExactProductiveWorkPrediction(tail,lookup);
+  if(!result.witnessed||result.conflict||!result.value||
+     !native_tail.starts_with(result.native_head))return std::nullopt;
+  // Native action spelling must corroborate the dictionary result. Either
+  // its whole typed grammar tail is still raw kana, or the existing native
+  // surface is an exact prefix of the complete predicted surface.
+  if(native_tail!=result.native_head+result.typed_tail&&!result.value->starts_with(native_tail))
+    return std::nullopt;
+  std::string completed(native.substr(0,value));completed+=*result.value;
+  if(completed==native||completed.size()>kShortClauseSurfaceBytes)return std::nullopt;
+  return Suggestion{Kind::kCompletion,std::move(completed)};
+}
+
+// All units/technical spelling have been validated by the caller's exact
+// catalog witness. Restrict the completion to a witnessed suffix; the
+// mixed prefix is reproduced byte for byte, not converted a second time.
+std::optional<Suggestion> PredictMixedWorkCompletion(View typed,View native,
+    std::span<const CollapsedGrammarUnit> units,size_t mixed_key,size_t mixed_value,
+    bool technical_head_verified,const StemDictionary& dictionary,
+    const CollapsedCaseWitness& witness){
+  if(units.size()<2||units.size()>kShortClauseUnits||typed.size()>kShortClauseReadingBytes||
+     native.size()>kShortClauseSurfaceBytes||!mixed_key||!mixed_value||
+     mixed_key>=typed.size()||mixed_value>=native.size())return std::nullopt;
+  size_t ka=0,va=0,start=0;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||u.surface.empty()||
+       u.reading.size()>typed.size()-ka||u.surface.size()>native.size()-va||
+       typed.substr(ka,u.reading.size())!=u.reading||native.substr(va,u.surface.size())!=u.surface||
+       !u.reading.starts_with(u.content_reading)||!u.surface.starts_with(u.content_surface)||
+       u.content_reading.empty()!=u.content_surface.empty())return std::nullopt;
+    ka+=u.reading.size();va+=u.surface.size();
+    if(ka==mixed_key&&va==mixed_value)start=i+1;
+  }
+  if(ka!=typed.size()||va!=native.size()||start==0||start>=units.size())return std::nullopt;
+  ka=mixed_key;va=mixed_value;
+  auto completion=PredictNativeCaseCompletion(typed.substr(ka),native.substr(va),
+      units.subspan(start),dictionary,witness);
+  if(!completion){
+    if(!technical_head_verified)return std::nullopt;
+    const auto& term=units[start-1];
+    auto marker=term.reading.substr(term.content_reading.size());
+    if(marker!=term.surface.substr(term.content_surface.size()))return std::nullopt;
+    if(marker.empty()){
+      const auto& next=units[start];
+      if(next.reading!=next.surface||
+         (!next.content_reading.empty()&&(next.reading!=next.content_reading||next.surface!=next.content_surface)))
+        return std::nullopt;
+      marker=next.reading;ka+=next.reading.size();va+=next.surface.size();
+    }
+    constexpr View cases[]={"を","に","へ","で","と","は","が","も"};
+    if(std::find(std::begin(cases),std::end(cases),marker)==std::end(cases)||
+       !witness.Confirms(marker,marker,CollapsedCaseRole::kParticle))return std::nullopt;
+    completion=PredictNativeActionCompletion(typed.substr(ka),native.substr(va),dictionary);
+  }
+  if(!completion||completion->kind!=Kind::kCompletion)return std::nullopt;
+  std::string full(native.substr(0,va));full+=completion->value;
+  if(full==native||full.size()>kShortClauseSurfaceBytes)return std::nullopt;
+  return Suggestion{Kind::kCompletion,std::move(full)};
 }
 
 std::optional<Suggestion> RepairCollapsedRepeatedAction(View typed,View native,
