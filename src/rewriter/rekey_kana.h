@@ -357,7 +357,8 @@ std::optional<Suggestion> RepairCollapsedDuplicateConnective(
 // final auxiliary, preserving all prior native text and meaning.
 std::optional<Suggestion> RepairNativeProceduralTail(
     std::string_view typed,std::string_view native,
-    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary);
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
+    const CollapsedCaseWitness* witness=nullptr,bool allow_reversible_preview=false);
 // Compare the independently witnessed duplicate repairs over a full
 // native multi-segment window. All output is explicit; conflicting repairs
 // are declined rather than picking one.

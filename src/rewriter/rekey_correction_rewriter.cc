@@ -287,9 +287,16 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
       auto connective=rekey::RepairCollapsedDuplicateConnective(reading.substr(k),native_suffix,suffix_units,cases);
       if(duplicate&&connective&&duplicate->value!=connective->value)return std::nullopt;
       if(!duplicate)duplicate=std::move(connective);
-      auto procedural=rekey::RepairNativeProceduralTail(reading.substr(k),native_suffix,suffix_units,stems);
+      const bool ordinary_preview=!mixed_prefix.first&&!mixed_prefix.second&&
+          Util::GetScriptType(reading)==Util::HIRAGANA;
+      auto procedural=rekey::RepairNativeProceduralTail(reading.substr(k),native_suffix,suffix_units,stems,&cases,ordinary_preview);
       if(duplicate&&procedural&&duplicate->value!=procedural->value)return std::nullopt;
       if(!duplicate)duplicate=std::move(procedural);
+      else if(procedural&&(!procedural->reversible_live_preview||
+          duplicate->live_preview_required_prefix!=procedural->live_preview_required_prefix)){
+        duplicate->reversible_live_preview=false;
+        duplicate->live_preview_required_prefix.clear();
+      }
       if(duplicate&&v+duplicate->value.size()<=rekey::kShortClauseSurfaceBytes){
         duplicate->value=std::string(top.value.substr(0,v))+duplicate->value;
         return duplicate;

@@ -7,6 +7,191 @@
 
 namespace mozc::gui::assist {
 namespace {
+TEST(DraftTest, MultiSnapshotTraceThreePointsWithDuplicatesAndMissing) {
+ const auto input=QStringLiteral("キー列：ID\t拠点\n追跡列：状態\t版\n【時点：朝】\nID\t拠点\t状態\t版\t備考\n001\tA\t未対応\t01\tx\n01\tA\t\t2\ty\n002\tA\tNG\t1\tz\n003\tA\tOK\t1\ta\n003\tA\tNG\t1\tb\n\tA\tOK\t1\t保留\n【時点：昼】\nID\t拠点\t状態\t版\t備考\n001\tA\t完了\t01\t変更\n01\tA\t\t2\ty\n002\tB\tNG\t1\tx\n003\tA\tOK\t1\t一意\n【時点：晩】\nID\t拠点\t状態\t版\t備考\n001\tA\t完了\t01\t備考だけ違う\n002\tA\tNG\t1\t再記録\n003\tA\tOK\t1\tx\n003\tA\tOK\t1\tx\n004\tB\t\t3\t新しい行");
+ const auto r=Suggestions("table-snapshot-history",input);ASSERT_EQ(r.size(),7);
+ EXPECT_TRUE(r[0].contains("時点 3件 / 元行 15行 / 一意参照できる元行 10行 / 保留元行 5行 / 全時点の異なる非空キー 6件"));
+ EXPECT_TRUE(r[0].contains("時点×キーの未収録 6件 / 重複保留 2件"));
+ EXPECT_TRUE(r[1].contains("001\tA\t一意\t未対応\t01\t一意\t完了\t01\t一意\t完了\t01"));
+ EXPECT_TRUE(r[1].contains("01\tA\t一意\t\t2\t一意\t\t2\t未収録\t\t"));
+ EXPECT_TRUE(r[1].contains("003\tA\t重複保留\t\t\t一意\tOK\t1\t重複保留\t\t"));
+ EXPECT_TRUE(r[2].contains("001\tA\t朝\t昼\t追跡値変化\t未対応\t完了\t01\t01"));
+ EXPECT_TRUE(r[3].contains("001\tA\t昼\t晩\t追跡値一致\t完了\t完了\t01\t01"));
+ EXPECT_TRUE(r[3].contains("002\tA\t昼\t晩\t今回収録\t\tNG\t\t1"));
+ EXPECT_TRUE(r[3].contains("01\tA\t昼\t晩\t今回未収録\t\t\t2\t"));
+ EXPECT_TRUE(r[3].contains("003\tA\t昼\t晩\t判定保留\tOK\t\t1\t"));
+ EXPECT_EQ(r[4].count(QChar('\n')),15);EXPECT_EQ(r[5].count(QChar('\n')),5);
+ EXPECT_TRUE(r[5].contains("朝\t6\tキー空欄\t\tA\tOK\t1\t保留"));
+ EXPECT_TRUE(r[6].contains("朝\t6\t3\t2\t1\t3\n昼\t4\t4\t0\t0\t4\n晩\t5\t3\t2\t0\t3"));
+ EXPECT_TRUE(IsLocalRule("table-snapshot-history"));
+ EXPECT_TRUE(AssistantTaskMatches("table-snapshot-history","台帳履歴","複数時点 経過",1));
+ auto tpl=structured_notes::StructuredMemoTemplate("table-snapshot-history");ASSERT_TRUE(tpl);
+ EXPECT_EQ(*tpl,"キー列：\n追跡列：\n【時点：】\n【時点：】\n【時点：】\n");
+}
+TEST(DraftTest, MultiSnapshotHandlesExplicitEmptyAndRejectsAmbiguity) {
+ const auto input=QStringLiteral("キー列:ID\n追跡列:状態\n【時点：A】\nID\t状態\n001\t\n【時点：B】\nID\t状態\n【時点：C】\nID\t状態\n01\tOK");
+ const auto r=Suggestions("table-snapshot-history",input);ASSERT_EQ(r.size(),7);
+ EXPECT_TRUE(r[1].contains("001\t一意\t\t未収録\t\t未収録\t"));
+ EXPECT_TRUE(r[1].contains("01\t未収録\t\t未収録\t\t一意\tOK"));
+ EXPECT_TRUE(r[6].contains("B\t0\t0\t0\t0\t0"));
+ const auto all_empty=Suggestions("table-snapshot-history",QStringLiteral("キー列：ID\n追跡列：状態\n【時点：A】\nID\t状態\n【時点：B】\nID\t状態\n【時点：C】\nID\t状態"));
+ ASSERT_EQ(all_empty.size(),7);EXPECT_TRUE(all_empty[0].contains("元行 0行"));
+ for(const auto& bad:{QString(input).replace("【時点：C】","【時点：A】"),QString(input).replace("キー列:ID","キー列:不明"),
+    QString(input).replace("追跡列:状態","追跡列:ID"),QString(input).replace("追跡列:状態","追跡列:状態\t状態"),
+    QString(input).replace("ID\t状態\n01\tOK","状態\tID\nOK\t01"),QString(input).replace("01\tOK","01\t＝1+1"),
+    QString(input).replace("01\tOK","01\tpassword"),QString(input).replace("01\tOK","01\t\"OK\""),
+    QString(input).replace("【時点：B】\nID\t状態\n",""),QString(input).replace("【時点：B】","【時点：】"),QString(input).replace("【時点：B】","【時点：﹦1+1】")})
+   EXPECT_TRUE(Suggestions("table-snapshot-history",bad).isEmpty())<<bad.toStdString();
+}
+TEST(DraftTest, TableIpv4RangesPreserveExactRowsAndAllOverlaps) {
+  const auto input=QStringLiteral("IP列：IP\n範囲：本社\t192.0.2.0/24\n範囲：一部\t192.0.2.128/25\n範囲：個別\t198.51.100.5/32\n【表】\nID\tIP\n001\t192.0.2.0\n002\t192.0.2.127\n003\t192.0.2.128\n004\t192.0.2.255\n005\t198.51.100.5\n006\t198.51.100.6\n007\t\n008\t192.0.02.1\n009\t256.0.0.1\n003\t192.0.2.128");
+  const auto r=Suggestions("table-ipv4-ranges",input);ASSERT_EQ(r.size(),7);
+  EXPECT_TRUE(r[0].contains("入力 10行 / 単一範囲 3行 / 複数範囲 3行 / 範囲外 1行 / 判定保留 3行"));
+  EXPECT_EQ(r[1],QStringLiteral("ID\tIP\n001\t192.0.2.0\n002\t192.0.2.127\n005\t198.51.100.5"));
+  EXPECT_EQ(r[2],QStringLiteral("ID\tIP\n003\t192.0.2.128\n004\t192.0.2.255\n003\t192.0.2.128"));
+  EXPECT_EQ(r[3],QStringLiteral("ID\tIP\n006\t198.51.100.6"));
+  EXPECT_EQ(r[4],QStringLiteral("ID\tIP\n007\t\n008\t192.0.02.1\n009\t256.0.0.1"));
+  EXPECT_TRUE(r[5].contains("3\t192.0.2.128\t複数\t1\t本社\t192.0.2.0/24\n3\t192.0.2.128\t複数\t2\t一部\t192.0.2.128/25"));
+  EXPECT_TRUE(r[5].contains("7\t\t空欄\t\t\t"));
+  EXPECT_EQ(r[6],QStringLiteral("範囲番号\t範囲名\tCIDR\t一致行数\n1\t本社\t192.0.2.0/24\t5\n2\t一部\t192.0.2.128/25\t3\n3\t個別\t198.51.100.5/32\t1"));
+  EXPECT_TRUE(IsLocalRule("table-ipv4-ranges"));
+  EXPECT_TRUE(AssistantTaskMatches("table-ipv4-ranges","IPv4台帳","CIDR セグメント",1));
+  auto tpl=structured_notes::StructuredMemoTemplate("table-ipv4-ranges");ASSERT_TRUE(tpl);
+  EXPECT_EQ(*tpl,"IP列：\n範囲：\t\n【表】\n");
+}
+TEST(DraftTest, TableIpv4BoundaryAndRejectsAmbiguousRanges) {
+  const auto input=QStringLiteral("IP列:IP\n範囲:全範囲\t0.0.0.0/0\n範囲:終端\t255.255.255.255/32\n範囲:小範囲\t198.51.100.0/31\n【表】\nID\tIP\n01\t0.0.0.0\n02\t255.255.255.255\n03\t198.51.100.0\n04\t198.51.100.1\n05\t198.51.100.2\n06\t192.0.2.1:80\n07\t2001:db8::1\n08\t192.0.2.1/32\n09\t１９２.0.2.1");
+  const auto r=Suggestions("table-ipv4-ranges",input);ASSERT_EQ(r.size(),7);
+  EXPECT_TRUE(r[0].contains("単一範囲 2行 / 複数範囲 3行 / 範囲外 0行 / 判定保留 4行"));
+  EXPECT_TRUE(r[2].contains("03\t198.51.100.0\n04\t198.51.100.1"));
+  EXPECT_TRUE(r[6].contains("1\t全範囲\t0.0.0.0/0\t5"));
+  for(const auto& bad:{QString(input).replace("0.0.0.0/0","0.0.0.1/0"),QString(input).replace("198.51.100.0/31","198.51.100.1/31"),
+    QString(input).replace("0.0.0.0/0","0.0.0.0/33"),QString(input).replace("0.0.0.0/0","0.0.0.0/00"),
+    QString(input).replace("0.0.0.0/0","0.0.0.0/0/1"),QString(input).replace("0.0.0.0/0","0.00.0.0/0"),
+    QString(input).replace("IP列:IP","IP列:不明"),QString(input).replace("範囲:終端","範囲:全範囲"),
+    QString(input).replace("ID\tIP","IP\tIP"),QString(input).replace("01\t0.0.0.0","＝1+1\t0.0.0.0"),
+    QString(input).replace("01\t0.0.0.0","01\tpassword")})
+    EXPECT_TRUE(Suggestions("table-ipv4-ranges",bad).isEmpty())<<bad.toStdString();
+}
+TEST(DraftTest, TableSortSelectStableMultiKeyAndOriginalRowMapping) {
+  const auto input=QStringLiteral("出力列：ID\t備考\t容量\n並べ替え：日時\t日時\t昇順\n並べ替え：容量\t数値\t降順\n並べ替え：ID\t文字\t昇順\n【表】\n日時\tID\t容量\t備考\n2026-12-21 10:00\t001\t1.25\tA\n2026-12-21 10:00:00\t01\t2.0\tB\n2026/12/21 10:00\t001\t2.000\tC\n2026/12/21 10:00\t001\t2.000\tD\n2026-12-20 23:59:59\t0001\t0\tE\n2026-02-29 00:00\t001\t5\tF\n2026-12-21 10:01\t001\t\tG\n\t001\t1GB\tH\n2026-12-21 10:02:00\t001\t1\t");
+  const auto r=Suggestions("table-sort-select",input);ASSERT_EQ(r.size(),6);
+  EXPECT_TRUE(r[0].contains("入力 9行 / 並べ替え 6行 / 保留 3行 / 出力 3列"));
+  EXPECT_TRUE(r[0].contains("日時分精度を含む有効行 3行"));
+  EXPECT_EQ(r[1],QStringLiteral("ID\t備考\t容量\n0001\tE\t0\n001\tC\t2.000\n001\tD\t2.000\n01\tB\t2.0\n001\tA\t1.25\n001\t\t1"));
+  EXPECT_TRUE(r[2].contains("2026/12/21 10:00\t001\t2.000\tC\n2026/12/21 10:00\t001\t2.000\tD"));
+  EXPECT_EQ(r[4],QStringLiteral("出力データ行\t元データ行\n1\t5\n2\t3\n3\t4\n4\t2\n5\t1\n6\t9"));
+  EXPECT_EQ(r[3].count(QChar('\n')),3);EXPECT_EQ(r[5].count(QChar('\n')),4);
+  EXPECT_TRUE(r[5].contains("6\t1\t日時\t日時形式対象外"));
+  EXPECT_TRUE(r[5].contains("7\t2\t容量\t空欄"));
+  EXPECT_TRUE(r[5].contains("8\t1\t日時\t空欄\n8\t2\t容量\t数値形式対象外"));
+  EXPECT_TRUE(IsLocalRule("table-sort-select"));EXPECT_TRUE(AssistantTaskMatches("table-sort-select","列選択","Excel ソート 日時",1));
+  auto tpl=structured_notes::StructuredMemoTemplate("table-sort-select");ASSERT_TRUE(tpl);
+  EXPECT_EQ(*tpl,"出力列：\n並べ替え：\t文字\t昇順\n【表】\n");
+}
+TEST(DraftTest, TableSortSelectTextExactAndUnsafeScopesRejected) {
+  const auto input=QStringLiteral("出力列:ID\n並べ替え:ID\t文字\t昇順\n【表】\nID\t備考\n01\tA\n1\tB\n０１\tC\n01 \tD\nA01\tE\na01\tF\n\tG\n01\tH");
+  const auto r=Suggestions("table-sort-select",input);ASSERT_EQ(r.size(),6);
+  EXPECT_EQ(r[1],QStringLiteral("ID\n01\n01\n01 \n1\nA01\na01\n０１"));
+  EXPECT_EQ(r[4],QStringLiteral("出力データ行\t元データ行\n1\t1\n2\t8\n3\t4\n4\t2\n5\t5\n6\t6\n7\t3"));
+  EXPECT_TRUE(r[5].contains("7\t1\tID\t空欄"));
+  for(const auto& bad:{QString(input).replace("出力列:ID","出力列:ID\tID"),QString(input).replace("出力列:ID","出力列:欠損"),
+    QString(input).replace("文字","不明"),QString(input).replace("昇順","不明"),QString(input).replace("【表】","【別表】"),
+    QString(input).replace("ID\t備考","ID\tID"),QString(input).replace("01\tA","＝1+1\tA"),
+    QString(input).replace("01\tA","01\tpassword"),QString(input).replace("01\tA","01\t\"A\""),
+    QString(input).replace("並べ替え:ID\t文字\t昇順","並べ替え:ID\t文字\t昇順\n並べ替え:ID\t数値\t降順")})
+    EXPECT_TRUE(Suggestions("table-sort-select",bad).isEmpty())<<bad.toStdString();
+  const auto all_held=Suggestions("table-sort-select",QStringLiteral("出力列：ID\n並べ替え：日時\t日時\t降順\n【表】\nID\t日時\n001\t不明"));
+  ASSERT_EQ(all_held.size(),6);EXPECT_EQ(all_held[1],QStringLiteral("ID"));EXPECT_TRUE(all_held[5].contains("日時形式対象外"));
+}
+TEST(DraftTest, TableFilterThreeValuedAndPreservesOriginalRows) {
+  const auto input=QStringLiteral("条件結合：すべて\n条件：拠点\t一致\t本社\n条件：状態\t含む\t完了\n条件：容量\t数値以上\t1.25\n【表】\nID\t拠点\t状態\t容量\n001\t本社\t完了\t1.250\n001\t本社\t未対応\t1.25\n01\t本社\t完了\t\n０１\t本社\t完了\t1GB\n1\t辰巳\t完了\t1.25\n002\t本社\t完了\t0\n003\t本社\t不明\t2\n001\t本社\t完了\t1.250");
+  const auto result=Suggestions("table-filter",input);
+  ASSERT_EQ(result.size(),6);
+  EXPECT_TRUE(result[0].contains("入力 8行 / 該当 2行 / 非該当 4行 / 判定保留 2行"));
+  EXPECT_EQ(result[1],QStringLiteral("ID\t拠点\t状態\t容量\n001\t本社\t完了\t1.250\n001\t本社\t完了\t1.250"));
+  EXPECT_EQ(result[2],QStringLiteral("ID\t拠点\t状態\t容量\n001\t本社\t未対応\t1.25\n1\t辰巳\t完了\t1.25\n002\t本社\t完了\t0\n003\t本社\t不明\t2"));
+  EXPECT_EQ(result[3],QStringLiteral("ID\t拠点\t状態\t容量\n01\t本社\t完了\t\n０１\t本社\t完了\t1GB"));
+  EXPECT_TRUE(result[4].contains("3\t判定保留\t一致\t一致\t判定保留"));
+  EXPECT_TRUE(result[4].contains("5\t不一致\t不一致\t一致\t一致"));
+  EXPECT_TRUE(result[5].contains("3\t容量\t数値以上\t1.25\t5\t1\t2"));
+  EXPECT_EQ(result[4].count(QChar('\n')),8);
+  EXPECT_EQ(result[5].count(QChar('\n')),3);
+  EXPECT_TRUE(IsLocalRule("table-filter"));
+  EXPECT_TRUE(AssistantTaskMatches("table-filter","行を抽出","Excel フィルター 空欄",1));
+  EXPECT_FALSE(AssistantTaskMatches("table-filter","行を抽出","Excel",3));
+  auto tpl=structured_notes::StructuredMemoTemplate("table-filter");ASSERT_TRUE(tpl);
+  EXPECT_EQ(*tpl,"条件結合：すべて\n条件：\t一致\t\n【表】\n");
+}
+TEST(DraftTest, TableFilterOrShortCircuitPreservesUnknownAndExactStrings) {
+  const auto input=QStringLiteral("条件結合:いずれか\n条件:ID\t一致\t01\n条件:量\t数値未満\t1\n【表】\nID\t量\n01\t\n1\t0\n０１\t1.000\nA01\t1GB\n01 \t\n01\t2\n1\t1");
+  const auto result=Suggestions("table-filter",input);
+  ASSERT_EQ(result.size(),6);
+  EXPECT_TRUE(result[0].contains("入力 7行 / 該当 3行 / 非該当 2行 / 判定保留 2行"));
+  EXPECT_EQ(result[1],QStringLiteral("ID\t量\n01\t\n1\t0\n01\t2"));
+  EXPECT_EQ(result[2],QStringLiteral("ID\t量\n０１\t1.000\n1\t1"));
+  EXPECT_EQ(result[3],QStringLiteral("ID\t量\nA01\t1GB\n01 \t"));
+  auto and_input=input;and_input.replace("いずれか","すべて");
+  auto and_result=Suggestions("table-filter",and_input);ASSERT_EQ(and_result.size(),6);
+  EXPECT_TRUE(and_result[0].contains("入力 7行 / 該当 0行 / 非該当 6行 / 判定保留 1行"));
+  const QString text=QStringLiteral("条件結合：すべて\n条件：状態\t入力あり\n条件：状態\t含まない\tNG\n条件：ID\t先頭\tPC-\n条件：ID\t末尾\t01\n条件：状態\t不一致\tok\n【表】\nID\t状態\nPC-01\tOK\nPC-01\tok\nPC-01\tNG\nPC-001\tOK\nPC-01\t\npc-01\tOK");
+  const auto r=Suggestions("table-filter",text);ASSERT_EQ(r.size(),6);
+  EXPECT_EQ(r[1],QStringLiteral("ID\t状態\nPC-01\tOK\nPC-001\tOK"));
+  const auto empty=Suggestions("table-filter",QStringLiteral("条件結合：すべて\n条件：状態\t空欄\n【表】\nID\t状態\n001\t\n002\tOK"));
+  ASSERT_EQ(empty.size(),6);EXPECT_EQ(empty[1],QStringLiteral("ID\t状態\n001\t"));
+  const auto eq=Suggestions("table-filter",QStringLiteral("条件結合：すべて\n条件：量\t数値一致\t0\n【表】\nID\t量\n001\t0.000\n002\t\n003\t1e0"));
+  ASSERT_EQ(eq.size(),6);EXPECT_TRUE(eq[0].contains("該当 1行 / 非該当 0行 / 判定保留 2行"));
+}
+TEST(DraftTest, TableFilterRejectsAmbiguousScopeAndUnsafeInput) {
+  const auto input=QStringLiteral("条件結合：すべて\n条件：ID\t一致\t001\n【表】\nID\t状態\n001\t完了");
+  ASSERT_EQ(Suggestions("table-filter",input).size(),6);
+  for(const auto& bad: {QString(input).replace("すべて","任意"),QString(input).replace("条件：ID","条件：存在なし"),
+    QString(input).replace("一致","正規表現"),QString(input).replace("一致\t001","空欄\t001"),
+    QString(input).replace("一致\t001","数値以上\t1,000"),QString(input).replace("【表】","【別表】"),
+    QString(input).replace("ID\t状態","ID\tID"),QString(input).replace("完了","＝1+1"),
+    QString(input).replace("完了","password"),QString(input).replace("完了","\"quoted\""),
+    QString(input).replace("001\t完了","001\textra\t完了"),
+    QString(input).replace("条件：ID\t一致\t001","条件：ID\t一致\t001\n条件：ID\t一致\t001")})
+    EXPECT_TRUE(Suggestions("table-filter",bad).isEmpty())<<bad.toStdString();
+}
+TEST(DraftTest, TableDurationUnionPreservesRowsAndReportsOverlap) {
+  const auto source=QStringLiteral("分類列：拠点\tID\n開始列：開始\n終了列：終了\n拠点\tID\t開始\t終了\n本社\t001\t2026-12-21 09:57:00\t2026-12-21 10:59:00\n本社\t001\t2026/12/21 10:30\t2026/12/21 11:30\n本社\t001\t2026-12-21 11:30:00\t2026-12-21 12:00:00\n辰巳\t001\t2026-12-21T10:00:00\t2026-12-21T10:15:00\n本社\t01\t2024-02-29 23:50:00\t2024-03-01 00:10:00\n本社\t001\t2026-12-21 12:00:00\t2026-12-21 12:00:00\n本社\t001\t2026-12-21 10:30\t2026-12-21 11:30\n\t001\t2026-12-21 09:00\t2026-12-21 10:00\n本社\t001\t\t2026-12-21 10:00\n本社\t001\t2026-02-29 10:00\t2026-03-01 10:00\n本社\t001\t2026-12-21 17:00\t2026-12-21 16:00");
+  const auto result=Suggestions("table-duration",source);
+  ASSERT_EQ(result.size(),5);
+  EXPECT_TRUE(result[0].contains("入力 11行 / 集計 7行"));
+  EXPECT_TRUE(result[0].contains("行別合計 04:07:00 / 全分類の重複除外区間長 02:23:00 / 重複分 01:44:00"));
+  EXPECT_TRUE(result[0].contains("分類列空欄 1行 / 開始・終了空欄 1行 / 日時形式対象外 1行 / 終了が開始より前 1行 / 分精度あり 2行"));
+  EXPECT_TRUE(result[1].contains("本社\t001\t5\t12720\t03:32:00\t7380\t02:03:00\t5340\t0\t3720\t2\t1,2,3,6,7"));
+  EXPECT_TRUE(result[1].contains("本社\t01\t1\t1200\t00:20:00"));
+  EXPECT_TRUE(result[2].contains("1\t3720\t01:02:00\t秒まで\t本社\t001"));
+  EXPECT_TRUE(result[2].contains("2\t3600\t01:00:00\t分までを含む\t本社\t001"));
+  EXPECT_TRUE(result[2].contains("6\t0\t00:00:00\t秒まで\t本社\t001"));
+  EXPECT_TRUE(result[3].contains("本社\t001\t2026-12-21 09:57:00\t2026-12-21 12:00:00\t7380\t02:03:00\t1,2,3,7"));
+  EXPECT_EQ(result[3].count(QChar('\n')),3);
+  EXPECT_EQ(result[4].count(QChar('\n')),4);
+  for(auto label:{"分類列空欄","開始・終了空欄","日時形式対象外","終了が開始より前"})
+    EXPECT_TRUE(result[4].contains(QString::fromUtf8(label)));
+  EXPECT_TRUE(IsLocalRule("table-duration"));
+  EXPECT_TRUE(AssistantTaskMatches("table-duration","所要時間","ログ バックアップ 重複",1));
+  EXPECT_FALSE(AssistantTaskMatches("table-duration","所要時間","重複",3));
+  auto tpl=structured_notes::StructuredMemoTemplate("table-duration");ASSERT_TRUE(tpl);
+  EXPECT_EQ(*tpl,"分類列：\n開始列：\n終了列：\n");
+}
+TEST(DraftTest, TableDurationDateBoundariesAndInputSafety) {
+  using structured_notes::ParseTableClock;
+  for(auto value:{"2024-02-29 23:59:59","2000/02/29T00:00","2026-12-31 23:59","0001-01-01 00:00:00","9999-12-31 23:59:59"})EXPECT_TRUE(ParseTableClock(value))<<value;
+  for(auto value:{"1900-02-29 00:00","2026-02-29 00:00","2026-04-31 00:00","2026-12-21 24:00","2026-12-21 23:60","2026-12-21 23:00:60","2026-12-21 1:00","2026-1-01 01:00","2026/12-21 01:00","2026-12-21 01:00Z","2026-12-21 01:00:00+09:00","2026-12-21 01:00:00.1","0000-01-01 00:00","12/21 01:00"})EXPECT_FALSE(ParseTableClock(value))<<value;
+  const auto input=QStringLiteral("分類列：ID\n開始列：A\n終了列：B\nID\tA\tB\n01\t2026-12-31 23:59:59\t2027-01-01 00:00:01\n1\t2026-12-31 23:59:59\t2027-01-01 00:00:01");
+  auto result=Suggestions("table-duration",input);ASSERT_EQ(result.size(),5);
+  EXPECT_TRUE(result[0].contains("行別合計 00:00:04 / 全分類の重複除外区間長 00:00:02"));
+  EXPECT_TRUE(result[1].contains("01\t1\t2\t00:00:02"));
+  EXPECT_TRUE(result[1].contains("\n1\t1\t2\t00:00:02"));
+  for(auto invalid:{QString(input).replace("終了列：B","終了列：A"),QString(input).replace("ID\tA\tB","ID\tA\tA"),QString(input).replace("01\t","＝1+1\t"),QString(input).replace("01\t","password\t"),QString(input).replace("01\t","\"01\"\t"),QString(input).replace("01\t","01\textra\t")})
+    EXPECT_TRUE(Suggestions("table-duration",invalid).isEmpty());
+  const auto held=Suggestions("table-duration",QStringLiteral("分類列：ID\n開始列：A\n終了列：B\nID\tA\tB\n001\t2026-12-21 24:00\t2026-12-22 01:00"));
+  ASSERT_EQ(held.size(),5);EXPECT_TRUE(held[0].contains("対象なし"));EXPECT_TRUE(held[4].contains("日時形式対象外"));
+  EXPECT_EQ(held[2].count(QChar('\n')),0);EXPECT_EQ(held[3].count(QChar('\n')),0);
+}
 TEST(DraftTest, NumericChangePreservesPairsAndDoesNotAssumeMissingZero) {
   const auto source=QStringLiteral("分類列：拠点\tID\n前回列：旧GB\n今回列：新GB\n拠点\tID\t旧GB\t新GB\n本社\t001\t0.1\t0.3\n本社\t001\t5\t4.875\n辰巳\t001\t2.5\t2.5\n本社\t01\t\t1\n本社\t01\t1\t\n本社\t01\t\t\n\t001\t1\t9\n本社\t001\t0.1GB\t1\n本社\t001\t0\t0.005");
   auto out=Suggestions("table-numeric-change",source);

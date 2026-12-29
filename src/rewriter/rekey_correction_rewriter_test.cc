@@ -926,6 +926,137 @@ TEST_F(RekeyCorrectionTest, CollapsedProcedureRepairsOnlyFinalRawAuxiliary) {
   }
 }
 
+TEST_F(RekeyCorrectionTest, ProcedureLivePreviewRequiresIndependentCaseAndSingleRawEdit) {
+  const auto nominal=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId(),action=pos_.GetUnknownId();
+  for(bool collapsed:{false,true})for(bool witnessed:{false,true})for(bool private_input:{false,true}){
+    segments_.Clear();dictionary_.extra_tokens.clear();
+    dictionary_.extra_tokens.emplace_back("せってい","設定",2300,action,action,dictionary::Token::NONE);
+    if(witnessed){
+      dictionary_.extra_tokens.emplace_back("しりょう","資料",1200,nominal,nominal,dictionary::Token::NONE);
+      dictionary_.extra_tokens.emplace_back("を","を",100,particle,particle,dictionary::Token::NONE);
+    }
+    context_.set_is_private_input(private_input);config_.set_rekey_correction_level(4);
+    options_.request_type=RequestType::CONVERSION;
+    const std::string key="しりょうをかくにんしたうえでせっていしたあとでていしゅつしてくたさい";
+    const std::string value="資料を確認した上で設定した後で提出してくたさい";
+    const std::array<std::array<std::string,4>,5> units{{
+      {{"しりょうを","資料を","しりょう","資料"}},
+      {{"かくにんしたうえで","確認した上で","かくにん","確認"}},
+      {{"せっていしたあとで","設定した後で","せってい","設定"}},
+      {{"ていしゅつ","提出","ていしゅつ","提出"}},
+      {{"してくたさい","してくたさい","",""}}}};
+    if(collapsed){
+      auto* top=Add(key,value);top->lid=nominal;top->rid=pos_.GetFunctionalId();
+      for(const auto& u:units){
+        const auto len=converter::EncodeLengths(u[0].size(),u[1].size(),u[2].size(),u[3].size());
+        ASSERT_TRUE(len);top->inner_segment_boundary.push_back(*len);
+      }
+    }else{
+      for(size_t i=0;i<units.size();++i){
+        const auto& u=units[i];auto* top=Add(u[0],u[1]);
+        top->content_key=u[2];top->content_value=u[3];
+        top->lid=i==0?nominal:action;top->rid=i==0?particle:pos_.GetFunctionalId();
+      }
+    }
+    EXPECT_EQ(Run(key),!private_input);
+    const auto& part=segments_.conversion_segment(0);
+    EXPECT_EQ(part.candidate(0).value,collapsed?value:"資料を");
+    if(private_input)EXPECT_EQ(part.candidates_size(),1);
+    else{
+      ASSERT_EQ(part.candidates_size(),2);
+      const auto& candidate=part.candidate(1);
+      EXPECT_EQ(candidate.value,"資料を確認した上で設定した後で提出してください");
+      EXPECT_EQ(candidate.effective_converted_segment_count(),collapsed?1:5);
+      EXPECT_TRUE(candidate.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_EQ(bool(candidate.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW),witnessed);
+      EXPECT_TRUE(candidate.attributes&converter::Attribute::NO_LEARNING);
+    }
+  }
+}
+
+TEST_F(RekeyCorrectionTest, ProcedureWithSeparateObjectPreservesAllNativeWords) {
+  const auto nominal=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId(),action=pos_.GetUnknownId();
+  for(bool collapsed:{false,true})for(bool private_input:{false,true}){
+    segments_.Clear();dictionary_.extra_tokens.clear();
+    dictionary_.extra_tokens.emplace_back("けんしょう","検証",2300,action,action,dictionary::Token::NONE);
+    dictionary_.extra_tokens.emplace_back("しりょう","資料",1200,nominal,nominal,dictionary::Token::NONE);
+    dictionary_.extra_tokens.emplace_back("せってい","設定",1300,nominal,nominal,dictionary::Token::NONE);
+    dictionary_.extra_tokens.emplace_back("を","を",100,particle,particle,dictionary::Token::NONE);
+    context_.set_is_private_input(private_input);config_.set_rekey_correction_level(4);
+    options_.request_type=RequestType::CONVERSION;
+    const std::string key="しりょうをかくにんしたうえでせっていをけんしょうしたあとでていしゅつしてくたさい";
+    const std::string value="資料を確認した上で設定を検証した後で提出してくたさい";
+    const std::array<std::array<std::string,4>,6> units{{
+      {{"しりょうを","資料を","しりょう","資料"}},
+      {{"かくにんしたうえで","確認した上で","かくにん","確認"}},
+      {{"せっていを","設定を","せってい","設定"}},
+      {{"けんしょうしたあとで","検証した後で","けんしょう","検証"}},
+      {{"ていしゅつ","提出","ていしゅつ","提出"}},
+      {{"してくたさい","してくたさい","",""}}}};
+    if(collapsed){
+      auto* top=Add(key,value);top->lid=nominal;top->rid=pos_.GetFunctionalId();
+      for(const auto& u:units){const auto len=converter::EncodeLengths(u[0].size(),u[1].size(),u[2].size(),u[3].size());
+        ASSERT_TRUE(len);top->inner_segment_boundary.push_back(*len);}
+    }else for(size_t i=0;i<units.size();++i){
+      const auto& u=units[i];auto* top=Add(u[0],u[1]);top->content_key=u[2];top->content_value=u[3];
+      top->lid=(i==0||i==2)?nominal:action;top->rid=(i==0||i==2)?particle:pos_.GetFunctionalId();
+    }
+    EXPECT_EQ(Run(key),!private_input);
+    const auto& part=segments_.conversion_segment(0);
+    EXPECT_EQ(part.candidate(0).value,collapsed?value:"資料を");
+    if(private_input)EXPECT_EQ(part.candidates_size(),1);
+    else{
+      ASSERT_EQ(part.candidates_size(),2);const auto& result=part.candidate(1);
+      EXPECT_EQ(result.value,"資料を確認した上で設定を検証した後で提出してください");
+      EXPECT_EQ(result.effective_converted_segment_count(),collapsed?1:6);
+      EXPECT_TRUE(result.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(result.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+      EXPECT_TRUE(result.attributes&converter::Attribute::NO_LEARNING);
+    }
+  }
+}
+
+TEST_F(RekeyCorrectionTest, ConditionalProcedureKeepsNativeCaseAndConnector) {
+  const auto nominal=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId(),action=pos_.GetUnknownId();
+  for(bool collapsed:{false,true})for(bool private_input:{false,true}){
+    segments_.Clear();dictionary_.extra_tokens.clear();
+    dictionary_.extra_tokens.emplace_back("けんしょう","検証",2300,action,action,dictionary::Token::NONE);
+    dictionary_.extra_tokens.emplace_back("せってい","設定",1300,nominal,nominal,dictionary::Token::NONE);
+    dictionary_.extra_tokens.emplace_back("を","を",100,particle,particle,dictionary::Token::NONE);
+    context_.set_is_private_input(private_input);config_.set_rekey_correction_level(4);
+    options_.request_type=RequestType::CONVERSION;
+    const std::string key="かくにんしたばあいはせっていをけんしょうしたのでていしゅつしてくたさい";
+    const std::string value="確認した場合は設定を検証したので提出してくたさい";
+    const std::array<std::array<std::string,4>,6> units{{
+      {{"かくにんした","確認した","かくにん","確認"}},
+      {{"ばあいは","場合は","ばあい","場合"}},
+      {{"せっていを","設定を","せってい","設定"}},
+      {{"けんしょうしたので","検証したので","けんしょう","検証"}},
+      {{"ていしゅつ","提出","ていしゅつ","提出"}},
+      {{"してくたさい","してくたさい","",""}}}};
+    if(collapsed){
+      auto* top=Add(key,value);top->lid=nominal;top->rid=pos_.GetFunctionalId();
+      for(const auto& u:units){const auto len=converter::EncodeLengths(u[0].size(),u[1].size(),u[2].size(),u[3].size());
+        ASSERT_TRUE(len);top->inner_segment_boundary.push_back(*len);}
+    }else for(size_t i=0;i<units.size();++i){
+      const auto& u=units[i];auto* top=Add(u[0],u[1]);top->content_key=u[2];top->content_value=u[3];
+      top->lid=(i==1||i==2)?nominal:action;top->rid=(i==1||i==2)?particle:pos_.GetFunctionalId();
+    }
+    EXPECT_EQ(Run(key),!private_input);
+    const auto& part=segments_.conversion_segment(0);
+    EXPECT_EQ(part.candidate(0).value,collapsed?value:"確認した");
+    if(private_input)EXPECT_EQ(part.candidates_size(),1);
+    else{
+      ASSERT_EQ(part.candidates_size(),2);const auto& result=part.candidate(1);
+      EXPECT_EQ(result.value,"確認した場合は設定を検証したので提出してください");
+      EXPECT_EQ(result.effective_converted_segment_count(),collapsed?1:6);
+      EXPECT_TRUE(result.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(result.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+      EXPECT_TRUE(result.attributes&converter::Attribute::NO_LEARNING);
+    }
+  }
+}
+
 TEST_F(RekeyCorrectionTest, NativeProcedureKeepsConvertedConnectorSpellings) {
   const auto action=pos_.GetUnknownId(),nominal=pos_.GetGeneralNounId();
   for(bool collapsed:{false,true})for(bool private_input:{false,true}){

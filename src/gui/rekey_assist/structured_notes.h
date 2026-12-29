@@ -123,6 +123,11 @@ inline std::optional<View> StructuredMemoTemplate(View task) {
   if(task=="verification-register")return "検証項目：\n対象：\n検証条件：\n期待結果：\n実際の結果：\n判定：\n根拠：\n次の対応：\n備考：";
   // Input scaffolds, never example records or fabricated dates/values.
   // For Excel sections leave the table slots empty for whole-table paste.
+  if(task=="table-snapshot-history")return "キー列：\n追跡列：\n【時点：】\n【時点：】\n【時点：】\n";
+  if(task=="table-ipv4-ranges")return "IP列：\n範囲：\t\n【表】\n";
+  if(task=="table-sort-select")return "出力列：\n並べ替え：\t文字\t昇順\n【表】\n";
+  if(task=="table-filter")return "条件結合：すべて\n条件：\t一致\t\n【表】\n";
+  if(task=="table-duration")return "分類列：\n開始列：\n終了列：\n";
   if(task=="table-numeric-change")return "分類列：\n前回列：\n今回列：\n";
   if(task=="table-numeric-rollup")return "分類列：\n数値列：\n";
   if(task=="table-cross-count")return "行集計列：\n列集計列：\n";
@@ -2098,6 +2103,148 @@ inline std::optional<ReferenceTableJoin> JoinReferenceTable(View source){
   for(const auto& output:result.outputs)if(output.size()>32768)return std::nullopt;
   return result;
 }
+// Explicit start/end calendar intervals. Treat dates as one declared local
+// clock, not UTC or DST-aware elapsed time; minute-precision input is
+// calculated with :00 seconds and identified separately. No system clock.
+inline constexpr std::array<View,5> kTableDurationLabels={
+  "集計概要","分類別所要時間TSV","各行の所要時間TSV","重複除外区間TSV","集計対象外の元行"
+};
+struct TableDuration {std::array<std::string,5> outputs;};
+struct TableClock {int64_t seconds;bool minutes_only;};
+inline std::optional<TableClock> ParseTableClock(View value){
+  if(value.size()!=16&&value.size()!=19)return std::nullopt;
+  if((value[4]!='-'&&value[4]!='/')||value[7]!=value[4]||
+     (value[10]!=' '&&value[10]!='T')||value[13]!=':'||
+     (value.size()==19&&value[16]!=':'))return std::nullopt;
+  const auto day=ExplicitTaskDate(value.substr(0,10));if(!day)return std::nullopt;
+  auto two=[&](size_t at)->int{
+    if(value[at]<'0'||value[at]>'9'||value[at+1]<'0'||value[at+1]>'9')return -1;
+    return (value[at]-'0')*10+value[at+1]-'0';
+  };
+  const int h=two(11),m=two(14),s=value.size()==19?two(17):0;
+  if(h<0||h>23||m<0||m>59||s<0||s>59)return std::nullopt;
+  return TableClock{static_cast<int64_t>(TaskCalendarOrdinal(*day))*86400+h*3600+m*60+s,value.size()==16};
+}
+inline std::string FormatTableDuration(int64_t sec){
+  auto pad=[](int64_t v){return (v<10?"0":"")+std::to_string(v);};
+  return pad(sec/3600)+":"+pad(sec/60%60)+":"+pad(sec%60);
+}
+struct TableClockInterval{
+  int64_t start,end;View start_text,end_text;
+  std::vector<size_t> rows;
+};
+inline std::vector<TableClockInterval> MergeTableIntervals(std::vector<TableClockInterval> intervals){
+  std::stable_sort(intervals.begin(),intervals.end(),[](const auto& a,const auto& b){
+    return std::tie(a.start,a.end)<std::tie(b.start,b.end);
+  });
+  std::vector<TableClockInterval> merged;
+  for(auto& x:intervals){
+    if(x.start==x.end)continue; // A point has zero interval length.
+    if(merged.empty()||x.start>merged.back().end)merged.push_back(std::move(x));
+    else {
+      auto& last=merged.back();
+      if(x.end>last.end){last.end=x.end;last.end_text=x.end_text;}
+      last.rows.insert(last.rows.end(),x.rows.begin(),x.rows.end());
+    }
+  }
+  for(auto& x:merged)std::sort(x.rows.begin(),x.rows.end());
+  return merged;
+}
+inline int64_t TableUnionSeconds(const std::vector<TableClockInterval>& intervals){
+  int64_t result=0;for(const auto& x:intervals)result+=x.end-x.start;return result;
+}
+inline std::string TableIntervalRows(const std::vector<size_t>& rows){
+  std::string out;for(auto row:rows){if(!out.empty())out+=',';out+=std::to_string(row);}return out;
+}
+inline std::optional<TableDuration> SummarizeTableDuration(View source){
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  auto next=[&](){const auto p=source.find('\n');View line=source.substr(0,p);
+    source.remove_prefix(p==View::npos?source.size():p+1);
+    if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+  auto directive=[&](View jp,View ascii)->std::optional<View>{
+    View line=next();if(line.starts_with(jp))line.remove_prefix(jp.size());
+    else if(line.starts_with(ascii))line.remove_prefix(ascii.size());else return std::nullopt;
+    return line.empty()?std::nullopt:std::optional<View>(line);};
+  const auto keys=directive("分類列：","分類列:");
+  const auto start=directive("開始列：","開始列:");
+  const auto end=directive("終了列：","終了列:");
+  if(!keys||!start||!end||*start==*end||source.empty())return std::nullopt;
+  const auto key_names=RegisterTSVCells(*keys);
+  if(key_names.empty()||key_names.size()>2)return std::nullopt;
+  const auto header=next();const auto heads=RegisterTSVCells(header);
+  const auto safe=[](View cell){return cell.empty()||(TaskCellSafe(cell)&&cell.find('"')==View::npos);};
+  if(heads.size()<3||heads.size()>32)return std::nullopt;
+  for(size_t i=0;i<heads.size();++i){
+    if(heads[i].empty()||heads[i]=="元データ行"||heads[i]=="集計状態"||
+       heads[i]=="所要秒"||heads[i]=="所要時間"||heads[i]=="時刻精度"||!safe(heads[i])||
+       std::find(heads.begin(),heads.begin()+i,heads[i])!=heads.begin()+i)return std::nullopt;
+  }
+  std::vector<size_t> cols;
+  for(auto key:key_names){const auto it=std::find(heads.begin(),heads.end(),key);
+    if(key.empty()||key==*start||key==*end||it==heads.end())return std::nullopt;
+    const size_t n=it-heads.begin();if(std::find(cols.begin(),cols.end(),n)!=cols.end())return std::nullopt;cols.push_back(n);}
+  const auto si=std::find(heads.begin(),heads.end(),*start),ei=std::find(heads.begin(),heads.end(),*end);
+  if(si==heads.end()||ei==heads.end())return std::nullopt;
+  const size_t start_col=si-heads.begin(),end_col=ei-heads.begin();
+  struct Group {
+    std::vector<View> key;std::vector<TableClockInterval> entries;
+    int64_t sum=0,min=0,max=0;std::vector<size_t> rows;size_t minute=0;
+  };
+  std::vector<Group> groups;std::vector<TableClockInterval> all;
+  TableDuration result;auto& [summary,group_table,used,merged_table,held]=result.outputs;
+  used="元データ行\t所要秒\t所要時間\t時刻精度\t"+std::string(header);
+  held="元データ行\t集計状態\t"+std::string(header);
+  size_t n=0,valid=0,key_blank=0,time_blank=0,invalid=0,reversed=0,minute=0;
+  int64_t sum=0;
+  while(!source.empty()){
+    const View line=next();if(line.empty()||n>=500)return std::nullopt;
+    const auto cells=RegisterTSVCells(line);
+    if(cells.size()!=heads.size()||!std::all_of(cells.begin(),cells.end(),safe))return std::nullopt;
+    ++n;std::vector<View> key;bool blank=false;
+    for(auto i:cols){key.push_back(cells[i]);blank=blank||cells[i].empty();}
+    const auto a=ParseTableClock(cells[start_col]),b=ParseTableClock(cells[end_col]);
+    View reason;
+    if(blank){++key_blank;reason="分類列空欄";}
+    else if(cells[start_col].empty()||cells[end_col].empty()){++time_blank;reason="開始・終了空欄";}
+    else if(!a||!b){++invalid;reason="日時形式対象外";}
+    else if(b->seconds<a->seconds){++reversed;reason="終了が開始より前";}
+    if(!reason.empty()){held+='\n';held+=std::to_string(n);held+='\t';held+=reason;held+='\t';held+=line;continue;}
+    const int64_t duration=b->seconds-a->seconds;const bool approx=a->minutes_only||b->minutes_only;
+    auto it=std::find_if(groups.begin(),groups.end(),[&](const Group& g){return g.key==key;});
+    if(it==groups.end()){groups.push_back({key});it=groups.end()-1;it->min=it->max=duration;}
+    const TableClockInterval x{a->seconds,b->seconds,cells[start_col],cells[end_col],{n}};
+    it->entries.push_back(x);all.push_back(x);it->rows.push_back(n);
+    it->sum+=duration;it->min=std::min(it->min,duration);it->max=std::max(it->max,duration);it->minute+=approx;
+    ++valid;sum+=duration;minute+=approx;
+    used+='\n';used+=std::to_string(n)+"\t"+std::to_string(duration)+"\t"+FormatTableDuration(duration)+"\t"+(approx?"分までを含む":"秒まで")+"\t";used+=line;
+  }
+  if(!n)return std::nullopt;
+  for(View k:key_names){if(!group_table.empty())group_table+='\t';group_table+="分類："+std::string(k);}
+  merged_table=group_table+"\t統合開始\t統合終了\t区間秒\t区間長\t元データ行";
+  group_table+="\t件数\t所要秒合計\t所要時間合計\t重複除外秒\t重複除外時間\t重複分秒\t最短秒\t最長秒\t分精度あり\t元データ行";
+  auto append_key=[](std::string& out,const std::vector<View>& key){out+='\n';
+    for(size_t i=0;i<key.size();++i){if(i)out+='\t';out+=key[i];}};
+  for(const auto& g:groups){
+    const auto merged=MergeTableIntervals(g.entries);const int64_t union_sec=TableUnionSeconds(merged);
+    append_key(group_table,g.key);
+    group_table+="\t"+std::to_string(g.rows.size())+"\t"+std::to_string(g.sum)+"\t"+FormatTableDuration(g.sum)+
+      "\t"+std::to_string(union_sec)+"\t"+FormatTableDuration(union_sec)+"\t"+std::to_string(g.sum-union_sec)+
+      "\t"+std::to_string(g.min)+"\t"+std::to_string(g.max)+"\t"+std::to_string(g.minute)+"\t"+TableIntervalRows(g.rows);
+    for(const auto& x:merged){append_key(merged_table,g.key);merged_table+='\t';merged_table+=x.start_text;merged_table+='\t';merged_table+=x.end_text;
+      const int64_t length=x.end-x.start;merged_table+="\t"+std::to_string(length)+"\t"+FormatTableDuration(length)+"\t"+TableIntervalRows(x.rows);}
+  }
+  const int64_t global_union=TableUnionSeconds(MergeTableIntervals(all));
+  summary="開始・終了の所要時間： "+std::string(*start)+" → "+std::string(*end)+"\n入力 "+std::to_string(n)+"行 / 集計 "+std::to_string(valid)+"行";
+  if(valid)summary+="\n行別合計 "+FormatTableDuration(sum)+" / 全分類の重複除外区間長 "+FormatTableDuration(global_union)+
+    " / 重複分 "+FormatTableDuration(sum-global_union);
+  else summary+="\n対象なし";
+  summary+="\n分類列空欄 "+std::to_string(key_blank)+"行 / 開始・終了空欄 "+std::to_string(time_blank)+
+    "行 / 日時形式対象外 "+std::to_string(invalid)+"行 / 終了が開始より前 "+std::to_string(reversed)+"行 / 分精度あり "+std::to_string(minute)+"行";
+  summary+="\n※ 日付つきの同じ現地時刻系で計算。秒省略は00として計算し、実測秒ではありません。時差・夏時間・中断は推定しません。重複除外は入力区間の和集合であり実際の稼働時間ではありません。時刻区間が0秒の行は合計・個別表に含め、区間表には含めません。元データ行は見出しの次を1行目とします。";
+  for(const auto& o:result.outputs)if(o.size()>32768)return std::nullopt;
+  return result;
+}
+
 // Exact nonnegative decimal totals for one explicitly named numeric column.
 // No units, commas, exponent, sign, coercion, rounding or floating point.
 inline constexpr std::array<View,4> kTableNumericRollupLabels={
@@ -2122,6 +2269,441 @@ inline std::string FormatMilli(uint64_t n){
     while(tail.back()=='0')tail.pop_back();out+="."+tail;}
   return out;
 }
+// Generic explicit row filtering. Literal text is never normalized or
+// interpreted as regex; only the separate safety gate uses NFKC.
+// Numeric comparisons use the same bounded exact nonnegative milliunits as
+// numeric rollups. A missing/malformed numeric cell is unknown, not zero.
+inline constexpr std::array<View,6> kTableFilterLabels={
+  "抽出概要","該当行TSV","非該当行TSV","判定保留行TSV","全行の判定根拠TSV","条件別件数TSV"
+};
+struct TableFilter{std::array<std::string,6> outputs;};
+enum class TableFilterTruth{No,Yes,Unknown};
+inline std::optional<TableFilter> FilterGenericTable(View source){
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  auto next=[&](){const size_t p=source.find('\n');View line=source.substr(0,p);
+    source.remove_prefix(p==View::npos?source.size():p+1);
+    if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+  auto strip=[](View line,View jp,View ascii)->std::optional<View>{
+    if(line.starts_with(jp))line.remove_prefix(jp.size());
+    else if(line.starts_with(ascii))line.remove_prefix(ascii.size());else return std::nullopt;
+    return line;};
+  const auto mode=strip(next(),"条件結合：","条件結合:");
+  if(!mode||(*mode!="すべて"&&*mode!="いずれか"))return std::nullopt;
+  const bool all=*mode=="すべて";
+  const auto safe=[](View cell){return cell.empty()||(TaskCellSafe(cell)&&cell.find('"')==View::npos);};
+  struct Rule{
+    View column,op,value;size_t col=0;std::optional<uint64_t> limit;
+    size_t yes=0,no=0,unknown=0;
+  };
+  std::vector<Rule> rules;bool table=false;
+  constexpr View text_ops[]={"一致","不一致","含む","含まない","先頭","末尾","空欄","入力あり"};
+  constexpr View number_ops[]={"数値以上","数値以下","数値超","数値未満","数値一致"};
+  while(!source.empty()){
+    const auto line=next();if(line=="【表】"){table=true;break;}
+    const auto raw=strip(line,"条件：","条件:");if(!raw||rules.size()>=8)return std::nullopt;
+    const auto cells=RegisterTSVCells(*raw);if(cells.size()<2||cells.size()>3||
+        cells[0].empty()||!std::all_of(cells.begin(),cells.end(),safe))return std::nullopt;
+    const View op=cells[1],value=cells.size()==3?cells[2]:View{};
+    const bool text=std::find(std::begin(text_ops),std::end(text_ops),op)!=std::end(text_ops);
+    const bool numeric=std::find(std::begin(number_ops),std::end(number_ops),op)!=std::end(number_ops);
+    if(!text&&!numeric)return std::nullopt;
+    const bool empty_op=op=="空欄"||op=="入力あり";
+    if(empty_op?!value.empty():value.empty())return std::nullopt;
+    const auto limit=numeric?DecimalMilli(value):std::optional<uint64_t>{};
+    if(numeric&&!limit)return std::nullopt;
+    if(std::any_of(rules.begin(),rules.end(),[&](const Rule& r){return r.column==cells[0]&&r.op==op&&r.value==value;}))
+      return std::nullopt;
+    rules.push_back({cells[0],op,value,0,limit});
+  }
+  if(!table||rules.empty()||source.empty())return std::nullopt;
+  const auto header=next();const auto heads=RegisterTSVCells(header);
+  if(heads.size()<2||heads.size()>32)return std::nullopt;
+  for(size_t i=0;i<heads.size();++i)
+    if(heads[i].empty()||!safe(heads[i])||std::find(heads.begin(),heads.begin()+i,heads[i])!=heads.begin()+i)return std::nullopt;
+  for(auto& rule:rules){
+    const auto it=std::find(heads.begin(),heads.end(),rule.column);
+    if(it==heads.end())return std::nullopt;
+    rule.col=it-heads.begin();
+  }
+  TableFilter out;
+  auto& [summary,matched,excluded,held,audit,conditions]=out.outputs;
+  matched=excluded=held=std::string(header);
+  audit="元データ行\t全体判定";
+  conditions="条件番号\t列名\t比較方法\t指定値\t一致行数\t不一致行数\t判定保留行数";
+  for(size_t n=0;n<rules.size();++n)audit+="\t条件"+std::to_string(n+1);
+  const auto evaluate=[](const Rule& rule,View v)->TableFilterTruth{
+    bool yes=false;
+    if(rule.limit){
+      const auto number=DecimalMilli(v);if(!number)return TableFilterTruth::Unknown;
+      if(rule.op=="数値以上")yes=*number>=*rule.limit;
+      else if(rule.op=="数値以下")yes=*number<=*rule.limit;
+      else if(rule.op=="数値超")yes=*number>*rule.limit;
+      else if(rule.op=="数値未満")yes=*number<*rule.limit;
+      else yes=*number==*rule.limit;
+    }else if(rule.op=="一致")yes=v==rule.value;
+    else if(rule.op=="不一致")yes=v!=rule.value;
+    else if(rule.op=="含む")yes=v.find(rule.value)!=View::npos;
+    else if(rule.op=="含まない")yes=v.find(rule.value)==View::npos;
+    else if(rule.op=="先頭")yes=v.starts_with(rule.value);
+    else if(rule.op=="末尾")yes=v.ends_with(rule.value);
+    else if(rule.op=="空欄")yes=v.empty();
+    else if(rule.op=="入力あり")yes=!v.empty();
+    return yes?TableFilterTruth::Yes:TableFilterTruth::No;
+  };
+  auto label=[](TableFilterTruth t)->View{
+    return t==TableFilterTruth::Yes?"一致":t==TableFilterTruth::No?"不一致":"判定保留";
+  };
+  size_t n=0,yes_rows=0,no_rows=0,unknown_rows=0;
+  while(!source.empty()){
+    const auto line=next();if(line.empty()||n>=500)return std::nullopt;
+    const auto cells=RegisterTSVCells(line);
+    if(cells.size()!=heads.size()||!std::all_of(cells.begin(),cells.end(),safe))return std::nullopt;
+    ++n;bool any_yes=false,any_no=false,any_unknown=false;std::string details;
+    for(auto& rule:rules){
+      const auto v=evaluate(rule,cells[rule.col]);details+='\t';details+=label(v);
+      if(v==TableFilterTruth::Yes){++rule.yes;any_yes=true;}
+      else if(v==TableFilterTruth::No){++rule.no;any_no=true;}
+      else{++rule.unknown;any_unknown=true;}
+    }
+    const auto result=all?(any_no?TableFilterTruth::No:any_unknown?TableFilterTruth::Unknown:TableFilterTruth::Yes):
+      (any_yes?TableFilterTruth::Yes:any_unknown?TableFilterTruth::Unknown:TableFilterTruth::No);
+    auto* target=&held;
+    if(result==TableFilterTruth::Yes){target=&matched;++yes_rows;}
+    else if(result==TableFilterTruth::No){target=&excluded;++no_rows;}
+    else ++unknown_rows;
+    *target+='\n';*target+=line;
+    audit+='\n';audit+=std::to_string(n);audit+='\t';audit+=label(result);audit+=details;
+  }
+  if(!n)return std::nullopt;
+  for(size_t i=0;i<rules.size();++i){
+    const auto& r=rules[i];conditions+='\n';conditions+=std::to_string(i+1);conditions+='\t';conditions+=r.column;
+    conditions+='\t';conditions+=r.op;conditions+='\t';conditions+=r.value;
+    conditions+="\t"+std::to_string(r.yes)+"\t"+std::to_string(r.no)+"\t"+std::to_string(r.unknown);
+  }
+  summary="表の行抽出： "+std::string(*mode)+"の条件（"+std::to_string(rules.size())+"件）\n入力 "+std::to_string(n)+
+    "行 / 該当 "+std::to_string(yes_rows)+"行 / 非該当 "+std::to_string(no_rows)+"行 / 判定保留 "+std::to_string(unknown_rows)+"行";
+  summary+="\n※ 文字は大文字小文字・全角半角・先頭ゼロを区別する完全な元文字列で比較。不一致・含まないは空欄も条件に該当します。空欄を除くには「すべて」で入力ありも指定してください。数値比較は半角数字・整数12桁、小数3桁以内の非負値のみ。空欄や形式対象外をゼロにせず判定保留にします。";
+  summary+="\nすべて：不一致があれば非該当、他に保留があれば判定保留。いずれか：一致があれば該当、他に保留があれば判定保留。元の行順、重複行、列をそのまま保持。元データ行は見出しの次を1行目とします。";
+  for(const auto& v:out.outputs)if(v.size()>32768)return std::nullopt;
+  return out;
+}
+
+// Stable, explicit multi-column sorting and projection for paste-only TSV.
+// Preserve original values and row identity. No locale-dependent collation,
+// numeric coercion, time-zone assumptions, or mutation of the source.
+inline constexpr std::array<View,6> kTableSortLabels={
+  "整理概要","指定列の並べ替えTSV","全列の並べ替えTSV","並べ替え保留の元行TSV","元行対応TSV","保留理由TSV"
+};
+struct TableSort {std::array<std::string,6> outputs;};
+inline std::optional<TableSort> SortSelectGenericTable(View source){
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  auto next=[&](){const auto p=source.find('\n');View line=source.substr(0,p);
+    source.remove_prefix(p==View::npos?source.size():p+1);if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+  auto directive=[](View line,View jp,View ascii)->std::optional<View>{
+    if(line.starts_with(jp))line.remove_prefix(jp.size());
+    else if(line.starts_with(ascii))line.remove_prefix(ascii.size());else return std::nullopt;
+    return line;};
+  const auto selected=directive(next(),"出力列：","出力列:");
+  if(!selected||selected->empty())return std::nullopt;
+  const auto selection=RegisterTSVCells(*selected);
+  const auto safe=[](View cell){return cell.empty()||(TaskCellSafe(cell)&&cell.find('"')==View::npos);};
+  if(selection.empty()||selection.size()>32||!std::all_of(selection.begin(),selection.end(),safe))return std::nullopt;
+  for(size_t i=0;i<selection.size();++i)if(selection[i].empty()||
+      std::find(selection.begin(),selection.begin()+i,selection[i])!=selection.begin()+i)return std::nullopt;
+  struct Key {View column,type,order;size_t col=0;};
+  std::vector<Key> keys;bool table=false;
+  while(!source.empty()){
+    const View line=next();if(line=="【表】"){table=true;break;}
+    const auto raw=directive(line,"並べ替え：","並べ替え:");if(!raw||keys.size()>=4)return std::nullopt;
+    const auto cells=RegisterTSVCells(*raw);
+    if(cells.size()!=3||cells[0].empty()||!std::all_of(cells.begin(),cells.end(),safe)||
+       (cells[1]!="文字"&&cells[1]!="数値"&&cells[1]!="日時")||(cells[2]!="昇順"&&cells[2]!="降順")||
+       std::any_of(keys.begin(),keys.end(),[&](const Key& k){return k.column==cells[0];}))return std::nullopt;
+    keys.push_back({cells[0],cells[1],cells[2]});
+  }
+  if(!table||keys.empty()||source.empty())return std::nullopt;
+  const View header=next();const auto heads=RegisterTSVCells(header);
+  if(heads.size()<2||heads.size()>32)return std::nullopt;
+  for(size_t i=0;i<heads.size();++i)
+    if(heads[i].empty()||!safe(heads[i])||std::find(heads.begin(),heads.begin()+i,heads[i])!=heads.begin()+i)return std::nullopt;
+  std::vector<size_t> out_cols;
+  for(auto col:selection){const auto it=std::find(heads.begin(),heads.end(),col);if(it==heads.end())return std::nullopt;out_cols.push_back(it-heads.begin());}
+  for(auto& key:keys){const auto it=std::find(heads.begin(),heads.end(),key.column);if(it==heads.end())return std::nullopt;key.col=it-heads.begin();}
+  struct Row {size_t n;View line;std::vector<View> cells;std::vector<uint64_t> numeric;};
+  std::vector<Row> valid;
+  TableSort out;auto& [summary,projected,all_rows,held,mapping,reasons]=out.outputs;
+  all_rows=held=std::string(header);
+  auto projection=[&](const auto& cells){std::string value;for(size_t i=0;i<out_cols.size();++i){
+      if(i)value+='\t';value+=cells[out_cols[i]];}return value;};
+  projected=projection(heads);
+  mapping="出力データ行\t元データ行";
+  reasons="元データ行\t条件番号\t列名\t保留理由";
+  size_t n=0,held_n=0,minute_rows=0;
+  while(!source.empty()){
+    const auto line=next();if(line.empty()||n>=500)return std::nullopt;
+    auto cells=RegisterTSVCells(line);
+    if(cells.size()!=heads.size()||!std::all_of(cells.begin(),cells.end(),safe))return std::nullopt;
+    ++n;bool bad=false,minute=false;std::vector<uint64_t> values(keys.size());
+    for(size_t i=0;i<keys.size();++i){
+      const auto& k=keys[i];const View v=cells[k.col];View why;
+      if(v.empty())why="空欄";
+      else if(k.type=="数値"){
+        const auto value=DecimalMilli(v);if(!value)why="数値形式対象外";else values[i]=*value;
+      }else if(k.type=="日時"){
+        const auto value=ParseTableClock(v);if(!value)why="日時形式対象外";
+        else{values[i]=static_cast<uint64_t>(value->seconds);minute|=value->minutes_only;}
+      }
+      if(!why.empty()){bad=true;reasons+='\n';reasons+=std::to_string(n)+"\t"+std::to_string(i+1)+"\t";
+        reasons+=k.column;reasons+='\t';reasons+=why;}
+    }
+    if(bad){++held_n;held+='\n';held+=line;continue;}
+    minute_rows+=minute;valid.push_back({n,line,std::move(cells),std::move(values)});
+  }
+  if(!n)return std::nullopt;
+  std::stable_sort(valid.begin(),valid.end(),[&](const Row& a,const Row& b){
+    for(size_t i=0;i<keys.size();++i){
+      const auto& k=keys[i];int cmp=0;
+      if(k.type=="文字")cmp=a.cells[k.col].compare(b.cells[k.col]);
+      else cmp=a.numeric[i]<b.numeric[i]?-1:a.numeric[i]>b.numeric[i]?1:0;
+      if(cmp!=0)return k.order=="昇順"?cmp<0:cmp>0;
+    }
+    return false;
+  });
+  for(size_t i=0;i<valid.size();++i){
+    const auto& r=valid[i];projected+='\n';projected+=projection(r.cells);
+    all_rows+='\n';all_rows+=r.line;
+    mapping+='\n';mapping+=std::to_string(i+1)+"\t"+std::to_string(r.n);
+  }
+  summary="表の並べ替え・列選択\n入力 "+std::to_string(n)+"行 / 並べ替え "+std::to_string(valid.size())+
+    "行 / 保留 "+std::to_string(held_n)+"行 / 出力 "+std::to_string(selection.size())+"列";
+  summary+="\n並べ替え優先順：";
+  for(size_t i=0;i<keys.size();++i){if(i)summary+=" → ";summary+=keys[i].column;
+    summary+="（"+std::string(keys[i].type)+"・"+std::string(keys[i].order)+"）";}
+  summary+="\n日時分精度を含む有効行 "+std::to_string(minute_rows)+"行。";
+  summary+="\n※ 文字は元UTF-8文字列の順序（読み順ではない）で、大文字小文字・全角半角・先頭ゼロを区別。数値は半角数字・非負・整数12桁／小数3桁まで。日時は日付つき同一現地時刻系、秒省略は00とし時差・夏時間を推定しません。どれかの並べ替え列が空欄・形式対象外なら保留。全キー同値なら元の行順を維持し、重複行は削除しません。元データ行は見出しの次を1行目とします。";
+  for(const auto& value:out.outputs)if(value.size()>32768)return std::nullopt;
+  return out;
+}
+
+// Offline classification against explicitly supplied IPv4 CIDR ranges.
+// No probing, route inference, DNS, or assertion of reachability.
+inline constexpr std::array<View,7> kTableIpv4Labels={
+  "分類概要","単一範囲の元行TSV","複数範囲の元行TSV","範囲外の元行TSV","判定保留の元行TSV","元行・範囲対応TSV","範囲別件数TSV"
+};
+struct TableIpv4Ranges{std::array<std::string,7> outputs;};
+inline std::optional<uint32_t> ParseTableIpv4(View value){
+  uint32_t result=0;
+  for(int i=0;i<4;++i){
+    const auto dot=value.find('.');
+    if((i==3)!=(dot==View::npos))return std::nullopt;
+    const auto part=value.substr(0,dot);
+    if(part.empty()||part.size()>3||(part.size()>1&&part.front()=='0'))return std::nullopt;
+    unsigned octet=0;for(char c:part){if(c<'0'||c>'9')return std::nullopt;octet=octet*10+c-'0';}
+    if(octet>255)return std::nullopt;
+    result=(result<<8)|octet;
+    if(dot!=View::npos)value.remove_prefix(dot+1);
+  }
+  return result;
+}
+inline std::optional<std::pair<uint32_t,uint32_t>> ParseTableCidr(View value){
+  const auto slash=value.find('/');
+  if(slash==View::npos)return std::nullopt;
+  const auto address=ParseTableIpv4(value.substr(0,slash));
+  const auto prefix=value.substr(slash+1);
+  if(!address||prefix.empty()||prefix.size()>2||(prefix.size()>1&&prefix.front()=='0'))return std::nullopt;
+  unsigned n=0;for(char c:prefix){if(c<'0'||c>'9')return std::nullopt;n=n*10+c-'0';}
+  if(n>32)return std::nullopt;
+  const uint32_t mask=n==0?0u:static_cast<uint32_t>(0xffffffffu<<(32-n));
+  // A host address is not silently rewritten as a network.
+  if((*address&mask)!=*address)return std::nullopt;
+  return std::pair{*address,mask};
+}
+inline std::optional<TableIpv4Ranges> ClassifyTableIpv4(View source){
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  auto next=[&](){const auto end=source.find('\n');View v=source.substr(0,end);
+    source.remove_prefix(end==View::npos?source.size():end+1);if(v.ends_with("\r"))v.remove_suffix(1);return v;};
+  auto directive=[](View line,View jp,View ascii)->std::optional<View>{
+    if(line.starts_with(jp))line.remove_prefix(jp.size());
+    else if(line.starts_with(ascii))line.remove_prefix(ascii.size());else return std::nullopt;
+    return line;};
+  const auto ip_col=directive(next(),"IP列：","IP列:");
+  const auto safe=[](View v){return v.empty()||(TaskCellSafe(v)&&v.find('"')==View::npos);};
+  if(!ip_col||ip_col->empty()||!safe(*ip_col)||ip_col->find('\t')!=View::npos)return std::nullopt;
+  struct Range{View label,cidr;uint32_t network,mask;size_t count=0;};
+  std::vector<Range> ranges;bool table=false;
+  while(!source.empty()){
+    const auto line=next();if(line=="【表】"){table=true;break;}
+    const auto val=directive(line,"範囲：","範囲:");if(!val||ranges.size()>=16)return std::nullopt;
+    const auto cells=RegisterTSVCells(*val);
+    if(cells.size()!=2||cells[0].empty()||!safe(cells[0])||!safe(cells[1])||
+      std::any_of(ranges.begin(),ranges.end(),[&](const Range& r){return r.label==cells[0];}))return std::nullopt;
+    const auto parsed=ParseTableCidr(cells[1]);if(!parsed)return std::nullopt;
+    ranges.push_back({cells[0],cells[1],parsed->first,parsed->second});
+  }
+  if(!table||ranges.empty()||source.empty())return std::nullopt;
+  const auto header=next();const auto heads=RegisterTSVCells(header);
+  if(heads.size()<2||heads.size()>32)return std::nullopt;
+  for(size_t i=0;i<heads.size();++i)if(heads[i].empty()||!safe(heads[i])||
+    std::find(heads.begin(),heads.begin()+i,heads[i])!=heads.begin()+i)return std::nullopt;
+  const auto it=std::find(heads.begin(),heads.end(),*ip_col);if(it==heads.end())return std::nullopt;
+  const size_t col=it-heads.begin();
+  TableIpv4Ranges out;auto& [summary,single,multiple,outside,held,evidence,counts]=out.outputs;
+  single=multiple=outside=held=std::string(header);
+  evidence="元データ行\tIP原文\t判定\t範囲番号\t範囲名\tCIDR";
+  counts="範囲番号\t範囲名\tCIDR\t一致行数";
+  size_t n=0;std::array<size_t,4> totals{};
+  while(!source.empty()){
+    const auto line=next();if(line.empty()||n>=500)return std::nullopt;
+    const auto cells=RegisterTSVCells(line);
+    if(cells.size()!=heads.size()||!std::all_of(cells.begin(),cells.end(),safe))return std::nullopt;
+    ++n;const auto ip=ParseTableIpv4(cells[col]);std::vector<size_t> hits;
+    if(ip)for(size_t i=0;i<ranges.size();++i)if((*ip&ranges[i].mask)==ranges[i].network){hits.push_back(i);++ranges[i].count;}
+    const size_t category=!ip?3:hits.empty()?2:hits.size()==1?0:1;
+    ++totals[category];auto& bucket=out.outputs[category+1];bucket+='\n';bucket+=line;
+    const auto prefix=std::to_string(n)+"\t"+std::string(cells[col])+"\t";
+    if(hits.empty())evidence+="\n"+prefix+(!ip?(cells[col].empty()?"空欄":"IPv4形式対象外"):"範囲外")+"\t\t\t";
+    else for(size_t i:hits){const auto& r=ranges[i];evidence+="\n"+prefix+(hits.size()==1?"単一":"複数");
+      evidence+="\t"+std::to_string(i+1)+"\t"+std::string(r.label)+"\t"+std::string(r.cidr);}
+  }
+  if(!n)return std::nullopt;
+  for(size_t i=0;i<ranges.size();++i){const auto& r=ranges[i];counts+="\n"+std::to_string(i+1)+"\t"+std::string(r.label)+"\t"+std::string(r.cidr)+"\t"+std::to_string(r.count);}
+  summary="IPv4台帳の範囲分類\n入力 "+std::to_string(n)+"行 / 単一範囲 "+std::to_string(totals[0])+
+    "行 / 複数範囲 "+std::to_string(totals[1])+"行 / 範囲外 "+std::to_string(totals[2])+"行 / 判定保留 "+std::to_string(totals[3])+"行";
+  summary+="\n※ 指定されたCIDRの数値上の包含だけを判定します。通信可否・実際の経路・機器の所属・ネットワーク／ブロードキャストアドレスの使用可否は推定しません。重複範囲はすべて表示し、最長一致で勝手に選びません。範囲別件数は重複計上があります。CIDRのホスト部は0、IPv4は半角4オクテット・先頭ゼロなし。元行・重複は保持し、見出しの次を1行目とします。";
+  for(const auto& v:out.outputs)if(v.size()>32768)return std::nullopt;
+  return out;
+}
+
+// Explicitly ordered three-to-five inventory observations. Absence is
+// non-observation, not deletion; duplicate keys are never resolved by choice.
+inline constexpr std::array<View,7> kSnapshotHistoryLabels={
+ "履歴概要","キー別履歴TSV","隣接時点の変化TSV","直近2時点の比較TSV","元行対応TSV","保留元行TSV","時点別件数TSV"
+};
+struct SnapshotHistory{std::array<std::string,7> outputs;};
+inline std::optional<SnapshotHistory> TraceTableSnapshots(View source){
+ if(source.empty()||source.size()>32768)return std::nullopt;
+ auto next=[&](){const auto n=source.find('\n');auto line=source.substr(0,n);
+   source.remove_prefix(n==View::npos?source.size():n+1);if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+ auto directive=[](View l,View jp,View ascii)->std::optional<View>{
+   if(l.starts_with(jp))l.remove_prefix(jp.size());else if(l.starts_with(ascii))l.remove_prefix(ascii.size());else return std::nullopt;
+   return l;};
+ const auto kr=directive(next(),"キー列：","キー列:");
+ const auto tr=directive(next(),"追跡列：","追跡列:");
+ if(!kr||!tr)return std::nullopt;
+ const auto keys=RegisterTSVCells(*kr),track=RegisterTSVCells(*tr);
+ auto safe=[](View cell){return cell.empty()||(TaskCellSafe(cell)&&cell.find('"')==View::npos);};
+ auto valid_columns=[&](const auto& cs,size_t max){
+   if(cs.empty()||cs.size()>max)return false;
+   for(size_t i=0;i<cs.size();++i)if(cs[i].empty()||!safe(cs[i])||std::find(cs.begin(),cs.begin()+i,cs[i])!=cs.begin()+i)return false;
+   return true;
+ };
+ if(!valid_columns(keys,2)||!valid_columns(track,3))return std::nullopt;
+ for(auto k:keys)if(std::find(track.begin(),track.end(),k)!=track.end())return std::nullopt;
+ struct SourceRow{size_t index;View original;std::vector<View> cells,key;};
+ struct Point{View name;std::vector<SourceRow> rows;std::map<std::vector<View>,std::vector<size_t>> ids;};
+ std::vector<Point> points;std::vector<View> header;
+ std::vector<size_t> key_cols,track_cols;
+ std::vector<std::vector<View>> ordered_keys;std::map<std::vector<View>,bool> seen;
+ size_t total=0;
+ auto parse_label=[](View line)->std::optional<View>{
+   if(!line.starts_with("【時点：")||!line.ends_with("】"))return std::nullopt;
+   line.remove_prefix(View("【時点：").size());line.remove_suffix(View("】").size());
+   if(line.empty()||line.size()>96||line.find('\t')!=View::npos||line.find("】")!=View::npos)return std::nullopt;
+   return line;};
+ while(!source.empty()){
+   const auto l=next();
+   if(l.starts_with("【時点：")){
+     auto name=parse_label(l);
+     if(!name||!safe(*name)||points.size()>=5||
+        std::any_of(points.begin(),points.end(),[&](const Point& p){return p.name==*name;}))return std::nullopt;
+     if(source.empty())return std::nullopt;
+     const auto h=next();const auto c=RegisterTSVCells(h);
+     if(c.size()<2||c.size()>32||!valid_columns(c,32))return std::nullopt;
+     if(points.empty()){
+       header=c;
+       for(auto name:keys){const auto it=std::find(header.begin(),header.end(),name);if(it==header.end())return std::nullopt;key_cols.push_back(it-header.begin());}
+       for(auto name:track){const auto it=std::find(header.begin(),header.end(),name);if(it==header.end())return std::nullopt;track_cols.push_back(it-header.begin());}
+     }else if(header!=c)return std::nullopt;
+     points.push_back({*name,{},{}});
+     continue;
+   }
+   if(points.empty()||l.empty()||++total>500)return std::nullopt;
+   auto cells=RegisterTSVCells(l);
+   if(cells.size()!=header.size()||!std::all_of(cells.begin(),cells.end(),safe))return std::nullopt;
+   std::vector<View> id;bool blank=false;
+   for(auto k:key_cols){id.push_back(cells[k]);blank|=cells[k].empty();}
+   auto& point=points.back();
+   const size_t index=point.rows.size()+1;
+   point.rows.push_back({index,l,std::move(cells),id});
+   if(!blank){point.ids[id].push_back(index-1);if(seen.emplace(id,true).second)ordered_keys.push_back(id);}
+ }
+ if(points.size()<3)return std::nullopt;
+ SnapshotHistory result;auto& [summary,history,changes,latest,evidence,held,counts]=result.outputs;
+ auto append=[](std::string& row,View v){row+='\t';row+=v;};
+ auto joined=[](const std::vector<View>& vals){std::string s;for(size_t i=0;i<vals.size();++i){if(i)s+='\t';s+=vals[i];}return s;};
+ std::string key_header;for(size_t i=0;i<keys.size();++i){if(i)key_header+='\t';key_header+="キー："+std::string(keys[i]);}
+ history=key_header;
+ for(size_t i=0;i<points.size();++i){
+   const auto& p=points[i];const std::string label=std::to_string(i+1)+" "+std::string(p.name);
+   append(history,label+"：収録判定");
+   for(auto field:track)append(history,label+"：値："+std::string(field));
+ }
+ changes=key_header+"\t前時点\t次時点\t変化判定";
+ for(auto f:track){append(changes,"前："+std::string(f));append(changes,"次："+std::string(f));}
+ latest=changes;
+ evidence=held="時点\t元データ行\t収録判定";
+ for(auto col:header){append(evidence,"元表："+std::string(col));append(held,"元表："+std::string(col));}
+ counts="時点\t元行数\t一意キー行\t重複保留行\tキー空欄行\t一意キー数";
+ size_t blocked=0,valid=0,missing=0,duplicate=0,difference=0,appear=0,disappear=0,unknown=0;
+ for(const auto& p:points){
+   size_t unique=0,dup=0,blank=0;
+   for(const auto& row:p.rows){
+     auto it=p.ids.find(row.key);View state;
+     if(it==p.ids.end()){state="キー空欄";++blank;}
+     else if(it->second.size()!=1){state="重複保留";++dup;}
+     else{state="一意";++unique;}
+     std::string text=std::string(p.name)+"\t"+std::to_string(row.index)+"\t"+std::string(state)+"\t"+std::string(row.original);
+     evidence+="\n"+text;if(state!="一意")held+="\n"+text;
+   }
+   blocked+=blank+dup;valid+=unique;
+   counts+="\n"+std::string(p.name)+"\t"+std::to_string(p.rows.size())+"\t"+std::to_string(unique)+"\t"+std::to_string(dup)+"\t"+std::to_string(blank)+"\t"+std::to_string(unique);
+ }
+ struct Observation{View status;const SourceRow* row;};
+ for(const auto& key:ordered_keys){
+   std::vector<Observation> obs;
+   std::string h=joined(key);
+   for(const auto& p:points){
+     const auto it=p.ids.find(key);Observation o;
+     if(it==p.ids.end()){o={"未収録",nullptr};++missing;}
+     else if(it->second.size()!=1){o={"重複保留",nullptr};++duplicate;}
+     else{o={"一意",&p.rows[it->second.front()]};}
+     obs.push_back(o);append(h,o.status);
+     for(auto col:track_cols)append(h,o.row?o.row->cells[col]:View{});
+   }
+   history+="\n"+h;
+   for(size_t i=1;i<obs.size();++i){
+     const auto& before=obs[i-1];const auto& now=obs[i];View kind;
+     if(before.status=="重複保留"||now.status=="重複保留"){kind="判定保留";++unknown;}
+     else if(before.row&&now.row){
+       bool changed=false;for(auto col:track_cols)changed|=before.row->cells[col]!=now.row->cells[col];
+       kind=changed?"追跡値変化":"追跡値一致";difference+=changed;
+     }else if(now.row){kind="今回収録";++appear;}
+     else if(before.row){kind="今回未収録";++disappear;}
+     else kind="両時点未収録";
+     std::string row=joined(key);append(row,points[i-1].name);append(row,points[i].name);append(row,kind);
+     for(auto col:track_cols){append(row,before.row?before.row->cells[col]:View{});append(row,now.row?now.row->cells[col]:View{});}
+     changes+="\n"+row;if(i+1==obs.size())latest+="\n"+row;
+   }
+ }
+ summary="複数時点の台帳履歴\n時点 "+std::to_string(points.size())+"件 / 元行 "+std::to_string(total)+
+   "行 / 一意参照できる元行 "+std::to_string(valid)+"行 / 保留元行 "+std::to_string(blocked)+"行 / 全時点の異なる非空キー "+std::to_string(ordered_keys.size())+"件";
+ summary+="\n時点×キーの未収録 "+std::to_string(missing)+"件 / 重複保留 "+std::to_string(duplicate)+"件";
+ summary+="\n隣接比較：追跡値変化 "+std::to_string(difference)+"件 / 今回収録 "+std::to_string(appear)+"件 / 今回未収録 "+std::to_string(disappear)+"件 / 判定保留 "+std::to_string(unknown)+"件";
+ summary+="\n※ 時点の順序は入力順です。未収録は削除／新規導入を意味しません。一意行の空欄は実際の空欄、未収録・重複の値欄は未確定。元行番号は各時点の見出しの次を1行目とします。キー・追跡列は元の文字列で完全比較し、先頭ゼロ・全角半角・重複を保持します。追跡列以外の変更は判定しません。";
+ for(const auto& v:result.outputs)if(v.size()>32768)return std::nullopt;
+ return result;
+}
+
 inline std::optional<TableNumericRollup> RollupTableNumbers(View source){
   if(source.empty()||source.size()>32768)return std::nullopt;
   auto next=[&](){const auto pos=source.find('\n');View line=source.substr(0,pos);

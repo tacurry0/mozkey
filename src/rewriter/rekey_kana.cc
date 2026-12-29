@@ -1393,6 +1393,13 @@ ProductiveWorkPrediction ExactSingleWorkPrediction(View key,LookupBudget& lookup
 constexpr Pair kProcedureConnectors[]={
   {"してから","してから"},{"したうえで","した上で"},{"しながら","しながら"},
   {"したあとで","した後で"},{"するまえに","する前に"},
+  // Typed conditional, causal and purpose clauses are preserved exactly.
+  // They authorize no new action or change of tense/polarity.
+  {"したら","したら"},{"すれば","すれば"},{"しても","しても"},
+  {"したので","したので"},{"するなら","するなら"},{"するために","する為に"},
+  {"したとき","した時"},{"したときは","した時は"},
+  {"したばあい","した場合"},{"したばあいは","した場合は"},
+  {"するばあい","する場合"},{"するばあいは","する場合は"},
 };
 bool ProcedureConnector(View reading,View native){
   for(const auto& p:kProcedureConnectors)
@@ -5709,7 +5716,8 @@ std::optional<Suggestion> RepairCollapsedDuplicateConnective(View typed,View nat
 // procedure and final lexical head are copied byte-for-byte, and only
 // the complete raw auxiliary ending may be corrected.
 std::optional<Suggestion> RepairNativeProceduralTail(View typed,View native,
-    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary){
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
+    const CollapsedCaseWitness* witness,bool allow_reversible_preview){
   if(units.size()<2||units.size()>kShortClauseUnits||!IsKana(typed)||
      native.empty()||native.size()>kShortClauseSurfaceBytes)return std::nullopt;
   std::array<size_t,kShortClauseUnits> keys{},values{};
@@ -5745,41 +5753,118 @@ std::optional<Suggestion> RepairNativeProceduralTail(View typed,View native,
     return stem&&stem->known&&!stem->surface.empty()&&stem->cost<=4200&&stem->surface==u.content_surface;
   };
   if(!action(last))return std::nullopt;
+  // Each action may have its own native noun/case phrase. Only move the
+  // connector boundary past at most two exact, independently dictionary-
+  // confirmed immediate nominal phrases. Without the case witness retain
+  // the original adjacent-action rule. Never invent or rewrite the object.
+  auto preceding_case_starts=[&](size_t at)->std::vector<size_t>{
+    std::vector<size_t> starts;
+    if(!witness)return starts;
+    constexpr View cases[]={"を","に","へ","で","と","は","が","も"};
+    for(size_t phrases=0;at>0&&phrases<2;++phrases){
+      size_t noun_at=at-1;
+      const auto& immediate=units[noun_at];
+      View marker;
+      if(raw(immediate)&&std::find(std::begin(cases),std::end(cases),immediate.reading)!=std::end(cases)){
+        if(noun_at==0)break;
+        marker=immediate.reading;--noun_at;
+        const auto& n=units[noun_at];
+        if(n.reading!=n.content_reading||n.surface!=n.content_surface)break;
+      }else{
+        const auto rk=immediate.reading.substr(immediate.content_reading.size());
+        const auto rv=immediate.surface.substr(immediate.content_surface.size());
+        if(rk!=rv)break;
+        marker=rk;
+      }
+      const auto& n=units[noun_at];
+      if(std::find(std::begin(cases),std::end(cases),marker)==std::end(cases)||
+         n.content_reading.size()<2*kKana||n.content_reading.size()>27||
+         n.content_reading==n.content_surface||!IsActionSurface(n.content_surface)||
+         !witness->Confirms(n.content_reading,n.content_surface,CollapsedCaseRole::kNominal)||
+         !witness->Confirms(marker,marker,CollapsedCaseRole::kParticle))break;
+      at=noun_at;starts.push_back(at);
+    }
+    return starts;
+  };
   size_t count=1,boundary=end-1;
   while(boundary>0){
     std::optional<size_t> previous;
-    // The native converter can expose 上/後/前 as separate units. The
-    // exact contiguous reading/surface of the full connector must agree;
-    // do not require each intervening unit to be raw kana.
-    for(size_t i=boundary;i>0;){
-      --i;
-      const auto& prior=units[i];
-      if(prior.content_reading.empty()||prior.content_reading==prior.content_surface)continue;
-      const size_t k=keys[i]+prior.content_reading.size(),v=values[i]+prior.content_surface.size();
-      const auto connector=typed.substr(k,keys[boundary]-k);
-      if(connector.size()>5*kKana)break;
-      bool known=false;
-      for(const auto& p:kProcedureConnectors)known|=connector==p.key;
-      if(!known)continue;
-      if(previous||!ProcedureConnector(connector,native.substr(v,values[boundary]-v))||!action(prior))
-        return std::nullopt;
-      previous=i;
+    bool ambiguous=false;
+    // First try the actual adjacent connector. In particular split
+    // 上で/前に are themselves nominal-looking units; don't consume them
+    // as objects if their original connector is already witnessed.
+    auto find_previous=[&](size_t connector_end){
+      for(size_t i=connector_end;i>0;){
+        --i;
+        const auto& prior=units[i];
+        if(prior.content_reading.empty()||prior.content_reading==prior.content_surface)continue;
+        const size_t k=keys[i]+prior.content_reading.size(),v=values[i]+prior.content_surface.size();
+        const auto connector=typed.substr(k,keys[connector_end]-k);
+        if(connector.size()>6*kKana)break;
+        bool known=false;
+        for(const auto& p:kProcedureConnectors)known|=connector==p.key;
+        if(!known)continue;
+        if(previous||!ProcedureConnector(connector,native.substr(v,values[connector_end]-v))||!action(prior)){
+          ambiguous=true;return;
+        }
+        previous=i;
+      }
+    };
+    find_previous(boundary);
+    if(ambiguous)return std::nullopt;
+    if(!previous){
+      for(const size_t connector_end:preceding_case_starts(boundary)){
+        if(connector_end==0)break;
+        find_previous(connector_end);
+        if(ambiguous)return std::nullopt;
+        if(previous)break;
+      }
     }
     if(!previous)break;
     if(count==4)return std::nullopt;
     ++count;boundary=*previous;
   }
   if(count<2)return std::nullopt;
-  std::optional<std::string> chosen;bool conflict=false;
+  // Reversible preedit requires an exact native chain from the start, or
+  // at most two independently witnessed preceding noun+case phrases.
+  // The explicit candidate can still preserve other preceding text.
+  bool preview_scope=allow_reversible_preview&&boundary==0;
+  if(allow_reversible_preview&&boundary>0&&witness){
+    size_t i=0,phrases=0;
+    for(;i<boundary&&phrases<2;++phrases){
+      const auto& n=units[i];
+      if(n.content_reading.size()<2*kKana||n.content_reading.size()>27||
+         n.content_reading==n.content_surface||!IsActionSurface(n.content_surface))break;
+      const auto rk=n.reading.substr(n.content_reading.size()),rv=n.surface.substr(n.content_surface.size());
+      View marker;size_t next=i+1;
+      if(rk==rv&&!rk.empty())marker=rk;
+      else if(rk.empty()&&rv.empty()&&next<boundary&&raw(units[next])){
+        marker=units[next].reading;++next;
+      }
+      constexpr View cases[]={"を","に","へ","で","と","は","が","も"};
+      if(std::find(std::begin(cases),std::end(cases),marker)==std::end(cases)||
+         !witness->Confirms(n.content_reading,n.content_surface,CollapsedCaseRole::kNominal)||
+         !witness->Confirms(marker,marker,CollapsedCaseRole::kParticle))break;
+      i=next;
+    }
+    preview_scope=i==boundary;
+  }
+  std::optional<std::string> chosen;bool conflict=false,preview=true;
   auto offer=[&](View prefix,auto repair){
     if(!tail.starts_with(prefix))return;
     const auto suffix=tail.substr(prefix.size());
     if(suffix.empty())return;
-    auto changed=repair(suffix,suffix,nullptr);
+    bool eligible=false;
+    auto changed=repair(suffix,suffix,&eligible);
     if(!changed||*changed==suffix)return;
     std::string result(prefix);result+=*changed;
     if(chosen&&*chosen!=result)conflict=true;
-    else chosen=std::move(result);
+    else{
+      // A fully raw-kana, one-edit reversible ending only. No compound
+      // correction, inferred reading for a kanji surface, or partial input.
+      preview&=eligible&&IsReversibleLiveReadingEdit(tail,result);
+      chosen=std::move(result);
+    }
   };
   // Keep the typed conjugation and grammatical polarity. These are the
   // same reviewed finite-auxiliary repair families used for single native
@@ -5797,7 +5882,9 @@ std::optional<Suggestion> RepairNativeProceduralTail(View typed,View native,
   if(conflict||!chosen)return std::nullopt;
   std::string value(native.substr(0,value_end));value+=*chosen;
   if(value==native||value.size()>kShortClauseSurfaceBytes)return std::nullopt;
-  return Suggestion{Kind::kReading,std::move(value),false,false};
+  const bool reversible=preview_scope&&preview;
+  return Suggestion{Kind::kReading,std::move(value),false,reversible,
+      reversible?std::string(native.substr(0,value_end)):std::string()};
 }
 
 std::optional<Suggestion> RepairNativeBoundaryWindow(View typed,View native,
@@ -5808,14 +5895,18 @@ std::optional<Suggestion> RepairNativeBoundaryWindow(View typed,View native,
     if(!value)return;
     if(chosen&&chosen->value!=value->value){conflict=true;return;}
     if(!chosen)chosen=std::move(value);
+    else if(!value->reversible_live_preview||
+            chosen->live_preview_required_prefix!=value->live_preview_required_prefix){
+      chosen->reversible_live_preview=false;
+      chosen->live_preview_required_prefix.clear();
+    }
   };
   offer(RepairCollapsedRepeatedAction(typed,native,units,dictionary));
   offer(RepairCollapsedRepeatedCasePhrase(typed,native,units,witness));
   offer(RepairCollapsedDuplicateParticle(typed,native,units,witness,false));
   offer(RepairCollapsedDuplicateConnective(typed,native,units,witness));
-  offer(RepairNativeProceduralTail(typed,native,units,dictionary));
+  offer(RepairNativeProceduralTail(typed,native,units,dictionary,&witness,true));
   if(conflict||!chosen)return std::nullopt;
-  chosen->reversible_live_preview=false;
   return chosen;
 }
 

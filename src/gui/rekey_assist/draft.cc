@@ -130,7 +130,7 @@ bool SafeResultPreview(const QString& task,const QString& result,
 bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
-         task == "checklist" || task == "unique-lines" || task == "tidy-lines" || task == "table-numeric-change" || task == "table-numeric-rollup" || task == "table-cross-count" || task == "table-value-audit" || task == "table-compare" || task == "table-change-plan" || task == "reference-table-join" ||
+         task == "checklist" || task == "unique-lines" || task == "tidy-lines" || task == "table-snapshot-history" || task == "table-ipv4-ranges" || task == "table-sort-select" || task == "table-filter" || task == "table-duration" || task == "table-numeric-change" || task == "table-numeric-rollup" || task == "table-cross-count" || task == "table-value-audit" || task == "table-compare" || task == "table-change-plan" || task == "reference-table-join" ||
          task == "change-work-plan" || task == "work-report" || task == "meeting-notes" || task == "meeting-followup" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "verification-register" || task == "verification-compare" || task == "verification-handoff" || task == "task-compare" || task == "task-reference-date" || task == "task-progress" || task == "verification-target" || task == "verification-extract" || task == "task-scope" || task == "task-deadline-extract";
 }
 
@@ -175,6 +175,11 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   else if(id=="reference-table-join")alias=QStringLiteral("Excel TSV 表 台帳 参照 マスター 結合 列追加 複合キー 複数条件 XLOOKUP VLOOKUP 転記");
   else if(id=="table-change-plan")alias=QStringLiteral("Excel TSV 台帳 変更行 転記 前回値 今回値 複合キー 比較 差分 戻し 確認");
   else if(id=="table-compare")alias=QStringLiteral("Excel TSV 表 台帳 列 差分 比較 前回 今回 照合 棚卸し ID");
+  else if(id=="table-snapshot-history")alias=QStringLiteral("Excel TSV 台帳 履歴 複数時点 スナップショット 前回 今回 経過 状態 差分 比較");
+  else if(id=="table-ipv4-ranges")alias=QStringLiteral("IP IPv4 CIDR ネットワーク サブネット 範囲 セグメント 台帳 分類");
+  else if(id=="table-sort-select")alias=QStringLiteral("Excel TSV 表 台帳 並べ替え ソート 昇順 降順 列選択 出力列 順番 日時 数値");
+  else if(id=="table-filter")alias=QStringLiteral("Excel TSV 表 台帳 行 抽出 絞り込み フィルター AND OR 条件 含む 一致 空欄 数値 条件別");
+  else if(id=="table-duration")alias=QStringLiteral("Excel TSV ログ 作業 開始 終了 時刻 日付 時間 所要時間 バックアップ 重複 稼働 区間 集計");
   else if(id=="table-numeric-change")alias=QStringLiteral("Excel TSV 表 台帳 前回 今回 容量 ファイル数 数値 増減 差分 比較 集計");
   else if(id=="table-numeric-rollup")alias=QStringLiteral("Excel TSV 表 台帳 容量 ファイル数 分類 集計 合計 SUM 最大 最小 数値");
   else if(id=="table-cross-count")alias=QStringLiteral("Excel TSV 表 台帳 ピボット クロス集計 行 列 件数 組み合わせ");
@@ -233,7 +238,7 @@ bool SafeRuleSelection(const QString& task, const QString& text, const QString& 
   if(task.startsWith("ollama-"))return FindOllamaTask(task.toStdString())&&SafeSelection(text);
   // Explicit user-supplied glossary rules also support ASCII-only business
   // terms. Keep the existing business secret/URL/code refusal.
-  if(task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-plan"||task=="table-value-audit"||task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract")return SafeBusinessProse(text,false);
+  if(task=="table-snapshot-history"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-plan"||task=="table-value-audit"||task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract")return SafeBusinessProse(text,false);
   // These four operations only rearrange explicit draft lines in memory.
   // No model invocation, inference, history or automatic clipboard reading.
   // Keep the existing stricter selection gate for all other tasks.
@@ -299,11 +304,19 @@ QStringList QuotedProtectedLiterals(const QString& task,const QString& source,co
 QStringList Suggestions(const QString& task, const QString& source) {
   if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
-  if(task=="table-numeric-change"||task=="table-numeric-rollup"||task=="table-cross-count"||task=="table-value-audit"||task=="table-compare"||task=="table-change-plan"||task=="reference-table-join"){
+  if(task=="table-snapshot-history"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="table-cross-count"||task=="table-value-audit"||task=="table-compare"||task=="table-change-plan"||task=="reference-table-join"){
     // Check each original field again after NFKC solely for spreadsheet
     // safety, not as a grouping key. Reject ambiguous quoting or line breaks.
     for(auto line:source.split(QChar('\n'),Qt::KeepEmptyParts)){
       if(line.endsWith(QChar('\r')))line.chop(1);
+      // The timestamp marker is not itself a TSV cell; its label is
+      // emitted unwrapped in the output. Check the extracted value after
+      // NFKC as well, so compatibility formula punctuation cannot hide.
+      if(task=="table-snapshot-history"&&line.startsWith(QStringLiteral("【時点："))&&line.endsWith(QStringLiteral("】"))){
+        const auto name=line.mid(QStringLiteral("【時点：").size(),line.size()-QStringLiteral("【時点：").size()-1);
+        const auto text=name.normalized(QString::NormalizationForm_KC).trimmed().toUtf8();
+        if(!structured_notes::TaskCellSafe(std::string_view(text.constData(),text.size())))return {};
+      }
       for(const auto& cell:line.split(QChar('\t'),Qt::KeepEmptyParts)){
         if(cell.isEmpty())continue;
         const auto norm=cell.normalized(QString::NormalizationForm_KC);
@@ -316,7 +329,22 @@ QStringList Suggestions(const QString& task, const QString& source) {
     const auto input=source.toUtf8();
     const std::string_view view(input.constData(),input.size());
     std::vector<std::string> outputs;
-    if(task=="table-numeric-change"){
+    if(task=="table-snapshot-history"){
+      const auto result=structured_notes::TraceTableSnapshots(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="table-ipv4-ranges"){
+      const auto result=structured_notes::ClassifyTableIpv4(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="table-sort-select"){
+      const auto result=structured_notes::SortSelectGenericTable(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="table-filter"){
+      const auto result=structured_notes::FilterGenericTable(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="table-duration"){
+      const auto result=structured_notes::SummarizeTableDuration(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="table-numeric-change"){
       const auto result=structured_notes::CompareTableNumbers(view);if(!result)return {};
       outputs.assign(result->outputs.begin(),result->outputs.end());
     }else if(task=="table-numeric-rollup"){

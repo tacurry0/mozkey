@@ -977,6 +977,44 @@ TEST_F(EngineConverterTest, RekeyGrammarLivePreviewPreservesExactTerminalMark) {
   SetSegments(changed,&converter);
   EXPECT_TRUE(converter.GetRekeyReversibleLivePreview("よんでいたたけますか？").empty());
 }
+TEST_F(EngineConverterTest, RekeyProcedureLivePreviewKeepsNativeStepsAndPrivacy) {
+  auto backend=std::make_shared<MockConverter>();
+  EngineConverter converter(backend,request_,config_);
+  const std::string reading="しりょうをかくにんしたうえでせっていしたあとでていしゅつしてくたさい";
+  const std::string native="資料を確認した上で設定した後で提出してくたさい";
+  const std::string corrected="資料を確認した上で設定した後で提出してください";
+  composer_->SetPreeditTextForTestOnly(reading);
+  Segments segments;
+  AddSegmentWithSingleCandidate(&segments,"しりょうを","資料を");
+  AddSegmentWithSingleCandidate(&segments,"かくにんしたうえで","確認した上で");
+  AddSegmentWithSingleCandidate(&segments,"せっていしたあとで","設定した後で");
+  AddSegmentWithSingleCandidate(&segments,"ていしゅつ","提出");
+  AddSegmentWithSingleCandidate(&segments,"してくたさい","してくたさい");
+  auto* fixed=segments.mutable_conversion_segment(0)->add_candidate();
+  fixed->key=fixed->content_key=reading;
+  fixed->value=fixed->content_value=corrected;
+  fixed->converted_segment_count=5;
+  fixed->description="Rekey 読み補正";
+  fixed->attributes|=converter::Attribute::NO_LEARNING;
+  fixed->ranking_constraints|=converter::RankingConstraint::NO_TOP|
+      converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW;
+  EXPECT_CALL(*backend,StartConversion(_,_))
+      .WillOnce(DoAll(SetArgPointee<1>(segments),Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  EXPECT_EQ(converter.GetRekeyReversibleLivePreview(reading),corrected);
+  for(int mode=0;mode<4;++mode){
+    auto changed=segments;
+    auto* candidate=changed.mutable_conversion_segment(0)->mutable_candidate(1);
+    if(mode==0)candidate->ranking_constraints=converter::RankingConstraint::NO_TOP;
+    if(mode==1)candidate->converted_segment_count=4;
+    if(mode==2)changed.mutable_conversion_segment(2)->mutable_candidate(0)->attributes|=
+        converter::Attribute::USER_DICTIONARY;
+    if(mode==3)candidate->value=native;
+    SetSegments(changed,&converter);
+    EXPECT_TRUE(converter.GetRekeyReversibleLivePreview(reading).empty())<<mode;
+  }
+}
+
 TEST_F(EngineConverterTest, RekeyTwoMissingVowelLivePreviewPreservesNativeEvidence) {
   auto backend=std::make_shared<MockConverter>();
   EngineConverter converter(backend,request_,config_);
