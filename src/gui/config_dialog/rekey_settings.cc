@@ -414,7 +414,7 @@ RekeySettings::RekeySettings(QDialog* dialog, QTabWidget* tabs,
   page("basicTab", QStringLiteral("入力・変換"), QStringLiteral("かな ローマ字 記号 句読点 スペース"));
   page("inputsupport_tab", QStringLiteral("入力サポート"), QStringLiteral("ライブ変換 全角 半角 自動確定 Shift"));
   page("rekeyCorrection", QStringLiteral("AI 補正"), QStringLiteral("Zenz 誤字 脱字 敬語 文脈 フィードバック"));
-  page("suggestionsTab", QStringLiteral("予測候補"), QStringLiteral("サジェスト 履歴 候補数"));
+  page("suggestionsTab", QStringLiteral("予測候補"), QStringLiteral("サジェスト 履歴 候補数 業務 日付 曜日 休日 営業日 年度 時間 進捗 容量"));
   page("dictionaryTab", QStringLiteral("辞書・学習"), QStringLiteral("ユーザー辞書 英字 定型文 変換履歴 計算 日付 TSV もしかして 誤り訂正"));
   page("rekeyProfiles", QStringLiteral("アプリ別設定"), QStringLiteral("追加辞書 専門用語 IT プロファイル"));
   page("rekeyUtils", QStringLiteral("ツール"), QStringLiteral("AI 文章アシスタント 翻訳 音声入力 定型文 絵文字 顔文字 クリップボード 統計 計算 変換 サブネット IP 作業時間"));

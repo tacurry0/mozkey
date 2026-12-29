@@ -1695,13 +1695,40 @@ mozc_cc_library(
     ],
 )
 
+mozc_cc_library(
+    name = "rekey_work_rewriter",
+    srcs = [
+        "rekey_work_rewriter.cc",
+        "rekey_work_suggestions.cc",
+    ],
+    hdrs = [
+        "rekey_work_rewriter.h",
+        "rekey_work_suggestions.h",
+    ],
+    deps = [
+        ":rekey_tools",
+        ":rewriter_interface",
+        "//composer",
+        "//converter:attribute",
+        "//converter:segments",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "//request:options",
+    ],
+)
+
 mozc_cc_test(
     name = "rekey_template_rewriter_test",
     size = "small",
-    srcs = ["rekey_template_rewriter_test.cc"],
+    srcs = [
+        "rekey_template_rewriter_test.cc",
+        "rekey_work_rewriter_test.cc",
+    ],
     deps = [
         ":rekey_template_rewriter",
         ":rekey_tools",
+        ":rekey_work_rewriter",
         "//composer",
         "//composer:table",
         "//converter:attribute",
@@ -1751,6 +1778,7 @@ mozc_cc_library(
         ":rekey_correction_rewriter",
         ":rekey_lexicon_rewriter",
         ":rekey_template_rewriter",
+        ":rekey_work_rewriter",
         ":remove_redundant_candidate_rewriter",
         ":single_kanji_rewriter",
         ":small_letter_rewriter",

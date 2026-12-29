@@ -597,6 +597,27 @@ ConfigDialog::ConfigDialog()
 #endif  // NDEBUG
 
   suggestionsSizeSpinBox->setRange(1, 9);
+  const auto refresh_work_options = [this] {
+    const bool dates = dateConversionCheckBox->isChecked();
+    rekeySuggestDates->setEnabled(dates);
+    rekeyFiscalMonth->setEnabled(dates && rekeySuggestDates->isChecked());
+    rekeyHolidays->setEnabled(dates && rekeySuggestDates->isChecked());
+    for (auto* box : {rekeySuggestTimes, rekeySuggestCounts, rekeySuggestTechnical})
+      box->setEnabled(calculatorCheckBox->isChecked());
+  };
+  for (auto* box : {dateConversionCheckBox, calculatorCheckBox, rekeySuggestDates})
+    connect(box, &QCheckBox::toggled, this, refresh_work_options);
+  refresh_work_options();
+  connect(rekeyHolidays, &QLineEdit::textChanged, this, [this](const QString& text) {
+    auto dates = text;
+    dates.replace(QChar(','), QChar('\n'));
+    const auto calendar = rekey_tools::ParseBusinessCalendar(dates.toStdString(), {});
+    rekeyHolidaysLabel->setText(calendar.error.empty()
+        ? QStringLiteral("土日以外の休日") : QStringLiteral("休日の形式を確認"));
+    rekeyHolidays->setToolTip(calendar.error.empty()
+        ? QStringLiteral("YYYY/MM/DD を半角カンマで区切って入力")
+        : QStringLiteral("休日を確認できないため営業日候補を停止します。"));
+  });
 
   pendingRomanDimnessSpinBox->setRange(0, 100);
   pendingRomanDimnessSpinBox->setSingleStep(1);
@@ -6916,6 +6937,12 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   SET_CHECKBOX(historySuggestCheckBox, use_history_suggest);
   SET_CHECKBOX(dictionarySuggestCheckBox, use_dictionary_suggest);
   SET_CHECKBOX(realtimeConversionCheckBox, use_realtime_conversion);
+  SET_CHECKBOX(rekeySuggestDates, rekey_suggest_dates);
+  SET_CHECKBOX(rekeySuggestTimes, rekey_suggest_times);
+  SET_CHECKBOX(rekeySuggestCounts, rekey_suggest_counts);
+  SET_CHECKBOX(rekeySuggestTechnical, rekey_suggest_technical);
+  rekeyFiscalMonth->setValue(std::clamp<uint32_t>(config.rekey_fiscal_start_month(), 1, 12));
+  rekeyHolidays->setText(QString::fromStdString(config.rekey_work_holidays()));
 
   suggestionsSizeSpinBox->setValue(
       std::clamp<int>(config.suggestions_size(), 1, 9));
@@ -7386,6 +7413,13 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   GET_CHECKBOX(historySuggestCheckBox, use_history_suggest);
   GET_CHECKBOX(dictionarySuggestCheckBox, use_dictionary_suggest);
   GET_CHECKBOX(realtimeConversionCheckBox, use_realtime_conversion);
+  GET_CHECKBOX(rekeySuggestDates, rekey_suggest_dates);
+  GET_CHECKBOX(rekeySuggestTimes, rekey_suggest_times);
+  GET_CHECKBOX(rekeySuggestCounts, rekey_suggest_counts);
+  GET_CHECKBOX(rekeySuggestTechnical, rekey_suggest_technical);
+  config->set_rekey_fiscal_start_month(rekeyFiscalMonth->value());
+  if (rekeyHolidays->text().isEmpty()) config->clear_rekey_work_holidays();
+  else config->set_rekey_work_holidays(rekeyHolidays->text().toStdString());
 
   config->set_suggestions_size(
       static_cast<uint32_t>(suggestionsSizeSpinBox->value()));

@@ -42,6 +42,7 @@
 #include "rewriter/a11y_description_rewriter.h"
 #include "rewriter/calculator_rewriter.h"
 #include "rewriter/rekey_template_rewriter.h"
+#include "rewriter/rekey_work_rewriter.h"
 #include "rewriter/collocation_rewriter.h"
 #include "rewriter/correction_rewriter.h"
 #include "rewriter/dice_rewriter.h"
@@ -215,6 +216,8 @@ Rewriter::Rewriter(const engine::Modules& modules) {
   AddRewriter(std::make_unique<RemoveRedundantCandidateRewriter>());
 #if defined(_WIN32) && !defined(GOOGLE_JAPANESE_INPUT_BUILD)
   AddRewriter(std::make_unique<RekeyCorrectionRewriter>(dictionary, pos_matcher));
+  // Annotate existing native dates only after the regular rewriters have run.
+  AddRewriter(std::make_unique<RekeyWorkRewriter>());
 #endif
   AddRewriter(make_unique_from_tuples<A11yDescriptionRewriter>(
       data_manager.GetA11yDescriptionRewriterData()));

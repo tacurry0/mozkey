@@ -944,6 +944,15 @@ message Config {
   // registered alphabetic English spellings. Not learned from typing.
   optional bool rekey_custom_english_typo_candidates = 11042 [default = false];
 
+  // Deterministic local suggestions, independent of AI correction level.
+  // The existing date conversion and calculator switches remain authoritative.
+  optional bool rekey_suggest_dates = 11043 [default = true];
+  optional bool rekey_suggest_times = 11044 [default = true];
+  optional bool rekey_suggest_counts = 11045 [default = true];
+  optional bool rekey_suggest_technical = 11046 [default = true];
+  optional uint32 rekey_fiscal_start_month = 11047 [default = 4];
+  optional string rekey_work_holidays = 11048;
+
   // Obsolete cloud sync fields.
   reserved 300;
   reserved "sync_config";
