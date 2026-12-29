@@ -1283,6 +1283,39 @@ std::vector<EmbeddedITMatch> FindEmbeddedStructuredTechnical(
     for(auto h:reserved)if(RawCaseEqual(h,raw)||RawCaseEqual(h,canonical))return true;
     return false;
   };
+  // Terminal 'z' and physical 'wo' share one Roman-table chunk (ずぉ).
+  // Only recover the literal timestamp + を if an independent completed
+  // native predicate proves that this is a Japanese direct object.
+  auto completed_predicate=[&](size_t first){
+    std::string key,value;
+    for(size_t i=first;i<units.size()&&i<first+4;++i){
+      const auto& n=units[i].native;
+      if(!n.eligible||!n.typo_eligible||!KanaFold(n.key,false))return false;
+      key+=n.key;value+=n.value;
+      if(key.size()>96||value.size()>128)return false;
+      bool end=i+1==units.size();
+      if(!end){const auto& mark=units[i+1].native;
+        end=mark.eligible&&mark.key==mark.value&&(mark.key=="。"||mark.key=="、");}
+      if(!end)continue;
+      for(std::string_view suffix:{"してください","しないでください","していただけますか","しています","しておりません","します","しました","しませんでした","いたします","いたしました","ます","ました","ません","ませんでした","ください"}){
+        if(key.size()<suffix.size()+6||!key.ends_with(suffix)||value.size()<=suffix.size()||!value.ends_with(suffix))continue;
+        const auto lexical=std::string_view(value).substr(0,value.size()-suffix.size());
+        if(lexical.empty()||lexical.size()%3)return false;
+        bool kanji=false;
+        for(size_t j=0;j<lexical.size();j+=3){
+          const unsigned char a=lexical[j],b=lexical[j+1],c=lexical[j+2];
+          if(a<0xe0||a>0xef||(b&0xc0)!=0x80||(c&0xc0)!=0x80)return false;
+          const unsigned cp=((a&15)<<12)|((b&63)<<6)|(c&63);
+          if(cp>=0x3400&&cp<=0x9fff){kanji=true;continue;}
+          if((cp>=0x3041&&cp<=0x3096)||(cp>=0x30a1&&cp<=0x30fc))continue;
+          return false;
+        }
+        if(kanji)return true;
+      }
+      return false;
+    }
+    return false;
+  };
   size_t bytes=0;
   for(const auto& u:units){
     if(u.raw.empty()||u.native.key.empty()||u.native.value.empty()||
@@ -1305,6 +1338,22 @@ std::vector<EmbeddedITMatch> FindEmbeddedStructuredTechnical(
         if(value.empty()||held(raw,value)||value+end==original+std::string(n.value))return;
         proposals.push_back({first,i-first+1,key+end,value+end,key,value,false,false});
       };
+      if(i+1<units.size()){
+        const std::string fused_raw=physical+std::string(u.raw);
+        const std::string observed=reading+std::string(n.key);
+        const std::string observed_value=original+std::string(n.value);
+        if(valid_chars(fused_raw)&&(fused_raw.ends_with("zwo")||fused_raw.ends_with("Zwo"))&&
+           observed.ends_with("ずぉ")&&observed_value.ends_with("ずぉ")){
+          const auto stamp=std::string_view(fused_raw).substr(0,fused_raw.size()-2);
+          if(ExactLogTimestamp(stamp)&&!held(stamp,stamp)&&!held(fused_raw,stamp)&&completed_predicate(i+1)){
+            // Consume the entire observed fused chunk. No invented content
+            // boundary or change to the following native predicate.
+            const std::string value=std::string(stamp)+"を";
+            if(value!=observed_value)
+              proposals.push_back({first,i-first+1,observed,value,observed,value,false,true});
+          }
+        }
+      }
       if(!suffix.empty()){
         offer(physical+std::string(u.raw_content),reading+std::string(n.content_key),std::string(suffix));
         break;

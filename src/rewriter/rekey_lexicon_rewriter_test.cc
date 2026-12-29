@@ -480,7 +480,7 @@ TEST_F(RekeyLexiconRewriterTest, StructuredTechnicalClauseRetainsEveryTypedDigit
        {"001.60gib","001.60gib"},{"2.50gb","2.50gb"},{"0x80070005","0x80070005"},
        {"01234567-89ab-cdef-0123-456789abcdef","01234567-89ab-cdef-0123-456789abcdef"},
        {"s-1-5-21-1000-2000-3000-500","s-1-5-21-1000-2000-3000-500"},
-    {"2026-12-29t23:35:01z","2026-12-29t23:35:01z"},
+    // A terminal z is exercised in the real fused Roman-composer test below.
     {"2024-02-29t12:34:56.001+09:00","2024-02-29t12:34:56.001+09:00"}}){
     composer::Composer composer(table,request_,config_);
     for(char ch:std::string_view(raw)){
@@ -550,6 +550,75 @@ TEST_F(RekeyLexiconRewriterTest, StructuredTechnicalClauseRetainsEveryTypedDigit
       EXPECT_TRUE(first->candidate(2).ranking_constraints&converter::RankingConstraint::NO_TOP);
       EXPECT_TRUE(first->candidate(2).attributes&converter::Attribute::NO_LEARNING);
       EXPECT_EQ(tail->candidate(0).value,"確認します");
+      EXPECT_FALSE(run());
+    }
+  }
+}
+
+TEST_F(RekeyLexiconRewriterTest, FusedTimestampObjectRetainsAllPhysicalDigits) {
+  config_.set_enable_rekey_lexicon(true);
+  config_.set_enable_english_input_exceptions(true);
+  config_.set_preedit_method(config::Config::ROMAN);
+  config_.set_auto_switch_composition_mode(false);
+  config_.set_shift_key_mode_switch(config::Config::OFF);
+  config_.set_use_spelling_correction(true);
+  config_.set_rekey_correction_level(4);
+  const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request_,config_));
+  for(const std::string raw:{"2026-12-29t23:35:01z","2024-02-29t12:34:56.001z"}){
+    composer::Composer composer(table,request_,config_);
+    for(char ch:raw+"wo"){
+      commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));
+    }
+    const std::string observed=composer.GetQueryForConversion();
+    ASSERT_TRUE(observed.ends_with("ずぉ"));
+    const size_t chars=composer.GetLength();
+    for(char ch:std::string("kakuninnsimasu")){
+      commands::KeyEvent k;k.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(k));
+    }
+    ASSERT_EQ(composer.GetQueryForConversion(),observed+"かくにんします");
+    ASSERT_EQ(composer.GetRawString(),raw+"wokakuninnsimasu");
+    ASSERT_EQ(composer.GetRawSubString(0,chars),raw+"wo");
+    ASSERT_GT(chars,2);
+    ASSERT_EQ(composer.GetRawSubString(0,chars-2),raw.substr(0,raw.size()-1));
+    ASSERT_EQ(composer.GetRawSubString(chars-2,2),"zwo");
+    for(bool split:{false,true}){
+      Segments segs;
+      const std::string prefix=split?observed.substr(0,observed.size()-std::string("ずぉ").size()):observed;
+      auto* first=Add(segs,prefix);
+      first->mutable_candidate(0)->value=first->mutable_candidate(0)->content_value=prefix;
+      first->mutable_candidate(0)->attributes|=converter::Attribute::NUMBER;
+      if(split){auto* ending=Add(segs,"ずぉ")->mutable_candidate(0);ending->value=ending->content_value="ずぉ";}
+      auto* action=Add(segs,"かくにん");action->mutable_candidate(0)->value="確認";
+      auto* end=Add(segs,"します");end->mutable_candidate(0)->value="します";
+      auto run=[&](){
+        auto req=ConversionRequestBuilder().SetComposer(composer).SetConfig(config_)
+           .SetContext(context_).SetRequest(request_).SetRequestType(ConversionRequest::CONVERSION).Build();
+        return rewriter_.Rewrite(req,&segs);
+      };
+      config_.set_rekey_correction_level(3);EXPECT_FALSE(run());
+      config_.set_rekey_correction_level(4);
+      context_.set_is_private_input(true);EXPECT_FALSE(run());context_.Clear();
+      auto* entry=config_.add_english_input_exceptions();entry->set_input(raw);entry->set_preferred(raw);entry->set_enabled(false);
+      EXPECT_FALSE(run());config_.clear_english_input_exceptions();
+      first->mutable_candidate(1)->attributes|=converter::Attribute::NO_MODIFICATION;
+      EXPECT_FALSE(run());first->mutable_candidate(1)->attributes=0;
+      action->mutable_candidate(1)->attributes|=converter::Attribute::NO_MODIFICATION;
+      EXPECT_FALSE(run());action->mutable_candidate(1)->attributes=0;
+      action->mutable_candidate(0)->value="かくにん";EXPECT_FALSE(run());
+      action->mutable_candidate(0)->value="確認";
+      SCOPED_TRACE(::testing::Message()<<raw<<" split="<<split);
+      ASSERT_TRUE(run());
+      EXPECT_EQ(first->candidate(0).value,prefix);
+      EXPECT_EQ(first->candidate(2).value,raw+"を");
+      EXPECT_EQ(first->candidate(2).key,observed);
+      EXPECT_EQ(first->candidate(2).content_key,observed);
+      EXPECT_EQ(first->candidate(2).content_value,raw+"を");
+      EXPECT_EQ(first->candidate(2).effective_converted_segment_count(),split?2:1);
+      EXPECT_EQ(first->candidate(2).description,"Rekey 技術表記（文中）");
+      EXPECT_TRUE(first->candidate(2).ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_TRUE(first->candidate(2).attributes&converter::Attribute::NO_LEARNING);
+      EXPECT_EQ(action->candidate(0).value,"確認");EXPECT_EQ(end->candidate(0).value,"します");
       EXPECT_FALSE(run());
     }
   }
