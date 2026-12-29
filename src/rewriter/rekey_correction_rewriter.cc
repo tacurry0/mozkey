@@ -667,7 +667,20 @@ std::optional<rekey::Suggestion> RepairNativeMultiBoundary(
     if(!completion&&units.size()>=2)completion=rekey::PredictNativeActionCompletion(reading,native,stems,true);
     return completion;
   }
-  if(connectors_only)return rekey::RepairNativeProcedureConnectors(reading,native,units,stems,witness,true);
+  if(connectors_only){
+    auto connectors=rekey::RepairNativeProcedureConnectors(reading,native,units,stems,witness,true);
+    auto final_action=rekey::RepairCollapsedWorkAction(reading,native,units,stems,witness,last==0);
+    // A legacy after-object suggestion can correct only the last segment.
+    // Prefer a complete independently decoded native case/action window
+    // when it agrees with that suggestion. Conflicting native alternatives
+    // remain unselected; native multi-outer lexical repair is explicit-only.
+    if(connectors&&final_action&&connectors->value!=final_action->value)return std::nullopt;
+    if(connectors&&final_action&&(!final_action->reversible_live_preview||
+        connectors->live_preview_required_prefix!=final_action->live_preview_required_prefix)){
+      connectors->reversible_live_preview=false;connectors->live_preview_required_prefix.clear();
+    }
+    return connectors?std::move(connectors):std::move(final_action);
+  }
   const MozcWorkNominals nouns(dictionary,pos,options);
   return rekey::RepairNativeBoundaryWindow(reading,native,units,stems,witness,&nouns);
 }

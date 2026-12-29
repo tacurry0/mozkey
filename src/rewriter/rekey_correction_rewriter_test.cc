@@ -4356,18 +4356,41 @@ TEST_F(RekeyCorrectionTest, CollapsedRawWorkActionRetainsExactNativeCaseAndFinit
     }
     const std::string k=pk+nk+mk+bad+tail;
     const bool valid=mode==0||mode==11;
-    EXPECT_EQ(Run(k),valid)<<split<<"/"<<joined<<"/"<<multi<<"/"<<mode;
+    const bool changed=Run(k);
     const auto& first=segments_.conversion_segment(0);
     EXPECT_EQ(first.candidate(0).value,pv+nv+mk+(multi?"":shown+tail));
+    const std::string expected=pv+"資料を確認"+tail;
+    const converter::Candidate* whole=nullptr;
+    for(const auto& c:first.candidates())
+      if(c->value==expected&&c->key==k&&c->effective_converted_segment_count()==(multi?2:1)&&
+          c->ranking_constraints&converter::RankingConstraint::NO_TOP)whole=c;
+    EXPECT_EQ(whole!=nullptr,valid)<<split<<"/"<<joined<<"/"<<multi<<"/"<<mode;
     if(valid){
-      ASSERT_EQ(first.candidates_size(),2);
-      const auto& c=first.candidate(1);
-      EXPECT_EQ(c.key,k);EXPECT_EQ(c.value,pv+"資料を確認"+tail);
-      EXPECT_EQ(c.effective_converted_segment_count(),multi?2:1);
-      EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
-      EXPECT_EQ(bool(c.ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW),!multi&&mode==0);
-      EXPECT_TRUE(c.attributes&converter::Attribute::NO_LEARNING);EXPECT_FALSE(Run(k));
-    }else EXPECT_EQ(first.candidates_size(),1);
+      EXPECT_TRUE(changed);if(!whole)continue;
+      EXPECT_EQ(first.candidates_size(),2);
+      EXPECT_EQ(bool(whole->ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW),!multi&&mode==0);
+      EXPECT_TRUE(whole->attributes&converter::Attribute::NO_LEARNING);EXPECT_FALSE(Run(k));
+    }else if(!multi||mode==2||mode==3||mode==9||mode==12){
+      // Privacy, prediction, user dictionary and disabled style must
+      // never produce a complete corrected action. A separately decoded
+      // ordinary case can still have other legacy explicit suggestions.
+      EXPECT_FALSE(whole);
+      if(mode==2||mode==12)EXPECT_FALSE(changed);
+    }else{
+      // The existing legacy final-segment path is independent of the new
+      // decoded-window witness. Any old candidate must leave the native
+      // prefix intact, consume only the actual final segment and be marked
+      // NO_TOP; lack of whole witness must never fabricate a full span.
+      EXPECT_EQ(first.candidates_size(),1);
+      const auto& last=segments_.conversion_segment(1);
+      EXPECT_EQ(last.candidate(0).value,shown+tail);
+      for(size_t j=1;j<last.candidates_size();++j){
+        const auto& c=last.candidate(j);
+        EXPECT_EQ(c.effective_converted_segment_count(),1);
+        EXPECT_EQ(c.key,bad+tail);
+        EXPECT_TRUE(c.ranking_constraints&converter::RankingConstraint::NO_TOP);
+      }
+    }
    }
 }
 
