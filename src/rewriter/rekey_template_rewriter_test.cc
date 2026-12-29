@@ -4114,5 +4114,155 @@ TEST(RekeyTemplateRewriterTest, TerminologyExplicitWidthAndCaseAudit) {
   EXPECT_EQ(NormalizeTerminology("日本",h+"日本\t日本\t全半角・大小無視").error,"token");
 }
 
+
+TEST(RekeyToolsTest, ExplicitProcedureCauseAndComparisonRelations) {
+  using namespace mozc::rekey_tools;
+  struct Relation {std::string key,value,prefix;std::vector<std::string> endings;};
+  const std::vector<Relation> relations{
+    {"さいきどうする","再起動する","にあたっ",{"に当たって、"}},
+    {"こうしんする","更新する","ことによ",{"ことにより、","ことによって、"}},
+    {"ていしする","停止する","ことによっ",{"ことによって、"}},
+    {"へんこうする","変更する","ことにともな",{"ことに伴い、","ことに伴って、"}},
+    {"さくじょする","削除する","ことがげんい",{"ことが原因"}},
+    {"へんこうする","変更する","ことがげんいんとみられま",{"ことが原因と見られます。"}},
+    {"つながる","繋がる","ことがえいきょうしてい",{"ことが影響しています。","ことが影響していました。"}},
+    {"かくにんする","確認する","ことがのぞまし",{"ことが望ましいです。","ことが望ましいと思います。"}},
+    {"かくにんする","確認する","まえまで",{"前までに、"}},
+    {"さぎょうする","作業する","ことをもっ",{"ことをもって、"}},
+    {"こうしんする","更新する","ごと",{"ごとに、"}},
+    {"へんこうする","変更する","のとくらべ",{"のと比べて、"}}
+  };
+  for(const auto& e:relations){
+    const std::string key=e.key+e.prefix,value=e.value+e.prefix;
+    InlinePhraseCollector c(key);
+    OfferClauseContinuations(key,value,e.key,e.value,true,false,false,false,false,&c);
+    std::vector<std::string> expected;
+    for(const auto& end:e.endings)expected.push_back(e.value+end);
+    EXPECT_EQ(c.values(),expected)<<key;
+    for(size_t i=0;i<c.values().size();++i){
+      EXPECT_TRUE(c.readings()[i].starts_with(key));
+      EXPECT_TRUE(c.values()[i].starts_with(e.value));
+    }
+    InlinePhraseCollector no(key);
+    OfferClauseContinuations(key,value,e.key,e.value,false,false,false,false,false,&no);
+    EXPECT_TRUE(no.values().empty())<<key;
+    InlinePhraseCollector wrong(key);
+    OfferClauseContinuations(key,"別"+value,e.key,e.value,true,false,false,false,false,&wrong);
+    EXPECT_TRUE(wrong.values().empty())<<key;
+  }
+  InlinePhraseCollector negative("つながらないことがげんい");
+  OfferPredicateContinuations("つながらないことがげんい","繋がらないことがげんい","つながら","繋がら",false,true,&negative);
+  EXPECT_EQ(negative.values(),(std::vector<std::string>{"繋がらないことが原因"}));
+  InlinePhraseCollector past("おくったのとくらべ");
+  OfferClauseContinuations("おくったのとくらべ","送ったのとくらべ","おくっ","送っ",false,false,true,true,false,&past);
+  EXPECT_EQ(past.values(),(std::vector<std::string>{"送ったのと比べて、"}));
+  InlinePhraseCollector adjective("おそいことがげんい");
+  OfferClauseContinuations("おそいことがげんい","遅いことがげんい","おそい","遅い",false,true,false,false,false,&adjective);
+  EXPECT_EQ(adjective.values(),(std::vector<std::string>{"遅いことが原因"}));
+  for(const auto* tail:{"にあた","こと","ことが","ことによって","ことがげんいん"}){
+    const std::string k="さいきどうする"+std::string(tail),v="再起動する"+std::string(tail);
+    InlinePhraseCollector c(k);
+    OfferClauseContinuations(k,v,"さいきどうする","再起動する",true,false,false,false,false,&c);
+    EXPECT_TRUE(c.values().empty())<<tail;
+  }
+}
+TEST(RekeyToolsTest, ProceduralRelationsKeepEarlierConvertedClauses) {
+  using namespace mozc::rekey_tools;
+  PredicateProfile profile;profile.terminal=true;
+  const std::string key="かくにんしてからさいきどうすることにともな";
+  InlinePhraseCollector c(key);
+  OfferWitnessedInnerPredicate(key,"確認してから再起動することにともな",
+      "かくにんしてから","確認してから","さいきどうする","再起動する",
+      "ことにともな",profile,IStemVoicing::kUnknown,&c);
+  EXPECT_EQ(c.values(),(std::vector<std::string>{"確認してから再起動することに伴い、","確認してから再起動することに伴って、"}));
+  const std::string k="かくにんしてからさいきどうすることがげんいんとみられま";
+  InlinePhraseCollector converted(k);
+  OfferPreservedConvertedPredicate(k,"確認してから再起動することが原因と見られま",
+      "かくにんしてから","確認してから","さいきどうする","再起動する",
+      profile,IStemVoicing::kUnknown,&converted);
+  EXPECT_EQ(converted.values(),(std::vector<std::string>{"確認してから再起動することが原因と見られます。"}));
+  InlinePhraseCollector different(k);
+  OfferPreservedConvertedPredicate(k,"確認してから再起動することが要因と見られま",
+      "かくにんしてから","確認してから","さいきどうする","再起動する",
+      profile,IStemVoicing::kUnknown,&different);
+  EXPECT_TRUE(different.values().empty());
+}
+
+
+TEST(RekeyToolsTest, ExplicitDecisionPolicyAndMeetingMinuteContinuations) {
+  using namespace mozc::rekey_tools;
+  struct C {std::string key,value,tail;std::vector<std::string> expected;};
+  const std::vector<C> cases={
+    {"こうしんする","更新する","こととし",{"こととします。","こととしました。","こととしております。"}},
+    {"こうしんする","更新する","こととしま",{"こととします。","こととしました。"}},
+    {"ていしする","停止する","こととしてお",{"こととしております。"}},
+    {"けんとうする","検討する","ほうしんで",{"方針です。","方針でした。"}},
+    {"かくにんする","確認する","ほうしんとしてい",{"方針としています。"}},
+    {"へんこうする","変更する","ことをけって",{"ことを決定"}},
+    {"へんこうする","変更する","ことをけっていしま",{"ことを決定します。","ことを決定しました。"}},
+    {"さいきどうする","再起動する","ことにごういしま",{"ことに合意します。","ことに合意しました。"}},
+    {"さくじょする","削除する","ことをしょうにんしま",{"ことを承認します。","ことを承認しました。"}},
+    {"じっしする","実施する","ことをみおく",{"ことを見送る","ことを見送り、"}},
+    {"じっしする","実施する","ことをみおくりま",{"ことを見送ります。","ことを見送りました。"}},
+    {"ていしする","停止する","ことをほりゅうし",{"ことを保留します。","ことを保留しました。"}},
+    {"つながる","繋がる","ことがはんめいし",{"ことが判明しました。","ことが判明しています。"}},
+  };
+  for(const auto& c:cases){
+    const auto key=c.key+c.tail,value=c.value+c.tail;
+    InlinePhraseCollector offer(key);
+    OfferClauseContinuations(key,value,c.key,c.value,true,false,false,false,false,&offer);
+    std::vector<std::string> expected;
+    for(const auto& p:c.expected)expected.push_back(c.value+p);
+    EXPECT_EQ(offer.values(),expected)<<key;
+    for(size_t i=0;i<offer.values().size();++i){
+      EXPECT_TRUE(offer.readings()[i].starts_with(key));
+      EXPECT_TRUE(offer.values()[i].starts_with(c.value));
+    }
+    InlinePhraseCollector unknown(key);
+    OfferClauseContinuations(key,value,c.key,c.value,false,false,false,false,false,&unknown);
+    EXPECT_TRUE(unknown.values().empty())<<key;
+    InlinePhraseCollector altered(key);
+    OfferClauseContinuations(key,"誤"+value,c.key,c.value,true,false,false,false,false,&altered);
+    EXPECT_TRUE(altered.values().empty())<<key;
+  }
+  for(const auto* tail:{"こと","ことを","ことに","ことと","ほう","ことをけってい","ことにごういしました"}){
+    const std::string key="こうしんする"+std::string(tail),value="更新する"+std::string(tail);
+    InlinePhraseCollector c(key);
+    OfferClauseContinuations(key,value,"こうしんする","更新する",true,false,false,false,false,&c);
+    EXPECT_TRUE(c.values().empty())<<tail;
+  }
+  InlinePhraseCollector negative("ていししないことにごういしま");
+  OfferPredicateContinuations("ていししないことにごういしま","停止しないことにごういしま","ていしし","停止し",false,true,&negative);
+  EXPECT_EQ(negative.values(),(std::vector<std::string>{"停止しないことに合意します。","停止しないことに合意しました。"}));
+  InlinePhraseCollector past("おくったことがはんめいしま");
+  OfferClauseContinuations("おくったことがはんめいしま","送ったことがはんめいしま","おくっ","送っ",false,false,true,true,false,&past);
+  EXPECT_EQ(past.values(),(std::vector<std::string>{"送ったことが判明しました。"}));
+  InlinePhraseCollector adjective("おそいことがはんめいしてい");
+  OfferClauseContinuations("おそいことがはんめいしてい","遅いことがはんめいしてい","おそい","遅い",false,true,false,false,false,&adjective);
+  EXPECT_EQ(adjective.values(),(std::vector<std::string>{"遅いことが判明しています。"}));
+  InlinePhraseCollector nonsensical("おそいことをしょうにんしま");
+  OfferClauseContinuations("おそいことをしょうにんしま","遅いことをしょうにんしま","おそい","遅い",false,true,false,false,false,&nonsensical);
+  EXPECT_TRUE(nonsensical.values().empty());
+}
+
+TEST(RekeyToolsTest, MeetingDecisionContinuationsKeepPriorClauseAndConvertedTerm) {
+  using namespace mozc::rekey_tools;
+  PredicateProfile profile;profile.terminal=true;
+  const std::string key="かくにんしてからこうしんすることとしま";
+  InlinePhraseCollector a(key);
+  OfferWitnessedInnerPredicate(key,"確認してから更新することとしま","かくにんしてから","確認してから",
+      "こうしんする","更新する","こととしま",profile,IStemVoicing::kUnknown,&a);
+  EXPECT_EQ(a.values(),(std::vector<std::string>{"確認してから更新することとします。","確認してから更新することとしました。"}));
+  const std::string k="かくにんしてからこうしんすることをけっていしま";
+  InlinePhraseCollector b(k);
+  OfferPreservedConvertedPredicate(k,"確認してから更新することを決定しま","かくにんしてから","確認してから",
+      "こうしんする","更新する",profile,IStemVoicing::kUnknown,&b);
+  EXPECT_EQ(b.values(),(std::vector<std::string>{"確認してから更新することを決定します。","確認してから更新することを決定しました。"}));
+  InlinePhraseCollector c(k);
+  OfferPreservedConvertedPredicate(k,"確認してから更新することを否決しま","かくにんしてから","確認してから",
+      "こうしんする","更新する",profile,IStemVoicing::kUnknown,&c);
+  EXPECT_TRUE(c.values().empty());
+}
+
 }  // namespace
 }  // namespace mozc

@@ -939,10 +939,17 @@ TEST(RekeyWorkRewriterTest, PrivacyAndIndividualSwitches) {
     return rewriter.Rewrite(request, &segments);
   };
   EXPECT_TRUE(run("1がつ12"));
+  EXPECT_TRUE(run("2026年度第3四半期"));
+  EXPECT_TRUE(run("120台中93台で90%まで"));
+  EXPECT_TRUE(run("れいわ9ねん1がつ12"));
+  EXPECT_TRUE(run("2027年1月12日を和暦"));
   EXPECT_TRUE(run("2026-12-29T16:00:00Z→JST"));
   EXPECT_TRUE(run("2026年12月31日22時から2027年1月1日4時"));
   cfg.set_rekey_suggest_dates(false);
   EXPECT_FALSE(run("1がつ12"));
+  EXPECT_FALSE(run("2026年度第3四半期"));
+  EXPECT_FALSE(run("れいわ9ねん1がつ12"));
+  EXPECT_FALSE(run("2027年1月12日を和暦"));
   EXPECT_FALSE(run("2026-12-29T16:00:00Z→JST"));
   EXPECT_FALSE(run("2027年1月12日から毎週3回"));
   EXPECT_FALSE(run("2027年1月12日から3営業日後"));
@@ -953,6 +960,7 @@ TEST(RekeyWorkRewriterTest, PrivacyAndIndividualSwitches) {
   EXPECT_FALSE(run("2026年12月31日22時から2027年1月1日4時"));
   cfg.set_rekey_suggest_counts(false);
   EXPECT_FALSE(run("2件中1件"));
+  EXPECT_FALSE(run("120台中93台で90%まで"));
   EXPECT_FALSE(run("120台中93台を2時間で"));
   cfg.set_rekey_suggest_technical(false);
   EXPECT_FALSE(run("1GiB"));
@@ -963,6 +971,7 @@ TEST(RekeyWorkRewriterTest, PrivacyAndIndividualSwitches) {
   EXPECT_FALSE(run("1/12"));
   cfg.set_use_calculator(false);
   EXPECT_FALSE(run("2件中1件"));
+  EXPECT_FALSE(run("120台中93台で90%まで"));
   cfg.Clear();
   cfg.set_incognito_mode(true);
   EXPECT_FALSE(run("1/12"));
@@ -982,5 +991,306 @@ TEST(RekeyWorkRewriterTest, PrivacyAndIndividualSwitches) {
   app.set_rekey_app_style(4);
   EXPECT_FALSE(run("1/12"));
 }
+
+TEST(RekeyWorkTest, FiscalAndCalendarReportingPeriods) {
+  auto check = [](std::string_view input, std::string_view expected, Settings prefs = {}) {
+    const auto r = Suggest(input, kDec, prefs);
+    ASSERT_FALSE(r.items.empty()) << input;
+    EXPECT_EQ(r.items[0].value, expected) << input;
+  };
+  check("2026ねんどだい3しはんき", "2026年10月1日(木)～2026年12月31日(木)");
+  check("２０２６年度第4四半期", "2027年1月1日(金)～2027年3月31日(水)");
+  check("今年度上期", "2026年4月1日(水)～2026年9月30日(水)");
+  check("らいねんどしもき", "2027年10月1日(金)～2028年3月31日(金)");
+  check("2027年第1四半期末日", "2027年3月31日(水)");
+  check("2026年度期間", "2026年4月1日(水)～2027年3月31日(水)");
+  check("2026年度第2四半期開始日", "2026年7月1日(水)");
+  check("2028年第1四半期", "2028年1月1日(土)～2028年3月31日(金)");
+  check("前年度下期", "2025年10月1日(水)～2026年3月31日(火)");
+  Settings prefs;
+  prefs.fiscal_month = 10;
+  check("2026年度第2四半期", "2027年1月1日(金)～2027年3月31日(水)", prefs);
+  check("2027年第1四半期", "2027年1月1日(金)～2027年3月31日(水)", prefs);
+  const auto r = Suggest("2026年度第4四半期", kDec, {});
+  ASSERT_EQ(r.items.size(), 2);
+  EXPECT_EQ(r.items[1].value, "2027-01-01～2027-03-31");
+  EXPECT_EQ(r.items[0].description, "2026年度第4四半期・4月始まり");
+  const auto early = Suggest("今年度期間", {std::chrono::year(2027)/1/1}, {});
+  ASSERT_EQ(early.items.size(), 2);
+  EXPECT_EQ(early.items[0].value, "2026年4月1日(水)～2027年3月31日(水)");
+  for (const auto* bad : {"第3四半期","2026年度第0四半期","2026年度第5四半期",
+      "2026年度第3","2026年度第3四半期X","2026年度期間期間",
+      "9999年度第4四半期","2026年度第3四半期=","2026年度第3四半期に"}) {
+    EXPECT_TRUE(Suggest(bad, kDec, {}).items.empty()) << bad;
+  }
+  prefs.fiscal_month = 0;
+  EXPECT_TRUE(Suggest("今年度下期", kDec, prefs).items.empty());
+  check("2027年第1四半期", "2027年1月1日(金)～2027年3月31日(水)", prefs);
+  prefs.dates=false;
+  EXPECT_TRUE(Suggest("2027年第1四半期",kDec,prefs).items.empty());
+}
+
+TEST(RekeyWorkTest, ReportingPeriodCalendarGrid) {
+  using namespace std::chrono;
+  auto iso=[](sys_days d){
+    const year_month_day date(d);
+    const auto two=[](unsigned n){return (n<10?"0":"")+std::to_string(n);};
+    return std::to_string(int(date.year()))+"-"+two(unsigned(date.month()))+"-"+two(unsigned(date.day()));
+  };
+  for(int y=2020;y<=2035;++y)for(unsigned m=1;m<=12;++m)
+    for(unsigned q=1;q<=4;++q){
+      Settings p;p.fiscal_month=m;
+      const unsigned start=m-1+(q-1)*3;
+      const unsigned finish=start+2;
+      const auto first=sys_days(year(y+int(start/12))/(start%12+1)/1);
+      const auto end=sys_days(year(y+int(finish/12))/(finish%12+1)/last);
+      const auto s=std::to_string(y)+"年度第"+std::to_string(q)+"四半期";
+      const auto result=Suggest(s,kDec,p);
+      ASSERT_EQ(result.items.size(),2)<<s;
+      EXPECT_EQ(result.items[1].value,iso(first)+"～"+iso(end));
+      EXPECT_EQ(Suggest(s+"開始日",kDec,p).items.size(),1);
+      EXPECT_EQ(Suggest(s+"末日",kDec,p).items.size(),1);
+    }
+}
+
+
+TEST(RekeyWorkTest, ModernEraDatesRespectExactTransitionDay) {
+  auto check=[](std::string_view input,std::string_view value){
+    const auto r=Suggest(input,kDec,{});
+    ASSERT_FALSE(r.items.empty())<<input;
+    EXPECT_EQ(r.items[0].value,value)<<input;
+  };
+  check("れいわ9ねん1がつ12", "2027年1月12日(火)");
+  check("令和元年5月1日", "2019年5月1日(水)");
+  check("平成31年4月30日", "2019年4月30日(火)");
+  check("平成元年1月8日", "1989年1月8日(日)");
+  check("昭和64年1月7日", "1989年1月7日(土)");
+  check("昭和元年12月25日", "1926年12月25日(土)");
+  check("大正15年12月24日", "1926年12月24日(金)");
+  check("大正元年7月30日", "1912年7月30日(火)");
+  check("明治45年7月29日", "1912年7月29日(月)");
+  check("明治6年1月1日", "1873年1月1日(水)");
+  check("れいわ８ねん２がつ２８にち", "2026年2月28日(土)");
+  check("へいせい24ねん2がつ29", "2012年2月29日(水)");
+  check("2027年1月12日を和暦", "令和9年1月12日(火)");
+  check("2019/4/30をわれきに", "平成31年4月30日(火)");
+  check("2019/5/1をわれき", "令和元年5月1日(水)");
+  const auto r=Suggest("れいわ9ねん1がつ12をせいれきに",kDec,{});
+  ASSERT_EQ(r.items.size(),2);
+  EXPECT_EQ(r.items[1].value,"2027-01-12");
+  EXPECT_EQ(r.items[0].description,"令和9年1月12日(火)");
+  for(const auto* bad:{"令和元年4月30日","平成31年5月1日","昭和64年1月8日",
+      "平成元年1月7日","大正15年12月25日","明治45年7月30日","明治5年12月31日",
+      "令和0年1月1日","令和8年2月29日","令和9年1月","昭和元年12月25日X",
+      "令和9年1月12日=","1872年12月31日を和暦","2019年2月29日を和暦",
+      "1月12日を和暦","令和9999年1月1日","昭和100年1月1日"}){
+    EXPECT_TRUE(Suggest(bad,kDec,{}).items.empty())<<bad;
+  }
+  Settings p;p.dates=false;
+  EXPECT_TRUE(Suggest("令和9年1月12日",kDec,p).items.empty());
+  EXPECT_TRUE(Suggest("2027年1月12日を和暦",kDec,p).items.empty());
+}
+
+TEST(RekeyWorkTest, ModernEraRoundTripCalendarGrid) {
+  using namespace std::chrono;
+  // Every month boundary across the five modern Gregorian eras plus every
+  // day in each transition month. Independent transition-day thresholds.
+  struct Transition { sys_days begin; const char* label; int y; };
+  const Transition eras[]={{sys_days(year(2019)/5/1),"令和",2019},
+      {sys_days(year(1989)/1/8),"平成",1989},
+      {sys_days(year(1926)/12/25),"昭和",1926},
+      {sys_days(year(1912)/7/30),"大正",1912},
+      {sys_days(year(1873)/1/1),"明治",1868}};
+  auto check=[&](year_month_day date){
+    const sys_days day(date);
+    const Transition* current=nullptr;
+    for(const auto& e:eras)if(day>=e.begin){current=&e;break;}
+    ASSERT_NE(current,nullptr);
+    const int y=int(date.year()),n=y-current->y+1;
+    const auto suffix=std::to_string(unsigned(date.month()))+"月"+std::to_string(unsigned(date.day()))+"日";
+    const auto era=std::string(current->label)+(n==1?"元":std::to_string(n))+"年"+suffix;
+    const auto ad=std::to_string(y)+"年"+suffix;
+    const auto forward=Suggest(era,kDec,{});
+    const auto reverse=Suggest(ad+"を和暦",kDec,{});
+    ASSERT_GE(forward.items.size(),2)<<era;
+    ASSERT_EQ(reverse.items.size(),1)<<ad;
+    EXPECT_TRUE(forward.items[0].value.starts_with(ad))<<era;
+    EXPECT_TRUE(reverse.items[0].value.starts_with(era))<<ad;
+    EXPECT_EQ(forward.items[0].value.substr(ad.size()),reverse.items[0].value.substr(era.size()));
+  };
+  for(int y=1873;y<=2035;++y)for(unsigned m=1;m<=12;++m){
+    check(year(y)/m/1);
+    check(year_month_day(sys_days(year(y)/m/last)));
+  }
+  for(const auto& e:eras){
+    const year_month_day date(e.begin);
+    for(auto d=sys_days(date.year()/date.month()/1);d<=sys_days(date.year()/date.month()/last);d+=days(1))
+      check(year_month_day(d));
+  }
+}
+
+
+TEST(RekeyWorkTest, ExplicitProgressTargetsAndCounterChanges) {
+  auto r=Suggest("120台中93台で90%まで",kDec,{});
+  ASSERT_EQ(r.items.size(),3);
+  EXPECT_EQ(r.items[0].value,"あと15台");
+  EXPECT_EQ(r.items[0].description,"90%以上・最低108台");
+  EXPECT_EQ(r.items[1].value,"108台以上（90%目標）");
+  EXPECT_EQ(r.items[2].value,"93台／120台（77.5%）");
+  r=Suggest("73けんの95ぱーせんといじょう",kDec,{});
+  ASSERT_EQ(r.items.size(),2);EXPECT_EQ(r.items[0].value,"70件以上");
+  r=Suggest("１２０だいちゅう９３だいで７７．５０％まで",kDec,{});
+  ASSERT_EQ(r.items.size(),3);EXPECT_EQ(r.items[0].value,"目標達成済み");
+  EXPECT_EQ(r.items[0].description,"77.5%以上・最低93台");
+  r=Suggest("3人の33.34%以上",kDec,{});
+  ASSERT_EQ(r.items.size(),2);EXPECT_EQ(r.items[0].value,"2人以上");
+  r=Suggest("3人中0人で0.01%まで",kDec,{});
+  ASSERT_EQ(r.items.size(),3);EXPECT_EQ(r.items[0].value,"あと1人");
+  r=Suggest("120台から98台",kDec,{});
+  ASSERT_EQ(r.items.size(),2);EXPECT_EQ(r.items[0].value,"120台→98台");
+  EXPECT_EQ(r.items[1].value,"22台減少（18.3%）");
+  r=Suggest("100件から100件",kDec,{});
+  ASSERT_EQ(r.items.size(),1);EXPECT_EQ(r.items[0].description,"変化なし");
+  r=Suggest("1件から999999999件",kDec,{});
+  ASSERT_EQ(r.items.size(),2);EXPECT_EQ(r.items[1].value,"999999998件増加（99999999800%）");
+  for(const auto* bad:{"0台の90%以上","0台中0台で100%まで","120台中121台で90%まで",
+      "120台中93件で90%まで","120台の100.01%以上","120台の90.001%以上",
+      "120台の90%","120台中93で90%まで","120台の90%以上です","120台から98件",
+      "120台の90.%以上","120台の90%以上=","00120台の90%以上"}){
+    EXPECT_TRUE(Suggest(bad,kDec,{}).items.empty())<<bad;
+  }
+  Settings p;p.counts=false;
+  EXPECT_TRUE(Suggest("120台中93台で90%まで",kDec,p).items.empty());
+}
+
+TEST(RekeyWorkTest, ExplicitProgressTargetCeilingGrid) {
+  for(unsigned total=1;total<=120;++total)
+    for(unsigned ratio:{0u,1u,33u,100u,3333u,3334u,5000u,7775u,9500u,9999u,10000u})
+      for(unsigned done:{0u,total/2,total}){
+        const auto ratio_text=std::to_string(ratio/100)+"."+std::to_string(100+ratio%100).substr(1);
+        const auto text=std::to_string(total)+"台中"+std::to_string(done)+"台で"+ratio_text+"%まで";
+        const auto r=Suggest(text,kDec,{});
+        ASSERT_EQ(r.items.size(),3)<<text;
+        unsigned required=0;
+        while(required*10000<total*ratio)++required;
+        EXPECT_EQ(r.items[0].value,required>done?"あと"+std::to_string(required-done)+"台":"目標達成済み")<<text;
+      }
+}
+
+
+TEST(RekeyWorkTest, MultiMonthCandidateDatesAndSharedClock) {
+  auto r=Suggest("1月12日、19日、2月2日各15時から16時まで",kDec,{});
+  ASSERT_EQ(r.items.size(),2);
+  EXPECT_EQ(r.items[0].value,"1月12日(火)、1月19日(火)、2月2日(火) 各15:00～16:00");
+  EXPECT_EQ(r.items[0].description,"2027年・来年・3候補・各1時間");
+  EXPECT_EQ(r.items[1].value,"1月12日(月)、1月19日(月)、2月2日(月) 各15:00～16:00");
+  r=Suggest("２０２６年１２月２９日・１月５日・１２日かくごご３じはん",kDec,{});
+  ASSERT_EQ(r.items.size(),1);
+  EXPECT_EQ(r.items[0].value,"2026年12月29日(火)、2027年1月5日(火)、2027年1月12日(火) 各15:30");
+  EXPECT_EQ(r.items[0].description,"2026年→2027年・3候補");
+  r=Suggest("2026/10/15と翌年4月1日",kDec,{});
+  ASSERT_EQ(r.items.size(),1);
+  EXPECT_EQ(r.items[0].value,"2026年10月15日(木)、2027年4月1日(木)");
+  r=Suggest("2028年2月29日、3月1日いずれも9:15",kDec,{});
+  ASSERT_EQ(r.items.size(),1);
+  EXPECT_EQ(r.items[0].value,"2028年2月29日(火)、2028年3月1日(水) 各9:15");
+  for(const auto* bad:{"2月30日・3月1日","2027年2月29日・3月1日","1月12日・12日",
+      "1月12日・1月11日","2月1日・1月1日","1月12日・","1月12日・・19日",
+      "1月12日・2028年1月19日","2026年12月31日・翌年2027年1月1日",
+      "1月12日・19日各25時","1月12日・19日各15時から14時",
+      "1月12日・19日各15時に作業","1月12日・19日15時",
+      "1月12日・13日・14日・15日・16日・17日・18日"}){
+    EXPECT_TRUE(Suggest(bad,kDec,{}).items.empty())<<bad;
+  }
+  Settings p;p.times=false;
+  EXPECT_TRUE(Suggest("1月12日・2月2日各15時",kDec,p).items.empty());
+  EXPECT_FALSE(Suggest("1月12日・2月2日",kDec,p).items.empty());
+  p.dates=false;
+  EXPECT_TRUE(Suggest("1月12日・2月2日",kDec,p).items.empty());
+  r=Suggest("1がつ12と19と26",kDec,{});
+  ASSERT_EQ(r.items.size(),1);
+  EXPECT_EQ(r.items[0].value,"1月12日(火)、1月19日(火)、1月26日(火)");
+}
+
+TEST(RekeyWorkTest, CandidateDatesGregorianMonthBoundaryGrid) {
+  using namespace std::chrono;
+  const std::string weekdays[]={"日","月","火","水","木","金","土"};
+  for(int y=1999;y<=2032;++y)for(unsigned m=1;m<=12;++m){
+    const year_month_day a(sys_days(year(y)/m/last));
+    const year_month_day b(sys_days(a)+days(1));
+    auto fmt=[](year_month_day d){
+      return std::to_string(int(d.year()))+"年"+std::to_string(unsigned(d.month()))+"月"+
+        std::to_string(unsigned(d.day()))+"日";
+    };
+    auto label=[&](year_month_day d){
+      return fmt(d)+"("+weekdays[weekday(sys_days(d)).c_encoding()]+")";
+    };
+    const auto key=fmt(a)+"・"+std::to_string(unsigned(b.month()))+"月1日各10時";
+    const auto r=Suggest(key,kDec,{});
+    ASSERT_EQ(r.items.size(),1)<<key;
+    EXPECT_EQ(r.items[0].value,label(a)+"、"+label(b)+" 各10:00")<<key;
+  }
+}
+
+
+TEST(RekeyWorkTest, StorageUsageThresholdAndGrowthEstimates) {
+  auto r=Suggest("40TB中31TB使用",kDec,{});
+  ASSERT_EQ(r.items.size(),2);
+  EXPECT_EQ(r.items[0].value,"31TB／40TB（77.5%）");
+  EXPECT_EQ(r.items[0].description,"空き9TB・入力値から算出");
+  EXPECT_EQ(r.items[1].value,"空き9TB");
+  r=Suggest("40TB中31TB使用で90%まで",kDec,{});
+  ASSERT_EQ(r.items.size(),2);
+  EXPECT_EQ(r.items[0].value,"90%まであと5TB");
+  EXPECT_EQ(r.items[0].description,"しきい値36TB・現在77.5%");
+  r=Suggest("４０ＴＢちゅう３１ＴＢしよう、１にち２００ＧＢぞうか、９０％まで",kDec,{});
+  ASSERT_EQ(r.items.size(),3);
+  EXPECT_EQ(r.items[0].value,"約25日");
+  EXPECT_EQ(r.items[0].description,"1日200GB増加が続くと仮定・90%まで");
+  EXPECT_EQ(r.items[1].value,"90%まであと5TB");
+  EXPECT_EQ(r.items[2].value,"31TB／40TB（77.5%）");
+  r=Suggest("40TB中31TB使用で毎日200GB増加",kDec,{});
+  ASSERT_EQ(r.items.size(),3);
+  EXPECT_EQ(r.items[0].value,"約45日");
+  EXPECT_EQ(r.items[1].value,"容量上限まであと9TB");
+  r=Suggest("1TiB中512GiB使用、1日64GiB増加、75%まで",kDec,{});
+  ASSERT_EQ(r.items.size(),3);
+  EXPECT_EQ(r.items[0].value,"約4日");
+  EXPECT_EQ(r.items[1].value,"75%まであと256GiB");
+  EXPECT_EQ(r.items[2].value,"512GiB／1TiB（50%）");
+  r=Suggest("10GB中9GB使用、1日2GB増加",kDec,{});
+  ASSERT_EQ(r.items.size(),3);EXPECT_EQ(r.items[0].value,"約12時間");
+  r=Suggest("10GB中9GB使用で80%まで",kDec,{});
+  ASSERT_EQ(r.items.size(),2);EXPECT_EQ(r.items[0].value,"80%到達済み");
+  r=Suggest("1TB中0B使用",kDec,{});
+  ASSERT_EQ(r.items.size(),2);EXPECT_EQ(r.items[0].value,"0B／1TB（0%）");
+  r=Suggest("1TB中1TB使用、毎日1GB増加",kDec,{});
+  ASSERT_EQ(r.items.size(),2);EXPECT_EQ(r.items[0].value,"容量上限到達済み");
+  for(const auto* bad:{"0B中0B使用","1GB中2GB使用","1GB中-1GB使用","1GB中1使用",
+      "1Gbps中0B使用","1GB中1Mb使用","1GB中0B使用で","1GB中0B使用で毎日0B増加",
+      "1GB中0B使用で毎日10MB増加、","1GB中0B使用で毎日10MB増加、110%まで",
+      "1GB中0B使用で90.001%まで","1GB中0B使用で90%","1GB中0B使用で90%までです",
+      "1GB中0B使用、1日10MB減少","1GB中0B使用="}){
+    EXPECT_TRUE(Suggest(bad,kDec,{}).items.empty())<<bad;
+  }
+  Settings p;p.technical=false;
+  EXPECT_TRUE(Suggest("40TB中31TB使用",kDec,p).items.empty());
+}
+
+TEST(RekeyWorkTest, StorageHeadroomArithmeticGrid) {
+  for(unsigned total=1;total<=20;++total)
+    for(unsigned used=0;used<=total;++used)
+      for(unsigned threshold:{25u,50u,75u,100u}){
+        const auto key=std::to_string(total*4)+"GB中"+std::to_string(used*4)+
+          "GB使用で"+std::to_string(threshold)+"%まで";
+        const auto r=Suggest(key,kDec,{});
+        ASSERT_EQ(r.items.size(),2)<<key;
+        const int target=total*threshold/25;
+        const int remaining=target-int(used*4);
+        const auto want=std::to_string(threshold)+"%"+(remaining>0?"まであと"+std::to_string(remaining)+"GB":"到達済み");
+        EXPECT_EQ(r.items[0].value,want)<<key;
+      }
+}
+
 }  // namespace
 }  // namespace mozc

@@ -280,6 +280,148 @@ void AnchoredDateExpression(string_view s, year_month_day today,
   }
 }
 
+// Gregorian dates in the modern eras. The first supported Meiji date
+// is 1873-01-01: earlier civil dates were not on the Gregorian calendar.
+// Unlike a year-only era conversion, compare the actual transition day.
+struct ModernEra {
+  string_view word, reading;
+  int first_year;
+  year_month_day begin, end;
+};
+constexpr ModernEra kModernEras[] = {
+    {"明治", "めいじ", 1868, year(1873)/1/1, year(1912)/7/29},
+    {"大正", "たいしょう", 1912, year(1912)/7/30, year(1926)/12/24},
+    {"昭和", "しょうわ", 1926, year(1926)/12/25, year(1989)/1/7},
+    {"平成", "へいせい", 1989, year(1989)/1/8, year(2019)/4/30},
+    {"令和", "れいわ", 2019, year(2019)/5/1, year(9999)/12/31}};
+const ModernEra* EraFor(year_month_day date) {
+  if (!date.ok()) return nullptr;
+  for (const auto& era : kModernEras)
+    if (date >= era.begin && date <= era.end) return &era;
+  return nullptr;
+}
+string EraText(const ModernEra& era, year_month_day date) {
+  const int era_year = int(date.year()) - era.first_year + 1;
+  return string(era.word) + (era_year == 1 ? "元" : to_string(era_year)) +
+         "年" + ShortDate(sys_days(date));
+}
+string IsoDate(sys_days date) {
+  string value = rekey_tools::BusinessIso(date);
+  std::replace(value.begin(), value.end(), '/', '-');
+  return value;
+}
+void EraDateExpression(string_view s, Result& out) {
+  for (const auto& era : kModernEras) {
+    if (!Take(s, {era.word, era.reading})) continue;
+    unsigned era_year = 1;
+    if (!Take(s, {"元", "がん"})) {
+      const auto n = Digits(s, 4, 9999);
+      if (!n || !*n) return;
+      era_year = *n;
+    }
+    if (!Take(s, {"年", "ねん"})) return;
+    const auto md = ReadDate(s);
+    if (!md || md->y || era_year > unsigned(9999 - era.first_year + 1)) return;
+    // The day is explicit, regardless of whether the optional 日 was typed.
+    const int ad = era.first_year + int(era_year) - 1;
+    const auto d = year(ad) / md->m / md->d;
+    if (EraFor(d) != &era) return;
+    const bool ad_only = Take(s, {"を西暦に", "をせいれきに", "を西暦", "をせいれき", "西暦", "せいれき"});
+    if (!s.empty()) return;
+    const auto day = sys_days(d);
+    const string label = EraText(era, d);
+    out.Add(to_string(ad) + "年" + ShortDate(day), label);
+    out.Add(IsoDate(day), label + "・ISO日付");
+    if (!ad_only) out.Add(label, to_string(ad) + "年");
+    return;
+  }
+  const auto md = ReadDate(s);
+  if (!md || !md->y ||
+      !Take(s, {"を和暦に", "をわれきに", "を和暦", "をわれき", "和暦", "われき"}) ||
+      !s.empty()) return;
+  const auto date = year(md->y) / md->m / md->d;
+  const auto era = EraFor(date);
+  if (!era) return;
+  out.Add(EraText(*era,date), to_string(md->y) + "年" + ShortDate(sys_days(date)));
+}
+
+// Fiscal years are named for their start year. Calendar quarters use
+// January regardless of the fiscal-start setting. Never guess which one
+// is meant by an unqualified quarter or an unfinished expression.
+void ReportingPeriod(string_view s, year_month_day today,
+                     const Settings& prefs, Result& out) {
+  int y = int(today.year());
+  bool fiscal = true;
+  bool relative = false;
+  struct Prefix { string_view kana, word; int delta; bool fiscal; };
+  constexpr Prefix prefixes[] = {
+      {"こんねんど", "今年度", 0, true},
+      {"らいねんど", "来年度", 1, true},
+      {"ぜんねんど", "前年度", -1, true},
+      {"きょねんど", "昨年度", -1, true},
+      {"ことし", "今年", 0, false},
+      {"らいねん", "来年", 1, false},
+      {"きょねん", "去年", -1, false}};
+  for (const auto& prefix : prefixes) {
+    if (!Take(s, {prefix.kana, prefix.word})) continue;
+    fiscal = prefix.fiscal;
+    if (fiscal && (prefs.fiscal_month < 1 || prefs.fiscal_month > 12)) return;
+    if (fiscal && unsigned(today.month()) < prefs.fiscal_month) --y;
+    y += prefix.delta;
+    relative = true;
+    break;
+  }
+  if (!relative) {
+    const auto n = Digits(s, 4, 9999);
+    if (!n || *n < 1000) return;
+    y = int(*n);
+    fiscal = Take(s, {"年度", "ねんど"});
+    if (!fiscal && !Take(s, {"年", "ねん"})) return;
+  }
+  if (fiscal && (prefs.fiscal_month < 1 || prefs.fiscal_month > 12)) return;
+  unsigned offset = 0, length = 12;
+  bool whole = false;
+  string label = to_string(y) + (fiscal ? "年度" : "年");
+  if (Take(s, {"第", "だい"})) {
+    const auto quarter = Digits(s, 1, 4);
+    if (!quarter || !*quarter || !Take(s, {"四半期", "しはんき"})) return;
+    offset = (*quarter - 1) * 3;
+    length = 3;
+    label += "第" + to_string(*quarter) + "四半期";
+  } else if (Take(s, {"上期", "かみき", "上半期", "じょうはんき"})) {
+    length = 6;
+    label += fiscal ? "上期" : "上半期";
+  } else if (Take(s, {"下期", "しもき", "下半期", "かはんき"})) {
+    offset = length = 6;
+    label += fiscal ? "下期" : "下半期";
+  } else {
+    // A bare year or fiscal year retains the normal IME behavior.
+    if (!fiscal || !Take(s, {"期間", "きかん"})) return;
+    whole = true;
+  }
+  enum Mode { Range, Begin, End };
+  Mode mode = Range;
+  if (Take(s, {"開始日", "かいしび", "初日", "しょにち"})) mode = Begin;
+  else if (Take(s, {"終了日", "しゅうりょうび", "末日", "まつじつ"})) mode = End;
+  else if (!whole) Take(s, {"期間", "きかん"});
+  if (!s.empty() || y < 1000 || y > 9999) return;
+  const auto first_month = year(y) / (fiscal ? prefs.fiscal_month : 1) + months(offset);
+  const auto last_month = first_month + months(length - 1);
+  if (int(first_month.year()) < 1000 || int(last_month.year()) > 9999) return;
+  const auto begin = sys_days(first_month / 1);
+  const auto end = sys_days(last_month / last);
+  const auto full = [](sys_days d) {
+    return to_string(int(year_month_day(d).year())) + "年" + ShortDate(d);
+  };
+  label += fiscal ? "・" + to_string(prefs.fiscal_month) + "月始まり" : "・暦年";
+  if (mode == Begin) out.Add(full(begin), label + "・開始日");
+  else if (mode == End) out.Add(full(end), label + "・終了日");
+  else {
+    out.Add(full(begin) + "～" + full(end), label);
+    out.Add(IsoDate(begin) + "～" + IsoDate(end), label + "・ISO日付");
+  }
+}
+
 void RelativeDate(string_view s, year_month_day today, const Settings& prefs,
                   string_view previous, Result& out) {
   const auto start = sys_days(today);
@@ -865,6 +1007,101 @@ void FullDateRange(string_view s, year_month_day today, bool times, Result& out)
   }
 }
 
+// Candidate dates for maintenance/meeting coordination. Each date is
+// explicit; only an abbreviated day inherits its preceding month. A shared
+// clock/range requires 各/いずれも. Nothing is booked or automatically submitted.
+void DateCandidateList(string_view s, year_month_day today, bool times, Result& out) {
+  std::optional<unsigned> begin, end;
+  for (auto marker : {string_view("各"), string_view("かく"), string_view("いずれも")}) {
+    const auto pos=s.find(marker);
+    if(pos==s.npos)continue;
+    if(!times || begin)return;
+    auto clock=s.substr(pos+marker.size());
+    s=s.substr(0,pos);
+    const auto range=clock.find("から");
+    if(range!=clock.npos){
+      begin=WallTime(clock.substr(0,range));
+      auto tail=clock.substr(range+string_view("から").size());
+      if(tail.ends_with("まで"))tail.remove_suffix(string_view("まで").size());
+      end=WallTime(tail);
+      if(!begin||!end||*end<=*begin)return;
+    } else {
+      begin=WallTime(clock);
+      if(!begin)return;
+    }
+    break;
+  }
+  struct Entry { MonthDay date; bool next_year; };
+  std::vector<Entry> entries;
+  bool expanded=begin.has_value();
+  while(!s.empty()){
+    if(entries.size()==6)return;
+    size_t pos=s.npos,length=0;
+    for(auto sep:{string_view("、"),string_view("と"),string_view("・")}){
+      const auto i=s.find(sep);
+      if(i<pos){pos=i;length=sep.size();}
+    }
+    auto part=s.substr(0,pos);
+    if(part.empty())return;
+    const bool next_year=Take(part,{"翌年","よくねん"});
+    if(next_year&&entries.empty())return;
+    auto tail=part;
+    auto date=ReadDate(tail);
+    if(date){
+      if(!tail.empty()||(next_year&&date->y)||
+         (!entries.empty()&&!entries.front().date.y&&date->y))return;
+      if(!entries.empty())expanded=true;
+    } else {
+      if(entries.empty()||next_year)return;
+      tail=part;
+      auto day=Digits(tail,2,31);
+      if(!day||!*day)return;
+      Take(tail,{"日","にち"});
+      if(!tail.empty())return;
+      date=MonthDay{0,entries.back().date.m,*day,false};
+    }
+    entries.push_back({*date,next_year});
+    if(pos==s.npos)break;
+    if(s.substr(pos,length)=="・")expanded=true;
+    s.remove_prefix(pos+length);
+    if(s.empty())return;
+  }
+  // The pre-existing same-month list keeps its established behavior.
+  if(entries.size()<2||!expanded)return;
+  for(const auto start:Occurrences(entries.front().date,today)){
+    auto previous=start;
+    std::vector<sys_days> dates{start};
+    bool valid=true;
+    for(size_t i=1;i<entries.size();++i){
+      const auto& e=entries[i];
+      const year_month_day prior(previous);
+      const int y=int(prior.year());
+      const int next=e.date.y?e.date.y:y+int(e.next_year||
+          (unsigned(prior.month())==12&&e.date.m==1));
+      const year_month_day day=year(next)/e.date.m/e.date.d;
+      if(next<1||next>9999||!day.ok()||sys_days(day)<=previous||
+          (sys_days(day)-start).count()>3660){valid=false;break;}
+      previous=sys_days(day);
+      dates.push_back(previous);
+    }
+    if(!valid)continue;
+    const int y=int(year_month_day(start).year());
+    const int last_year=int(year_month_day(dates.back()).year());
+    const bool show_year=entries.front().date.y||y!=last_year;
+    string value;
+    for(auto day:dates){
+      if(!value.empty())value+="、";
+      if(show_year)value+=to_string(int(year_month_day(day).year()))+"年";
+      value+=ShortDate(day);
+    }
+    if(begin)value+=" 各"+TimeText(*begin)+(end?"～"+TimeText(*end):"");
+    string label=(y==last_year?YearLabel(y,int(today.year())):
+        to_string(y)+"年→"+to_string(last_year)+"年")+"・"+to_string(dates.size())+"候補";
+    if(end)label+="・各"+Duration(*end-*begin);
+    out.Add(std::move(value),std::move(label));
+  }
+}
+
 // A date followed by an explicit clock or same-day range. The date/time
 // boundary must be witnessed by 日/にち, one space, or the day marker + の.
 // Never absorb prose or interpret an earlier ending hour as tomorrow.
@@ -1034,6 +1271,71 @@ string Commas(uint64_t n) {
   string text = to_string(n);
   for (size_t i = text.size(); i > 3; i -= 3) text.insert(i - 3, ",");
   return text;
+}
+
+// Convert a complete integer-counter progress target using exact rational
+// math. Never round a minimum required quantity down or guess a missing unit.
+std::optional<unsigned> TargetPercent(string_view& s) {
+  const auto whole = Digits(s,3,100);
+  if (!whole) return {};
+  unsigned hundredths = *whole * 100;
+  if (Take(s, {"."})) {
+    const auto count = std::min(s.size(),s.find_first_not_of(kDigits));
+    const auto fraction = Digits(s,2,99);
+    if (!fraction || !count || count > 2) return {};
+    hundredths += *fraction * (count == 1 ? 10 : 1);
+  }
+  if (hundredths > 10000 || !Take(s, {"%","ぱーせんと","パーセント"})) return {};
+  return hundredths;
+}
+void ProgressTarget(string_view s, Result& out) {
+  if (s.size()>1 && s.front()=='0' && kDigits.find(s[1])!=s.npos) return;
+  const auto total=Digits(s,9,999999999);
+  if (!total || !*total) return;
+  const string unit=Counter(s);
+  if (unit.empty()) return;
+  if (Take(s, {"から","→"})) {
+    const auto after=Digits(s,9,999999999);
+    if (!after || Counter(s)!=unit || !s.empty()) return;
+    const uint64_t delta=*after>*total?uint64_t(*after)-*total:uint64_t(*total)-*after;
+    const string direction=*after>*total?"増加":*after<*total?"減少":"変化なし";
+    out.Add(to_string(*total)+unit+"→"+to_string(*after)+unit,
+            delta?to_string(delta)+unit+" "+direction:"変化なし");
+    if(delta) out.Add(to_string(delta)+unit+direction+"（"+Percentage(delta,*total)+"）","変更前を基準");
+    return;
+  }
+  unsigned done=0;
+  bool has_done=false;
+  if (Take(s, {"中","ちゅう"})) {
+    const auto value=Digits(s,9,999999999);
+    if (!value || *value>*total || Counter(s)!=unit) return;
+    done=*value;has_done=true;
+    if (!Take(s, {"で","から"})) return;
+  } else if (!Take(s, {"の"})) return;
+  const auto ratio=TargetPercent(s);
+  if (!ratio) return;
+  if (has_done) {
+    if (!Take(s, {"まで","達成まで","たっせいまで","以上","いじょう"}) || !s.empty()) return;
+  } else if (!Take(s, {"以上","いじょう"}) || !s.empty()) return;
+  // Minimum integral count meeting an explicitly entered ratio.
+  const uint64_t minimum=(uint64_t(*total)* *ratio+9999)/10000;
+  const string target=to_string(minimum)+unit;
+  string pct=to_string(*ratio/100);
+  if(*ratio%100){
+    auto frac=Two(*ratio%100);
+    if(frac.back()=='0')frac.pop_back();
+    pct+="."+frac;
+  }
+  pct+="%";
+  if(has_done) {
+    const uint64_t remaining=minimum>done?minimum-done:0;
+    out.Add(remaining?"あと"+to_string(remaining)+unit:"目標達成済み",pct+"以上・最低"+target);
+    out.Add(target+"以上（"+pct+"目標）","全"+to_string(*total)+unit);
+    out.Add(to_string(done)+unit+"／"+to_string(*total)+unit+"（"+Percentage(done,*total)+"）","現在");
+  }else{
+    out.Add(target+"以上",pct+"以上の最低件数");
+    out.Add(to_string(minimum)+unit+"／"+to_string(*total)+unit,"整数切り上げ");
+  }
 }
 
 void Counts(string_view s, Result& out) {
@@ -1230,7 +1532,79 @@ bool TransferExpression(string_view s,Result& out) {
   return false;
 }
 
+// Explicit capacity limit and usage, optionally a threshold and a measured
+// daily increase. Estimates from the supplied numbers, not disk queries.
+bool CapacityHeadroom(string_view s,Result& out) {
+  auto pos=s.find("中");size_t separator=string_view("中").size();
+  if(pos==s.npos){pos=s.find("ちゅう");separator=string_view("ちゅう").size();}
+  if(pos==s.npos)return false;
+  const auto total_text=s.substr(0,pos);
+  const auto total=rekey_tools::BackupBytes(total_text);
+  if(!total||!*total)return false;
+  s.remove_prefix(pos+separator);
+  pos=s.find("使用");separator=string_view("使用").size();
+  if(pos==s.npos){pos=s.find("しよう");separator=string_view("しよう").size();}
+  if(pos==s.npos)return false;
+  const auto used=rekey_tools::BackupBytes(s.substr(0,pos));
+  if(!used||*used>*total)return false;
+  s.remove_prefix(pos+separator);
+  std::optional<double> growth;
+  unsigned threshold=10000;
+  bool explicit_threshold=false;
+  if(!s.empty()){
+    if(!Take(s,{"で","、"}))return true;
+    auto tail=s;
+    if(Take(tail,{"1日","1にち","毎日","まいにち"})){
+      auto growth_end=tail.find("増加");size_t marker=string_view("増加").size();
+      if(growth_end==tail.npos){growth_end=tail.find("ぞうか");marker=string_view("ぞうか").size();}
+      if(growth_end==tail.npos)return true;
+      growth=rekey_tools::BackupBytes(tail.substr(0,growth_end));
+      if(!growth||!*growth)return true;
+      s=tail.substr(growth_end+marker);
+      if(!s.empty()&&(!Take(s,{"、","で"})||s.empty()))return true;
+    }
+    if(!s.empty()){
+      const auto ratio=TargetPercent(s);
+      if(!ratio||!Take(s,{"まで","到達まで","とうたつまで"})||!s.empty())return true;
+      threshold=*ratio;explicit_threshold=true;
+    }else if(!growth)return true;
+  }
+  const double free=*total-*used;
+  const double target=*total*(double(threshold)/10000.0);
+  const double room=std::max(0.0,target-*used);
+  const bool binary=total_text.ends_with("iB");
+  const auto size=[&](double n){return rekey_tools::BackupSizeText(n,binary);};
+  const double used_percent=*used/ *total*100.0;
+  const string pct=(*used>0&&used_percent<.01)?"0.01%未満":
+      (free>0&&used_percent>99.99)?"99.99%超":rekey_tools::BackupFormat(std::round(used_percent*100)/100)+"%";
+  const string threshold_text=rekey_tools::BackupFormat(double(threshold)/100)+"%";
+  const string current=size(*used)+"／"+size(*total)+"（"+pct+"）";
+  const string cap=explicit_threshold?threshold_text+"まで":"容量上限まで";
+  const string reached=(explicit_threshold?threshold_text:"容量上限")+"到達済み";
+  const string headroom=room>0?cap+"あと"+size(room):reached;
+  if(growth){
+    const double seconds=room/ *growth*86400;
+    if(room==0)out.Add(reached,"入力容量から算出");
+    else if(std::isfinite(seconds)&&seconds<=9999.0*86400){
+      const string estimated=seconds<1?"1秒未満":"約"+TransferDuration(static_cast<uint64_t>(std::ceil(seconds-1e-7)));
+      out.Add(estimated,"1日"+size(*growth)+"増加が続くと仮定・"+cap);
+    }
+    out.Add(headroom,"しきい値"+size(target)+"・現在"+pct);
+    out.Add(current,"空き"+size(free)+"・入力値から算出");
+    return true;
+  }
+  if(explicit_threshold){
+    out.Add(headroom,"しきい値"+size(target)+"・現在"+pct);
+    out.Add(current,"空き"+size(free)+"・入力値から算出");
+  }else{
+    out.Add(current,"空き"+size(free)+"・入力値から算出");
+    out.Add("空き"+size(free),"容量上限まで・入力値から算出");
+  }
+  return true;
+}
+
 void Technical(string_view s, Result& out) {
+  if (CapacityHeadroom(s,out)) return;
   if (TransferExpression(s,out)) return;
   if (s.find('/') != s.npos && s.find('.') != s.npos) {
     const string input(s);
@@ -1358,7 +1732,7 @@ bool MayMatch(std::string_view key) {
   if ('0' <= key.front() && key.front() <= '9') return true;
   if (key.starts_with("\xef\xbc")) return true;
   return Take(key, {"こん","らい","さら","せん","よく","ねんど","いま",
-                    "きょう","あした","あす","あさって","きのう","おととい","明日","明後日","昨日","一昨日","ていれい","れいわ","ごぜん","ごご","午前","午後","今","来","再来","先","翌","年度"});
+                    "きょう","あした","あす","あさって","きのう","おととい","ぜんねんど","きょねん","ことし","今年","去年","前年度","昨年度","明日","明後日","昨日","一昨日","ていれい","れいわ","へいせい","しょうわ","たいしょう","めいじ","令和","平成","昭和","大正","明治","ごぜん","ごご","午前","午後","今","来","再来","先","翌","年度"});
 }
 
 Result CheckWeekday(std::string_view reading, std::string_view surface) {
@@ -1415,11 +1789,16 @@ Result Suggest(std::string_view key, const Clock& now, const Settings& settings,
   const bool numeric = !s.empty() && '0' <= s.front() && s.front() <= '9';
   if (settings.dates && settings.times && settings.technical && numeric && ZonedTimeExpression(s,result)) return result;
   if (settings.dates && now.today.ok()) {
+    EraDateExpression(s,result);
+    if(!result.items.empty())return result;
+    ReportingPeriod(s,now.today,settings,result);
+    if(!result.items.empty())return result;
     if(settings.counts)DateRangeCount(s,now.today,settings,result);
     if(!result.items.empty())return result;
     if (numeric) {
       MonthlyWeekdaySchedule(s,now.today,settings.times,result);
       if(result.items.empty())AnchoredDateExpression(s, now.today, settings, result);
+      if (result.items.empty()) DateCandidateList(s, now.today, settings.times, result);
       if (result.items.empty()) FullDateRange(s, now.today, settings.times, result);
       if (result.items.empty() && settings.times) DateClockExpression(s, now.today, result);
       if (result.items.empty()) DateExpression(s, now.today, result);
@@ -1431,6 +1810,7 @@ Result Suggest(std::string_view key, const Clock& now, const Settings& settings,
     if (result.items.empty()) RelativeDate(s, now.today, settings, previous_date, result);
   }
   if (result.items.empty() && settings.counts && settings.times && numeric) TaskEstimate(s,result);
+  if (result.items.empty() && settings.counts && numeric) ProgressTarget(s,result);
   if (result.items.empty() && settings.counts && numeric) Counts(s, result);
   if (result.items.empty() && settings.times) TimeExpression(s, now, result);
   if (result.items.empty() && settings.technical && numeric) Technical(s, result);
