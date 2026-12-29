@@ -7,6 +7,59 @@
 
 namespace mozc::gui::assist {
 namespace {
+TEST(DraftTest, ChangeWorkPlanCopiesActualFieldsAndLeavesVerificationUnperformed) {
+  const auto source=QStringLiteral("作業名：設定変更\n予定日時：1/12 22:00\n対象範囲：本社\n担当：甲\n影響：接続が一時中断\n実施条件：連絡済み\n中止条件：疎通確認NG\n連絡方法：内線\n\n変更項目：接続設定\n対象：PC-001\n変更前：001\n変更後：002\n実施手順：設定画面で変更\n確認方法：対象画面を確認\n期待結果：接続可能\n切戻し手順：元設定に戻す\n切戻し確認：変更前と一致\n備考：記録\n\n変更項目：別の確認\n対象：PC-002\n変更前：\n変更後：010\n確認方法：結果の記録\n期待結果：\n切戻し手順：");
+  const auto result=Suggestions("change-work-plan",source);
+  ASSERT_EQ(result.size(),6);
+  EXPECT_TRUE(result[0].contains("作業計画（案）"));
+  EXPECT_TRUE(result[0].contains("変更項目 2件"));
+  EXPECT_TRUE(result[0].contains("共通欄の未記入 0件 / 変更項目の未記入 5件"));
+  EXPECT_TRUE(result[0].contains("接続設定（元行 10）"));
+  EXPECT_TRUE(result[0].contains("別の確認（元行 21）"));
+  EXPECT_TRUE(result[1].contains("□ 実施手順：設定画面で変更"));
+  EXPECT_TRUE(result[1].contains("□ 変更前：001"));
+  EXPECT_TRUE(result[1].contains("□ 変更後：010"));
+  EXPECT_TRUE(result[4].contains("□ 切戻し手順：元設定に戻す"));
+  EXPECT_TRUE(result[4].contains("□ 切戻し確認：未記入"));
+  EXPECT_TRUE(result[5].contains("・変更前 未記入"));
+  EXPECT_TRUE(result[5].contains("・期待結果 未記入"));
+  EXPECT_TRUE(result[5].contains("・切戻し手順 未記入"));
+  const auto memo=result[2].toUtf8();
+  const auto reg=structured_notes::BuildVerificationRegister(std::string_view(memo.constData(),memo.size()));
+  ASSERT_TRUE(reg);
+  ASSERT_EQ(reg->rows.size(),2);
+  EXPECT_EQ(reg->counts[5],2);
+  EXPECT_EQ(reg->rows[0][1],"PC-001");EXPECT_EQ(reg->rows[1][1],"PC-002");
+  EXPECT_EQ(reg->rows[0][3],"接続可能");EXPECT_TRUE(reg->rows[1][3].empty());
+  for(const auto& row:reg->rows){EXPECT_TRUE(row[4].empty());EXPECT_TRUE(row[5].empty());EXPECT_TRUE(row[6].empty());}
+  EXPECT_EQ(result[3],QString::fromUtf8(reg->tsv.data(),reg->tsv.size()));
+  EXPECT_TRUE(IsLocalRule("change-work-plan"));
+  EXPECT_TRUE(AssistantTaskMatches("change-work-plan","設定変更","切戻し 作業計画",5));
+  EXPECT_FALSE(AssistantTaskMatches("change-work-plan","設定変更","切戻し",3));
+  EXPECT_TRUE(structured_notes::StructuredMemoTemplate("change-work-plan"));
+  EXPECT_TRUE(structured_notes::CanAppendMemoRecord(source.toUtf8().toStdString(),"change-work-plan"));
+}
+TEST(DraftTest, ChangeWorkPlanRefusesUnknownDuplicateAndDangerousFields) {
+  const auto minimum=QStringLiteral("作業名：設定変更\n変更項目：確認");
+  ASSERT_EQ(Suggestions("change-work-plan",minimum).size(),6);
+  EXPECT_TRUE(Suggestions("change-work-plan",minimum)[5].contains("共通欄の未記入 7件 / 変更項目の未記入 8件"));
+  for(const auto& extra:QStringList{
+      "変更前：001\n変更前：002","変更前：\n変更前：","予定日時：1/12",
+      "不明な欄：値","未分類の内容","変更前：=SUM(A1)","変更前：＝SUM(A1)",
+      "変更前：⁺1","変更前：\tABC","変更前：\"abc\"",
+      "変更後：パスワード","変更後：https://example.com","変更項目：",
+      "変更前：　","変更後：A\u2028B","変更後：Ａ\u2029Ｂ"}){
+    const auto bad=minimum+QStringLiteral("\n")+extra;
+    EXPECT_TRUE(Suggestions("change-work-plan",bad).isEmpty());
+  }
+  EXPECT_TRUE(Suggestions("change-work-plan","変更項目：確認").isEmpty());
+  EXPECT_TRUE(Suggestions("change-work-plan","作業名：設定変更").isEmpty());
+  const auto repeated=Suggestions("change-work-plan",QStringLiteral("作業名：設定変更\n変更項目：確認\n対象：A\n変更項目：確認\n対象：B"));
+  ASSERT_EQ(repeated.size(),6);
+  EXPECT_TRUE(repeated[3].contains("1\t確認\tA"));
+  EXPECT_TRUE(repeated[3].contains("2\t確認\tB"));
+  EXPECT_FALSE(structured_notes::CanAppendMemoRecord("作業名：A\n変更項目：","change-work-plan"));
+}
 TEST(DraftTest, AssistantTaskSearchUsesOnlyActionMetadata) {
   EXPECT_TRUE(AssistantTaskMatches("verification-register","ラベル付き検証記録→チェックシート・報告","検証　合否",1));
   EXPECT_TRUE(AssistantTaskMatches("quick-reply","ラベル付きメモ→業務チャット返信","ＱＵＩＣＫ　ＲＥＰＬＹ",0));
@@ -202,6 +255,38 @@ TEST(DraftTest, ReferenceTableJoinKeepsEveryBaseRowAndRejectsAmbiguity) {
   const auto empty=Suggestions("reference-table-join",QStringLiteral("照合列：ID\n【元表】\nID\t端末\n001\tA\n【参照表】\nID\t担当"));
   ASSERT_EQ(empty.size(),5);
   EXPECT_TRUE(empty[1].endsWith(QStringLiteral("1\t参照なし\t\t001\tA\t")));
+}
+
+TEST(DraftTest, ChangePlanUsesCompositeKeysSelectedColumnsAndExactPriorCurrentRows) {
+  const auto source=QStringLiteral("照合列：拠点\tID\n比較列：状態\t版\n【前回】\nID\t拠点\t版\t状態\t備考\n001\t本社\t001\t旧\t記録A\n001\t辰巳\t2\t同じ\t記録B\n002\t本社\t1\t一致\t記録C\n002\t本社\t1\t一致\t記録D\n003\t本社\t0\t旧\t記録E\n004\t\t0\t旧\t記録F\n1\t本社\t0\t旧\t記録G\n【今回】\n備考\t状態\t拠点\tID\t版\n別の記録\t同じ\t辰巳\t001\t2\n変更\t新\t本社\t001\t010\n変更\t一致\t本社\t002\t2\n変更\t新\t生麦\t006\t3\n変更\t\t本社\t1\t0");
+  const auto out=Suggestions("table-change-plan",source);ASSERT_EQ(out.size(),7);
+  EXPECT_TRUE(out[0].contains("双方一意で一致 3行（変更なし 1 / 変更あり 2）"));
+  EXPECT_TRUE(out[0].contains("変更セル 3件"));
+  EXPECT_TRUE(out[0].contains("比較対象列：状態 / 版"));
+  EXPECT_EQ(out[1],QStringLiteral("照合：拠点\t照合：ID\t前回元行\t今回元行\t変更列\t前回値\t今回値\n本社\t001\t1\t2\t状態\t旧\t新\n本社\t001\t1\t2\t版\t001\t010\n本社\t1\t7\t5\t状態\t旧\t"));
+  EXPECT_EQ(out[5],QStringLiteral("前回元行\t今回元行\t照合：拠点\t照合：ID\t値：状態\t値：版\n1\t2\t本社\t001\t新\t010\n7\t5\t本社\t1\t\t0"));
+  EXPECT_EQ(out[6],QStringLiteral("前回元行\t今回元行\t照合：拠点\t照合：ID\t値：状態\t値：版\n1\t2\t本社\t001\t旧\t001\n7\t5\t本社\t1\t旧\t0"));
+  EXPECT_TRUE(out[2].contains("5\t003\t本社"));
+  EXPECT_TRUE(out[3].contains("4\t006\t生麦"));
+  EXPECT_TRUE(out[4].contains("前回\t重複する照合値\t3"));
+  EXPECT_TRUE(out[4].contains("今回\t重複する照合値\t3"));
+  EXPECT_TRUE(out[4].contains("前回\t照合値空欄\t6"));
+  const auto legacy=Suggestions("table-compare",source);ASSERT_EQ(legacy.size(),5);
+  for(int i=1;i<5;++i)EXPECT_EQ(out[i],legacy[i]);
+  EXPECT_TRUE(IsLocalRule("table-change-plan"));
+  EXPECT_TRUE(AssistantTaskMatches("table-change-plan","変更行","複合キー 今回値",4));
+  EXPECT_TRUE(structured_notes::StructuredMemoTemplate("table-change-plan"));
+  for(const auto& bad:QStringList{"照合列：ID\tID","照合列：ID\t不明","照合列：ID\t","照合列：ID\t拠点\t状態\t版\t備考"}){
+    auto invalid=source;invalid.replace("照合列：拠点\tID",bad);EXPECT_TRUE(Suggestions("table-change-plan",invalid).isEmpty());
+  }
+  for(const auto& bad:QStringList{"比較列：状態\t状態","比較列：ID","比較列：不明","比較列：","比較列：状態\t＝１"}){
+    auto invalid=source;invalid.replace("比較列：状態\t版",bad);EXPECT_TRUE(Suggestions("table-change-plan",invalid).isEmpty());
+  }
+  const auto tuples=Suggestions("table-change-plan",QStringLiteral("照合列：A\tB\n【前回】\nA\tB\t値\nab\tc\t1\na\tbc\t02\n【今回】\nB\tA\t値\nc\tab\t10\nbc\ta\t02"));
+  ASSERT_EQ(tuples.size(),7);EXPECT_TRUE(tuples[5].endsWith("1\t1\tab\tc\t10"));
+  EXPECT_FALSE(tuples[5].contains("\n2\t"));
+  const auto none=Suggestions("table-change-plan",QStringLiteral("照合列：ID\n【前回】\nID\t値\n001\tX\n【今回】\nID\t値\n001\tX"));
+  ASSERT_EQ(none.size(),7);EXPECT_FALSE(none[5].contains(QChar('\n')));EXPECT_EQ(none[5],none[6]);
 }
 
 TEST(DraftTest, ReferenceTableJoinMultipleKeysAndSelectedColumns) {

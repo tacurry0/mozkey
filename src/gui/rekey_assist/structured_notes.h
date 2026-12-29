@@ -110,8 +110,12 @@ inline std::optional<View> QuickReplyTemplate(View kind) {
   if(kind=="依頼")return "種類：依頼\n依頼事項：";
   return std::nullopt;
 }
+inline constexpr View ChangeItemTemplate() {
+  return "変更項目：\n対象：\n変更前：\n変更後：\n実施手順：\n確認方法：\n期待結果：\n切戻し手順：\n切戻し確認：\n備考：";
+}
 inline std::optional<View> StructuredMemoTemplate(View task) {
   if(task=="work-report")return "日時：\n対象：\n作業内容：\n結果：\n課題・影響：\n次の対応：\n補足：";
+  if(task=="change-work-plan")return "作業名：\n予定日時：\n対象範囲：\n担当：\n影響：\n実施条件：\n中止条件：\n連絡方法：\n\n変更項目：\n対象：\n変更前：\n変更後：\n実施手順：\n確認方法：\n期待結果：\n切戻し手順：\n切戻し確認：\n備考：";
   if(task=="meeting-followup")return "日時：\n議題：\n【決定事項】\n\n対応事項：\n  担当：\n  期限：\n  状態：\n  対応：\n  補足：";
   if(task=="meeting-notes")return "日時：\n参加者：\n議題：\n確認・共有事項：\n決定事項：\n対応事項：\n補足：";
   if(task=="task-register")return "課題：\n担当：\n期限：\n状態：\n対応：\n補足：";
@@ -120,7 +124,7 @@ inline std::optional<View> StructuredMemoTemplate(View task) {
   // For Excel sections leave the table slots empty for whole-table paste.
   if(task=="table-cross-count")return "行集計列：\n列集計列：\n";
   if(task=="table-value-audit")return "集計列：\n";
-  if(task=="table-compare")return "照合列：\n【前回】\n\n【今回】\n";
+  if(task=="table-compare"||task=="table-change-plan")return "照合列：\n【前回】\n\n【今回】\n";
   if(task=="reference-table-join")return "照合列：\n【元表】\n\n【参照表】\n";
   if(task=="task-compare"||task=="verification-compare")return "【前回】\n\n【今回】\n";
   if(task=="task-scope")return "抽出担当：\n課題：\n担当：\n期限：\n状態：\n対応：\n補足：";
@@ -1802,8 +1806,9 @@ inline std::optional<TableValueAudit> AuditTableValues(View source){
 inline constexpr std::array<View,5> kGenericTableComparisonLabels={
   "比較概要","変更項目","前回のみ","今回のみ","照合保留"
 };
-struct GenericTableComparison {std::array<std::string,5> outputs;};
-inline std::optional<GenericTableComparison> CompareGenericTables(View source){
+inline constexpr std::array<View,2> kGenericChangePlanLabels={"変更行・今回値","変更行・前回値"};
+struct GenericTableComparison {std::array<std::string,5> outputs;std::array<std::string,2> plans;};
+inline std::optional<GenericTableComparison> CompareGenericTables(View source,bool include_plans=false){
   if(source.empty()||source.size()>32768)return std::nullopt;
   const auto next=[&](){
     const auto end=source.find('\n');View line=source.substr(0,end);
@@ -1814,19 +1819,39 @@ inline std::optional<GenericTableComparison> CompareGenericTables(View source){
   if(key.starts_with("照合列："))key.remove_prefix(View("照合列：").size());
   else if(key.starts_with("照合列:"))key.remove_prefix(View("照合列:").size());
   else return std::nullopt;
-  if(key.empty()||next()!="【前回】"||source.empty())return std::nullopt;
+  using Row=std::vector<View>;
+  const auto keys=RegisterTSVCells(key);
+  auto marker=next();Row requested;
+  if(marker.starts_with("比較列：")||marker.starts_with("比較列:")){
+    marker.remove_prefix(marker.starts_with("比較列：")?View("比較列：").size():View("比較列:").size());
+    requested=RegisterTSVCells(marker);marker=next();
+    if(requested.empty()||requested.size()>32)return std::nullopt;
+  }
+  if(keys.empty()||keys.size()>4||marker!="【前回】"||source.empty())return std::nullopt;
   const auto safe=[](View cell){return cell.empty()||(TaskCellSafe(cell)&&cell.find('"')==View::npos);};
   const View header=next();const auto heads=RegisterTSVCells(header);
   if(heads.size()<2||heads.size()>32)return std::nullopt;
-  size_t keycol=heads.size();
+  std::vector<size_t> keycols,comparecols;
+  const auto valid_names=[&](const Row& names){
+    for(size_t i=0;i<names.size();++i)if(names[i].empty()||!safe(names[i])||
+      std::find(names.begin(),names.begin()+i,names[i])!=names.begin()+i)return false;
+    return true;
+  };
+  if(!valid_names(keys)||!valid_names(requested))return std::nullopt;
   for(size_t i=0;i<heads.size();++i){
     const View h=heads[i];
     if(h.empty()||h=="照合側"||h=="保留理由"||h=="元データ行"||!safe(h)||
        std::find(heads.begin(),heads.begin()+i,h)!=heads.begin()+i)return std::nullopt;
-    if(h==key)keycol=i;
+
   }
-  if(keycol==heads.size())return std::nullopt;
-  using Row=std::vector<View>;
+  for(View k:keys){const auto it=std::find(heads.begin(),heads.end(),k);
+    if(it==heads.end())return std::nullopt;keycols.push_back(static_cast<size_t>(it-heads.begin()));}
+  const auto is_key=[&](size_t j){return std::find(keycols.begin(),keycols.end(),j)!=keycols.end();};
+  if(requested.empty()){for(size_t i=0;i<heads.size();++i)if(!is_key(i))comparecols.push_back(i);}
+  else for(View col:requested){const auto it=std::find(heads.begin(),heads.end(),col);
+    if(it==heads.end())return std::nullopt;const auto j=static_cast<size_t>(it-heads.begin());
+    if(is_key(j))return std::nullopt;comparecols.push_back(j);}
+  if(comparecols.empty())return std::nullopt;
   std::array<std::vector<Row>,2> rows;
   auto valid_row=[&](View text)->std::optional<Row>{
     if(text.empty())return std::nullopt;
@@ -1858,11 +1883,13 @@ inline std::optional<GenericTableComparison> CompareGenericTables(View source){
     Row canonical;for(const size_t i:reorder)canonical.push_back((*row)[i]);
     rows[1].push_back(std::move(canonical));
   }
-  struct Group {View key;std::array<std::vector<size_t>,2> indices;};
+  const auto make_key=[&](const Row& row){Row tuple;for(auto j:keycols)tuple.push_back(row[j]);return tuple;};
+  const auto incomplete=[](const Row& tuple){return std::any_of(tuple.begin(),tuple.end(),[](View v){return v.empty();});};
+  struct Group {Row key;std::array<std::vector<size_t>,2> indices;};
   std::vector<Group> groups;
   std::array<std::vector<size_t>,2> row_group;
   for(size_t side=0;side<2;++side)for(size_t i=0;i<rows[side].size();++i){
-    const auto value=rows[side][i][keycol];
+    const auto value=make_key(rows[side][i]);
     auto it=std::find_if(groups.begin(),groups.end(),[&](const Group& g){return g.key==value;});
     if(it==groups.end()){groups.push_back({value});it=groups.end()-1;}
     it->indices[side].push_back(i);
@@ -1870,26 +1897,44 @@ inline std::optional<GenericTableComparison> CompareGenericTables(View source){
   }
   GenericTableComparison result;
   auto& [summary,changes,old_only,new_only,held]=result.outputs;
-  changes="照合値\t前回元行\t今回元行\t変更列\t前回値\t今回値";
+  auto append_key=[](std::string& dst,const Row& tuple){for(size_t i=0;i<tuple.size();++i){if(i)dst+='\t';dst+=tuple[i];}};
+  if(keys.size()==1)changes="照合値";
+  else for(View name:keys){if(!changes.empty())changes+='\t';changes+="照合：";changes+=name;}
+  changes+="\t前回元行\t今回元行\t変更列\t前回値\t今回値";
+  if(include_plans){
+    for(auto& out:result.plans){
+      out="前回元行\t今回元行";
+      for(View name:keys){out+="\t照合：";out+=name;}
+      for(const size_t j:comparecols){out+="\t値：";out+=heads[j];}
+    }
+  }
   old_only="元データ行\t"+std::string(header);new_only=old_only;
   held="照合側\t保留理由\t元データ行\t"+std::string(header);
   size_t matched=0,unchanged=0,changed=0,cell_changes=0;
   std::array<size_t,2> only{},hold{};
-  const auto blocked=[](const Group& g){return g.key.empty()||g.indices[0].size()>1||g.indices[1].size()>1;};
+  const auto blocked=[&](const Group& g){return incomplete(g.key)||g.indices[0].size()>1||g.indices[1].size()>1;};
   // Cell differences in original previous-row and header order.
   for(const auto& g:groups){
     if(blocked(g)||g.indices[0].empty()||g.indices[1].empty())continue;
     ++matched;const size_t a=g.indices[0][0],b=g.indices[1][0];
     bool any=false;
-    for(size_t j=0;j<heads.size();++j){
-      if(j==keycol||rows[0][a][j]==rows[1][b][j])continue;
+    for(const size_t j:comparecols){
+      if(rows[0][a][j]==rows[1][b][j])continue;
       any=true;++cell_changes;
-      changes+='\n';changes+=g.key;changes+='\t';changes+=std::to_string(a+1);
+      changes+='\n';append_key(changes,g.key);changes+='\t';changes+=std::to_string(a+1);
       changes+='\t';changes+=std::to_string(b+1);changes+='\t';changes+=heads[j];
       changes+='\t';changes+=rows[0][a][j];changes+='\t';changes+=rows[1][b][j];
       if(changes.size()>32768)return std::nullopt;
     }
-    if(any)++changed;else ++unchanged;
+    if(any){
+      ++changed;
+      if(include_plans)for(size_t side=0;side<2;++side){
+        auto& out=result.plans[side];const auto& record=rows[1-side][side?a:b];
+        out+='\n';out+=std::to_string(a+1);out+='\t';out+=std::to_string(b+1);out+='\t';append_key(out,g.key);
+        for(const size_t j:comparecols){out+='\t';out+=record[j];}
+        if(out.size()>32768)return std::nullopt;
+      }
+    }else ++unchanged;
   }
   // All original fields, including blanks and duplicate rows, retain their
   // 1-based source row numbers in each side's original row order.
@@ -1898,7 +1943,7 @@ inline std::optional<GenericTableComparison> CompareGenericTables(View source){
     std::string* out=nullptr;
     if(blocked(g)){
       ++hold[side];out=&held;*out+='\n';*out+=side?"今回":"前回";
-      *out+='\t';*out+=g.key.empty()?"照合値空欄":"重複する照合値";*out+='\t';
+      *out+='\t';*out+=incomplete(g.key)?"照合値空欄":"重複する照合値";*out+='\t';
     }else if(g.indices[1-side].empty()){
       ++only[side];out=side?&new_only:&old_only;*out+='\n';
     }
@@ -1907,12 +1952,18 @@ inline std::optional<GenericTableComparison> CompareGenericTables(View source){
     for(const auto cell:rows[side][i]){*out+='\t';*out+=cell;}
     if(out->size()>32768)return std::nullopt;
   }
-  summary="表の前回・今回比較：照合列 "+std::string(key)+"\n前回 "+std::to_string(rows[0].size())+
+  std::string key_description;
+  for(View name:keys){if(!key_description.empty())key_description+=" ＋ ";key_description+=name;}
+  summary="表の前回・今回比較：照合列 "+key_description+"\n前回 "+std::to_string(rows[0].size())+
     "行 / 今回 "+std::to_string(rows[1].size())+"行\n双方一意で一致 "+std::to_string(matched)+
     "行（変更なし "+std::to_string(unchanged)+" / 変更あり "+std::to_string(changed)+
     "）\n変更セル "+std::to_string(cell_changes)+"件\n前回のみ "+std::to_string(only[0])+
     "行 / 今回のみ "+std::to_string(only[1])+"行\n照合保留 前回 "+std::to_string(hold[0])+
     "行 / 今回 "+std::to_string(hold[1])+"行\n※ 完全一致かつ両側一意の照合値のみ比較。空欄・重複は推定せず保留します。片側のみは実際の追加・削除を断定しません。元行番号は各見出しの次を1行目とし、出力列は前回の並びです。";
+  if(keys.size()>1)summary+="\n複合キー："+std::to_string(keys.size())+"列の完全一致。1列でも空欄なら保留。";
+  if(!requested.empty()){summary+="\n比較対象列：";for(size_t i=0;i<requested.size();++i){if(i)summary+=" / ";summary+=requested[i];}
+    summary+="（指定外の列は変更判定に含めません）。";}
+  if(include_plans)summary+="\n変更行表は双方一意で一致し、比較対象列が変わった行だけです。片側のみ・保留は転記しません。値の確認用であり、自動更新・実際の復旧を行いません。";
   for(const auto& out:result.outputs)if(out.size()>32768)return std::nullopt;
   return result;
 }
@@ -2331,7 +2382,133 @@ inline std::optional<MeetingFollowup> ExtractMeetingFollowup(View source){
   return out;
 }
 
+// A change preparation record, not a script or an authorization engine.
+// The user supplies every environment, time, procedure, success criterion
+// and rollback step. Output is a draft, never an actual operation/status.
+inline constexpr std::array<View,8> kChangeHeader={
+  "作業名","予定日時","対象範囲","担当","影響","実施条件","中止条件","連絡方法"
+};
+inline constexpr std::array<View,10> kChangeFields={
+  "変更項目","対象","変更前","変更後","実施手順","確認方法","期待結果","切戻し手順","切戻し確認","備考"
+};
+inline constexpr std::array<View,6> kChangeWorkPlanLabels={
+  "作業計画案","当日の作業チェック","検証メモ","Excel用検証TSV","切戻し準備チェック","未記入・確認事項"
+};
+struct ChangeWorkPlan {
+  std::array<std::string,6> outputs;
+  std::vector<std::string> cells;
+  size_t row_count=0;
+};
+inline std::optional<ChangeWorkPlan> BuildChangeWorkPlan(View input){
+  if(input.empty()||input.size()>32768)return std::nullopt;
+  struct Row {
+    std::array<std::string,10> value;
+    std::array<bool,10> seen{};
+    size_t line=0;
+  };
+  std::array<std::string,8> common;
+  std::array<bool,8> seen{};
+  std::vector<Row> rows;
+  size_t physical=0;
+  ChangeWorkPlan out;
+  const auto read_field=[](View line,View name)->std::optional<View>{
+    if(!line.starts_with(name))return std::nullopt;
+    View v=line.substr(name.size());
+    if(v.starts_with("："))v.remove_prefix(View("：").size());
+    else if(v.starts_with(":"))v.remove_prefix(1);
+    else return std::nullopt;
+    if(v.starts_with(" "))v.remove_prefix(1);
+    return v;
+  };
+  while(!input.empty()){
+    if(++physical>1000)return std::nullopt;
+    const auto pos=input.find('\n');View line=input.substr(0,pos);
+    input.remove_prefix(pos==View::npos?input.size():pos+1);
+    if(line.ends_with("\r"))line.remove_suffix(1);
+    if(line.empty())continue;
+    bool matched=false;
+    auto save=[&](View value,std::string& dest,bool& used)->bool{
+      if(used||(!value.empty()&&(!TaskCellSafe(value)||value.find('"')!=View::npos)))return false;
+      used=true;dest=value;if(!value.empty())out.cells.emplace_back(value);return true;
+    };
+    // Common fields may not be inserted between unrelated change records.
+    for(size_t i=0;i<common.size();++i)if(auto v=read_field(line,kChangeHeader[i])){
+      if(!rows.empty()||!save(*v,common[i],seen[i]))return std::nullopt;
+      matched=true;break;
+    }
+    if(matched)continue;
+    for(size_t i=0;i<kChangeFields.size();++i)if(auto v=read_field(line,kChangeFields[i])){
+      if(i==0){
+        if(common[0].empty()||v->empty()||rows.size()>=100)return std::nullopt;
+        rows.emplace_back();rows.back().line=physical;
+      }
+      if(rows.empty()||!save(*v,rows.back().value[i],rows.back().seen[i]))return std::nullopt;
+      matched=true;break;
+    }
+    if(!matched)return std::nullopt;
+  }
+  if(common[0].empty()||rows.empty())return std::nullopt;
+  out.row_count=rows.size();
+  auto& [plan,steps,verification,verification_tsv,rollback,gaps]=out.outputs;
+  plan="作業計画（案）\n※ 入力内容を整理した案です。実施・承認・完了を示すものではありません。";
+  steps="作業チェックリスト（案）\n作業名："+common[0]+"\n入力順。実施条件・影響・中止条件・切戻し準備を実行前に確認してください。";
+  rollback="切戻し準備チェック（案）\n作業名："+common[0]+"\n※ 入力された手順のみ。実行可否・実行順・所要時間は判断していません。";
+  gaps="未記入・確認事項\n作業名："+common[0];
+  size_t missing_header=0,missing_fields=0;
+  auto label=[&](std::string& dst,View field,View value,bool checkbox=false){
+    dst+='\n';if(checkbox)dst+="□ ";dst+=field;dst+="：";dst+=value.empty()?"未記入":value;
+  };
+  auto memo=[&](View field,View value){
+    // The existing verification register accepts omitted fields, not a
+    // fabricated judgement. Keep any genuine first ASCII space.
+    if(value.empty())return;
+    verification+=field;verification+="：";
+    if(value.starts_with(" "))verification+=' ';
+    verification+=value;verification+='\n';
+  };
+  for(size_t i=0;i<common.size();++i){
+    label(plan,kChangeHeader[i],common[i]);
+    if(i>=1)label(steps,kChangeHeader[i],common[i],true);
+    if(i>=1&&common[i].empty()){
+      ++missing_header;gaps+="\n共通欄：";gaps+=kChangeHeader[i];gaps+=" 未記入";
+    }
+  }
+  label(rollback,"中止条件",common[6],true);
+  for(size_t i=0;i<rows.size();++i){
+    const auto& row=rows[i];const auto& v=row.value;
+    const std::string reference=std::to_string(i+1)+" "+v[0]+"（元行 "+std::to_string(row.line)+"）";
+    for(auto* dest:{&plan,&steps,&rollback}){*dest+="\n\n■ ";*dest+=reference;}
+    for(size_t j=1;j<v.size();++j)label(plan,kChangeFields[j],v[j]);
+    for(size_t j:{1u,2u,3u,4u,5u,6u})label(steps,kChangeFields[j],v[j],true);
+    for(size_t j:{1u,2u,3u,7u,8u})label(rollback,kChangeFields[j],v[j],true);
+    // No guessed reverse operation from the before/after values.
+    if(v[7].empty()||v[8].empty())rollback+="\n切戻しの実施手順・確認方法を事前に確認してください。";
+    if(!verification.empty())verification+='\n';
+    memo("検証項目",v[0]);memo("対象",v[1]);memo("検証条件",v[5]);memo("期待結果",v[6]);
+    memo("備考","変更元行 "+std::to_string(row.line));
+    bool heading=false;
+    for(size_t j=1;j<9;++j)if(v[j].empty()){
+      if(!heading){gaps+="\n\n■ "+reference;heading=true;}
+      ++missing_fields;gaps+="\n・";gaps+=kChangeFields[j];gaps+=" 未記入";
+    }
+  }
+  if(!verification.empty()&&verification.back()=='\n')verification.pop_back();
+  const auto register_data=BuildVerificationRegister(verification);
+  if(!register_data||register_data->rows.size()!=rows.size())return std::nullopt;
+  verification_tsv=register_data->tsv;
+  // Empty actual results, verdicts and evidence are not assertions that
+  // the work has run or succeeded. The existing register also preserves them.
+  const std::string tally="\n共通欄の未記入 "+std::to_string(missing_header)+
+      "件 / 変更項目の未記入 "+std::to_string(missing_fields)+"件";
+  gaps+=tally;
+  if(missing_header==0&&missing_fields==0)gaps+="\n対象欄に未記入はありません。実施可否は別途確認してください。";
+  plan+="\n\n変更項目 "+std::to_string(rows.size())+"件"+tally;
+  for(const auto& v:out.outputs)if(v.empty()||v.size()>32768)return std::nullopt;
+  return out;
+}
+
 inline bool CanAppendMemoRecord(View text,View task) {
+  if(task=="change-work-plan")if(const auto report=BuildChangeWorkPlan(text);report)return report->row_count<100;
   if(task=="task-register")if(const auto report=BuildTaskRegister(text);report)return report->rows.size()<100;
   if(task=="verification-register")if(const auto report=BuildVerificationRegister(text);report)return report->rows.size()<100;
   return false;

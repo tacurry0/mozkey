@@ -838,7 +838,8 @@ int RekeyCorrectionRewriter::capability(const ConversionRequest& request) const 
        !rekey::Policy(config).aggressive_candidates()||
        (key.find("、")==key.npos&&key.find("。")==key.npos&&
         key.find("！")==key.npos&&key.find("？")==key.npos&&
-        key.find("を")==key.npos))
+        key.find("を")==key.npos&&key.find("に")==key.npos&&
+        key.find("へ")==key.npos&&key.find("で")==key.npos&&key.find("と")==key.npos))
       return NOT_AVAILABLE;
   }
   switch (request.request_type()) {
@@ -896,8 +897,6 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
         clause_rules.push_back({rule.typed(),rule.corrected(),rule.surface(),rule.allow_suffix(),rule.allow_segments()});
       }
     }
-    const bool personal_clause=std::any_of(clause_rules.begin(),clause_rules.end(),
-        [](const auto& rule){return rule.allow_segments;});
     for(size_t i=1;i<full_last;++i){
       if(!TerminalMark(segments->conversion_segment(i),pos_,true))continue;
       for(size_t j=i+1;j<=full_last;++j)
@@ -935,6 +934,12 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       if(!repaired)repaired=rekey::RepairLongNativeObjectTail(
           std::span<const rekey::NativeReadingSegment>(units.data(),full_last+1),
           policy,request.request().rekey_app_style(),stems);
+      if(!repaired){
+        const MozcWorkNominals nouns(dictionary_,pos_,request.options());
+        repaired=rekey::RepairLongNativeWorkObject(
+            std::span<const rekey::NativeParticleUnit>(cases.data(),full_last+1),
+            policy,request.request().rekey_app_style(),nouns,stems);
+      }
       if(!repaired)return false;
       Segment* target=segments->mutable_conversion_segment(repaired->start);
       const size_t span=full_last-repaired->start+1;
@@ -955,9 +960,12 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       candidate->description="Rekey 読み補正";
       return true;
     }
-    if(extended&&!internal_mark)return false;
-    if(internal_mark||(personal_clause&&has_mark)){
+    if(extended&&!has_mark)return false;
+    if(has_mark){
       std::array<rekey::NativeClauseUnit,rekey::kLongClauseUnits> units{};
+      std::array<rekey::NativeParticleUnit,rekey::kLongClauseUnits> cases{};
+      auto case_particle=[&](uint16_t id){return pos_.IsAdverbSegmentSuffix(id)||pos_.IsAcceptableParticleAtBeginOfSegment(id);};
+      auto case_predicate=[&](uint16_t id){return pos_.IsWeakCompoundVerbSuffix(id)||pos_.IsUnknown(id);};
       std::array<rekey::NativeTeUnit,rekey::kLongClauseUnits> native{};
       std::array<size_t,rekey::kLongClauseUnits> offsets{};
       std::string all;
@@ -972,6 +980,9 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
           if(part.candidate(j).attributes&(Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION))return false;
         offsets[i]=all.size();all.append(part.key());
         units[i]={std::string_view(part.key().data(),part.key().size()),top.value,0,mark};
+        cases[i]={units[i].reading,top.value,top.content_key,top.content_value,
+          pos_.IsRekeyCopulaNominal(top.lid),pos_.IsRekeyCopulaNominal(top.rid),
+          case_particle(top.lid),case_particle(top.rid),case_predicate(top.lid),case_predicate(top.rid)};
         native[i]={units[i].reading,top.value,top.content_key,top.content_value,
           pos_.IsWeakCompoundVerbSuffix(top.lid),pos_.IsWeakCompoundVerbSuffix(top.rid),
           pos_.IsTeSuffix(top.lid),pos_.IsTeSuffix(top.rid),
@@ -1030,6 +1041,13 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       const bool personal_repair=repair.has_value();
       if(blocked)return false;
       if(!repair&&internal_mark)repair=rekey::RepairInternalNativeClause(clause_units);
+      if(!repair){
+        const MozcStems stems(dictionary_,pos_,request.options());
+        const MozcWorkNominals nouns(dictionary_,pos_,request.options());
+        repair=rekey::RepairPunctuatedNativeWorkObjects(clause_units,
+            std::span<const rekey::NativeParticleUnit>(cases.data(),full_last+1),
+            policy,request.request().rekey_app_style(),nouns,stems);
+      }
       if(!repair&&internal_mark)return false;
       if(repair){
         Segment* target=segments->mutable_conversion_segment(repair->start);

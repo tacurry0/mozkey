@@ -381,6 +381,18 @@ std::optional<Suggestion> SuggestAfterMultipleObjects(
 std::optional<NativeClauseRepair> RepairLongNativeObjectTail(
     std::span<const NativeReadingSegment> units, CorrectionPolicy policy,
     uint32_t app_style, const StemDictionary& dictionary);
+// Explicit-only final work noun in a longer native composition. Require
+// the latest native case boundary, an unknown original noun and a fully
+// corroborated predicate; only the short suffix is replaced.
+std::optional<NativeClauseRepair> RepairLongNativeWorkObject(
+    std::span<const NativeParticleUnit> units, CorrectionPolicy policy,
+    uint32_t app_style, const StemDictionary& nominals, const StemDictionary& actions);
+// Independent exact work-noun repairs separated by witnessed punctuation.
+// Keep every unrelated converted unit and mark; no cross-clause preview.
+std::optional<NativeClauseRepair> RepairPunctuatedNativeWorkObjects(
+    std::span<const NativeClauseUnit> marks,std::span<const NativeParticleUnit> units,
+    CorrectionPolicy policy,uint32_t app_style,const StemDictionary& nominals,
+    const StemDictionary& actions);
 // Explicit-only final case-phrase action in a longer native composition.
 std::optional<NativeClauseRepair> RepairLongNativeCaseAction(
     std::span<const NativeParticleUnit> units, CorrectionPolicy policy,

@@ -4990,6 +4990,112 @@ std::optional<PersonalSuffixMatch> RepairNativeCaseAction(
   return PersonalSuffixMatch{offset,std::move(*r)};
 }
 
+std::optional<NativeClauseRepair> RepairLongNativeWorkObject(
+    std::span<const NativeParticleUnit> units,CorrectionPolicy policy,
+    uint32_t app_style,const StemDictionary& nominals,const StemDictionary& actions){
+  if(!policy.aggressive_candidates()||app_style>=4||units.size()<3||
+     units.size()>kLongClauseUnits)return std::nullopt;
+  size_t bytes=0,surface=0;
+  std::optional<size_t> begin;
+  // Only the last actual case marker can establish a scope. A later
+  // uncorroborated object を or native particle boundary clears it rather
+  // than allowing an earlier typo to consume unrelated converted text.
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||!IsKana(u.reading)||u.surface.empty()||
+       u.reading.size()>kLongClauseReadingBytes-bytes||
+       u.surface.size()>kLongClauseSurfaceBytes-surface)return std::nullopt;
+    bytes+=u.reading.size();surface+=u.surface.size();
+    if(u.reading.find("を")!=View::npos)begin.reset();
+    for(View marker:{"を","に","へ","で","と"}){
+      if(!u.reading.ends_with(marker)||!u.particle_right)continue;
+      begin.reset();
+      if(i+1>=units.size()||!u.surface.ends_with(marker))continue;
+      if(u.reading==marker){
+        if(i==0||u.surface!=marker||!u.particle_left)continue;
+        const auto& n=units[i-1];
+        if(n.noun_left&&n.noun_right&&!n.predicate_left&&!n.predicate_right&&
+           n.reading==n.surface&&n.reading==n.content_key&&n.surface==n.content_value)
+          begin=i-1;
+      }else if(u.noun_left&&!u.predicate_left&&u.reading==u.surface&&
+               u.content_key==u.content_value&&u.content_key.size()+marker.size()==u.reading.size()&&
+               u.reading.starts_with(u.content_key))
+        begin=i;
+    }
+  }
+  if(units.size()<=kShortClauseUnits&&bytes<=kShortClauseReadingBytes)return std::nullopt;
+  if(!begin||*begin==0||units.size()-*begin>kShortClauseUnits)return std::nullopt;
+  const auto scoped=units.subspan(*begin);
+  auto fixed=RepairNativeWorkObject(scoped,policy,app_style,nominals,actions);
+  if(!fixed||fixed->offset!=0||fixed->suggestion.kind!=Kind::kReading)return std::nullopt;
+  // A long composition is never reversible live preedit. It is an
+  // explicit candidate for the verified suffix only, retaining all prior
+  // native segmentation and text.
+  return NativeClauseRepair{*begin,std::move(fixed->suggestion.value)};
+}
+
+std::optional<NativeClauseRepair> RepairPunctuatedNativeWorkObjects(
+    std::span<const NativeClauseUnit> marks,std::span<const NativeParticleUnit> units,
+    CorrectionPolicy policy,uint32_t app_style,const StemDictionary& nominals,
+    const StemDictionary& actions){
+  if(!policy.aggressive_candidates()||app_style>=4||units.size()<3||
+     units.size()!=marks.size()||units.size()>kLongClauseUnits)return std::nullopt;
+  size_t bytes=0,surface=0;
+  bool marked=false;
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];const auto& m=marks[i];
+    if(u.reading!=m.reading||u.surface!=m.surface||u.reading.empty()||u.surface.empty()||
+       u.reading.size()>kLongClauseReadingBytes-bytes||
+       u.surface.size()>kLongClauseSurfaceBytes-surface)return std::nullopt;
+    bytes+=u.reading.size();surface+=u.surface.size();
+    if(m.mark){
+      if(u.reading!=u.surface||
+         (u.reading!="、"&&u.reading!="。"&&u.reading!="！"&&u.reading!="？"))return std::nullopt;
+      marked=true;
+    }else if(!IsKana(u.reading))return std::nullopt;
+  }
+  if(!marked)return std::nullopt;
+  const size_t limit=units.size()>kShortClauseUnits||bytes>kShortClauseReadingBytes?
+      kLongClauseSurfaceBytes:kShortClauseSurfaceBytes;
+  size_t first=units.size(),cursor=0,repairs=0;
+  std::string output;
+  for(size_t from=0,end=0;end<=units.size();++end){
+    if(end<units.size()&&!marks[end].mark)continue;
+    bool following=false;
+    for(size_t i=end+1;i<units.size();++i)following|=!marks[i].mark;
+    // A trailing comma indicates an unfinished clause. Its reading stays
+    // verbatim even when another completed clause was already repaired.
+    if(end<units.size()&&!following&&marks[end].reading=="、")break;
+    const auto scoped=units.subspan(from,end-from);
+    size_t scope_bytes=0;for(const auto& u:scoped)scope_bytes+=u.reading.size();
+    std::optional<NativeClauseRepair> fixed;
+    if(scoped.size()>kShortClauseUnits||scope_bytes>kShortClauseReadingBytes)
+      fixed=RepairLongNativeWorkObject(scoped,policy,app_style,nominals,actions);
+    else if(auto match=RepairNativeWorkObject(scoped,policy,app_style,nominals,actions)){
+      size_t offset=0;
+      for(size_t i=0;i<scoped.size();++i){
+        if(offset==match->offset){fixed=NativeClauseRepair{i,std::move(match->suggestion.value)};break;}
+        offset+=scoped[i].reading.size();
+      }
+    }
+    if(fixed){
+      // One candidate may preserve multiple independent complete clauses.
+      // Keep the work bounded and do not publish a partial batch.
+      if(++repairs>4||fixed->start>=scoped.size())return std::nullopt;
+      const size_t start=from+fixed->start;
+      if(first==units.size()){first=start;cursor=start;}
+      for(;cursor<start;++cursor)output.append(units[cursor].surface);
+      output.append(fixed->value);cursor=end;
+      if(output.size()>limit)return std::nullopt;
+    }
+    from=end+1;
+  }
+  if(first==units.size())return std::nullopt;
+  for(;cursor<units.size();++cursor)output.append(units[cursor].surface);
+  if(output.size()>limit)return std::nullopt;
+  return NativeClauseRepair{first,std::move(output)};
+}
+
 std::optional<NativeClauseRepair> RepairLongNativeCaseAction(
     std::span<const NativeParticleUnit> units, CorrectionPolicy policy,
     uint32_t app_style, const StemDictionary& dictionary) {
