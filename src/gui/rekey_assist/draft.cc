@@ -153,7 +153,7 @@ QString ComposeReportBundle(const QString& task,const QString& original,
 bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
-         task == "checklist" || task == "unique-lines" || task == "tidy-lines" || task == "table-message-drafts" || task == "table-evidence-values" || task == "table-evidence-coverage" || task == "table-snapshot-history" || task == "table-deployment-review" || task == "table-membership-review" || task == "table-network-identity" || task == "table-capacity-review" || task == "table-ipv4-ranges" || task == "table-sort-select" || task == "table-filter" || task == "table-backup-freshness" || task == "table-duration" || task == "table-numeric-change" || task == "table-numeric-rollup" || task == "table-cross-count" || task == "table-value-audit" || task == "table-compare" || task == "table-change-verification" || task == "table-change-plan" || task == "reference-table-join" ||
+         task == "checklist" || task == "unique-lines" || task == "tidy-lines" || task == "draft-version-compare" || task == "table-message-drafts" || task == "table-evidence-values" || task == "table-evidence-coverage" || task == "table-snapshot-history" || task == "table-deployment-review" || task == "table-membership-review" || task == "table-network-identity" || task == "table-capacity-review" || task == "table-ipv4-ranges" || task == "table-sort-select" || task == "table-filter" || task == "table-backup-freshness" || task == "table-duration" || task == "table-numeric-change" || task == "table-numeric-rollup" || task == "table-cross-count" || task == "table-value-audit" || task == "table-compare" || task == "table-change-verification" || task == "table-change-plan" || task == "reference-table-join" ||
          task == "incident-report" || task == "change-work-plan" || task == "work-report" || task == "meeting-notes" || task == "meeting-followup" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "task-dependencies" || task == "verification-register" || task == "verification-compare" || task == "verification-handoff" || task == "task-compare" || task == "task-reference-date" || task == "task-progress" || task == "verification-target" || task == "verification-extract" || task == "task-scope" || task == "task-deadline-extract";
 }
 
@@ -197,6 +197,7 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   else if(id=="verification-compare")alias=QStringLiteral("検証 前回 今回 比較 差分 再検証 チェックシート 再確認 追跡 基準変更");
   else if(id=="verification-register")alias=QStringLiteral("検証 合否 チェックシート 証拠 点検");
   else if(id=="draft-audit")alias=QStringLiteral("点検 チェック 原文");
+  else if(id=="draft-version-compare")alias=QStringLiteral("文章 文面 変更前 変更後 比較 差分 改行 校正 前回 今回");
   else if(id=="glossary")alias=QStringLiteral("用語 辞書 表記 統一 置換");
   else if(id=="reference-table-join")alias=QStringLiteral("Excel TSV 表 台帳 参照 マスター 結合 列追加 複合キー 複数条件 XLOOKUP VLOOKUP 転記");
   else if(id=="table-change-verification")alias=QStringLiteral("設定変更 予定 実績 変更前 変更後 照合 作業後 確認 台帳 予定外 FortiGate NAS");
@@ -272,7 +273,7 @@ bool SafeRuleSelection(const QString& task, const QString& text, const QString& 
   if(task.startsWith("ollama-"))return FindOllamaTask(task.toStdString())&&SafeSelection(text);
   // Explicit user-supplied glossary rules also support ASCII-only business
   // terms. Keep the existing business secret/URL/code refusal.
-  if(task=="table-message-drafts")return SafeBusinessProse(text,false);
+  if(task=="table-message-drafts"||task=="draft-version-compare")return SafeBusinessProse(text,false);
   if(task=="incident-report"||task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-deployment-review"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-backup-freshness"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-verification"||task=="table-change-plan"||task=="table-value-audit"||task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract")return SafeBusinessProse(text,false);
   // These four operations only rearrange explicit draft lines in memory.
   // No model invocation, inference, history or automatic clipboard reading.
@@ -336,9 +337,89 @@ QStringList QuotedProtectedLiterals(const QString& task,const QString& source,co
   return result;
 }
 
+namespace {
+const QString kDraftVersionBefore=QStringLiteral("【変更前の文】\n");
+const QString kDraftVersionAfter=QStringLiteral("\n【変更後の文】\n");
+bool DraftVersionText(const QString& text){
+  const auto rows=text.split(QChar('\n'),Qt::KeepEmptyParts);
+  if(rows.size()>100||text.contains(QChar('\r'))||text.contains(QChar(0x2028))||text.contains(QChar(0x2029)))return false;
+  return std::none_of(rows.begin(),rows.end(),[](const QString& row){
+    return row==QStringLiteral("【変更前の文】")||row==QStringLiteral("【変更後の文】");
+  });
+}
+QStringList DraftVersionReports(const QString& source){
+  if(!source.startsWith(kDraftVersionBefore))return {};
+  const auto split=source.indexOf(kDraftVersionAfter,kDraftVersionBefore.size());
+  if(split<0)return {};
+  const auto before=source.mid(kDraftVersionBefore.size(),split-kDraftVersionBefore.size());
+  const auto after=source.mid(split+kDraftVersionAfter.size());
+  if((before.isEmpty()&&after.isEmpty())||!DraftVersionText(before)||!DraftVersionText(after)||
+     before.toUtf8().size()+after.toUtf8().size()>8000)return {};
+  // Exact logical lines: preserve trailing empty lines and every whitespace.
+  // An empty document really has no lines. LCS aligns exact string equality,
+  // never guesses whether a line was moved or rewritten.
+  const auto a=before.isEmpty()?QStringList():before.split(QChar('\n'),Qt::KeepEmptyParts);
+  const auto b=after.isEmpty()?QStringList():after.split(QChar('\n'),Qt::KeepEmptyParts);
+  const int n=static_cast<int>(a.size()),m=static_cast<int>(b.size());
+  std::vector<uint16_t> dp(static_cast<size_t>((n+1)*(m+1)));
+  auto at=[&](int i,int j)->uint16_t&{return dp[static_cast<size_t>(i*(m+1)+j)];};
+  for(int i=n;i-->0;)for(int j=m;j-->0;)
+    at(i,j)=a[i]==b[j]?static_cast<uint16_t>(at(i+1,j+1)+1):std::max(at(i+1,j),at(i,j+1));
+  int i=0,j=0,kept=0,removed=0,inserted=0,groups=0;
+  bool in_group=false;
+  QString all=QStringLiteral("全行の対応（同じ行は1回だけ表示）");
+  QString changes=QStringLiteral("変更箇所（同じ位置とは断定しない削除・追加のまとまり）");
+  auto append=[&](QString& out,const QString& kind,int old_line,int new_line,const QString& value){
+    out+=QStringLiteral("\n")+kind+QStringLiteral("  旧:%1 新:%2  長さ:%3\n│").arg(old_line?QString::number(old_line):QStringLiteral("—"),
+        new_line?QString::number(new_line):QStringLiteral("—")).arg(value.size())+value;
+  };
+  while(i<n||j<m){
+    if(i<n&&j<m&&a[i]==b[j]){
+      append(all,QStringLiteral("一致"),i+1,j+1,a[i]);++i;++j;++kept;in_group=false;
+      continue;
+    }
+    if(!in_group){in_group=true;++groups;changes+=QStringLiteral("\n■ 変更群 %1").arg(groups);}
+    if(i<n&&(j==m||at(i+1,j)>=at(i,j+1))){
+      const auto kind=QStringLiteral("削除");append(all,kind,i+1,0,a[i]);append(changes,kind,i+1,0,a[i]);++i;++removed;
+    }else{
+      const auto kind=QStringLiteral("追加");append(all,kind,0,j+1,b[j]);append(changes,kind,0,j+1,b[j]);++j;++inserted;
+    }
+  }
+  if(!groups)changes+=QStringLiteral("\n差分なし");
+  const auto ab=before.toUtf8(),bb=after.toUtf8();
+  const auto diff=CompareDrafts(std::string_view(ab.constData(),ab.size()),std::string_view(bb.constData(),bb.size()));
+  if(!diff)return {};
+  QString summary=QStringLiteral("文章の前後比較（文字列の完全一致のみ）\n旧 %1行 / 新 %2行\n一致 %3行 / 削除 %4行 / 追加 %5行 / 変更群 %6\n旧の末尾改行：%7 / 新の末尾改行：%8")
+      .arg(n).arg(m).arg(kept).arg(removed).arg(inserted).arg(groups)
+      .arg(before.endsWith(QChar('\n'))?QStringLiteral("あり"):QStringLiteral("なし"),
+          after.endsWith(QChar('\n'))?QStringLiteral("あり"):QStringLiteral("なし"));
+  summary+=QStringLiteral("\n文字単位の削除 %1 / 追加 %2（Unicodeコードポイント、%3）")
+      .arg(static_cast<qulonglong>(diff->removed)).arg(static_cast<qulonglong>(diff->inserted))
+      .arg(diff->coarse?QStringLiteral("大きい差分は一括表示"):QStringLiteral("完全一致に基づく整列"));
+  summary+=QStringLiteral("\n空行・大文字小文字・空白を区別。変更の目的や意味、移動は判定しません。");
+  QString chars=diff->coarse?QStringLiteral("文字差分（大きい差分は一括表示・細かな対応は未算出）"):QStringLiteral("文字差分（完全一致に基づく整列）");
+  if(!diff->removed&&!diff->inserted)chars+=QStringLiteral("\n差分なし");
+  for(const auto& chunk:diff->chunks){
+    if(chunk.change==DraftChange::kSame)continue;
+    const auto value=QString::fromUtf8(chunk.text.data(),static_cast<qsizetype>(chunk.text.size()));
+    chars+=QStringLiteral("\n%1（%2 UTF-16）\n│").arg(chunk.change==DraftChange::kRemoved?QStringLiteral("削除"):QStringLiteral("追加")).arg(value.size())+value;
+  }
+  const QStringList out={summary,changes,all,chars};
+  for(const auto& report:out)if(report.toUtf8().size()>32768||!SafePreview("draft-version-compare",report))return {};
+  return out;
+}
+}  // namespace
+
+QString ComposeDraftVersionPair(const QString& before,const QString& after){
+  if(!DraftVersionText(before)||!DraftVersionText(after))return {};
+  const auto out=kDraftVersionBefore+before+kDraftVersionAfter+after;
+  return Suggestions("draft-version-compare",out).isEmpty()?QString():out;
+}
+
 QStringList Suggestions(const QString& task, const QString& source) {
   if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
+  if(task=="draft-version-compare")return DraftVersionReports(source);
   if(task=="table-message-drafts"){
     const auto marker=QStringLiteral("\n【データ】\n");
     const auto boundary=source.indexOf(marker);

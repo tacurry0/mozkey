@@ -199,6 +199,87 @@ void DateExpression(string_view s, year_month_day today, Result& out) {
   }
 }
 
+// A written date anchors a deadline or bounded repeated schedule. A count
+// is explicit; no holiday guessing, prose completion or recurring action.
+void AnchoredDateExpression(string_view s, year_month_day today,
+                            const Settings& prefs, Result& out) {
+  const auto md = ReadDate(s);
+  if (!md) return;
+  const bool from = Take(s, {"から"});
+  if (!from && !Take(s, {"の"})) return;
+  if (s.empty()) return;
+  int cadence = 0;
+  if (from && Take(s, {"毎週","まいしゅう"})) cadence = 7;
+  else if (from && Take(s, {"隔週","かくしゅう"})) cadence = 14;
+  if (from && cadence == 0) {
+    auto q = s;
+    auto n = Digits(q, 2, 52);
+    if (n && *n && Take(q, {"週間ごと","しゅうかんごと","週間毎","しゅうかんおき","週間おき"})) {
+      cadence = int(*n) * 7;
+      s = q;
+    }
+  }
+  const auto dates = Occurrences(*md, today);
+  if (dates.empty()) return;
+  const int current = int(today.year());
+  if (cadence) {
+    auto count = Digits(s, 1, 8);
+    if (!count || *count < 2 || !Take(s, {"回","かい"}) || !s.empty()) return;
+    for (const auto start : dates) {
+      const int y = int(year_month_day(start).year());
+      const auto last = start + days(cadence * int(*count - 1));
+      const int ey = int(year_month_day(last).year());
+      if (ey > 9999) continue;
+      const bool with_year = md->y || ey != y;
+      string value;
+      for (unsigned i = 0; i < *count; ++i) {
+        const auto date = start + days(cadence * int(i));
+        if (i) value += "、";
+        if (with_year) value += to_string(int(year_month_day(date).year())) + "年";
+        value += ShortDate(date);
+      }
+      const string label = (ey == y ? YearLabel(y,current) : to_string(y)+"年→"+to_string(ey)+"年") +
+          "・" + (cadence == 7 ? string("毎週") : cadence == 14 ? string("隔週") : to_string(cadence/7)+"週間ごと") + to_string(*count) + "回";
+      out.Add(std::move(value), label);
+    }
+    return;
+  }
+  const auto n = Digits(s,4,3660);
+  if (!n || !*n) return;
+  const bool business = Take(s, {"営業日","えいぎょうび"});
+  const bool weeks = !business && Take(s, {"週間","しゅうかん"});
+  if (!business && !weeks && !Take(s, {"日","にち"})) return;
+  const bool before = Take(s, {"前","まえ"});
+  if ((!before && !Take(s,{"後","ご"})) || !s.empty()) return;
+  std::optional<rekey_tools::BusinessCalendar> calendar;
+  if (business) {
+    if (prefs.holidays.size() > 8192) return;
+    string holidays(prefs.holidays);
+    std::replace(holidays.begin(),holidays.end(),',','\n');
+    calendar = rekey_tools::ParseBusinessCalendar(holidays,{});
+    if (!calendar->error.empty()) return;
+  }
+  const int delta = int(*n) * (weeks ? 7 : 1) * (before ? -1 : 1);
+  for (const auto start : dates) {
+    auto date = start + days(delta);
+    string rule;
+    if (business) {
+      const auto r = rekey_tools::BusinessDayOffsetWithCalendar(start,delta,*calendar);
+      if (!r.error.empty()) continue;
+      auto resolved = rekey_tools::BusinessDate(r.iso);
+      if (!resolved) continue;
+      date = *resolved;
+      rule = r.holiday_count ? "・土日と指定休日除外" : "・土日のみ除外";
+    }
+    const int y = int(year_month_day(start).year()), ey = int(year_month_day(date).year());
+    if (ey < 1 || ey > 9999) continue;
+    const string value = (md->y || ey != y ? to_string(ey)+"年" : "") + ShortDate(date);
+    const string label = to_string(y)+"年"+ShortDate(start)+"の"+to_string(*n)+
+        (business ? "営業日" : weeks ? "週間" : "日") + (before ? "前" : "後") + rule;
+    out.Add(value,label);
+  }
+}
+
 void RelativeDate(string_view s, year_month_day today, const Settings& prefs,
                   string_view previous, Result& out) {
   const auto start = sys_days(today);
@@ -315,13 +396,132 @@ string Duration(unsigned minutes) {
 
 std::optional<unsigned> WallTime(string_view s) {
   if (s.find(':') != s.npos) return rekey_tools::TimeMinutes(s, 23);
-  const auto h = Digits(s, 2, 23);
+  bool am = Take(s, {"午前","ごぜん"});
+  bool pm = !am && Take(s, {"午後","ごご"});
+  const auto h = Digits(s, 2, (am || pm) ? 11 : 23);
   if (!h || !Take(s, {"時","じ"})) return {};
-  if (s.empty()) return *h * 60;
-  if (s == "半" || s == "はん") return *h * 60 + 30;
+  const unsigned hour = *h + (pm ? 12 : 0);
+  if (s.empty()) return hour * 60;
+  if (s == "半" || s == "はん") return hour * 60 + 30;
   const auto m = Digits(s, 2, 59);
-  if (!m || !Take(s, {"分","ふん","ぷん"}) || !s.empty()) return {};
-  return *h * 60 + *m;
+  if (!m) return {};
+  // The complete explicit hour and minute are enough before the IME
+  // user types the final 分. Ambiguous Japanese AM/PM 12 remains rejected.
+  Take(s, {"分","ふん","ぷん"});
+  if (!s.empty()) return {};
+  return hour * 60 + *m;
+}
+
+// Explicit start/end dates, optionally both with clocks. Retain the real
+// years in cross-year ranges. Never infer a reversed same-month range,
+// a missing clock, or a rollover other than December to January.
+struct RangeEndpoint {
+  MonthDay date;
+  std::optional<unsigned> clock;
+};
+std::optional<RangeEndpoint> ReadRangeEndpoint(string_view s) {
+  const auto original = s;
+  const auto md = ReadDate(s);
+  if (!md) return {};
+  if (s.empty()) return RangeEndpoint{*md, {}};
+  const auto date_text = original.substr(0, original.size() - s.size());
+  const bool marker = date_text.ends_with("日") || date_text.ends_with("にち");
+  const bool separated = Take(s, {" ", "　"}) || (marker && Take(s, {"の"}));
+  if (!marker && !separated) return {};
+  const auto clock = WallTime(s);
+  if (!clock) return {};
+  return RangeEndpoint{*md, clock};
+}
+void FullDateRange(string_view s, year_month_day today, bool times, Result& out) {
+  size_t offset = s.npos, separator_size = 0;
+  for (auto sep : {string_view("から"), string_view("~"), string_view("〜")}) {
+    const auto i = s.find(sep);
+    if (i == s.npos) continue;
+    if (offset != s.npos || s.find(sep, i + sep.size()) != s.npos) return;
+    offset = i; separator_size = sep.size();
+  }
+  if (offset == s.npos) return;
+  auto right = s.substr(offset + separator_size);
+  if (right.ends_with("まで")) right.remove_suffix(string_view("まで").size());
+  const bool next_year = Take(right, {"翌年", "よくねん"});
+  const auto first = ReadRangeEndpoint(s.substr(0, offset));
+  const auto last = ReadRangeEndpoint(right);
+  if (!first || !last || (next_year && last->date.y) ||
+      bool(first->clock) != bool(last->clock) || (first->clock && !times)) return;
+  // If only the end has a written year, the start would be ambiguous.
+  if (!first->date.y && last->date.y) return;
+  const int current = int(today.year());
+  for (const auto start : Occurrences(first->date, today)) {
+    const int y = int(year_month_day(start).year());
+    const bool rollover = next_year || (!last->date.y && first->date.m == 12 && last->date.m == 1);
+    const int end_year = last->date.y ? last->date.y : y + int(rollover);
+    if (end_year > 9999) continue;
+    const year_month_day emd = year(end_year) / last->date.m / last->date.d;
+    if (!emd.ok()) continue;
+    const sys_days end(emd);
+    const auto elapsed = (end - start).count();
+    if (elapsed < 0 || elapsed > 3660) continue;
+    const bool cross_year = end_year != y;
+    const auto label_date = [&](sys_days date, int year, bool explicit_year) {
+      return (explicit_year ? to_string(year) + "年" : "") + ShortDate(date);
+    };
+    string value = label_date(start, y, first->date.y || cross_year);
+    string label = cross_year ? to_string(y) + "年→" + to_string(end_year) + "年" : YearLabel(y, current);
+    if (first->clock) {
+      const auto minutes = elapsed * 1440 + int(*last->clock) - int(*first->clock);
+      if (minutes <= 0) continue;
+      value += " " + TimeText(*first->clock) + "～" + label_date(end, end_year, last->date.y || cross_year) + " " + TimeText(*last->clock);
+      const unsigned whole_days = static_cast<unsigned>(minutes / 1440);
+      const unsigned remainder = static_cast<unsigned>(minutes % 1440);
+      label += "・所要" + (whole_days ? to_string(whole_days) + "日" : "") + (remainder ? Duration(remainder) : "");
+    } else {
+      value += "～" + label_date(end, end_year, last->date.y || cross_year);
+      label += "・" + to_string(elapsed + 1) + "日間";
+    }
+    out.Add(std::move(value), std::move(label));
+  }
+}
+
+// A date followed by an explicit clock or same-day range. The date/time
+// boundary must be witnessed by 日/にち, one space, or the day marker + の.
+// Never absorb prose or interpret an earlier ending hour as tomorrow.
+void DateClockExpression(string_view s, year_month_day today, Result& out) {
+  const string_view original = s;
+  const auto md = ReadDate(s);
+  if (!md || s.empty()) return;
+  const auto date_text = original.substr(0, original.size() - s.size());
+  const bool day_marker = date_text.ends_with("日") || date_text.ends_with("にち");
+  const bool separated = Take(s, {" ","　"}) || (day_marker && Take(s, {"の"}));
+  if (!day_marker && !separated) return;
+  std::optional<unsigned> start, end;
+  for (string_view sep : {"から","~","〜"}) {
+    const auto i = s.find(sep);
+    if (i == s.npos) continue;
+    if (start || end) return;
+    start = WallTime(s.substr(0, i));
+    auto tail = s.substr(i + sep.size());
+    if (tail.ends_with("まで")) tail.remove_suffix(string_view("まで").size());
+    end = WallTime(tail);
+    if (!start || !end || *end <= *start) return;
+  }
+  if (!end) start = WallTime(s);
+  if (!start) return;
+  const auto dates = Occurrences(*md, today);
+  if (dates.empty()) return;
+  const string clock = TimeText(*start) + (end ? "～" + TimeText(*end) : "");
+  const string duration = end ? "・所要" + Duration(*end - *start) : "";
+  const int current = int(today.year());
+  for (const auto day : dates) {
+    const int y = int(year_month_day(day).year());
+    const string prefix = md->y ? to_string(y) + "年" : "";
+    out.Add(prefix + ShortDate(day) + " " + clock, YearLabel(y, current) + duration);
+  }
+  if (!md->y && out.items.size() < kMaxItems) {
+    const auto day = dates.front();
+    const int y = int(year_month_day(day).year());
+    out.Add(to_string(y) + "年" + ShortDate(day) + " " + clock,
+            YearLabel(y, current) + duration);
+  }
 }
 
 // Only whole minutes are representable. Reject fractions which would
@@ -626,7 +826,7 @@ bool MayMatch(std::string_view key) {
   if ('0' <= key.front() && key.front() <= '9') return true;
   if (key.starts_with("\xef\xbc")) return true;
   return Take(key, {"こん","らい","さら","せん","よく","ねんど","いま",
-                    "きょう","ていれい","れいわ","今","来","再来","先","翌","年度"});
+                    "きょう","ていれい","れいわ","ごぜん","ごご","午前","午後","今","来","再来","先","翌","年度"});
 }
 
 Result CheckWeekday(std::string_view reading, std::string_view surface) {
@@ -682,7 +882,12 @@ Result Suggest(std::string_view key, const Clock& now, const Settings& settings,
   const string_view s(normalized);
   const bool numeric = !s.empty() && '0' <= s.front() && s.front() <= '9';
   if (settings.dates && now.today.ok()) {
-    if (numeric) DateExpression(s, now.today, result);
+    if (numeric) {
+      AnchoredDateExpression(s, now.today, settings, result);
+      if (result.items.empty()) FullDateRange(s, now.today, settings.times, result);
+      if (result.items.empty() && settings.times) DateClockExpression(s, now.today, result);
+      if (result.items.empty()) DateExpression(s, now.today, result);
+    }
     else FileDate(s, now, result);
     if (result.items.empty()) RelativeDate(s, now.today, settings, previous_date, result);
   }

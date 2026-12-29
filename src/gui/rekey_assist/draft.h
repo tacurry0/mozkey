@@ -27,6 +27,9 @@ ProtectedLiteralSelection AddProtectedLiterals(const QString& task,const QString
     const QString& existing,const QStringList& selected);
 QStringList QuotedProtectedLiterals(const QString& task,const QString& source,
                                    const QString& existing);
+// Exact two-document comparison, distinct from the table-pair API. Empty
+// on one side is meaningful; no normalization, file reads, or source edit.
+QString ComposeDraftVersionPair(const QString& before,const QString& after);
 // Build an explicit two-table draft with no inferred mapping or source edit.
 bool SupportsPairedTableInput(const QString& task);
 QString ComposePairedTableDraft(const QString& task,const QString& first,

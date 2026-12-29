@@ -2258,5 +2258,52 @@ TEST(DraftTest, TripleChangeRejectsConflictingAndUnsafeInputs){
  EXPECT_TRUE(ComposeTripleChangeDraft(a,b,h).isEmpty());
 }
 
+TEST(DraftTest, ExactDocumentVersionComparisonPreservesWhitespaceAndLineOrder){
+ const QString task="draft-version-compare";
+ const QString a=QStringLiteral("同じ\nPC001 \n\n終わり\n");
+ const QString b=QStringLiteral("同じ\nPC01\n\n終わり\n追記\n");
+ const auto input=ComposeDraftVersionPair(a,b);
+ EXPECT_EQ(input,QStringLiteral("【変更前の文】\n")+a+QStringLiteral("\n【変更後の文】\n")+b);
+ const auto out=Suggestions(task,input);ASSERT_EQ(out.size(),4);
+ EXPECT_TRUE(out[0].contains("旧 5行 / 新 6行"));
+ EXPECT_TRUE(out[0].contains("一致 4行 / 削除 1行 / 追加 2行 / 変更群 2"));
+ EXPECT_TRUE(out[0].contains("旧の末尾改行：あり / 新の末尾改行：あり"));
+ EXPECT_TRUE(out[1].contains("削除  旧:2 新:—  長さ:6\n│PC001 "));
+ EXPECT_TRUE(out[1].contains("追加  旧:— 新:2  長さ:4\n│PC01"));
+ EXPECT_TRUE(out[1].contains("追加  旧:— 新:5  長さ:2\n│追記"));
+ EXPECT_TRUE(out[2].contains("一致  旧:3 新:3  長さ:0\n│"));
+ EXPECT_TRUE(out[2].contains("一致  旧:5 新:6  長さ:0\n│"));
+ EXPECT_TRUE(out[3].contains("文字差分"));
+ const QStringList labels={"概要","変更箇所","全行の対応","文字差分"};
+ const auto bundle=ComposeReportBundle(task,input,labels,out,{0,1});
+ EXPECT_EQ(bundle,QStringLiteral("■ 概要\n")+out[0]+QStringLiteral("\n\n■ 変更箇所\n")+out[1]);
+ EXPECT_TRUE(AssistantTaskMatches(task,"文章比較","前回 差分",1));
+ EXPECT_FALSE(SupportsPairedTableInput(task));
+ const auto same=Suggestions(task,ComposeDraftVersionPair(a,a));ASSERT_EQ(same.size(),4);
+ EXPECT_TRUE(same[0].contains("一致 5行 / 削除 0行 / 追加 0行 / 変更群 0"));
+ EXPECT_TRUE(same[1].endsWith("差分なし"));EXPECT_TRUE(same[3].endsWith("差分なし"));
+ const auto empty=Suggestions(task,ComposeDraftVersionPair("",b));ASSERT_EQ(empty.size(),4);
+ EXPECT_TRUE(empty[0].contains("旧 0行 / 新 6行"));
+ EXPECT_TRUE(empty[0].contains("一致 0行 / 削除 0行 / 追加 6行"));
+ const auto removed=Suggestions(task,ComposeDraftVersionPair(a,""));ASSERT_EQ(removed.size(),4);
+ EXPECT_TRUE(removed[0].contains("旧 5行 / 新 0行"));
+ const auto final_lf=Suggestions(task,ComposeDraftVersionPair("A","A\n"));ASSERT_EQ(final_lf.size(),4);
+ EXPECT_TRUE(final_lf[0].contains("旧の末尾改行：なし / 新の末尾改行：あり"));
+}
+TEST(DraftTest, DocumentVersionBoundsAndNoInferredChange){
+ const QString task="draft-version-compare";
+ const auto cases=Suggestions(task,ComposeDraftVersionPair("Ａ1\nX","A1\nx"));ASSERT_EQ(cases.size(),4);
+ EXPECT_TRUE(cases[0].contains("一致 0行 / 削除 2行 / 追加 2行"));
+ EXPECT_TRUE(cases[1].contains("│Ａ1"));EXPECT_TRUE(cases[1].contains("│A1"));
+ const auto coarse=Suggestions(task,ComposeDraftVersionPair(QString(1200,'a'),QString(1200,'b')));
+ ASSERT_EQ(coarse.size(),4);EXPECT_TRUE(coarse[0].contains("大きい差分は一括表示"));
+ EXPECT_TRUE(coarse[3].contains("細かな対応は未算出"));
+ for(const QString bad:{QStringLiteral("password"),QStringLiteral("https://example.com"),QStringLiteral("A\r\nB"),
+   QStringLiteral("【変更後の文】"),QStringLiteral("【変更前の文】"),QString(QChar(0x2028)),QString(8001,'A'),QString(100,'\n')})
+   EXPECT_TRUE(ComposeDraftVersionPair(bad,"通常文").isEmpty())<<bad.toStdString();
+ EXPECT_TRUE(ComposeDraftVersionPair("","").isEmpty());
+ EXPECT_TRUE(Suggestions(task,"見出しなし").isEmpty());
+ EXPECT_TRUE(Suggestions(task,QStringLiteral("【変更前の文】\nA\n【変更後の文】\nB\n【変更後の文】\nC")).isEmpty());
+}
 }  // namespace
 }  // namespace mozc::gui::assist

@@ -657,6 +657,36 @@ bool ExactWindowsSid(std::string_view raw,std::string_view lower) {
     fields.remove_prefix(dash+1);
   }
 }
+// Entire log timestamp with explicit time-zone witness. No normalization,
+ // calendar inference, local-zone assumption or separator repair.
+bool ExactLogTimestamp(std::string_view raw) {
+  if(raw.size()<20||raw[4]!='-'||raw[7]!='-'||
+      (raw[10]!='T'&&raw[10]!='t')||raw[13]!=':'||raw[16]!=':')return false;
+  auto part=[](std::string_view text,size_t n)->int{
+    if(!AllDigits(text,n,n))return -1;
+    int value=0;
+    const auto r=std::from_chars(text.data(),text.data()+text.size(),value);
+    return r.ec==std::errc()&&r.ptr==text.data()+text.size()?value:-1;
+  };
+  const int year=part(raw.substr(0,4),4),month=part(raw.substr(5,2),2),day=part(raw.substr(8,2),2);
+  const int hour=part(raw.substr(11,2),2),minute=part(raw.substr(14,2),2),second=part(raw.substr(17,2),2);
+  if(year<1||month<1||month>12||day<1||hour<0||hour>23||minute<0||minute>59||second<0||second>59)return false;
+  constexpr int days[]={31,28,31,30,31,30,31,31,30,31,30,31};
+  const bool leap=year%4==0&&(year%100!=0||year%400==0);
+  if(day>days[month-1]+(month==2&&leap?1:0))return false;
+  size_t at=19;
+  if(raw[at]=='.'){
+    const size_t first=++at;
+    while(at<raw.size()&&raw[at]>='0'&&raw[at]<='9')++at;
+    if(at-first<1||at-first>9)return false;
+  }
+  if(at>=raw.size())return false;
+  const auto zone=raw.substr(at);
+  if(zone=="Z"||zone=="z")return true;
+  if(zone.size()!=6||(zone[0]!='+'&&zone[0]!='-')||zone[3]!=':')return false;
+  const int zh=part(zone.substr(1,2),2),zm=part(zone.substr(4,2),2);
+  return zh>=0&&zh<=14&&zm>=0&&zm<=59&&(zh<14||zm==0);
+}
 bool ExactMAC(std::string_view s) {
   if(s.size()!=17||(s[2]!=':'&&s[2]!='-'))return false;
   for(size_t i=0;i<6;++i){
@@ -694,7 +724,10 @@ bool ExactIPv6(std::string_view s) {
 }
 }
 std::string FindRawStructuredTechnicalToken(std::string_view raw) {
-  if(raw.size()<3||raw.size()>64||raw.find_first_not_of(
+  if(raw.size()<3||raw.size()>64)return {};
+  if(ExactLogTimestamp(raw))return std::string(raw);
+  // Plus is accepted only by the complete explicit timestamp above.
+  if(raw.find_first_not_of(
      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:.-/")!=raw.npos)return {};
   std::string lower(raw);
   for(char& c:lower)if(c>='A'&&c<='Z')c+=('a'-'A');
@@ -1244,7 +1277,7 @@ std::vector<EmbeddedITMatch> FindEmbeddedStructuredTechnical(
   };
   auto valid_chars=[](std::string_view x){
     return !x.empty()&&x.size()<=64&&
-        x.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:.-/")==x.npos;
+        x.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:.-/+")==x.npos;
   };
   auto held=[&](std::string_view raw,std::string_view canonical){
     for(auto h:reserved)if(RawCaseEqual(h,raw)||RawCaseEqual(h,canonical))return true;

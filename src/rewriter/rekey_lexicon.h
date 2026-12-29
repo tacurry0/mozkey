@@ -39,6 +39,8 @@ std::string_view FindRawTechnicalCompound(std::string_view raw);
 // transfer-rate quantities preserve every digit, decimal point and unit case.
 // Explicit hexadecimal codes, GUIDs and numeric Windows SIDs preserve all
 // typed characters; no lookup, interpretation, or guessed missing fields.
+// Complete Gregorian log timestamps with T and explicit Z/offset preserve all
+// typed digits, fraction, separators and zone, with no local-zone assumption.
 std::string FindRawStructuredTechnicalToken(std::string_view raw);
 
 // Strongest-mode, explicit secondary candidate only: one interior adjacent
