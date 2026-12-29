@@ -722,15 +722,108 @@ bool ExactIPv6(std::string_view s) {
   const auto left=IPv6GroupCount(s.substr(0,at),false),right=IPv6GroupCount(s.substr(at+2),true);
   return left&&right&&*left+*right<8;
 }
+// A numeric endpoint is distinct from an IP address. For IPv6, require
+// explicit brackets before a port; never invent an endpoint from a bare
+// IPv6 address. Retain physical case, brackets, digits and zero padding.
+std::optional<unsigned> ExactPort(std::string_view s) {
+  if(!AllDigits(s,1,5))return {};
+  unsigned port=0;
+  const auto r=std::from_chars(s.data(),s.data()+s.size(),port);
+  if(r.ec!=std::errc()||r.ptr!=s.data()+s.size()||port==0||port>65535)return {};
+  return port;
+}
+bool ExactEndpoint(std::string_view s) {
+  if(s.starts_with('[')){
+    const auto close=s.find(']');
+    if(close==s.npos||close<2||close+2>=s.size()||s[close+1]!=':')return false;
+    return ExactIPv6(s.substr(1,close-1))&&ExactPort(s.substr(close+2)).has_value();
+  }
+  const auto colon=s.find(':');
+  return colon!=s.npos&&s.find(':',colon+1)==s.npos&&
+         ExactIPv4(s.substr(0,colon))&&ExactPort(s.substr(colon+1)).has_value();
+}
+// Restore only explicitly typed, complete ASCII Windows paths; this is
+// a literal spelling candidate, never a filesystem or registry operation.
+// Reject ambiguous relative paths, special device namespaces, traversal,
+// shell syntax, credentials, and unfinished separators.
+bool ExactWindowsPath(std::string_view s) {
+  const auto ascii=[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9');};
+  const auto host=[&](std::string_view v){
+    if(v.empty()||v.size()>63)return false;
+    if(v.find('.')!=v.npos&&v.find_first_not_of("0123456789.")==v.npos)return ExactIPv4(v);
+    while(!v.empty()){
+      const auto dot=v.find('.');
+      const auto label=v.substr(0,dot);
+      if(label.empty()||!ascii(label.front())||!ascii(label.back())||
+          !std::all_of(label.begin(),label.end(),[&](char c){return ascii(c)||c=='-';}))return false;
+      if(dot==v.npos)return true;
+      v.remove_prefix(dot+1);
+      if(v.empty())return false;
+    }
+    return false;
+  };
+  const auto part=[&](std::string_view v,bool share,bool registry){
+    if(v.empty()||v.size()>64||v=="."||v==".."||v.front()=='.'||v.back()=='.')return false;
+    if(share&&v.ends_with('$'))v.remove_suffix(1);
+    if(v.empty()||!std::all_of(v.begin(),v.end(),[&](char c){return ascii(c)||c=='_'||c=='-'||c=='.';}))return false;
+    if(registry)return true;
+    const auto stem=v.substr(0,v.find('.'));
+    for(const auto* reserved:{"CON","PRN","AUX","NUL","CLOCK$","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9",
+        "LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9"})
+      if(RawCaseEqual(stem,reserved))return false;
+    return true;
+  };
+  bool unc=false,registry=false;
+  if(s.starts_with(R"(\\)")){
+    s.remove_prefix(2);
+    const auto slash=s.find('\\');
+    if(slash==s.npos||!host(s.substr(0,slash)))return false;
+    s.remove_prefix(slash+1);unc=true;
+  }else if(s.size()>=3&&((s[0]>='A'&&s[0]<='Z')||(s[0]>='a'&&s[0]<='z'))&&s[1]==':'&&s[2]=='\\'){
+    s.remove_prefix(3);
+  }else{
+    const auto slash=s.find('\\');
+    if(slash==s.npos)return false;
+    const auto root=s.substr(0,slash);
+    for(const auto* name:{"HKLM","HKCU","HKCR","HKU","HKCC","HKEY_LOCAL_MACHINE","HKEY_CURRENT_USER","HKEY_CLASSES_ROOT","HKEY_USERS","HKEY_CURRENT_CONFIG"})
+      if(RawCaseEqual(root,name)){registry=true;break;}
+    if(!registry)return false;
+    s.remove_prefix(slash+1);
+  }
+  bool first=true;
+  while(!s.empty()){
+    const auto slash=s.find('\\');
+    if(!part(s.substr(0,slash),unc&&first,registry))return false;
+    if(slash==s.npos)return true;
+    first=false;s.remove_prefix(slash+1);
+  }
+  return false;
+}
+bool ExactProtocolPorts(std::string_view s) {
+  const auto slash=s.find('/');
+  if(slash==s.npos||s.find('/',slash+1)!=s.npos)return false;
+  auto left=s.substr(0,slash),right=s.substr(slash+1);
+  const auto protocol=[](std::string_view v){return v=="tcp"||v=="udp";};
+  const auto range=protocol(left)?right:protocol(right)?left:std::string_view{};
+  if(range.empty())return false;
+  const auto dash=range.find('-');
+  if(dash==range.npos)return ExactPort(range).has_value();
+  if(range.find('-',dash+1)!=range.npos)return false;
+  const auto first=ExactPort(range.substr(0,dash)),last=ExactPort(range.substr(dash+1));
+  return first&&last&&*first<=*last;
+}
 }
 std::string FindRawStructuredTechnicalToken(std::string_view raw) {
   if(raw.size()<3||raw.size()>64)return {};
   if(ExactLogTimestamp(raw))return std::string(raw);
+  if(ExactEndpoint(raw))return std::string(raw);
+  if(ExactWindowsPath(raw))return std::string(raw);
   // Plus is accepted only by the complete explicit timestamp above.
   if(raw.find_first_not_of(
      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:.-/")!=raw.npos)return {};
   std::string lower(raw);
   for(char& c:lower)if(c>='A'&&c<='Z')c+=('a'-'A');
+  if(ExactProtocolPorts(lower))return std::string(raw);
   for(const auto word:{"IPv4","IPv6","SHA256","SHA512","SHA-256","SHA-512",
     "TLS1.2","TLS1.3","HTTP/2","HTTP/3","HTTP/1.1","SMB2","SMB3","802.1X"}){
     if(RawCaseEqual(raw,word))return word;
@@ -1277,7 +1370,7 @@ std::vector<EmbeddedITMatch> FindEmbeddedStructuredTechnical(
   };
   auto valid_chars=[](std::string_view x){
     return !x.empty()&&x.size()<=64&&
-        x.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:.-/+")==x.npos;
+        x.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:.-/+[]")==x.npos;
   };
   auto held=[&](std::string_view raw,std::string_view canonical){
     for(auto h:reserved)if(RawCaseEqual(h,raw)||RawCaseEqual(h,canonical))return true;
@@ -1333,7 +1426,8 @@ std::vector<EmbeddedITMatch> FindEmbeddedStructuredTechnical(
       auto offer=[&](std::string raw,std::string key,std::string end){
         if(!valid_chars(raw))return;
         // Only the same validator as the standalone exact-token feature.
-        // A near-match, malformed address, date, URL or socket never passes.
+        // A near-match, malformed address, date or URL never passes.
+        // Numeric endpoints require the same complete standalone witness.
         auto value=FindRawStructuredTechnicalToken(raw);
         if(value.empty()||held(raw,value)||value+end==original+std::string(n.value))return;
         proposals.push_back({first,i-first+1,key+end,value+end,key,value,false,false});

@@ -5,6 +5,7 @@
 #include "gui/rekey_assist/structured_notes.h"
 #include "gui/rekey_assist/draft_audit.h"
 
+#include <QDate>
 #include <QRegularExpression>
 #include <QString>
 #include <QStringList>
@@ -153,7 +154,7 @@ QString ComposeReportBundle(const QString& task,const QString& original,
 bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
-         task == "checklist" || task == "unique-lines" || task == "tidy-lines" || task == "draft-version-compare" || task == "table-message-drafts" || task == "table-evidence-values" || task == "table-evidence-coverage" || task == "table-snapshot-history" || task == "table-deployment-review" || task == "table-membership-review" || task == "table-network-identity" || task == "table-capacity-review" || task == "table-ipv4-ranges" || task == "table-sort-select" || task == "table-filter" || task == "table-backup-freshness" || task == "table-duration" || task == "table-numeric-change" || task == "table-numeric-rollup" || task == "table-cross-count" || task == "table-value-audit" || task == "table-compare" || task == "table-change-verification" || task == "table-change-plan" || task == "reference-table-join" ||
+         task == "checklist" || task == "unique-lines" || task == "tidy-lines" || task == "draft-date-audit" || task == "draft-version-compare" || task == "table-message-drafts" || task == "table-evidence-values" || task == "table-evidence-coverage" || task == "table-snapshot-history" || task == "table-deployment-review" || task == "table-membership-review" || task == "table-network-identity" || task == "table-capacity-review" || task == "table-ipv4-ranges" || task == "table-sort-select" || task == "table-filter" || task == "table-backup-freshness" || task == "table-duration" || task == "table-numeric-change" || task == "table-numeric-rollup" || task == "table-cross-count" || task == "table-value-audit" || task == "table-compare" || task == "table-change-verification" || task == "table-change-plan" || task == "reference-table-join" ||
          task == "incident-report" || task == "change-work-plan" || task == "work-report" || task == "meeting-notes" || task == "meeting-followup" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "task-dependencies" || task == "verification-register" || task == "verification-compare" || task == "verification-handoff" || task == "task-compare" || task == "task-reference-date" || task == "task-progress" || task == "verification-target" || task == "verification-extract" || task == "task-scope" || task == "task-deadline-extract";
 }
 
@@ -197,6 +198,7 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   else if(id=="verification-compare")alias=QStringLiteral("検証 前回 今回 比較 差分 再検証 チェックシート 再確認 追跡 基準変更");
   else if(id=="verification-register")alias=QStringLiteral("検証 合否 チェックシート 証拠 点検");
   else if(id=="draft-audit")alias=QStringLiteral("点検 チェック 原文");
+  else if(id=="draft-date-audit")alias=QStringLiteral("日付 曜日 年月日 カレンダー 予定 日程 日付チェック 校正 誤記 検証");
   else if(id=="draft-version-compare")alias=QStringLiteral("文章 文面 変更前 変更後 比較 差分 改行 校正 前回 今回");
   else if(id=="glossary")alias=QStringLiteral("用語 辞書 表記 統一 置換");
   else if(id=="reference-table-join")alias=QStringLiteral("Excel TSV 表 台帳 参照 マスター 結合 列追加 複合キー 複数条件 XLOOKUP VLOOKUP 転記");
@@ -273,7 +275,7 @@ bool SafeRuleSelection(const QString& task, const QString& text, const QString& 
   if(task.startsWith("ollama-"))return FindOllamaTask(task.toStdString())&&SafeSelection(text);
   // Explicit user-supplied glossary rules also support ASCII-only business
   // terms. Keep the existing business secret/URL/code refusal.
-  if(task=="table-message-drafts"||task=="draft-version-compare")return SafeBusinessProse(text,false);
+  if(task=="table-message-drafts"||task=="draft-version-compare"||task=="draft-date-audit")return SafeBusinessProse(text,false);
   if(task=="incident-report"||task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-deployment-review"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-backup-freshness"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-verification"||task=="table-change-plan"||task=="table-value-audit"||task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract")return SafeBusinessProse(text,false);
   // These four operations only rearrange explicit draft lines in memory.
   // No model invocation, inference, history or automatic clipboard reading.
@@ -347,6 +349,65 @@ bool DraftVersionText(const QString& text){
     return row==QStringLiteral("【変更前の文】")||row==QStringLiteral("【変更後の文】");
   });
 }
+// A local calendar audit, not a semantic date parser. Only an explicit
+// Gregorian year and a literal weekday can be corrected. A yearless or
+// invalid date is reported and left untouched. The original is never
+// normalized, and edits replace exactly one weekday character.
+QStringList DraftDateAudit(const QString& source){
+  // The named slash/hyphen separators must match. Do not find dates in
+  // ASCII identifiers, paths or fragments of longer numbers/era dates.
+  static const QRegularExpression date(QStringLiteral(
+      R"((?<![0-9０-９A-Za-zＡ-Ｚａ-ｚ_/／\-－年])(?:(?:(?<jy>[0-9０-９]{4})年)?(?<jm>[0-9０-９]{1,2})月(?<jd>[0-9０-９]{1,2})日|(?:(?<sy>[0-9０-９]{4})(?<sep>[/／\-－]))?(?<sm>[0-9０-９]{1,2})(?<sep2>[/／\-－])(?<sd>[0-9０-９]{1,2}))[ \t　]*(?<open>[（(])(?<weekday>[月火水木金土日])(?:曜日)?(?<close>[）)])(?![0-9０-９A-Za-zＡ-Ｚａ-ｚ_]))"));
+  const QString weekdays=QStringLiteral("月火水木金土日");
+  QString corrected=source;
+  QString details=QStringLiteral("確認対象（選択範囲内の行・文字位置）");
+  int count=0,match=0,wrong=0,unknown=0,invalid=0;
+  auto it=date.globalMatch(source);
+  while(it.hasNext()){
+    const auto m=it.next();
+    if(++count>100)return {};
+    const bool japanese=!m.captured("jm").isEmpty();
+    const auto year=m.captured(japanese?"jy":"sy");
+    const auto numeral=[](const QString& value){
+      return value.normalized(QString::NormalizationForm_KC).toInt();
+    };
+    const int mon=numeral(m.captured(japanese?"jm":"sm"));
+    const int day=numeral(m.captured(japanese?"jd":"sd"));
+    const bool parens=(m.captured("open")==QStringLiteral("(")&&m.captured("close")==QStringLiteral(")"))||
+                      (m.captured("open")==QStringLiteral("（")&&m.captured("close")==QStringLiteral("）"));
+    // A yearless ISO-like month/day or a mixed separator is never guessed.
+    // February 29 without year is possible, while e.g. February 30 is not.
+    const bool sep_ok=japanese||year.isEmpty()||m.captured("sep")==m.captured("sep2");
+    const int y=year.isEmpty()?2000:numeral(year);
+    QString status;
+    if(!parens||!sep_ok||y<=0||!QDate::isValid(y,mon,day)){
+      ++invalid;status=QStringLiteral("保留：日付・区切り形式が不正");
+    }else if(year.isEmpty()){
+      ++unknown;status=QStringLiteral("保留：年の記載なし");
+    }else{
+      const auto expected=weekdays.mid(QDate(y,mon,day).dayOfWeek()-1,1);
+      if(expected==m.captured("weekday")){++match;status=QStringLiteral("一致");}
+      else{
+        ++wrong;status=QStringLiteral("不一致：%1 → %2").arg(m.captured("weekday"),expected);
+        corrected.replace(m.capturedStart("weekday"),1,expected);
+      }
+    }
+    const auto start=m.capturedStart();
+    const auto line=source.left(start).count(QChar('\n'))+1;
+    const auto prev=start==0?-1:source.lastIndexOf(QChar('\n'),start-1);
+    const auto column=source.mid(prev+1,start-prev-1).toUcs4().size()+1;
+    details+=QStringLiteral("\n%1行 %2文字目：%3　%4").arg(line).arg(column).arg(m.captured(),status);
+  }
+  if(!count)details+=QStringLiteral("\n対象形式の日付・曜日表記なし");
+  QString summary=QStringLiteral("日付・曜日チェック\n対象 %1件 / 一致 %2件 / 不一致 %3件 / 年なし %4件 / 日付・形式保留 %5件")
+      .arg(count).arg(match).arg(wrong).arg(unknown).arg(invalid);
+  summary+=QStringLiteral("\n年を明記した西暦の日付と括弧付き曜日のみ検算しました。年なし・不正な日付は修正せず、対応形式外・祝日・実際の日程は確認していません。");
+  if(!count)summary+=QStringLiteral("\n対象表記が見つからないため、曜日の正しさは判断できません。");
+  const QStringList out={summary,details,corrected};
+  for(const auto& report:out)if(report.toUtf8().size()>32768||!SafePreview("draft-date-audit",report))return {};
+  return out;
+}
+
 QStringList DraftVersionReports(const QString& source){
   if(!source.startsWith(kDraftVersionBefore))return {};
   const auto split=source.indexOf(kDraftVersionAfter,kDraftVersionBefore.size());
@@ -420,6 +481,7 @@ QStringList Suggestions(const QString& task, const QString& source) {
   if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
   if(task=="draft-version-compare")return DraftVersionReports(source);
+  if(task=="draft-date-audit")return DraftDateAudit(source);
   if(task=="table-message-drafts"){
     const auto marker=QStringLiteral("\n【データ】\n");
     const auto boundary=source.indexOf(marker);

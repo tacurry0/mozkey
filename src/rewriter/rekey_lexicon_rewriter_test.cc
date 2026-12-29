@@ -434,6 +434,14 @@ TEST_F(RekeyLexiconRewriterTest, RawStructuredTechnicalTokenIsSecondary) {
     {"01234567-89ab-cdef-0123-456789abcdef","01234567-89ab-cdef-0123-456789abcdef"},
     {"s-1-5-21-1000-2000-3000-500","s-1-5-21-1000-2000-3000-500"},
     {"2026-12-29t23:35:01z","2026-12-29t23:35:01z"},
+    {"192.0.2.8:0443","192.0.2.8:0443"},
+    {"[2001:db8::1]:443","[2001:db8::1]:443"},
+    {"[::1]:8080","[::1]:8080"},{"tcp/445-449","tcp/445-449"},
+    {"53/udp","53/udp"},{"udp/53","udp/53"},
+    {R"(C:\Windows\System32)",R"(C:\Windows\System32)"},
+    {R"(\\server.example\share\File_001.txt)",R"(\\server.example\share\File_001.txt)"},
+    {R"(HKLM\SOFTWARE\Vendor)",R"(HKLM\SOFTWARE\Vendor)"},
+    {R"(\\192.0.2.8\C$\Logs)",R"(\\192.0.2.8\C$\Logs)"},
     {"2024-02-29t12:34:56.001+09:00","2024-02-29t12:34:56.001+09:00"}}){
     composer::Composer composer(table,request_,config_);
     for(char ch:std::string_view(raw)){commands::KeyEvent ke;ke.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(ke));}
@@ -481,6 +489,8 @@ TEST_F(RekeyLexiconRewriterTest, StructuredTechnicalClauseRetainsEveryTypedDigit
        {"01234567-89ab-cdef-0123-456789abcdef","01234567-89ab-cdef-0123-456789abcdef"},
        {"s-1-5-21-1000-2000-3000-500","s-1-5-21-1000-2000-3000-500"},
     // A terminal z is exercised in the real fused Roman-composer test below.
+    {"192.0.2.8:443","192.0.2.8:443"},
+    {"[2001:db8::1]:443","[2001:db8::1]:443"},{"tcp/445-449","tcp/445-449"},
     {"2024-02-29t12:34:56.001+09:00","2024-02-29t12:34:56.001+09:00"}}){
     composer::Composer composer(table,request_,config_);
     for(char ch:std::string_view(raw)){

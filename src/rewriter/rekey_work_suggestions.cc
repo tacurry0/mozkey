@@ -412,6 +412,316 @@ std::optional<unsigned> WallTime(string_view s) {
   return hour * 60 + *m;
 }
 
+// Relative week/day expressions are anchored to this request's local
+// date. Weekdays use the same Monday start as Calendar(). Only an
+// explicit second week may cross a week boundary; never infer rollover.
+struct RelativeAnchor {
+  sys_days day;
+  std::optional<sys_days> monday;
+  string label;
+};
+std::optional<unsigned> ReadBareWeekday(string_view& s) {
+  for(size_t i=0;i<kDays.size();++i){
+    if(!Take(s,{kReadings[i],kDays[i]}))continue;
+    Take(s,{"ようび","曜日","よう","曜"});
+    return static_cast<unsigned>(i);
+  }
+  return {};
+}
+std::optional<RelativeAnchor> ReadRelativeAnchor(string_view& s,sys_days today,
+                                                  const std::optional<sys_days>& inherited={}) {
+  struct WeekPrefix{string_view kana,word;int delta;};
+  constexpr WeekPrefix weeks[]={{"さらいしゅう","再来週",2},{"らいしゅう","来週",1},
+      {"こんしゅう","今週",0},{"せんしゅう","先週",-1}};
+  auto tail=s;
+  for(const auto& week:weeks){
+    if(!Take(tail,{week.kana,week.word}))continue;
+    Take(tail,{"の"});
+    const auto weekday_index=ReadBareWeekday(tail);
+    if(!weekday_index)return {};
+    const auto monday=today-days((weekday(today).c_encoding()+6)%7)+days(week.delta*7);
+    s=tail;
+    return RelativeAnchor{monday+days((*weekday_index+6)%7),monday,string(week.word)};
+  }
+  struct DayPrefix{string_view kana,word;int delta;};
+  constexpr DayPrefix dates[]={{"おととい","一昨日",-2},{"あさって","明後日",2},
+      {"きのう","昨日",-1},{"あした","明日",1},{"あす","明日",1},{"きょう","今日",0}};
+  for(const auto& day:dates){
+    if(!Take(tail,{day.kana,day.word}))continue;
+    s=tail;return RelativeAnchor{today+days(day.delta),{},string(day.word)};
+  }
+  if(inherited){
+    const auto w=ReadBareWeekday(tail);
+    if(w){s=tail;return RelativeAnchor{*inherited+days((*w+6)%7),inherited,"同じ週"};}
+  }
+  return {};
+}
+
+// Explicit month + ordinal weekday, independent of calendar locale. A
+// recurring date list requires both a monthly cadence and bounded count.
+// If the requested fifth weekday does not exist, decline the whole list.
+void MonthlyWeekdaySchedule(string_view s,year_month_day today,bool times,Result& out) {
+  int explicit_year=0;
+  if(s.find_first_not_of(kDigits)==4){
+    const auto y=Digits(s,4,9999);
+    if(!y||*y<1000||!Take(s,{"年","ねん"}))return;
+    explicit_year=int(*y);
+  }
+  const auto m=Digits(s,2,12);
+  if(!m||!*m||!Take(s,{"月","がつ"}))return;
+  Take(s,{"の"});
+  unsigned ordinal=0;
+  if(Take(s,{"第","だい"})){
+    const auto n=Digits(s,1,5);
+    if(!n||!*n)return;
+    ordinal=*n;
+  }else if(!Take(s,{"最終","さいしゅう"}))return;
+  const auto w=ReadBareWeekday(s);
+  if(!w)return;
+  if(Take(s,{"の"})&&s.empty())return;
+  Take(s,{" ","　"});
+  unsigned count=1;
+  bool repeated=false;
+  std::optional<unsigned> begin,end;
+  if(!s.empty()){
+    if(Take(s,{"から"})){
+      if(!Take(s,{"毎月","まいつき","まいげつ"}))return;
+      const auto n=Digits(s,2,12);
+      if(!n||*n<2||!Take(s,{"回","かい"})||!s.empty())return;
+      count=*n;repeated=true;
+    }else{
+      if(!times)return;
+      for(const auto sep:{string_view("から"),string_view("~"),string_view("〜")}){
+        const auto at=s.find(sep);
+        if(at==s.npos)continue;
+        if(begin||end)return;
+        begin=WallTime(s.substr(0,at));
+        auto right=s.substr(at+sep.size());
+        if(right.ends_with("まで"))right.remove_suffix(string_view("まで").size());
+        end=WallTime(right);
+        if(!begin||!end||*end<=*begin)return;
+      }
+      if(!end)begin=WallTime(s);
+      if(!begin)return;
+    }
+  }
+  const auto pick=[&](year_month month)->std::optional<sys_days>{
+    const int y=int(month.year());
+    if(y<1||y>9999)return {};
+    if(ordinal){
+      const auto first=sys_days(month/1);
+      const unsigned offset=(*w+7-weekday(first).c_encoding())%7+7*(ordinal-1);
+      const auto date=first+days(offset);
+      if(year_month_day(date).month()!=month.month())return {};
+      return date;
+    }
+    const auto last=sys_days(month/std::chrono::last);
+    return last-days((weekday(last).c_encoding()+7-*w)%7);
+  };
+  const auto clock=begin?" "+TimeText(*begin)+(end?"～"+TimeText(*end):""):"";
+  const string rule=(ordinal?"第"+to_string(ordinal):"最終")+string(kDays[*w])+"曜日";
+  for(const auto anchor:Occurrences(MonthDay{explicit_year,*m,1,false},today)){
+    const auto ym=year_month_day(anchor).year()/year_month_day(anchor).month();
+    const int y=int(ym.year());
+    string value;bool valid=true;
+    for(unsigned i=0;i<count;++i){
+      const auto date=pick(ym+months(i));
+      if(!date){valid=false;break;}
+      if(!value.empty())value+="、";
+      if(explicit_year||repeated)value+=to_string(int(year_month_day(*date).year()))+"年";
+      value+=ShortDate(*date)+clock;
+    }
+    if(!valid)continue;
+    const string label=YearLabel(y,int(today.year()))+"・"+rule+
+      (repeated?"・毎月"+to_string(count)+"回":"")+
+      (end?"・所要"+Duration(*end-*begin):"");
+    out.Add(std::move(value),label);
+  }
+}
+
+void RelativeSchedule(string_view s,year_month_day today,bool times,Result& out) {
+  const sys_days base(today);
+  const auto first=ReadRelativeAnchor(s,base);
+  if(!first)return;
+  const auto year_of=[](sys_days day){return int(year_month_day(day).year());};
+  const auto valid=[&](sys_days day){return year_of(day)>=1&&year_of(day)<=9999;};
+  if(!valid(first->day))return;
+  if(s.empty()){
+    // Keep the established year label for an explicit single weekday.
+    out.Add(ShortDate(first->day),to_string(year_of(first->day))+"年"+(first->monday?"":"・"+first->label));
+    return;
+  }
+  Take(s,{" ","　","の"});
+  const auto date_text=[&](sys_days day,bool full){
+    return (full?to_string(year_of(day))+"年":"")+ShortDate(day);
+  };
+  auto tail=s;
+  if(Take(tail,{"から","~","〜"})){
+    const auto end=ReadRelativeAnchor(tail,base,first->monday);
+    if(!end)return;
+    Take(tail,{"まで"});
+    if(!tail.empty()||!valid(end->day)||end->day<first->day)return;
+    const bool cross=year_of(first->day)!=year_of(end->day);
+    const string label=cross?to_string(year_of(first->day))+"年→"+to_string(year_of(end->day))+"年":to_string(year_of(first->day))+"年・"+first->label;
+    out.Add(date_text(first->day,cross)+"～"+date_text(end->day,cross),
+        label+"・"+to_string((end->day-first->day).count()+1)+"日間");
+    return;
+  }
+  if(Take(tail,{"と","、"})){
+    std::vector<sys_days> dates{first->day};
+    auto inherited=first->monday;
+    for(;;){
+      const auto next=ReadRelativeAnchor(tail,base,inherited);
+      if(!next||!valid(next->day)||next->day<=dates.back()||dates.size()>=8)return;
+      dates.push_back(next->day);inherited=next->monday;
+      if(tail.empty())break;
+      if(!Take(tail,{"と","、"}))return;
+    }
+    const bool cross=year_of(dates.front())!=year_of(dates.back());
+    string value;
+    for(auto date:dates){if(!value.empty())value+="、";value+=date_text(date,cross);}
+    const string label=cross?to_string(year_of(dates.front()))+"年→"+to_string(year_of(dates.back()))+"年":to_string(year_of(dates.front()))+"年・"+first->label;
+    out.Add(value,label+"・"+to_string(dates.size())+"日");
+    return;
+  }
+  if(!times||s.empty())return;
+  std::optional<unsigned> begin,end;
+  for(string_view sep:{"から","~","〜"}){
+    const auto i=s.find(sep);
+    if(i==s.npos)continue;
+    if(begin||end)return;
+    begin=WallTime(s.substr(0,i));
+    auto right=s.substr(i+sep.size());
+    if(right.ends_with("まで"))right.remove_suffix(string_view("まで").size());
+    end=WallTime(right);
+    if(!begin||!end||*end<=*begin)return;
+  }
+  if(!end)begin=WallTime(s);
+  if(!begin)return;
+  const string label=to_string(year_of(first->day))+"年・"+first->label+(end?"・所要"+Duration(*end-*begin):"");
+  const string clock=TimeText(*begin)+(end?"～"+TimeText(*end):"");
+  out.Add(date_text(first->day,false)+" "+clock,label);
+  out.Add(date_text(first->day,true)+" "+clock,label);
+}
+
+// Explicit log clock conversion from the input itself; this does not
+// consult the computer timezone, DST, or any network source. Reuse the
+// existing bounded integer nanosecond parser for ISO and Unix values.
+struct ZoneTarget {
+  string_view suffix;
+  bool jst;
+};
+constexpr std::array<ZoneTarget,8> kZoneTargets={{
+  {"→JST",true},{"->JST",true},{"を日本時間",true},{"をにほんじかん",true},
+  {"→UTC",false},{"->UTC",false},{"をUTC",false},{"をせかいじ",false}
+}};
+string ISOField(string value) {
+  if(value.size()>10)value[10]='T';
+  return value;
+}
+void AddZoneLog(int64_t instant,bool jst,Result& out) {
+  const auto fields=rekey_tools::FormatTimestamp(instant);
+  const string iso=ISOField(jst?fields.jst:fields.utc);
+  const auto label=jst?"指定時差→JST（UTC+09:00）":"指定時差→UTC（UTC+00:00）";
+  out.Add(iso,label);
+  // Human-readable alternative preserves the numerical second/fraction.
+  const string value=iso.substr(0,10)+" "+iso.substr(11,iso.size()-11-(jst?6:1))+
+      (jst?" JST":" UTC");
+  out.Add(value,label);
+}
+
+bool ZonedTimeExpression(string_view s,Result& out) {
+  // Distinct suffixes explicitly identify Unix seconds vs milliseconds.
+  // A bare integer is never interpreted as an epoch.
+  for(const auto& spec:std::array<std::pair<string_view,bool>,4>{{
+      {"えぽっくびょう",false},{"UNIX秒",false},
+      {"えぽっくみりびょう",true},{"UNIXミリ秒",true}}}){
+    if(!s.ends_with(spec.first))continue;
+    const string_view number=s.substr(0,s.size()-spec.first.size());
+    if(number.empty()||(number.starts_with('0')&&number.size()>1)||
+       number.find_first_not_of(kDigits)!=number.npos)return true;
+    const auto instant=rekey_tools::TimestampNanos(string(spec.second?"unixms:":"unix:")+string(number));
+    if(!instant)return true;
+    const auto f=rekey_tools::FormatTimestamp(*instant);
+    const string unit=spec.second?"UNIXミリ秒":"UNIX秒";
+    out.Add(ISOField(f.jst),unit+"→JST（UTC+09:00）");
+    out.Add(ISOField(f.utc),unit+"→UTC（UTC+00:00）");
+    return true;
+  }
+  // Both source and target are fully specified. Lower-case ISO separators
+  // are accepted only here, not as raw input reconstruction.
+  for(const auto& target:kZoneTargets){
+    if(!s.ends_with(target.suffix))continue;
+    // The literal ISO shape must be present before claiming this suffix.
+    if(s.size()<20||s[4]!='-'||s[7]!='-')continue;
+    string stamp(s.substr(0,s.size()-target.suffix.size()));
+    if(stamp.size()>19&&stamp[4]=='-'&&stamp[7]=='-'){
+      if(stamp[10]=='t')stamp[10]='T';
+      if(stamp.back()=='z')stamp.back()='Z';
+      const auto instant=rekey_tools::TimestampNanos("ts:"+stamp);
+      if(instant)AddZoneLog(*instant,target.jst,out);
+    }
+    return true;
+  }
+  // A fully kana-readable work input avoids requiring Latin characters or
+  // punctuation in Roman input mode. No implied year or clock zone.
+  bool to_jst=false;bool found=false;
+  for(const auto& spec:std::array<std::pair<string_view,bool>,4>{{
+      {"をせかいじからにほんじかん",true},{"をUTCからJST",true},
+      {"をにほんじかんからせかいじ",false},{"をJSTからUTC",false}}}){
+    if(!s.ends_with(spec.first))continue;
+    s.remove_suffix(spec.first.size());to_jst=spec.second;found=true;break;
+  }
+  if(!found)return false;
+  const auto original=s;
+  const auto md=ReadDate(s);
+  if(!md||md->y<1900||md->y>2100||s.empty())return true;
+  const auto date_text=original.substr(0,original.size()-s.size());
+  const bool marked=date_text.ends_with("日")||date_text.ends_with("にち");
+  const bool separated=Take(s,{" ","　"})||(marked&&Take(s,{"の"}));
+  if(!marked&&!separated)return true;
+  // Preserve written minute precision. Seconds are not invented when
+  // only an hour/minute was supplied. A fully explicit seconds component
+  // uses the minute-marked Japanese form or a strict H:MM:SS.
+  std::optional<unsigned> sec;
+  string_view clock=s;
+  if(clock.ends_with("秒")||clock.ends_with("びょう")){
+    const auto suffix=clock.ends_with("秒")?string_view("秒"):string_view("びょう");
+    clock.remove_suffix(suffix.size());
+    const auto last=clock.find_last_not_of(kDigits);
+    if(last==clock.npos||last+1==clock.size())return true;
+    auto digits=clock.substr(last+1);
+    sec=Digits(digits,2,59);
+    clock=clock.substr(0,last+1);
+    if(!sec||!digits.empty()||!(clock.ends_with("分")||clock.ends_with("ふん")||clock.ends_with("ぷん")))return true;
+  }else if(std::count(clock.begin(),clock.end(),':')==2){
+    const auto last=clock.rfind(':');
+    auto digits=clock.substr(last+1);
+    if(digits.size()!=2)return true;
+    sec=Digits(digits,2,59);
+    if(!sec||!digits.empty())return true;
+    clock=clock.substr(0,last);
+  }
+  const auto minute=WallTime(clock);
+  const year_month_day date=year(md->y)/md->m/md->d;
+  if(!minute||!date.ok())return true;
+  const string stamp="ts:"+to_string(md->y)+"-"+Two(md->m)+"-"+Two(md->d)+"T"+
+      Two(*minute/60)+":"+Two(*minute%60)+":"+Two(sec.value_or(0))+(to_jst?"Z":"+09:00");
+  const auto instant=rekey_tools::TimestampNanos(stamp);
+  if(!instant)return true;
+  const auto f=rekey_tools::FormatTimestamp(*instant);
+  const auto value=to_jst?f.jst:f.utc;
+  const auto target=sys_time<nanoseconds>{nanoseconds(*instant)}+(to_jst?hours(9):hours(0));
+  const sys_days day=floor<days>(target);
+  const string label=to_jst?"UTC→JST（UTC+09:00）":"JST→UTC（UTC+00:00）";
+  const auto length=sec?8:5;
+  const string human=to_string(int(year_month_day(day).year()))+"年"+ShortDate(day)+" "+
+      value.substr(11,length)+(to_jst?" JST":" UTC");
+  out.Add(human,label);
+  if(sec)out.Add(ISOField(value),label);
+  return true;
+}
+
 // Explicit start/end dates, optionally both with clocks. Retain the real
 // years in cross-year ranges. Never infer a reversed same-month range,
 // a missing clock, or a rollover other than December to January.
@@ -432,6 +742,79 @@ std::optional<RangeEndpoint> ReadRangeEndpoint(string_view s) {
   if (!clock) return {};
   return RangeEndpoint{*md, clock};
 }
+// Direct conversion of explicitly named inclusive interval counts. No
+// calendar guessing or public-holiday lookup. Invalid configured holidays
+// block business counts, but do not change the independent calendar counts.
+void DateRangeCount(string_view s,year_month_day today,const Settings& prefs,Result& out) {
+  enum Kind{Business,WeekdayOnly,Calendar,Weekend};
+  struct Suffix{string_view text;Kind kind;};
+  constexpr Suffix suffixes[]={
+    {"までの営業日数",Business},{"までのえいぎょうびすう",Business},
+    {"までの営業日",Business},{"までのえいぎょうび",Business},
+    {"までの平日数",WeekdayOnly},{"までのへいじつすう",WeekdayOnly},
+    {"までの暦日数",Calendar},{"までのれきじつすう",Calendar},
+    {"までの日数",Calendar},{"までのにっすう",Calendar},
+    {"までの土日数",Weekend},{"までのどにちすう",Weekend}};
+  std::optional<Kind> kind;
+  for(const auto& suffix:suffixes){
+    if(!s.ends_with(suffix.text))continue;
+    s.remove_suffix(suffix.text.size());kind=suffix.kind;break;
+  }
+  if(!kind)return;
+  std::vector<sys_days> starts;
+  auto tail=s;
+  const auto md=ReadDate(tail);
+  bool anchored=false;
+  if(md)starts=Occurrences(*md,today);
+  else{
+    tail=s;
+    const auto relative=ReadRelativeAnchor(tail,sys_days(today));
+    if(!relative)return;
+    starts.push_back(relative->day);anchored=true;
+  }
+  if(starts.empty()||!Take(tail,{"から","~","〜"}))return;
+  const bool next_year=Take(tail,{"翌年","よくねん"});
+  const auto last=ReadDate(tail);
+  if(!last||!tail.empty()||(next_year&&last->y)||
+      (!anchored&&md&&!md->y&&last->y))return;
+  std::optional<rekey_tools::BusinessCalendar> calendar;
+  if(*kind==Business){
+    if(prefs.holidays.size()>8192)return;
+    string holidays(prefs.holidays);
+    std::replace(holidays.begin(),holidays.end(),',','\n');
+    calendar=rekey_tools::ParseBusinessCalendar(holidays,{});
+    if(!calendar->error.empty())return;
+  }
+  for(const auto start:starts){
+    const auto start_date=year_month_day(start);
+    const int y=int(start_date.year());
+    const bool rollover=next_year||(!last->y&&unsigned(start_date.month())==12&&last->m==1);
+    const int end_year=last->y?last->y:y+int(rollover);
+    if(y<1||y>9999||end_year<1||end_year>9999)continue;
+    const year_month_day end_date=year(end_year)/last->m/last->d;
+    if(!end_date.ok())continue;
+    const sys_days finish(end_date);
+    const auto elapsed=(finish-start).count();
+    if(elapsed<0||elapsed>3660)continue;
+    int count=0,holiday_weekdays=0;
+    for(auto day=start;day<=finish;day+=days(1)){
+      const bool work=weekday(day).iso_encoding()<=5;
+      const bool excluded=calendar&&calendar->holidays.contains(day);
+      if(work&&excluded)++holiday_weekdays;
+      if(*kind==Calendar||(*kind==Weekend&&!work)||
+         (*kind==WeekdayOnly&&work)||(*kind==Business&&work&&!excluded))++count;
+    }
+    const string interval=to_string(y)+"年"+ShortDate(start)+"～"+
+        (end_year==y?"":to_string(end_year)+"年")+ShortDate(finish);
+    string label=interval+"・両端含む";
+    if(*kind==Business)label+="・土日・指定休日"+to_string(holiday_weekdays)+"日除外";
+    else if(*kind==WeekdayOnly)label+="・平日・土日のみ除外";
+    else if(*kind==Weekend)label+="・土日のみ";
+    const string unit=*kind==Business?"営業日":"日";
+    out.Add(to_string(count)+unit,label);
+  }
+}
+
 void FullDateRange(string_view s, year_month_day today, bool times, Result& out) {
   size_t offset = s.npos, separator_size = 0;
   for (auto sep : {string_view("から"), string_view("~"), string_view("〜")}) {
@@ -699,7 +1082,156 @@ void Counts(string_view s, Result& out) {
   out.Add(left, "全" + to_string(total) + unit);
 }
 
+// Explicit data-size and elapsed-time / link-rate phrases. The result is
+// arithmetic on the supplied values, never an observed network measurement.
+std::optional<double> TransferRate(string_view s) {
+  struct Unit {string_view suffix;double factor;};
+  constexpr Unit units[]={{"Gbps",1e9/8},{"Mbps",1e6/8},{"kbps",1e3/8},
+      {"Gb/s",1e9/8},{"Mb/s",1e6/8},{"kb/s",1e3/8},{"bps",1.0/8}};
+  for (const auto& unit : units) {
+    if (!s.ends_with(unit.suffix)) continue;
+    const auto value = rekey_tools::Number(s.substr(0,s.size()-unit.suffix.size()));
+    if (!value || *value <= 0 || *value > 1e12) return {};
+    const double rate = *value * unit.factor;
+    return rate >= 0.125 && rate <= 1e18 ? std::optional<double>(rate) : std::nullopt;
+  }
+  if (s.ends_with("B/s")) {
+    s.remove_suffix(2);
+    const auto bytes = rekey_tools::BackupBytes(s);
+    if (bytes && *bytes > 0) return bytes;
+  }
+  return {};
+}
+
+std::optional<uint64_t> TransferSeconds(string_view s) {
+  constexpr uint64_t kMaxSeconds = 9999ull*86400;
+  if (const auto clock = rekey_tools::BackupDuration(s);clock && *clock <= kMaxSeconds) return clock;
+  if (const auto minute = ReadDuration(s);minute && *minute && uint64_t(*minute)*60<=kMaxSeconds)
+    return uint64_t(*minute)*60;
+  // 日/にち is a duration only after an explicit byte quantity and を.
+  for (auto marker : {string_view("日"),string_view("にち")}) {
+    const auto pos=s.find(marker);
+    if (pos==s.npos) continue;
+    const auto count=rekey_tools::Number(s.substr(0,pos));
+    if (!count || *count<=0 || *count>9999) return {};
+    const double exact=*count*86400;
+    const auto whole=static_cast<uint64_t>(std::llround(exact));
+    if (!whole || std::abs(exact-double(whole))>1e-6) return {};
+    const auto rest=s.substr(pos+marker.size());
+    if (rest.empty()) return whole;
+    if (std::floor(*count)!=*count) return {};
+    const auto minutes=ReadDuration(rest);
+    if (!minutes || !*minutes || *minutes>=1440 || whole+uint64_t(*minutes)*60>kMaxSeconds) return {};
+    return whole+uint64_t(*minutes)*60;
+  }
+  for(auto suffix:{string_view("秒"),string_view("びょう")}) {
+    if(!s.ends_with(suffix))continue;
+    const auto n=UnsignedDecimal(s.substr(0,s.size()-suffix.size()),999999999);
+    if(n&&*n&&*n<=kMaxSeconds)return *n;
+  }
+  return {};
+}
+
+string TransferDuration(uint64_t seconds) {
+  string value;
+  constexpr std::pair<uint64_t,string_view> parts[]={{86400,"日"},{3600,"時間"},{60,"分"},{1,"秒"}};
+  for (auto [unit,label] : parts) {
+    if (seconds>=unit) {value+=to_string(seconds/unit)+string(label);seconds%=unit;}
+  }
+  return value.empty()?"1秒未満":value;
+}
+
+// Complete counter + elapsed time / per-item time phrases. These are
+// estimates from the given workload, not monitored progress or appointments.
+void TaskEstimate(string_view s,Result& out) {
+  if(s.size()>1&&s.front()=='0'&&kDigits.find(s[1])!=s.npos)return;
+  const auto total=Digits(s,6,999999);
+  if(!total||!*total)return;
+  const string unit=Counter(s);
+  if(unit.empty())return;
+  const bool progress=Take(s,{"中","ちゅう"});
+  unsigned done=*total;
+  if(progress){
+    const auto n=Digits(s,6,999999);
+    if(!n||!*n||*n>*total||Counter(s)!=unit)return;
+    done=*n;
+  }
+  if(!Take(s,{"を"}))return;
+  bool complete=false;
+  for(auto suffix:{string_view("で完了"),string_view("でかんりょう"),string_view("で")}){
+    if(s.ends_with(suffix)){s.remove_suffix(suffix.size());complete=true;break;}
+  }
+  if(!complete)return;
+  bool per_item=false;
+  if(!progress){
+    auto tail=s;
+    const auto n=Digits(tail,1,1);
+    if(n&&*n==1&&Counter(tail)==unit){s=tail;per_item=true;}
+  }
+  const auto seconds=TransferSeconds(s);
+  if(!seconds||!*seconds)return;
+  constexpr uint64_t kMax=9999ull*86400;
+  const auto estimate=[](uint64_t n){return n==0?string("0秒"):"約"+TransferDuration(n);};
+  if(per_item){
+    const uint64_t all=uint64_t(*total)* *seconds;
+    if(all>kMax)return;
+    out.Add(estimate(all),to_string(*total)+unit+"・1"+unit+"あたり"+TransferDuration(*seconds)+"・連続作業の目安");
+    out.Add("合計"+TransferDuration(all),"単純合計・準備時間等を含まない");
+    return;
+  }
+  const double hourly=double(done)*3600.0/double(*seconds);
+  const string rate="平均約"+rekey_tools::BackupFormat(hourly)+unit+"/時間";
+  if(progress){
+    const unsigned left=*total-done;
+    const uint64_t numerator=uint64_t(left)* *seconds;
+    const uint64_t remaining=(numerator+done-1)/done;
+    if(remaining>kMax)return;
+    const string prefix=to_string(*total)+unit+"中"+to_string(done)+unit+"（"+Percentage(done,*total)+"）";
+    const string rest="残り"+to_string(left)+unit;
+    out.Add(prefix,rest+(left?"・残り時間"+estimate(remaining):"・完了"));
+    out.Add(left?rest+"・"+estimate(remaining):rest,"同じペースが続くと仮定した目安");
+    out.Add(rate,"入力済み実績から算出");
+    return;
+  }
+  out.Add(rate,"入力済み実績から算出");
+  const uint64_t per=(*seconds+done-1)/done;
+  out.Add("1"+unit+"あたり"+(*seconds<done?string("1秒未満"):estimate(per)),"単純平均・並行作業を考慮しない");
+}
+
+bool TransferExpression(string_view s,Result& out) {
+  const auto pos=s.find("を");
+  if(pos==s.npos)return false;
+  const auto size=s.substr(0,pos);
+  auto tail=s.substr(pos+string_view("を").size());
+  // Require the full, explicit measurement expression. A bare number or
+  // arbitrary report sentence must never become a transfer estimate.
+  bool complete=false;
+  for(auto suffix:{string_view("で転送"),string_view("でてんそう"),string_view("でコピー"),string_view("でこぴー"),string_view("で")}) {
+    if(tail.ends_with(suffix)){tail.remove_suffix(suffix.size());complete=true;break;}
+  }
+  if(!complete)return false;
+  const auto bytes=rekey_tools::BackupBytes(size);
+  if(!bytes||!*bytes)return false;
+  if (auto rate=TransferRate(tail)) {
+    const double seconds=*bytes/ *rate;
+    if(!std::isfinite(seconds)||seconds>9999.0*86400)return true;
+    const string duration=seconds<1 ? "1秒未満" : TransferDuration(static_cast<uint64_t>(std::ceil(seconds-1e-9)));
+    out.Add((seconds<1 ? "" : "約")+duration,"転送時間・理論値（転送ロス除外）");
+    return true;
+  }
+  if(auto seconds=TransferSeconds(tail)) {
+    const double rate=*bytes/double(*seconds);
+    const double bits=rate*8;
+    out.Add("平均約"+rekey_tools::BackupSizeText(rate,false)+"/s","入力容量÷経過時間");
+    const string value=bits>=1e9?rekey_tools::BackupFormat(bits/1e9)+"Gbps":bits>=1e6?rekey_tools::BackupFormat(bits/1e6)+"Mbps":bits>=1e3?rekey_tools::BackupFormat(bits/1e3)+"kbps":rekey_tools::BackupFormat(bits)+"bps";
+    out.Add("平均約"+value,"ビット換算・入力値から算出");
+    return true;
+  }
+  return false;
+}
+
 void Technical(string_view s, Result& out) {
+  if (TransferExpression(s,out)) return;
   if (s.find('/') != s.npos && s.find('.') != s.npos) {
     const string input(s);
     const auto mask = rekey_tools::Subnet("mask:" + input);
@@ -826,7 +1358,7 @@ bool MayMatch(std::string_view key) {
   if ('0' <= key.front() && key.front() <= '9') return true;
   if (key.starts_with("\xef\xbc")) return true;
   return Take(key, {"こん","らい","さら","せん","よく","ねんど","いま",
-                    "きょう","ていれい","れいわ","ごぜん","ごご","午前","午後","今","来","再来","先","翌","年度"});
+                    "きょう","あした","あす","あさって","きのう","おととい","明日","明後日","昨日","一昨日","ていれい","れいわ","ごぜん","ごご","午前","午後","今","来","再来","先","翌","年度"});
 }
 
 Result CheckWeekday(std::string_view reading, std::string_view surface) {
@@ -881,16 +1413,24 @@ Result Suggest(std::string_view key, const Clock& now, const Settings& settings,
   const string normalized = rekey_tools::Normalize(key);
   const string_view s(normalized);
   const bool numeric = !s.empty() && '0' <= s.front() && s.front() <= '9';
+  if (settings.dates && settings.times && settings.technical && numeric && ZonedTimeExpression(s,result)) return result;
   if (settings.dates && now.today.ok()) {
+    if(settings.counts)DateRangeCount(s,now.today,settings,result);
+    if(!result.items.empty())return result;
     if (numeric) {
-      AnchoredDateExpression(s, now.today, settings, result);
+      MonthlyWeekdaySchedule(s,now.today,settings.times,result);
+      if(result.items.empty())AnchoredDateExpression(s, now.today, settings, result);
       if (result.items.empty()) FullDateRange(s, now.today, settings.times, result);
       if (result.items.empty() && settings.times) DateClockExpression(s, now.today, result);
       if (result.items.empty()) DateExpression(s, now.today, result);
     }
-    else FileDate(s, now, result);
+    else {
+      RelativeSchedule(s,now.today,settings.times,result);
+      if(result.items.empty())FileDate(s,now,result);
+    }
     if (result.items.empty()) RelativeDate(s, now.today, settings, previous_date, result);
   }
+  if (result.items.empty() && settings.counts && settings.times && numeric) TaskEstimate(s,result);
   if (result.items.empty() && settings.counts && numeric) Counts(s, result);
   if (result.items.empty() && settings.times) TimeExpression(s, now, result);
   if (result.items.empty() && settings.technical && numeric) Technical(s, result);

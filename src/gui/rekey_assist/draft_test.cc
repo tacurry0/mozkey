@@ -4,9 +4,61 @@
 #include "gui/rekey_assist/structured_notes.h"
 
 #include "gtest/gtest.h"
+#include <chrono>
 
 namespace mozc::gui::assist {
 namespace {
+TEST(DraftTest, DateAuditPreservesOriginalExceptProvenWeekday) {
+  const QString source=QStringLiteral("案内：2027年1月12日(月) 9:30～10:00\n"
+      "２０２６年１２月２９日（水曜日）\n"
+      "2028/2/29(月)、2000-02-29(火)\n"
+      "1900年2月29日（月）、1月12日(月)、2/30(火)\n"
+      "2027/1-12(月) と 2027/1/12（月)\n"
+      "ID_2027-01-12(月) 123452027年1月12日(月) 令和9年1月12日(月)\n"
+      "2027年1月12日  末尾\n");
+  const auto out=Suggestions("draft-date-audit",source);
+  ASSERT_EQ(out.size(),3);
+  EXPECT_TRUE(out[0].contains("対象 9件 / 一致 1件 / 不一致 3件 / 年なし 1件 / 日付・形式保留 4件"))<<out[0].toStdString();
+  EXPECT_TRUE(out[1].contains("1行 4文字目：2027年1月12日(月)　不一致：月 → 火"));
+  EXPECT_TRUE(out[1].contains("年の記載なし"));
+  auto expected=source;
+  expected.replace(QStringLiteral("案内：2027年1月12日(月)"),QStringLiteral("案内：2027年1月12日(火)"));
+  expected.replace(QStringLiteral("２０２６年１２月２９日（水曜日）"),QStringLiteral("２０２６年１２月２９日（火曜日）"));
+  expected.replace(QStringLiteral("2028/2/29(月)"),QStringLiteral("2028/2/29(火)"));
+  EXPECT_EQ(out[2],expected);
+  EXPECT_TRUE(AssistantTaskMatches("draft-date-audit","日付・曜日","カレンダー 予定",1));
+  EXPECT_FALSE(AssistantTaskMatches("draft-date-audit","日付・曜日","カレンダー",3));
+}
+TEST(DraftTest, DateAuditCalendarGridAndStrictScope) {
+  using namespace std::chrono;
+  const QString names=QStringLiteral("日月火水木金土");
+  int tested=0;
+  for(const int y:{1900,2000,2026,2027,2028,2100}){
+    QString before,after;
+    for(int m=1;m<=12;++m)for(int d=1;d<=31;++d){
+      const year_month_day date{year{y},month{static_cast<unsigned>(m)},day{static_cast<unsigned>(d)}};
+      if(!date.ok())continue;
+      const auto day=weekday{sys_days{date}}.c_encoding();
+      const auto fmt=QStringLiteral("%1年%2月%3日(%4)\n");
+      before+=fmt.arg(y).arg(m).arg(d).arg(names.mid((day+1)%7,1));
+      after+=fmt.arg(y).arg(m).arg(d).arg(names.mid(day,1));++tested;
+      if(tested%50==0){
+        const auto out=Suggestions("draft-date-audit",before);ASSERT_EQ(out.size(),3);
+        EXPECT_EQ(out[2],after);before.clear();after.clear();
+      }
+    }
+    if(!before.isEmpty()){
+      const auto out=Suggestions("draft-date-audit",before);ASSERT_EQ(out.size(),3);EXPECT_EQ(out[2],after);
+    }
+  }
+  EXPECT_EQ(tested,2192);
+  const auto none=Suggestions("draft-date-audit",QStringLiteral("2027年1月12日、令和9年1月12日(月)、作業予定"));
+  ASSERT_EQ(none.size(),3);EXPECT_TRUE(none[0].contains("対象 0件"));
+  EXPECT_TRUE(none[0].contains("判断できません"));
+  EXPECT_TRUE(Suggestions("draft-date-audit",QStringLiteral("password 2027/1/12(月)")).isEmpty());
+  EXPECT_TRUE(Suggestions("draft-date-audit",QStringLiteral("2027/1/12(月)\n").repeated(101)).isEmpty());
+  EXPECT_FALSE(SafeRuleSelection("draft-date-audit",QStringLiteral("2027/1/12(月)"),QStringLiteral("未許可の保護語")));
+}
 TEST(DraftTest, NetworkIdentityKeepsScopeAndAllSixRelations) {
   const QString header=QStringLiteral("セグメント\tホスト名\tIPv4\tMAC\n");
   const QString input=header+QStringLiteral(

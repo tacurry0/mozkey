@@ -138,6 +138,7 @@ class DraftDialog final : public QDialog {
     add("verification-target", "検証表・判定集計／次回検証シート");
     add("verification-handoff", "検証記録→対応課題の引継ぎ");
     add("draft-audit", "文章チェック（原文を変更しない）");
+    add("draft-date-audit","日付・曜日の一括チェック／修正案");
     add("draft-version-compare","変更前・変更後の文章比較／差分一覧");
     add("glossary", "用語・表記ゆれを一括修正");
     const bool writer = writer_.present();
@@ -1017,7 +1018,7 @@ class DraftDialog final : public QDialog {
   }
 
   static bool ReportOnly(const QString& task){
-    return task=="draft-version-compare"||task=="incident-report"||task=="table-message-drafts"||task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-deployment-review"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-backup-freshness"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-verification"||task=="table-change-plan"||task=="table-value-audit"||task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract";
+    return task=="draft-date-audit"||task=="draft-version-compare"||task=="incident-report"||task=="table-message-drafts"||task=="task-dependencies"||task=="table-evidence-values"||task=="table-evidence-coverage"||task=="table-snapshot-history"||task=="table-deployment-review"||task=="table-membership-review"||task=="table-network-identity"||task=="table-capacity-review"||task=="table-ipv4-ranges"||task=="table-sort-select"||task=="table-filter"||task=="table-backup-freshness"||task=="table-duration"||task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-verification"||task=="table-change-plan"||task=="table-value-audit"||task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract";
   }
   bool IsOllama()const {return action_->currentData().toString().startsWith("ollama-");}
   void UpdateOllamaPresetInfo(){
@@ -1192,6 +1193,8 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("1行目に「行集計列：拠点」、2行目に「列集計列：状態」、続けて見出し付きTSVを貼り付けます。全行を集計し、行列別合計・元行・空欄を別表に出します。"));
     } else if(action_->currentData().toString()=="reference-table-join"){
       status_->setText(QStringLiteral("1行目に「照合列：端末ID」。複数キーは列名をタブ区切り（最大4列）。任意で次の行に「追加列：」と必要な参照列名をタブ区切りで指定し、【元表】・【参照表】と見出し付きTSVを貼り付けます。全キーが完全一致し一意の場合だけ追加します。"));
+    } else if(action_->currentData().toString()=="draft-date-audit"){
+      status_->setText(QStringLiteral("日程や案内文を貼り付けます。例：2027年1月12日(月)、2027/1/12(火)。年を明記した西暦の日付と曜日だけを照合し、年なし・不正な日付は保留。原文は変更しません。"));
     } else if(action_->currentData().toString()=="draft-version-compare"){
       status_->setText(QStringLiteral("「前後の文章を貼り付ける」から2つの文章を入力し、差分を確認します。空白・空行・大小文字は区別。意味・移動は判定せず、原文は変更しません。"));
     } else if(action_->currentData().toString()=="table-change-verification"){
@@ -1407,6 +1410,9 @@ class DraftDialog final : public QDialog {
       }
     } else if (IsLocalRule(task_)) {
       const auto candidates=Suggestions(task_,original_);
+      if(task_=="draft-date-audit"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("入力内容または件数上限（100件）を確認してください。原文は変更していません。"));return;
+      }
       if(task_=="draft-version-compare"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("前後の文章と入出力の上限を確認してください。下書きは変更していません。"));return;
       }
@@ -2115,6 +2121,13 @@ class DraftDialog final : public QDialog {
       diff_toggle_->setEnabled(false);
       status_->setText(QStringLiteral("必要な形式を選び、コピーしてください。原文は変更されません。Excelに貼る際は先に対象セルを文字列形式へ。"));
       return;
+    }
+    if(task_=="draft-date-audit"){
+      const QStringList labels={QStringLiteral("チェック概要"),QStringLiteral("日付・曜日の照合一覧"),QStringLiteral("曜日のみ修正した文章")};
+      if(candidates.size()!=labels.size()){Invalidate();return;}
+      for(int i=0;i<labels.size();++i)variations_->addItem(labels.at(i),candidates.at(i));
+      variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("年を明記した日付のみ照合しました。誤りの箇所を確認し、必要な修正案をコピーしてください。原文は変更しません。"));return;
     }
     if(task_=="draft-version-compare"){
       const QStringList labels={QStringLiteral("比較の概要"),QStringLiteral("変更箇所"),QStringLiteral("全行の対応"),QStringLiteral("文字単位の差分")};

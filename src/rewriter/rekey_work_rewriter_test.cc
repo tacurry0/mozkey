@@ -285,6 +285,98 @@ TEST(RekeyWorkTest, AnchoredBusinessCalendarGrid) {
   }
 }
 
+TEST(RekeyWorkTest, TransferRateAndDurationFromExplicitInputs) {
+  struct Case {const char* key;const char* value;const char* note;};
+  for(const auto& c:{
+      Case{"500GBを2じかんで","平均約69.4444MB/s","入力容量÷経過時間"},
+      Case{"31TBを6.5日で","平均約55.1994MB/s","入力容量÷経過時間"},
+      Case{"1TBを1日2時間で","平均約10.6838MB/s","入力容量÷経過時間"},
+      Case{"3600MBを1:00:00で","平均約1MB/s","入力容量÷経過時間"},
+      Case{"1024MiBを16秒で","平均約67.1089MB/s","入力容量÷経過時間"},
+      Case{"500GBを100Mbpsで","約11時間6分40秒","転送時間・理論値（転送ロス除外）"},
+      Case{"30TBを100MB/sで転送","約3日11時間20分","転送時間・理論値（転送ロス除外）"},
+      Case{"1GiBを128MiB/sで","約8秒","転送時間・理論値（転送ロス除外）"},
+      Case{"1GBを1Gbpsでコピー","約8秒","転送時間・理論値（転送ロス除外）"},
+      Case{"１ＧＢを１００ＭＢ／ｓで","約10秒","転送時間・理論値（転送ロス除外）"},
+      Case{"1MBを3MB/sで","1秒未満","転送時間・理論値（転送ロス除外）"}}) {
+    auto r=Suggest(c.key,kDec,{});ASSERT_FALSE(r.items.empty())<<c.key;
+    EXPECT_EQ(r.items[0].value,c.value)<<c.key;EXPECT_EQ(r.items[0].description,c.note)<<c.key;
+  }
+  auto r=Suggest("500GBを2時間で",kDec,{});ASSERT_EQ(r.items.size(),2);
+  EXPECT_EQ(r.items[1].value,"平均約555.556Mbps");
+  for(auto* key:{"500GBを2時間", "500GBを0時間で", "0GBを2時間で", "500GBを0Mbpsで", "500GBを100で", "500GBを100mb/sで", "500GBを2時間で完了しました", "500GBを1:60で", "500GBを0.000000000001日で", "500GBを1.5日2時間で", "1GBを1日24時間で", "100000TBを1bpsで", "1TiBを-1MB/sで"})
+    EXPECT_TRUE(Suggest(key,kDec,{}).items.empty())<<key;
+  Settings prefs;prefs.technical=false;
+  EXPECT_TRUE(Suggest("500GBを2時間で",kDec,prefs).items.empty());
+  EXPECT_TRUE(Suggest("500GBを100Mbpsで",kDec,prefs).items.empty());
+  prefs.technical=true;
+  EXPECT_FALSE(Suggest("11.39TBから12.20TB",kDec,prefs).items.empty());
+}
+
+TEST(RekeyWorkTest, TransferDurationExactGrid) {
+  const auto duration=[](uint64_t s){
+    std::string v;for(auto [n,label]:std::initializer_list<std::pair<uint64_t,const char*>>{
+       {86400,"日"},{3600,"時間"},{60,"分"},{1,"秒"}}){if(s>=n){v+=std::to_string(s/n)+label;s%=n;}}
+    return v;
+  };
+  for(unsigned size=1;size<=40;++size)for(unsigned rate=1;rate<=80;rate+=3){
+    const auto bytes=uint64_t(size)*1'000'000'000;
+    const auto speed=uint64_t(rate)*1'000'000;
+    const auto key=std::to_string(size)+"GBを"+std::to_string(rate)+"MB/sで";
+    const auto r=Suggest(key,kDec,{});ASSERT_EQ(r.items.size(),1)<<key;
+    EXPECT_EQ(r.items[0].value,"約"+duration((bytes+speed-1)/speed))<<key;
+    const auto bps=uint64_t(rate)*1'000'000/8;
+    const auto bitkey=std::to_string(size)+"GBを"+std::to_string(rate)+"Mbpsで";
+    const auto bit=Suggest(bitkey,kDec,{});ASSERT_EQ(bit.items.size(),1)<<bitkey;
+    EXPECT_EQ(bit.items[0].value,"約"+duration((bytes+bps-1)/bps))<<bitkey;
+  }
+}
+
+TEST(RekeyWorkTest, WorkloadTimeProgressAndPerItemEstimates) {
+  struct Case{const char* key;const char* value;const char* note;};
+  for(const auto& c:{
+      Case{"90だいを1だい5ふんで","約7時間30分","90台・1台あたり5分・連続作業の目安"},
+      Case{"120台中93台を2時間で","120台中93台（77.5%）","残り27台・残り時間約34分51秒"},
+      Case{"93だいを2じかんでかんりょう","平均約46.5台/時間","入力済み実績から算出"},
+      Case{"５０件中５０件を９０分で","50件中50件（100%）","残り0件・完了"},
+      Case{"3人を1人30分で","約1時間30分","3人・1人あたり30分・連続作業の目安"},
+      Case{"30社中10社を1:00:00で","30社中10社（33.3%）","残り20社・残り時間約2時間"},
+      Case{"200個を1秒で","平均約720000個/時間","入力済み実績から算出"}}){
+    auto r=Suggest(c.key,kDec,{});ASSERT_FALSE(r.items.empty())<<c.key;
+    EXPECT_EQ(r.items[0].value,c.value)<<c.key;EXPECT_EQ(r.items[0].description,c.note)<<c.key;
+  }
+  auto r=Suggest("120台中93台を2時間で",kDec,{});ASSERT_EQ(r.items.size(),3);
+  EXPECT_EQ(r.items[1].value,"残り27台・約34分51秒");
+  EXPECT_EQ(r.items[1].description,"同じペースが続くと仮定した目安");
+  EXPECT_EQ(r.items[2].value,"平均約46.5台/時間");
+  r=Suggest("200個を1秒で",kDec,{});ASSERT_EQ(r.items.size(),2);EXPECT_EQ(r.items[1].value,"1個あたり1秒未満");
+  for(auto* key:{"90台を1件5分で","90台を0台5分で","90台を2台5分で","90台中0台を2時間で",
+    "90台中91台を2時間で","90台中10件を2時間で","90台中10台を0時間で","090台を1台5分で",
+    "90台を1台5分で作業します","90台を1台5分","999999台を1台9999日で","90台を1台で"})
+    EXPECT_TRUE(Suggest(key,kDec,{}).items.empty())<<key;
+  Settings prefs;prefs.counts=false;EXPECT_TRUE(Suggest("90台を1台5分で",kDec,prefs).items.empty());
+  prefs.counts=true;prefs.times=false;EXPECT_TRUE(Suggest("120台中93台を2時間で",kDec,prefs).items.empty());
+  EXPECT_FALSE(Suggest("120台中93台",kDec,prefs).items.empty());
+}
+
+TEST(RekeyWorkTest, WorkloadEstimateIntegerGrid) {
+  const auto duration=[](uint64_t s){std::string v;for(auto [n,label]:std::initializer_list<std::pair<uint64_t,const char*>>{
+      {86400,"日"},{3600,"時間"},{60,"分"},{1,"秒"}}){if(s>=n){v+=std::to_string(s/n)+label;s%=n;}}return v;};
+  for(unsigned total=1;total<=80;++total){
+    for(unsigned done=1;done<=total;++done){
+      const unsigned seconds=120+done*7;
+      const auto key=std::to_string(total)+"台中"+std::to_string(done)+"台を"+std::to_string(seconds)+"秒で";
+      auto r=Suggest(key,kDec,{});ASSERT_EQ(r.items.size(),3)<<key;
+      const uint64_t left=total-done,numerator=left*seconds,remaining=(numerator+done-1)/done;
+      EXPECT_EQ(r.items[1].value,"残り"+std::to_string(left)+"台"+(left?"・約"+duration(remaining):""));
+    }
+    for(unsigned time:{1u,5u,60u,133u,3600u}){
+      auto r=Suggest(std::to_string(total)+"台を1台"+std::to_string(time)+"秒で",kDec,{});
+      ASSERT_EQ(r.items.size(),2);EXPECT_EQ(r.items[0].value,"約"+duration(uint64_t(total)*time));
+    }
+  }
+}
+
 TEST(RekeyWorkTest, RejectInvalidPartialAndUnrelatedExpressions) {
   for (const auto* key : {"", "1がつ", "13がつ1", "4月31", "2/30", "1がつ12から9",
                           "2027/2/29", "1/12/3", "1/12=", "1/12日報", "1.2.3",
@@ -445,6 +537,395 @@ TEST(RekeyWorkRewriterTest, AnchoredScheduleCandidatePreservesNativeInput) {
   EXPECT_EQ(literal->candidate(1).value,"2027年1月12日(火)、2027年1月19日(火)、2027年1月26日(火)");
 }
 
+TEST(RekeyWorkRewriterTest, TransferCandidateDoesNotReplaceTheTypedMeasurement) {
+  RekeyWorkRewriter rewriter;
+  Segments parts;
+  auto* first=AddWorkSegment(parts,"500GB");
+  AddWorkSegment(parts,"を2時間で");
+  const auto req=ConversionRequestBuilder().SetKey("500GBを2時間で").Build();
+  ASSERT_TRUE(rewriter.Rewrite(req,&parts));
+  ASSERT_EQ(parts.conversion_segments_size(),2);
+  ASSERT_GE(first->candidates_size(),3);
+  EXPECT_EQ(first->candidate(0).value,"500GB");
+  const auto& c=first->candidate(1);
+  EXPECT_EQ(c.value,"平均約69.4444MB/s");
+  EXPECT_EQ(c.content_value,c.value);
+  EXPECT_EQ(c.description,"入力容量÷経過時間");
+  EXPECT_EQ(c.effective_converted_segment_count(),2);
+  EXPECT_TRUE(c.ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(c.attributes & converter::Attribute::NO_LEARNING);
+  EXPECT_FALSE(rewriter.Rewrite(req,&parts));
+  EXPECT_EQ(first->candidate(2).value,"平均約555.556Mbps");
+}
+
+TEST(RekeyWorkRewriterTest, WorkloadEstimateNeedsExplicitSelection) {
+  RekeyWorkRewriter rewriter;
+  Segments parts;
+  auto* first=AddWorkSegment(parts,"120台中93台");
+  AddWorkSegment(parts,"を2時間で");
+  const auto req=ConversionRequestBuilder().SetKey("120台中93台を2時間で").Build();
+  ASSERT_TRUE(rewriter.Rewrite(req,&parts));
+  EXPECT_EQ(parts.conversion_segments_size(),2);
+  EXPECT_EQ(first->candidate(0).value,"120台中93台");
+  ASSERT_GE(first->candidates_size(),4);
+  const auto& c=first->candidate(1);
+  EXPECT_EQ(c.value,"120台中93台（77.5%）");
+  EXPECT_EQ(c.content_value,c.value);
+  EXPECT_EQ(c.description,"残り27台・残り時間約34分51秒");
+  EXPECT_EQ(c.effective_converted_segment_count(),2);
+  EXPECT_TRUE(c.ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(c.attributes & converter::Attribute::NO_LEARNING);
+  EXPECT_FALSE(rewriter.Rewrite(req,&parts));
+}
+
+TEST(RekeyWorkTest, ExplicitZoneConversionAndEpochUnits) {
+  struct Case {const char* key;const char* value;};
+  for(const auto& c:{
+      Case{"2026ねん12がつ29にち16じをせかいじからにほんじかん","2026年12月30日(水) 01:00 JST"},
+      Case{"2027年1月1日0時をにほんじかんからせかいじ","2026年12月31日(木) 15:00 UTC"},
+      Case{"2026年12月29日16時30分01秒をせかいじからにほんじかん","2026年12月30日(水) 01:30:01 JST"},
+      Case{"2026/12/29 16:00:01をUTCからJST","2026年12月30日(水) 01:00:01 JST"},
+      Case{"2026-12-29T16:00:00Z→JST","2026-12-30T01:00:00+09:00"},
+      Case{"2026-12-29t16:00:00.123456789z→JST","2026-12-30T01:00:00.123456789+09:00"},
+      Case{"2027-01-01T00:00:00+09:00→UTC","2026-12-31T15:00:00Z"},
+      Case{"2027-01-01T00:00:01+05:30→UTC","2026-12-31T18:30:01Z"},
+      Case{"2028-02-29T23:59:59-11:00を日本時間","2028-03-01T19:59:59+09:00"},
+      Case{"1798560000えぽっくびょう","2026-12-30T01:00:00+09:00"},
+      Case{"1798560000123えぽっくみりびょう","2026-12-30T01:00:00.123+09:00"},
+      Case{"１７９８５６００００UNIX秒","2026-12-30T01:00:00+09:00"}}){
+    const auto r=Suggest(c.key,kDec,{});
+    ASSERT_FALSE(r.items.empty())<<c.key;
+    EXPECT_EQ(r.items[0].value,c.value)<<c.key;
+    EXPECT_LE(r.items.size(),3);
+    EXPECT_FALSE(r.items[0].description.empty());
+  }
+  auto r=Suggest("1798560000えぽっくびょう",{},{}); // no PC clock required
+  ASSERT_EQ(r.items.size(),2);EXPECT_EQ(r.items[1].value,"2026-12-29T16:00:00Z");
+  EXPECT_EQ(Suggest("2026ねん12がつ29にち16じをせかいじからにほんじかん",{},{}).items.size(),1);
+  for(const auto* key:{"12月29日16時をせかいじからにほんじかん",
+      "2026年2月29日16時をせかいじからにほんじかん",
+      "2026年12月29日24時をせかいじからにほんじかん",
+      "2026年12月29日16時30秒をせかいじからにほんじかん",
+      "2026年12月29日16時60分をせかいじからにほんじかん",
+      "2026-12-29T16:00:00→JST","2026-12-29T16:00:00-00:00→UTC",
+      "2026-12-29T16:00:00+14:01→UTC","2026-12-29T16:00:00.1234567890Z→JST",
+      "2026-12-29T16:00:60Z→UTC","2026-12-29T16:00:00Z→JSTです",
+      "1798560000","01798560000えぽっくびょう","1798560000.5えぽっくびょう",
+      "9999999999999999えぽっくみりびょう","1899-12-31T23:59:59Z→JST"}){
+    EXPECT_TRUE(Suggest(key,kDec,{}).items.empty())<<key;
+  }
+  for(int i=0;i<3;++i){
+    Settings settings; if(i==0)settings.dates=false;if(i==1)settings.times=false;if(i==2)settings.technical=false;
+    EXPECT_TRUE(Suggest("2026-12-29T16:00:00Z→JST",kDec,settings).items.empty());
+    EXPECT_TRUE(Suggest("1798560000えぽっくびょう",kDec,settings).items.empty());
+  }
+}
+
+TEST(RekeyWorkTest, ZoneConversionCalendarRolloverGrid) {
+  using namespace std::chrono;
+  auto two=[](int n){return (n<10?"0":"")+std::to_string(n);};
+  auto format=[&](sys_seconds t){
+    const auto d=floor<days>(t);const year_month_day date(d);const hh_mm_ss tod(t-d);
+    return std::to_string(int(date.year()))+"-"+two(unsigned(date.month()))+"-"+two(unsigned(date.day()))+"T"+
+        two(tod.hours().count())+":"+two(tod.minutes().count())+":"+two(tod.seconds().count());
+  };
+  int tested=0;
+  for(int y:{1999,2000,2026,2027,2028})for(unsigned m=1;m<=12;++m)
+    for(int h:{0,5,16,23})for(int zone:{-840,-660,-330,0,330,540,840}){
+      const auto last=year_month_day_last{year{y},month_day_last{month{m}}};
+      const auto local=sys_days(last)+hours(h)+minutes(59)+seconds(58);
+      const int abs_zone=zone<0?-zone:zone;
+      const auto z=std::string(zone<0?"-":"+")+two(abs_zone/60)+":"+two(abs_zone%60);
+      for(int dest:{0,540}){
+        const auto query=format(local)+z+(dest?"→JST":"→UTC");
+        const auto r=Suggest(query,kDec,{});
+        ASSERT_FALSE(r.items.empty())<<query;
+        EXPECT_EQ(r.items[0].value,format(local+minutes(dest-zone))+(dest?"+09:00":"Z"))<<query;
+        ++tested;
+      }
+    }
+  EXPECT_EQ(tested,3360);
+}
+
+TEST(RekeyWorkRewriterTest, ExplicitZoneCandidateAndRealRomanInput) {
+  RekeyWorkRewriter rewriter;
+  Segments parts;
+  auto* first=AddWorkSegment(parts,"2026-12-29T16:00:00Z");
+  AddWorkSegment(parts,"→JST");
+  const auto req=ConversionRequestBuilder().SetKey("2026-12-29T16:00:00Z→JST").Build();
+  ASSERT_TRUE(rewriter.Rewrite(req,&parts));
+  ASSERT_EQ(parts.conversion_segments_size(),2);
+  ASSERT_GE(first->candidates_size(),2);
+  EXPECT_EQ(first->candidate(0).value,"2026-12-29T16:00:00Z");
+  const auto& c=first->candidate(1);
+  EXPECT_EQ(c.value,"2026-12-30T01:00:00+09:00");
+  EXPECT_EQ(c.content_value,c.value);
+  EXPECT_EQ(c.effective_converted_segment_count(),2);
+  EXPECT_TRUE(c.ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_TRUE(c.attributes & converter::Attribute::NO_LEARNING);
+  EXPECT_FALSE(rewriter.Rewrite(req,&parts));
+  config::Config cfg;cfg.set_preedit_method(config::Config::ROMAN);
+  cfg.set_auto_switch_composition_mode(false);cfg.set_rekey_correction_level(0);
+  commands::Request style;const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(style,cfg));
+  composer::Composer composer(table,style,cfg);
+  for(char ch:std::string_view("2026nen12gatu29niti16jiwosekaijikaranihonnjikann")){
+    commands::KeyEvent event;event.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(event));
+  }
+  const auto physical=ConversionRequestBuilder().SetComposer(composer).SetConfig(cfg).SetRequest(style)
+      .SetRequestType(ConversionRequest::SUGGESTION).Build();
+  ASSERT_EQ(physical.key(),"2026ねん12がつ29にち16じをせかいじからにほんじかん");
+  Segments typed;auto* original=AddWorkSegment(typed,std::string(physical.key().data(),physical.key().size()));
+  ASSERT_TRUE(rewriter.Rewrite(physical,&typed));
+  ASSERT_GE(original->candidates_size(),2);
+  EXPECT_EQ(original->candidate(0).value,physical.key());
+  EXPECT_EQ(original->candidate(1).value,"2026年12月30日(水) 01:00 JST");
+  EXPECT_TRUE(original->candidate(1).attributes & converter::Attribute::NO_LEARNING);
+  EXPECT_TRUE(original->candidate(1).ranking_constraints & converter::RankingConstraint::NO_TOP);
+}
+
+TEST(RekeyWorkTest, RelativeWeekdayRangesListsAndClocks) {
+  struct Case{const char* key;const char* value;};
+  for(const auto& c:{
+      Case{"らいしゅうげつからきん","1月4日(月)～1月8日(金)"},
+      Case{"今週の金曜から来週月曜","1月1日(金)～1月4日(月)"},
+      Case{"こんしゅうげつからきん","2026年12月28日(月)～2027年1月1日(金)"},
+      Case{"らいしゅうかようびときんようび","1月5日(火)、1月8日(金)"},
+      Case{"今週木曜と来週月曜","2026年12月31日(木)、2027年1月4日(月)"},
+      Case{"らいしゅうかようび9じ30から10じ","1月5日(火) 9:30～10:00"},
+      Case{"明日14時","12月30日(水) 14:00"},
+      Case{"あさって9じはん","12月31日(木) 9:30"},
+      Case{"きのう","12月28日(月)"},
+      Case{"あした","12月30日(水)"},
+      Case{"らいしゅうのげつようび","1月4日(月)"},
+      Case{"さらいしゅうか","1月12日(火)"}}){
+    const auto r=Suggest(c.key,kDec,{});
+    ASSERT_FALSE(r.items.empty())<<c.key;
+    EXPECT_EQ(r.items[0].value,c.value)<<c.key;
+    EXPECT_LE(r.items.size(),3);
+  }
+  const auto times=Suggest("らいしゅうかようび9じ30から10じ",kDec,{});
+  ASSERT_EQ(times.items.size(),2);EXPECT_EQ(times.items[1].value,"2027年1月5日(火) 9:30～10:00");
+  EXPECT_EQ(times.items[0].description,"2027年・来週・所要30分");
+  for(auto* key:{"らいしゅうきんからげつ","来週火曜と火曜","今週金曜と木曜",
+                  "明日から火曜","来週火曜18時から9時","来週火曜25時","来週の",
+                  "らいしゅうかようび9じにかいぎします","来週火曜から",
+                  "来週火曜9時から", "来週火曜と"})EXPECT_TRUE(Suggest(key,kDec,{}).items.empty())<<key;
+  Settings s;s.times=false;
+  EXPECT_TRUE(Suggest("来週火曜9時から10時",kDec,s).items.empty());
+  EXPECT_FALSE(Suggest("来週火曜から金曜",kDec,s).items.empty());
+  s.dates=false;
+  EXPECT_TRUE(Suggest("来週火曜から金曜",kDec,s).items.empty());
+}
+
+TEST(RekeyWorkTest, RelativeWeekRangesCalendarGrid) {
+  using namespace std::chrono;
+  const std::string names[]={"月","火","水","木","金","土","日"};
+  auto fmt=[&](sys_days day,bool year){
+    const auto date=year_month_day(day);
+    return (year?std::to_string(int(date.year()))+"年":"")+std::to_string(unsigned(date.month()))+"月"+
+        std::to_string(unsigned(date.day()))+"日("+names[(weekday(day).c_encoding()+6)%7]+")";
+  };
+  int count=0;
+  for(int y:{2026,2027,2028})for(unsigned m=1;m<=12;++m)for(unsigned d:{1u,15u,28u}){
+    const year_month_day date=year{y}/m/d;const sys_days today(date);
+    const auto monday=today-days((weekday(today).c_encoding()+6)%7)+days(7);
+    for(int first=0;first<7;++first)for(int last=first;last<7;++last){
+      const auto start=monday+days(first),end=monday+days(last);
+      const bool cross=year_month_day(start).year()!=year_month_day(end).year();
+      const auto key="来週"+names[first]+"曜から"+names[last]+"曜";
+      const auto r=Suggest(key,{date},{});
+      ASSERT_EQ(r.items.size(),1)<<key;
+      EXPECT_EQ(r.items[0].value,fmt(start,cross)+"～"+fmt(end,cross));
+      EXPECT_TRUE(r.items[0].description.ends_with(std::to_string(last-first+1)+"日間"));
+      ++count;
+    }
+  }
+  EXPECT_EQ(count,3024);
+}
+
+TEST(RekeyWorkTest, ExplicitMonthOrdinalAndRecurringSchedules) {
+  const auto first=Suggest("1がつだい2かようび",kDec,{});
+  ASSERT_EQ(first.items.size(),2);
+  EXPECT_EQ(first.items[0].value,"1月12日(火)");
+  EXPECT_EQ(first.items[0].description,"2027年・来年・第2火曜日");
+  EXPECT_EQ(first.items[1].value,"1月13日(火)");
+  struct Case{const char* key;const char* value;};
+  for(const auto& c:{
+      Case{"2027ねん1がつだい2かようび9じ30から10じ","2027年1月12日(火) 9:30～10:00"},
+      Case{"２０２７年１月最終金曜日","2027年1月29日(金)"},
+      Case{"2027年1月第2火曜から毎月3回","2027年1月12日(火)、2027年2月9日(火)、2027年3月9日(火)"},
+      Case{"2026年12月最終木曜から毎月3回","2026年12月31日(木)、2027年1月28日(木)、2027年2月25日(木)"},
+      Case{"2028年2月第5火曜","2028年2月29日(火)"},
+      Case{"2027年1月第2火曜日の午後3時","2027年1月12日(火) 15:00"}}){
+    const auto r=Suggest(c.key,kDec,{});
+    ASSERT_EQ(r.items.size(),1)<<c.key;
+    EXPECT_EQ(r.items[0].value,c.value)<<c.key;
+  }
+  for(const auto* key:{"2027年2月第5火曜","2028年2月第5火曜から毎月2回",
+      "2027年1月第0火曜","2027年1月第6火曜","2027年1月第2火曜から3回",
+      "2027年1月第2火曜から毎月1回","2027年1月第2火曜から毎月13回",
+      "2027年1月第2火曜17時から9時","2027年1月第2火曜25時",
+      "2027年1月第2火曜の","2027年1月第2火曜から毎月",
+      "2027年1月第2火曜9時かいぎ","9999年12月第2火曜から毎月2回"})
+    EXPECT_TRUE(Suggest(key,kDec,{}).items.empty())<<key;
+  Settings s;s.times=false;
+  EXPECT_TRUE(Suggest("2027年1月第2火曜9時",kDec,s).items.empty());
+  EXPECT_FALSE(Suggest("2027年1月第2火曜から毎月3回",kDec,s).items.empty());
+  s.dates=false;
+  EXPECT_TRUE(Suggest("2027年1月第2火曜",kDec,s).items.empty());
+}
+TEST(RekeyWorkTest, MonthlyOrdinalCalendarGrid) {
+  using namespace std::chrono;
+  const std::string names[]={"日","月","火","水","木","金","土"};
+  const auto fmt=[&](sys_days date){
+    const year_month_day d(date);
+    return std::to_string(int(d.year()))+"年"+std::to_string(unsigned(d.month()))+"月"+
+      std::to_string(unsigned(d.day()))+"日("+names[weekday(date).c_encoding()]+")";
+  };
+  int cases=0;
+  for(int y=2025;y<=2029;++y)for(unsigned m=1;m<=12;++m)for(unsigned w=0;w<7;++w){
+    const auto ym=year(y)/month(m);
+    const auto start=sys_days(ym/1),finish=sys_days(ym/std::chrono::last);
+    std::vector<sys_days> matches;
+    for(auto d=start;d<=finish;d+=days(1))if(weekday(d).c_encoding()==w)matches.push_back(d);
+    for(unsigned n=0;n<=5;++n){
+      const auto key=std::to_string(y)+"年"+std::to_string(m)+"月"+
+        (n?"第"+std::to_string(n):"最終")+names[w]+"曜日";
+      const auto r=Suggest(key,kDec,{});
+      if(n>matches.size())EXPECT_TRUE(r.items.empty())<<key;
+      else {ASSERT_EQ(r.items.size(),1)<<key;EXPECT_EQ(r.items[0].value,fmt(n?matches[n-1]:matches.back()))<<key;}
+      ++cases;
+    }
+  }
+  EXPECT_EQ(cases,2520);
+}
+
+TEST(RekeyWorkTest, ExplicitInclusiveIntervalCounts) {
+  Settings prefs;prefs.holidays="2027/01/13,2027/01/16,2027/01/13";
+  struct Case{const char* key;const char* value;};
+  for(const auto& c:{
+    Case{"2027年1月12日から1月18日までの営業日数","4営業日"},
+    Case{"2027年1月12日から1月18日までの平日数","5日"},
+    Case{"2027年1月12日から1月18日までの日数","7日"},
+    Case{"2027年1月12日から1月18日までの土日数","2日"},
+    Case{"2027ねん1がつ12にちから1がつ12にちまでのえいぎょうびすう","1営業日"},
+    Case{"2027年1月13日から1月13日までの営業日","0営業日"},
+    Case{"2026年12月31日から1月4日までの暦日数","5日"},
+    Case{"きょうから2027年1月12日までのにっすう","15日"},
+    Case{"２０２８年２月２８日から３月１日までの暦日数","3日"}}){
+    const auto r=Suggest(c.key,kDec,prefs);
+    ASSERT_EQ(r.items.size(),1)<<c.key;EXPECT_EQ(r.items[0].value,c.value)<<c.key;
+    EXPECT_TRUE(r.items[0].description.find("両端含む")!=std::string::npos);
+  }
+  const auto business=Suggest("2027年1月12日から1月18日までの営業日数",kDec,prefs);
+  EXPECT_TRUE(business.items[0].description.ends_with("土日・指定休日1日除外"));
+  for(const auto* key:{"2027年1月18日から1月12日までの営業日数","2027年2月29日から3月2日までの日数",
+       "2027年1月12日から2026年1月18日までの日数","1月12日から2027年1月18日までの日数",
+       "2027年1月12日から1月18日までの営業日数は","2027年1月12日から1月18日までの",
+       "2027年1月12日から1月18日までの営業日数を数える","2027年1月12日から2038年1月18日までの日数"})
+    EXPECT_TRUE(Suggest(key,kDec,prefs).items.empty())<<key;
+  prefs.holidays="2027/02/29";
+  EXPECT_TRUE(Suggest("2027年1月12日から1月18日までの営業日数",kDec,prefs).items.empty());
+  EXPECT_FALSE(Suggest("2027年1月12日から1月18日までの平日数",kDec,prefs).items.empty());
+  prefs.counts=false;
+  EXPECT_TRUE(Suggest("2027年1月12日から1月18日までの日数",kDec,prefs).items.empty());
+  prefs.counts=true;prefs.dates=false;
+  EXPECT_TRUE(Suggest("2027年1月12日から1月18日までの日数",kDec,prefs).items.empty());
+}
+TEST(RekeyWorkTest, InclusiveBusinessCalendarGrid) {
+  using namespace std::chrono;
+  Settings prefs;prefs.holidays="2027/01/01,2027/01/04,2027/01/09,2028/02/29";
+  const std::set<sys_days> holidays={sys_days(year(2027)/1/1),sys_days(year(2027)/1/4),sys_days(year(2027)/1/9),sys_days(year(2028)/2/29)};
+  const auto fmt=[](sys_days x){const year_month_day d(x);return std::to_string(int(d.year()))+"年"+std::to_string(unsigned(d.month()))+"月"+std::to_string(unsigned(d.day()))+"日";};
+  int cases=0;
+  for(int y=2026;y<=2028;++y)for(unsigned m=1;m<=12;++m)for(unsigned d:{1u,14u,28u}){
+    const auto start=sys_days(year(y)/m/d);
+    for(int span:{0,1,2,6,7,13,27,62,180,365}){
+      const auto end=start+days(span);int business=0,weekdays=0,weekends=0;
+      for(auto x=start;x<=end;x+=days(1)){if(weekday(x).iso_encoding()<=5){++weekdays;if(!holidays.contains(x))++business;}else ++weekends;}
+      const auto prefix=fmt(start)+"から"+fmt(end)+"までの";
+      for(const auto& pair:{std::pair<std::string,std::string>{"営業日数",std::to_string(business)+"営業日"},
+          {"平日数",std::to_string(weekdays)+"日"},{"暦日数",std::to_string(span+1)+"日"},{"土日数",std::to_string(weekends)+"日"}}){
+        const auto r=Suggest(prefix+pair.first,kDec,prefs);ASSERT_EQ(r.items.size(),1)<<prefix+pair.first;
+        EXPECT_EQ(r.items[0].value,pair.second);++cases;
+      }
+    }
+  }
+  EXPECT_EQ(cases,4320);
+}
+
+TEST(RekeyWorkRewriterTest, InclusiveIntervalPhysicalRomajiExplicitSelection) {
+  config::Config cfg;cfg.set_preedit_method(config::Config::ROMAN);
+  cfg.set_auto_switch_composition_mode(false);cfg.set_rekey_correction_level(0);
+  commands::Request style;const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(style,cfg));
+  composer::Composer composer(table,style,cfg);
+  for(char ch:std::string_view("2027nen1gatsu12nichikara1gatsu18nichimadenoheijitsusuu")){
+    commands::KeyEvent event;event.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(event));
+  }
+  const auto request=ConversionRequestBuilder().SetComposer(composer).SetConfig(cfg).SetRequest(style)
+      .SetRequestType(ConversionRequest::SUGGESTION).Build();
+  ASSERT_EQ(request.key(),"2027ねん1がつ12にちから1がつ18にちまでのへいじつすう");
+  Segments typed;auto* original=AddWorkSegment(typed,std::string(request.key().data(),request.key().size()));
+  RekeyWorkRewriter rewriter;
+  ASSERT_TRUE(rewriter.Rewrite(request,&typed));
+  ASSERT_GE(original->candidates_size(),2);
+  EXPECT_EQ(original->candidate(0).value,request.key());
+  EXPECT_EQ(original->candidate(1).value,"5日");
+  EXPECT_TRUE(original->candidate(1).attributes & converter::Attribute::NO_LEARNING);
+  EXPECT_TRUE(original->candidate(1).ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(rewriter.Rewrite(request,&typed));
+}
+
+TEST(RekeyWorkRewriterTest, MonthlyOrdinalPhysicalRomajiExplicitSelection) {
+  config::Config cfg;cfg.set_preedit_method(config::Config::ROMAN);
+  cfg.set_auto_switch_composition_mode(false);cfg.set_rekey_correction_level(0);
+  commands::Request style;const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(style,cfg));
+  composer::Composer composer(table,style,cfg);
+  for(char ch:std::string_view("2027nen1gatsudai2kayoubi")){
+    commands::KeyEvent event;event.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(event));
+  }
+  const auto request=ConversionRequestBuilder().SetComposer(composer).SetConfig(cfg).SetRequest(style)
+      .SetRequestType(ConversionRequest::SUGGESTION).Build();
+  ASSERT_EQ(request.key(),"2027ねん1がつだい2かようび");
+  Segments typed;auto* original=AddWorkSegment(typed,std::string(request.key().data(),request.key().size()));
+  RekeyWorkRewriter rewriter;
+  ASSERT_TRUE(rewriter.Rewrite(request,&typed));
+  ASSERT_GE(original->candidates_size(),2);
+  EXPECT_EQ(original->candidate(0).value,request.key());
+  EXPECT_EQ(original->candidate(1).value,"2027年1月12日(火)");
+  EXPECT_TRUE(original->candidate(1).attributes & converter::Attribute::NO_LEARNING);
+  EXPECT_TRUE(original->candidate(1).ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(rewriter.Rewrite(request,&typed));
+}
+
+TEST(RekeyWorkRewriterTest, RelativeSchedulePhysicalRomajiAndExplicitSelection) {
+  config::Config cfg;cfg.set_preedit_method(config::Config::ROMAN);
+  cfg.set_auto_switch_composition_mode(false);cfg.set_rekey_correction_level(0);
+  commands::Request style;const auto table=std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(style,cfg));
+  composer::Composer composer(table,style,cfg);
+  for(char ch:std::string_view("raishuukayoubi9ji30kara10ji")){
+    commands::KeyEvent event;event.set_key_code(ch);ASSERT_TRUE(composer.InsertCharacterKeyEvent(event));
+  }
+  const auto request=ConversionRequestBuilder().SetComposer(composer).SetConfig(cfg).SetRequest(style)
+      .SetRequestType(ConversionRequest::SUGGESTION).Build();
+  ASSERT_EQ(request.key(),"らいしゅうかようび9じ30から10じ");
+  const auto expected=Suggest("らいしゅうかようび9じ30から10じ",rekey_work::LocalClock(),{});
+  ASSERT_EQ(expected.items.size(),2);
+  Segments typed;auto* original=AddWorkSegment(typed,std::string(request.key().data(),request.key().size()));
+  RekeyWorkRewriter rewriter;
+  ASSERT_TRUE(rewriter.Rewrite(request,&typed));
+  ASSERT_GE(original->candidates_size(),3);
+  EXPECT_EQ(original->candidate(0).value,request.key());
+  EXPECT_EQ(original->candidate(1).value,expected.items[0].value);
+  EXPECT_TRUE(original->candidate(1).attributes & converter::Attribute::NO_LEARNING);
+  EXPECT_TRUE(original->candidate(1).ranking_constraints & converter::RankingConstraint::NO_TOP);
+  EXPECT_FALSE(rewriter.Rewrite(request,&typed));
+}
+
 TEST(RekeyWorkRewriterTest, PrivacyAndIndividualSwitches) {
   config::Config cfg;
   commands::Context context;
@@ -458,19 +939,25 @@ TEST(RekeyWorkRewriterTest, PrivacyAndIndividualSwitches) {
     return rewriter.Rewrite(request, &segments);
   };
   EXPECT_TRUE(run("1がつ12"));
+  EXPECT_TRUE(run("2026-12-29T16:00:00Z→JST"));
   EXPECT_TRUE(run("2026年12月31日22時から2027年1月1日4時"));
   cfg.set_rekey_suggest_dates(false);
   EXPECT_FALSE(run("1がつ12"));
+  EXPECT_FALSE(run("2026-12-29T16:00:00Z→JST"));
   EXPECT_FALSE(run("2027年1月12日から毎週3回"));
   EXPECT_FALSE(run("2027年1月12日から3営業日後"));
   EXPECT_TRUE(run("14じはん"));
   cfg.set_rekey_suggest_times(false);
   EXPECT_FALSE(run("14じはん"));
+  EXPECT_FALSE(run("90台を1台5分で"));
   EXPECT_FALSE(run("2026年12月31日22時から2027年1月1日4時"));
   cfg.set_rekey_suggest_counts(false);
   EXPECT_FALSE(run("2件中1件"));
+  EXPECT_FALSE(run("120台中93台を2時間で"));
   cfg.set_rekey_suggest_technical(false);
   EXPECT_FALSE(run("1GiB"));
+  EXPECT_FALSE(run("500GBを2時間で"));
+  EXPECT_FALSE(run("500GBを100Mbpsで"));
   cfg.Clear();
   cfg.set_use_date_conversion(false);
   EXPECT_FALSE(run("1/12"));
