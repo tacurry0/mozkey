@@ -320,7 +320,8 @@ class CollapsedCaseWitness {
 // independently witnessed native noun+case boundary. Preserve the earlier
 // native text and unchanged action spelling, never preview or infer a typo.
 std::optional<Suggestion> PredictNativeActionCompletion(
-    std::string_view typed,std::string_view native,const StemDictionary& dictionary);
+    std::string_view typed,std::string_view native,const StemDictionary& dictionary,
+    bool require_chain=false);
 std::optional<Suggestion> PredictNativeCaseCompletion(
     std::string_view typed,std::string_view native,
     std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
@@ -351,6 +352,12 @@ std::optional<Suggestion> RepairCollapsedDuplicateParticle(
 std::optional<Suggestion> RepairCollapsedDuplicateConnective(
     std::string_view typed,std::string_view native,
     std::span<const CollapsedGrammarUnit> units,const CollapsedCaseWitness& witness);
+// Complete workflow sentence, with 2--4 independently witnessed native
+// action nouns and exact procedural connectors. Repair only the raw
+// final auxiliary, preserving all prior native text and meaning.
+std::optional<Suggestion> RepairNativeProceduralTail(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary);
 // Compare the independently witnessed duplicate repairs over a full
 // native multi-segment window. All output is explicit; conflicting repairs
 // are declined rather than picking one.

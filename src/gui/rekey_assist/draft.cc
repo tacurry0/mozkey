@@ -130,7 +130,7 @@ bool SafeResultPreview(const QString& task,const QString& result,
 bool IsLocalRule(const QString& task) {
   return task == "fix" || task == "request" || task == "compact" ||
          task == "list" || task == "extract" || task == "numbered" ||
-         task == "checklist" || task == "unique-lines" || task == "tidy-lines" || task == "table-cross-count" || task == "table-value-audit" || task == "table-compare" || task == "table-change-plan" || task == "reference-table-join" ||
+         task == "checklist" || task == "unique-lines" || task == "tidy-lines" || task == "table-numeric-change" || task == "table-numeric-rollup" || task == "table-cross-count" || task == "table-value-audit" || task == "table-compare" || task == "table-change-plan" || task == "reference-table-join" ||
          task == "change-work-plan" || task == "work-report" || task == "meeting-notes" || task == "meeting-followup" || task == "draft-audit" || task == "glossary" || task == "quick-reply" || task == "task-register" || task == "verification-register" || task == "verification-compare" || task == "verification-handoff" || task == "task-compare" || task == "task-reference-date" || task == "task-progress" || task == "verification-target" || task == "verification-extract" || task == "task-scope" || task == "task-deadline-extract";
 }
 
@@ -175,6 +175,8 @@ bool AssistantTaskMatches(const QString& id,const QString& label,
   else if(id=="reference-table-join")alias=QStringLiteral("Excel TSV 表 台帳 参照 マスター 結合 列追加 複合キー 複数条件 XLOOKUP VLOOKUP 転記");
   else if(id=="table-change-plan")alias=QStringLiteral("Excel TSV 台帳 変更行 転記 前回値 今回値 複合キー 比較 差分 戻し 確認");
   else if(id=="table-compare")alias=QStringLiteral("Excel TSV 表 台帳 列 差分 比較 前回 今回 照合 棚卸し ID");
+  else if(id=="table-numeric-change")alias=QStringLiteral("Excel TSV 表 台帳 前回 今回 容量 ファイル数 数値 増減 差分 比較 集計");
+  else if(id=="table-numeric-rollup")alias=QStringLiteral("Excel TSV 表 台帳 容量 ファイル数 分類 集計 合計 SUM 最大 最小 数値");
   else if(id=="table-cross-count")alias=QStringLiteral("Excel TSV 表 台帳 ピボット クロス集計 行 列 件数 組み合わせ");
   else if(id=="table-value-audit")alias=QStringLiteral("Excel TSV 表 台帳 列 値 件数 集計 重複 空欄 ID 一覧 棚卸し");
   else if(id=="unique-lines")alias=QStringLiteral("重複 削除 一覧");
@@ -231,7 +233,7 @@ bool SafeRuleSelection(const QString& task, const QString& text, const QString& 
   if(task.startsWith("ollama-"))return FindOllamaTask(task.toStdString())&&SafeSelection(text);
   // Explicit user-supplied glossary rules also support ASCII-only business
   // terms. Keep the existing business secret/URL/code refusal.
-  if(task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-plan"||task=="table-value-audit"||task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract")return SafeBusinessProse(text,false);
+  if(task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-plan"||task=="table-value-audit"||task=="glossary"||task=="quick-reply"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract")return SafeBusinessProse(text,false);
   // These four operations only rearrange explicit draft lines in memory.
   // No model invocation, inference, history or automatic clipboard reading.
   // Keep the existing stricter selection gate for all other tasks.
@@ -297,7 +299,7 @@ QStringList QuotedProtectedLiterals(const QString& task,const QString& source,co
 QStringList Suggestions(const QString& task, const QString& source) {
   if (!SafeRuleSelection(task, source)) return {};
   QString text = source;
-  if(task=="table-cross-count"||task=="table-value-audit"||task=="table-compare"||task=="table-change-plan"||task=="reference-table-join"){
+  if(task=="table-numeric-change"||task=="table-numeric-rollup"||task=="table-cross-count"||task=="table-value-audit"||task=="table-compare"||task=="table-change-plan"||task=="reference-table-join"){
     // Check each original field again after NFKC solely for spreadsheet
     // safety, not as a grouping key. Reject ambiguous quoting or line breaks.
     for(auto line:source.split(QChar('\n'),Qt::KeepEmptyParts)){
@@ -314,7 +316,13 @@ QStringList Suggestions(const QString& task, const QString& source) {
     const auto input=source.toUtf8();
     const std::string_view view(input.constData(),input.size());
     std::vector<std::string> outputs;
-    if(task=="table-cross-count"){
+    if(task=="table-numeric-change"){
+      const auto result=structured_notes::CompareTableNumbers(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="table-numeric-rollup"){
+      const auto result=structured_notes::RollupTableNumbers(view);if(!result)return {};
+      outputs.assign(result->outputs.begin(),result->outputs.end());
+    }else if(task=="table-cross-count"){
       const auto result=structured_notes::CrossCountTable(view);if(!result)return {};
       outputs.assign(result->outputs.begin(),result->outputs.end());
     }else if(task=="reference-table-join"){

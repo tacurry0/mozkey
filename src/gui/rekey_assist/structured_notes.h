@@ -3,6 +3,7 @@
 #define MOZC_GUI_REKEY_ASSIST_STRUCTURED_NOTES_H_
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <initializer_list>
 #include <optional>
 #include <map>
@@ -122,6 +123,8 @@ inline std::optional<View> StructuredMemoTemplate(View task) {
   if(task=="verification-register")return "検証項目：\n対象：\n検証条件：\n期待結果：\n実際の結果：\n判定：\n根拠：\n次の対応：\n備考：";
   // Input scaffolds, never example records or fabricated dates/values.
   // For Excel sections leave the table slots empty for whole-table paste.
+  if(task=="table-numeric-change")return "分類列：\n前回列：\n今回列：\n";
+  if(task=="table-numeric-rollup")return "分類列：\n数値列：\n";
   if(task=="table-cross-count")return "行集計列：\n列集計列：\n";
   if(task=="table-value-audit")return "集計列：\n";
   if(task=="table-compare"||task=="table-change-plan")return "照合列：\n【前回】\n\n【今回】\n";
@@ -2093,6 +2096,173 @@ inline std::optional<ReferenceTableJoin> JoinReferenceTable(View source){
   if(keys.size()>1)summary+="\n複合キー："+std::to_string(keys.size())+"列すべての完全一致。1列でも空欄なら未照合。";
   if(!requested.empty()){summary+="\n指定した追加列：";for(size_t i=0;i<requested.size();++i){if(i)summary+=" / ";summary+=requested[i];}}
   for(const auto& output:result.outputs)if(output.size()>32768)return std::nullopt;
+  return result;
+}
+// Exact nonnegative decimal totals for one explicitly named numeric column.
+// No units, commas, exponent, sign, coercion, rounding or floating point.
+inline constexpr std::array<View,4> kTableNumericRollupLabels={
+  "集計概要","分類別数値集計TSV","集計した元行","集計対象外の元行"
+};
+struct TableNumericRollup {std::array<std::string,4> outputs;};
+inline std::optional<uint64_t> DecimalMilli(View value){
+  const auto dot=value.find('.');
+  const auto integer=value.substr(0,dot);
+  const auto frac=dot==View::npos?View{}:value.substr(dot+1);
+  if(integer.empty()||integer.size()>12||frac.size()>3||
+     (dot!=View::npos&&frac.empty()))return std::nullopt;
+  uint64_t whole=0,fraction=0;
+  for(char c:integer){if(c<'0'||c>'9')return std::nullopt;whole=whole*10+(c-'0');}
+  for(char c:frac){if(c<'0'||c>'9')return std::nullopt;fraction=fraction*10+(c-'0');}
+  for(size_t i=frac.size();i<3;++i)fraction*=10;
+  return whole*1000+fraction;
+}
+inline std::string FormatMilli(uint64_t n){
+  std::string out=std::to_string(n/1000);
+  if(n%1000){std::string tail=std::to_string(1000+n%1000).substr(1);
+    while(tail.back()=='0')tail.pop_back();out+="."+tail;}
+  return out;
+}
+inline std::optional<TableNumericRollup> RollupTableNumbers(View source){
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  auto next=[&](){const auto pos=source.find('\n');View line=source.substr(0,pos);
+    source.remove_prefix(pos==View::npos?source.size():pos+1);
+    if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+  auto directive=[&](View jp,View ascii)->std::optional<View>{
+    View line=next();if(line.starts_with(jp))line.remove_prefix(jp.size());
+    else if(line.starts_with(ascii))line.remove_prefix(ascii.size());
+    else return std::nullopt;
+    return line.empty()?std::nullopt:std::optional<View>(line);};
+  const auto keys=directive("分類列：","分類列:");
+  const auto value=directive("数値列：","数値列:");
+  if(!keys||!value||source.empty())return std::nullopt;
+  const auto key_names=RegisterTSVCells(*keys);
+  if(key_names.empty()||key_names.size()>2)return std::nullopt;
+  const auto header=next();const auto heads=RegisterTSVCells(header);
+  const auto safe=[](View cell){return cell.empty()||(TaskCellSafe(cell)&&cell.find('"')==View::npos);};
+  if(heads.size()<2||heads.size()>32)return std::nullopt;
+  for(size_t i=0;i<heads.size();++i)
+    if(heads[i].empty()||heads[i]=="元データ行"||heads[i]=="集計状態"||!safe(heads[i])||
+       std::find(heads.begin(),heads.begin()+i,heads[i])!=heads.begin()+i)return std::nullopt;
+  std::vector<size_t> cols;
+  for(auto key:key_names){const auto it=std::find(heads.begin(),heads.end(),key);
+    if(key.empty()||key==*value||it==heads.end())return std::nullopt;
+    const size_t n=it-heads.begin();if(std::find(cols.begin(),cols.end(),n)!=cols.end())return std::nullopt;cols.push_back(n);}
+  const auto vi=std::find(heads.begin(),heads.end(),*value);
+  if(vi==heads.end())return std::nullopt;
+  const size_t value_col=vi-heads.begin();
+  struct Group{std::vector<View> key;uint64_t sum=0,min=0,max=0;size_t count=0;std::string rows;};
+  std::vector<Group> groups;TableNumericRollup result;
+  auto& [summary,table,used,held]=result.outputs;
+  used="元データ行\t"+std::string(header);held="元データ行\t集計状態\t"+std::string(header);
+  size_t n=0,valid=0,key_blank=0,value_blank=0,invalid=0;uint64_t total=0;
+  while(!source.empty()){
+    const auto line=next();if(line.empty()||n>=500)return std::nullopt;
+    const auto cells=RegisterTSVCells(line);
+    if(cells.size()!=heads.size()||!std::all_of(cells.begin(),cells.end(),safe))return std::nullopt;
+    ++n;std::vector<View> key;bool blank=false;
+    for(auto i:cols){key.push_back(cells[i]);blank=blank||cells[i].empty();}
+    const auto parsed=DecimalMilli(cells[value_col]);
+    View reason;
+    if(blank){++key_blank;reason="分類列空欄";}
+    else if(cells[value_col].empty()){++value_blank;reason="数値列空欄";}
+    else if(!parsed){++invalid;reason="数値形式対象外";}
+    if(!reason.empty()){held+='\n';held+=std::to_string(n);held+='\t';held+=reason;held+='\t';held+=line;continue;}
+    auto it=std::find_if(groups.begin(),groups.end(),[&](const Group& g){return g.key==key;});
+    if(it==groups.end()){groups.push_back({key});it=groups.end()-1;it->min=it->max=*parsed;}
+    it->sum+=*parsed;it->min=std::min(it->min,*parsed);it->max=std::max(it->max,*parsed);
+    if(it->count++)it->rows+=',';it->rows+=std::to_string(n);
+    ++valid;total+=*parsed;used+='\n';used+=std::to_string(n);used+='\t';used+=line;
+  }
+  if(!n)return std::nullopt;
+  for(size_t i=0;i<key_names.size();++i){if(i)table+='\t';table+="分類："+std::string(key_names[i]);}
+  table+="\t集計件数\t合計\t最小\t最大\t元データ行";
+  for(const auto& g:groups){table+='\n';for(size_t i=0;i<g.key.size();++i){if(i)table+='\t';table+=g.key[i];}
+    table+="\t"+std::to_string(g.count)+"\t"+FormatMilli(g.sum)+"\t"+FormatMilli(g.min)+"\t"+FormatMilli(g.max)+"\t"+g.rows;}
+  summary="分類別数値集計："+std::string(*value)+"\n入力 "+std::to_string(n)+"行 / 集計 "+std::to_string(valid)+"行 / 合計 "+(valid?FormatMilli(total):"（対象なし）")+
+    "\n分類列空欄 "+std::to_string(key_blank)+"行 / 数値列空欄 "+std::to_string(value_blank)+"行 / 数値形式対象外 "+std::to_string(invalid)+"行\n※ 数値は半角数字・小数3桁以内・整数12桁以内。単位変換や丸めをせず、同じ単位の列だけ集計します。分類の完全一致と元データ行番号を保持。複数の対象外条件は分類列空欄を優先します。";
+  for(const auto& o:result.outputs)if(o.size()>32768)return std::nullopt;
+  return result;
+}
+// Compare explicitly paired measurements within each original TSV row.
+// Only rows with both numeric cells and all classification keys participate.
+inline constexpr std::array<View,6> kTableNumericChangeLabels={
+  "差分集計概要","分類別の前回・今回・増減","全有効行の差分","増加行","減少行","集計対象外の元行"
+};
+struct TableNumericChange{std::array<std::string,6> outputs;};
+inline std::string SignedMilli(uint64_t before,uint64_t after){
+  return after>=before?FormatMilli(after-before):"-"+FormatMilli(before-after);
+}
+inline std::optional<TableNumericChange> CompareTableNumbers(View source){
+  if(source.empty()||source.size()>32768)return std::nullopt;
+  auto next=[&](){const auto pos=source.find('\n');View line=source.substr(0,pos);
+    source.remove_prefix(pos==View::npos?source.size():pos+1);
+    if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+  auto directive=[&](View jp,View ascii)->std::optional<View>{
+    View line=next();if(line.starts_with(jp))line.remove_prefix(jp.size());
+    else if(line.starts_with(ascii))line.remove_prefix(ascii.size());
+    else return std::nullopt;return line.empty()?std::nullopt:std::optional<View>(line);};
+  const auto keys=directive("分類列：","分類列:");
+  const auto old=directive("前回列：","前回列:");
+  const auto now=directive("今回列：","今回列:");
+  if(!keys||!old||!now||*old==*now||source.empty())return std::nullopt;
+  const auto key_names=RegisterTSVCells(*keys);
+  if(key_names.empty()||key_names.size()>2)return std::nullopt;
+  const auto header=next();const auto heads=RegisterTSVCells(header);
+  const auto safe=[](View cell){return cell.empty()||(TaskCellSafe(cell)&&cell.find('"')==View::npos);};
+  if(heads.size()<3||heads.size()>32)return std::nullopt;
+  for(size_t i=0;i<heads.size();++i)
+    if(heads[i].empty()||heads[i]=="元データ行"||heads[i]=="集計状態"||heads[i]=="増減"||!safe(heads[i])||
+       std::find(heads.begin(),heads.begin()+i,heads[i])!=heads.begin()+i)return std::nullopt;
+  std::vector<size_t> cols;
+  for(auto key:key_names){const auto it=std::find(heads.begin(),heads.end(),key);
+    if(key.empty()||key==*old||key==*now||it==heads.end())return std::nullopt;
+    const size_t n=it-heads.begin();if(std::find(cols.begin(),cols.end(),n)!=cols.end())return std::nullopt;cols.push_back(n);}
+  const auto oi=std::find(heads.begin(),heads.end(),*old),ni=std::find(heads.begin(),heads.end(),*now);
+  if(oi==heads.end()||ni==heads.end())return std::nullopt;
+  const size_t old_col=oi-heads.begin(),new_col=ni-heads.begin();
+  struct Group{std::vector<View> key;uint64_t before=0,after=0;size_t count=0,up=0,down=0,same=0;std::string rows;};
+  std::vector<Group> groups;TableNumericChange result;
+  auto& [summary,table,used,up_rows,down_rows,held]=result.outputs;
+  used="元データ行\t増減\t集計状態\t"+std::string(header);up_rows=down_rows=used;
+  held="元データ行\t集計状態\t"+std::string(header);
+  size_t n=0,valid=0,up=0,down=0,same=0,key_blank=0,old_blank=0,new_blank=0,both_blank=0,invalid=0;
+  uint64_t before_total=0,after_total=0;
+  while(!source.empty()){
+    const auto line=next();if(line.empty()||n>=500)return std::nullopt;
+    const auto cells=RegisterTSVCells(line);
+    if(cells.size()!=heads.size()||!std::all_of(cells.begin(),cells.end(),safe))return std::nullopt;
+    ++n;std::vector<View> key;bool blank=false;
+    for(auto i:cols){key.push_back(cells[i]);blank=blank||cells[i].empty();}
+    const auto before=DecimalMilli(cells[old_col]),after=DecimalMilli(cells[new_col]);
+    View reason;
+    if(blank){++key_blank;reason="分類列空欄";}
+    else if(cells[old_col].empty()&&cells[new_col].empty()){++both_blank;reason="両方空欄";}
+    else if(cells[old_col].empty()){++old_blank;reason="前回空欄";}
+    else if(cells[new_col].empty()){++new_blank;reason="今回空欄";}
+    else if(!before||!after){++invalid;reason="数値形式対象外";}
+    if(!reason.empty()){held+='\n';held+=std::to_string(n);held+='\t';held+=reason;held+='\t';held+=line;continue;}
+    auto it=std::find_if(groups.begin(),groups.end(),[&](const Group& g){return g.key==key;});
+    if(it==groups.end()){groups.push_back({key});it=groups.end()-1;}
+    it->before+=*before;it->after+=*after;before_total+=*before;after_total+=*after;
+    if(it->count++)it->rows+=',';it->rows+=std::to_string(n);++valid;
+    View status;std::string* subset=nullptr;
+    if(*after>*before){++up;++it->up;status="増加";subset=&up_rows;}
+    else if(*after<*before){++down;++it->down;status="減少";subset=&down_rows;}
+    else{++same;++it->same;status="同じ";}
+    std::string row="\n"+std::to_string(n)+"\t"+SignedMilli(*before,*after)+"\t"+std::string(status)+"\t"+std::string(line);
+    used+=row;if(subset)*subset+=row;
+  }
+  if(!n)return std::nullopt;
+  for(size_t i=0;i<key_names.size();++i){if(i)table+='\t';table+="分類："+std::string(key_names[i]);}
+  table+="\t比較件数\t前回合計\t今回合計\t増減\t増加件数\t減少件数\t同じ件数\t元データ行";
+  for(const auto& g:groups){table+='\n';for(size_t i=0;i<g.key.size();++i){if(i)table+='\t';table+=g.key[i];}
+    table+="\t"+std::to_string(g.count)+"\t"+FormatMilli(g.before)+"\t"+FormatMilli(g.after)+"\t"+SignedMilli(g.before,g.after)+"\t"+
+      std::to_string(g.up)+"\t"+std::to_string(g.down)+"\t"+std::to_string(g.same)+"\t"+g.rows;}
+  summary="数値差分集計："+std::string(*old)+" → "+std::string(*now)+"\n入力 "+std::to_string(n)+"行 / 両方有効 "+std::to_string(valid)+"行";
+  if(valid)summary+="\n前回合計 "+FormatMilli(before_total)+" / 今回合計 "+FormatMilli(after_total)+" / 増減 "+SignedMilli(before_total,after_total);
+  else summary+="\n比較対象なし";
+  summary+="\n増加 "+std::to_string(up)+"行 / 減少 "+std::to_string(down)+"行 / 同じ "+std::to_string(same)+"行\n分類列空欄 "+std::to_string(key_blank)+"行 / 前回空欄 "+std::to_string(old_blank)+"行 / 今回空欄 "+std::to_string(new_blank)+"行 / 両方空欄 "+std::to_string(both_blank)+"行 / 数値形式対象外 "+std::to_string(invalid)+"行\n※ 同じ行に入力された同じ単位の前回・今回のみ集計。空欄・形式対象外をゼロとみなさず、重複行の削除や単位変換・丸めはしません。増減は今回－前回、分類は完全一致です。";
+  for(const auto& o:result.outputs)if(o.size()>32768)return std::nullopt;
   return result;
 }
 // Count explicitly selected two-dimensional categories; every original row,

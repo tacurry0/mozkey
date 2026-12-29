@@ -1339,6 +1339,7 @@ struct ProductiveWorkPrediction {
   bool witnessed=false,conflict=false;
   std::optional<std::string> value;
   std::string native_head,typed_tail;
+  size_t chain_steps=0;
 };
 ProductiveWorkPrediction ExactSingleWorkPrediction(View key,LookupBudget& lookup){
   // Exact, sufficiently specific unfinished action grammar is a prediction,
@@ -1386,40 +1387,86 @@ ProductiveWorkPrediction ExactSingleWorkPrediction(View key,LookupBudget& lookup
     exact_action(key.substr(kKana),"ご");
   return result;
 }
-// Two complete dictionary action heads joined by one typed connective.
-// No new lexical word or connective is invented. The second action must
-// qualify for the same exact, unique unfinished grammar as a single one.
-ProductiveWorkPrediction ExactProductiveWorkPrediction(View key,LookupBudget& lookup){
+// These are spelling alternatives of the same already typed connector,
+// not newly generated lexical content. A native surface is accepted only
+// if it is the exact kana spelling or this reviewed kanji spelling.
+constexpr Pair kProcedureConnectors[]={
+  {"してから","してから"},{"したうえで","した上で"},{"しながら","しながら"},
+  {"したあとで","した後で"},{"するまえに","する前に"},
+};
+bool ProcedureConnector(View reading,View native){
+  for(const auto& p:kProcedureConnectors)
+    if(p.key==reading)return native==p.key||native==p.surface;
+  return false;
+}
+// Up to four dictionary-proven action heads joined by already typed
+// procedural connectives. Preserve every connector exactly; only the
+// final unfinished grammar may be completed. Each step must have a
+// unique exact split, within the existing 48-kana/16-lookup budget.
+ProductiveWorkPrediction ExactProductiveWorkPrediction(View key,LookupBudget& lookup,View native={}){
   auto single=ExactSingleWorkPrediction(key,lookup);
   if(single.witnessed)return single;  // Existing complete/ambiguous veto.
   ProductiveWorkPrediction result;
   if(key.size()>144||!IsKana(key))return result;
-  constexpr View connectors[]={"してから","したうえで","しながら"};
-  size_t splits=0;
-  for(View first:kWorkStemReadings){
-    if(!key.starts_with(first)||key.size()<=first.size())continue;
-    for(View connector:connectors){
-      if(!key.substr(first.size()).starts_with(connector))continue;
-      const auto second=key.substr(first.size()+connector.size());
-      if(second.size()<9*kKana)continue;
-      // Bound work independently of dictionary size: require an already
-      // complete reviewed second action head before considering its grammar.
-      const bool second_head=std::any_of(std::begin(kWorkStemReadings),std::end(kWorkStemReadings),
-         [&](View word){return second.starts_with(word)&&second.size()>=word.size()+6*kKana;});
-      if(!second_head)continue;
-      if(++splits>1){result.witnessed=true;result.conflict=true;return result;}
-      auto tail=ExactSingleWorkPrediction(second,lookup);
-      if(!tail.witnessed)continue;
-      result.witnessed=true;
-      const auto* head=lookup.Get(first);
-      if(!head||!head->known||head->surface.empty()||head->cost>4200||
-         tail.conflict||!tail.value){result.conflict=true;continue;}
-      result.native_head=head->surface+std::string(connector)+tail.native_head;
-      result.typed_tail=std::move(tail.typed_tail);
-      result.value=head->surface+std::string(connector)+*tail.value;
-      if(result.value->size()>192)result.conflict=true;
+  View remaining=key;
+  std::string prefix;size_t native_offset=0;
+  for(size_t step=0;step<3;++step){
+    std::optional<Pair> split;
+    for(View first:kWorkStemReadings){
+      if(!remaining.starts_with(first)||remaining.size()<=first.size())continue;
+      for(const auto& pair:kProcedureConnectors){
+        const auto connector=pair.key;
+        if(!remaining.substr(first.size()).starts_with(connector))continue;
+        const auto tail=remaining.substr(first.size()+connector.size());
+        // An exact reviewed next action must already be present; do not
+        // consume the dictionary budget attempting arbitrary noun splits.
+        if(!std::any_of(std::begin(kWorkStemReadings),std::end(kWorkStemReadings),
+             [&](View word){return tail.starts_with(word)&&tail.size()>=word.size()+6*kKana;}))
+          continue;
+        if(split){result.witnessed=true;result.conflict=true;return result;}
+        split=Pair{first,connector};
+      }
     }
+    if(!split)return result;
+    result.witnessed=true;
+    const auto* head=lookup.Get(split->key);
+    if(!head||!head->known||head->surface.empty()||head->cost>4200){
+      result.conflict=true;return result;
+    }
+    prefix+=head->surface;
+    auto surface=split->surface;
+    if(!native.empty()){
+      if(native_offset>native.size()||!native.substr(native_offset).starts_with(head->surface)){
+        result.conflict=true;return result;
+      }
+      native_offset+=head->surface.size();
+      if(!native.substr(native_offset).starts_with(surface)){
+        const auto it=std::find_if(std::begin(kProcedureConnectors),std::end(kProcedureConnectors),
+            [&](const Pair& p){return p.key==split->surface;});
+        if(it==std::end(kProcedureConnectors)||!native.substr(native_offset).starts_with(it->surface)){
+          result.conflict=true;return result;
+        }
+        surface=it->surface;
+      }
+      native_offset+=surface.size();
+    }
+    prefix+=surface;
+    remaining.remove_prefix(split->key.size()+split->surface.size());
+    auto tail=ExactSingleWorkPrediction(remaining,lookup);
+    if(!tail.witnessed)continue;
+    if(tail.conflict||!tail.value){
+      result.conflict=true;return result;
+    }
+    result.native_head=prefix+tail.native_head;
+    result.chain_steps=step+2;
+    result.typed_tail=std::move(tail.typed_tail);
+    result.value=prefix+*tail.value;
+    if(result.value->size()>192)result.conflict=true;
+    return result;
   }
+  // More connectors or a non-unique/non-complete terminal fragment are
+  // not predictions. Never drop any already typed step.
+  result.conflict=result.witnessed;
   return result;
 }
 std::optional<Suggestion> CompleteWorkPrefix(View key,LookupBudget& lookup){
@@ -5221,12 +5268,12 @@ std::optional<NativeClauseRepair> RepairLongNativeObjectTail(
 // Exact native prediction after an already proven technical case marker.
 // The caller must verify the earlier technical term and particle separately.
 std::optional<Suggestion> PredictNativeActionCompletion(View typed,View native,
-    const StemDictionary& dictionary){
+    const StemDictionary& dictionary,bool require_chain){
   if(!IsKana(typed)||native.empty()||native.size()>kShortClauseSurfaceBytes)
     return std::nullopt;
   LookupBudget lookup(dictionary);
-  auto result=ExactProductiveWorkPrediction(typed,lookup);
-  if(!result.witnessed||result.conflict||!result.value||
+  auto result=ExactProductiveWorkPrediction(typed,lookup,native);
+  if(!result.witnessed||result.conflict||!result.value||(require_chain&&result.chain_steps<2)||
      !native.starts_with(result.native_head)||
      (native!=result.native_head+result.typed_tail&&!result.value->starts_with(native))||
      *result.value==native||result.value->size()>kShortClauseSurfaceBytes)
@@ -5281,7 +5328,7 @@ std::optional<Suggestion> PredictNativeCaseCompletion(View typed,View native,
   if(!witness.Confirms(boundary->noun,boundary->surface,CollapsedCaseRole::kNominal)||
      !witness.Confirms(boundary->marker,boundary->marker,CollapsedCaseRole::kParticle))return std::nullopt;
   LookupBudget lookup(dictionary);
-  auto result=ExactProductiveWorkPrediction(tail,lookup);
+  auto result=ExactProductiveWorkPrediction(tail,lookup,native_tail);
   if(!result.witnessed||result.conflict||!result.value||
      !native_tail.starts_with(result.native_head))return std::nullopt;
   // Native action spelling must corroborate the dictionary result. Either
@@ -5657,6 +5704,102 @@ std::optional<Suggestion> RepairCollapsedDuplicateConnective(View typed,View nat
   return Suggestion{Kind::kReading,std::move(out),false,false};
 }
 
+// The known action nouns must actually occur at native lexical
+// boundaries. This is not a phrase rewrite: the verified preceding
+// procedure and final lexical head are copied byte-for-byte, and only
+// the complete raw auxiliary ending may be corrected.
+std::optional<Suggestion> RepairNativeProceduralTail(View typed,View native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary){
+  if(units.size()<2||units.size()>kShortClauseUnits||!IsKana(typed)||
+     native.empty()||native.size()>kShortClauseSurfaceBytes)return std::nullopt;
+  std::array<size_t,kShortClauseUnits> keys{},values{};
+  size_t ka=0,va=0;
+  auto raw=[](const CollapsedGrammarUnit& u){
+    return u.reading==u.surface&&(u.content_reading.empty()||
+           (u.content_reading==u.reading&&u.content_surface==u.surface));
+  };
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];
+    if(u.reading.empty()||!IsKana(u.reading)||u.surface.empty()||
+       u.reading.size()>typed.size()-ka||u.surface.size()>native.size()-va||
+       typed.substr(ka,u.reading.size())!=u.reading||native.substr(va,u.surface.size())!=u.surface||
+       !u.reading.starts_with(u.content_reading)||!u.surface.starts_with(u.content_surface)||
+       u.content_reading.empty()!=u.content_surface.empty()||
+       (u.content_reading.empty()&&!raw(u)))return std::nullopt;
+    keys[i]=ka;values[i]=va;ka+=u.reading.size();va+=u.surface.size();
+  }
+  if(ka!=typed.size()||va!=native.size())return std::nullopt;
+  size_t end=units.size();
+  while(end>0&&raw(units[end-1]))--end;
+  if(end==0)return std::nullopt;
+  const auto& last=units[end-1];
+  const size_t key_end=keys[end-1]+last.content_reading.size();
+  const size_t value_end=values[end-1]+last.content_surface.size();
+  const auto tail=typed.substr(key_end);
+  if(tail.empty()||tail!=native.substr(value_end))return std::nullopt;
+  LookupBudget lookup(dictionary);
+  auto action=[&](const CollapsedGrammarUnit& u){
+    if(std::find(std::begin(kWorkStemReadings),std::end(kWorkStemReadings),u.content_reading)
+         ==std::end(kWorkStemReadings)||u.content_reading==u.content_surface)return false;
+    const auto* stem=lookup.Get(u.content_reading);
+    return stem&&stem->known&&!stem->surface.empty()&&stem->cost<=4200&&stem->surface==u.content_surface;
+  };
+  if(!action(last))return std::nullopt;
+  size_t count=1,boundary=end-1;
+  while(boundary>0){
+    std::optional<size_t> previous;
+    // The native converter can expose 上/後/前 as separate units. The
+    // exact contiguous reading/surface of the full connector must agree;
+    // do not require each intervening unit to be raw kana.
+    for(size_t i=boundary;i>0;){
+      --i;
+      const auto& prior=units[i];
+      if(prior.content_reading.empty()||prior.content_reading==prior.content_surface)continue;
+      const size_t k=keys[i]+prior.content_reading.size(),v=values[i]+prior.content_surface.size();
+      const auto connector=typed.substr(k,keys[boundary]-k);
+      if(connector.size()>5*kKana)break;
+      bool known=false;
+      for(const auto& p:kProcedureConnectors)known|=connector==p.key;
+      if(!known)continue;
+      if(previous||!ProcedureConnector(connector,native.substr(v,values[boundary]-v))||!action(prior))
+        return std::nullopt;
+      previous=i;
+    }
+    if(!previous)break;
+    if(count==4)return std::nullopt;
+    ++count;boundary=*previous;
+  }
+  if(count<2)return std::nullopt;
+  std::optional<std::string> chosen;bool conflict=false;
+  auto offer=[&](View prefix,auto repair){
+    if(!tail.starts_with(prefix))return;
+    const auto suffix=tail.substr(prefix.size());
+    if(suffix.empty())return;
+    auto changed=repair(suffix,suffix,nullptr);
+    if(!changed||*changed==suffix)return;
+    std::string result(prefix);result+=*changed;
+    if(chosen&&*chosen!=result)conflict=true;
+    else chosen=std::move(result);
+  };
+  // Keep the typed conjugation and grammatical polarity. These are the
+  // same reviewed finite-auxiliary repair families used for single native
+  // verbs; we merely extend their scope to a verified procedural chain.
+  if(tail.starts_with("して"))offer("して",RepairTeFormAuxiliary);
+  else if(tail.starts_with("する"))offer("する",RepairNativeTerminalClause);
+  else if(tail.starts_with("し")){
+    // "した" is also the beginning of desire/past-conditional forms.
+    // Examine both exact families and decline any disagreement.
+    offer("した",RepairNativePastClause);
+    offer("し",RepairNativePoliteAuxiliary);
+    offer("し",RepairNativeNegativeAuxiliary);
+    offer("し",RepairNativeDesireAuxiliary);
+  }
+  if(conflict||!chosen)return std::nullopt;
+  std::string value(native.substr(0,value_end));value+=*chosen;
+  if(value==native||value.size()>kShortClauseSurfaceBytes)return std::nullopt;
+  return Suggestion{Kind::kReading,std::move(value),false,false};
+}
+
 std::optional<Suggestion> RepairNativeBoundaryWindow(View typed,View native,
     std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
     const CollapsedCaseWitness& witness){
@@ -5670,6 +5813,7 @@ std::optional<Suggestion> RepairNativeBoundaryWindow(View typed,View native,
   offer(RepairCollapsedRepeatedCasePhrase(typed,native,units,witness));
   offer(RepairCollapsedDuplicateParticle(typed,native,units,witness,false));
   offer(RepairCollapsedDuplicateConnective(typed,native,units,witness));
+  offer(RepairNativeProceduralTail(typed,native,units,dictionary));
   if(conflict||!chosen)return std::nullopt;
   chosen->reversible_live_preview=false;
   return chosen;

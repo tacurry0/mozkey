@@ -28,6 +28,9 @@
 #include <QAbstractItemView>
 #include <QVariant>
 #include <QSignalBlocker>
+#include <QGridLayout>
+#include <QSizePolicy>
+#include <array>
 #include <utility>
 #include <algorithm>
 #include <vector>
@@ -95,6 +98,8 @@ class DraftDialog final : public QDialog {
     add("checklist", "チェックリストにする");
     add("unique-lines", "重複する行を整理");
     add("tidy-lines", "余分な空行・末尾の空白を整理");
+    add("table-numeric-change","Excel用TSV・前回／今回の数値増減");
+    add("table-numeric-rollup","Excel用TSV・分類別の数値合計／最大・最小");
     add("table-cross-count","Excel用TSV・2列のクロス集計");
     add("table-value-audit", "Excel用TSV・列の値別件数／重複・空欄を確認");
     add("table-compare","Excel用TSV・前回と今回の表を照合");
@@ -173,6 +178,27 @@ class DraftDialog final : public QDialog {
       });
     }
     root->addLayout(bar);
+    // Explicitly pinned action IDs only, retained in this process session.
+    // No source, candidate, model, query, usage history or file is saved.
+    auto* pin_header=new QHBoxLayout;
+    auto* pin_label=new QLabel(QStringLiteral("よく使う処理（起動中のみ・6件）"));
+    pin_header->addWidget(pin_label,1);
+    task_pin_toggle_=Button("assistTaskPinToggle","☆ ショートカットに追加");
+    task_pin_toggle_->setToolTip(QStringLiteral("選択中の処理IDだけを起動中のメモリに保持します。下書き・候補・使用履歴は保存しません。"));
+    pin_header->addWidget(task_pin_toggle_);root->addLayout(pin_header);
+    task_pin_panel_=new QWidget;task_pin_panel_->setObjectName("assistTaskPinPanel");
+    auto* pin_grid=new QGridLayout(task_pin_panel_);pin_grid->setContentsMargins(0,0,0,0);
+    for(int i=0;i<static_cast<int>(task_pin_buttons_.size());++i){
+      auto* button=Button("assistTaskPin","");
+      button->setObjectName(QStringLiteral("assistTaskPin%1").arg(i+1));
+      button->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+      button->hide();task_pin_buttons_[i]=button;
+      pin_grid->addWidget(button,i/3,i%3);
+      connect(button,&QPushButton::clicked,this,[this,i]{ChooseTaskPin(i);});
+    }
+    root->addWidget(task_pin_panel_);
+    connect(task_pin_toggle_,&QPushButton::clicked,this,[this]{ToggleTaskPin();});
+    LoadTaskPins();RefreshTaskPins();
     task_search_panel_=new QWidget;task_search_panel_->setObjectName("assistTaskSearchPanel");
     auto* search_layout=new QVBoxLayout(task_search_panel_);search_layout->setContentsMargins(0,0,0,0);
     auto* search_bar=new QHBoxLayout;
@@ -183,7 +209,7 @@ class DraftDialog final : public QDialog {
     task_search_query_->setMaxLength(80);search_bar->addWidget(task_search_query_,1);
     task_search_group_=new QComboBox;task_search_group_->setObjectName("assistTaskSearchGroup");
     task_search_group_->addItems({QStringLiteral("すべて"),QStringLiteral("標準ルール"),QStringLiteral("AI追加パック"),QStringLiteral("Ollama"),
-      QStringLiteral("文章整形"),QStringLiteral("業務メモ・報告"),QStringLiteral("課題管理"),QStringLiteral("検証記録"),QStringLiteral("翻訳"),QStringLiteral("数値・ID保護")});
+      QStringLiteral("文章整形"),QStringLiteral("業務メモ・報告"),QStringLiteral("課題管理"),QStringLiteral("検証記録"),QStringLiteral("翻訳"),QStringLiteral("数値・ID保護"),QStringLiteral("ショートカット")});
     task_search_group_->setAccessibleName(QStringLiteral("処理の種類・目的"));
     search_bar->addWidget(task_search_group_);search_layout->addLayout(search_bar);
     task_search_list_=new QListWidget;task_search_list_->setObjectName("assistTaskSearchList");
@@ -192,12 +218,18 @@ class DraftDialog final : public QDialog {
     auto* search_buttons=new QHBoxLayout;
     task_search_status_=new QLabel;task_search_status_->setObjectName("assistTaskSearchStatus");search_buttons->addWidget(task_search_status_,1);
     task_search_select_=Button("assistTaskSearchSelect","選択");
-    auto* search_close=Button("assistTaskSearchClose","閉じる");search_buttons->addWidget(task_search_select_);search_buttons->addWidget(search_close);
+    task_search_pin_=Button("assistTaskSearchPin","☆ 追加");
+    task_search_pin_->setToolTip(QStringLiteral("検索で選んだ処理をショートカットに追加・解除します。現在の処理や候補は変えません。"));
+    auto* search_close=Button("assistTaskSearchClose","閉じる");search_buttons->addWidget(task_search_pin_);search_buttons->addWidget(task_search_select_);search_buttons->addWidget(search_close);
     search_layout->addLayout(search_buttons);task_search_panel_->hide();root->addWidget(task_search_panel_);
     connect(task_search_toggle_,&QPushButton::toggled,this,[this](bool show){SetTaskSearch(show);});
     connect(task_search_query_,&QLineEdit::textChanged,this,[this]{RefreshTaskSearch();});
     connect(task_search_group_,&QComboBox::currentIndexChanged,this,[this]{RefreshTaskSearch();});
-    connect(task_search_list_,&QListWidget::currentRowChanged,this,[this](int i){task_search_select_->setEnabled(i>=0&&!job_&&!microphone_.recording());});
+    connect(task_search_list_,&QListWidget::currentRowChanged,this,[this]{RefreshTaskSearchSelection();});
+    connect(task_search_pin_,&QPushButton::clicked,this,[this]{
+      const auto* item=task_search_list_->currentItem();
+      if(item)ToggleTaskPinId(item->data(Qt::UserRole).toString());
+    });
     connect(task_search_select_,&QPushButton::clicked,this,[this]{ChooseTaskSearch();});
     connect(task_search_list_,&QListWidget::itemDoubleClicked,this,[this](QListWidgetItem*){ChooseTaskSearch();});
     connect(task_search_query_,&QLineEdit::returnPressed,this,[this]{if(task_search_select_->isEnabled())ChooseTaskSearch();});
@@ -480,7 +512,7 @@ class DraftDialog final : public QDialog {
       auto cursor=source_->textCursor();cursor.movePosition(QTextCursor::Start);
       if(task=="quick-reply"||task=="task-compare"||task=="verification-compare")cursor.movePosition(QTextCursor::NextBlock);
       cursor.movePosition(QTextCursor::EndOfBlock);source_->setTextCursor(cursor);source_->setFocus();
-      if(task=="table-cross-count"||task=="table-compare"||task=="table-change-plan"||task=="reference-table-join"||task=="table-value-audit")
+      if(task=="table-numeric-change"||task=="table-numeric-rollup"||task=="table-cross-count"||task=="table-compare"||task=="table-change-plan"||task=="reference-table-join"||task=="table-value-audit")
         status_->setText(QStringLiteral("列名を記入し、空の位置に見出しと実際の表を貼り付けます。ひな形にデータ行は含まれていません。"));
       else if(task=="task-compare"||task=="verification-compare")
         status_->setText(QStringLiteral("【前回】【今回】の直後に、実際の記録または見出し付きTSVを貼り付けます。"));
@@ -642,12 +674,79 @@ class DraftDialog final : public QDialog {
     return editor;
   }
 
+  // Explicit task IDs only; no disk/registry use, no automatic history.
+  // The Qt assistant is modal on the GUI thread. Pins survive reopening
+  // while this same process lives, and disappear when it exits.
+  static constexpr int kTaskPinLimit=6;
+  static QStringList& SessionTaskPins(){
+    static QStringList ids;
+    return ids;
+  }
+  void LoadTaskPins(){
+    for(const auto& id:SessionTaskPins()){
+      if(task_pins_.size()>=kTaskPinLimit)break;
+      if(action_->findData(id)>=0&&!task_pins_.contains(id))task_pins_.append(id);
+    }
+  }
+  void RefreshTaskPins(){
+    if(!task_pin_panel_)return;
+    for(int i=0;i<static_cast<int>(task_pin_buttons_.size());++i){
+      auto* button=task_pin_buttons_[i];
+      const int index=i<task_pins_.size()?action_->findData(task_pins_[i]):-1;
+      button->setVisible(index>=0);
+      button->setProperty("assistTaskId",index>=0?task_pins_[i]:QString());
+      if(index<0){button->setShortcut(QKeySequence());button->setText({});continue;}
+      const auto full=action_->itemText(index);
+      const auto shortened=full.size()>16?full.left(16)+QStringLiteral("…"):full;
+      button->setText(QStringLiteral("%1. %2").arg(i+1).arg(shortened));
+      button->setToolTip(QStringLiteral("%1（Ctrl+%2）。選択だけ行います。").arg(full).arg(i+1));
+      button->setAccessibleName(full);
+      button->setShortcut(QKeySequence(QStringLiteral("Ctrl+%1").arg(i+1)));
+    }
+    task_pin_panel_->setVisible(!task_pins_.isEmpty());
+    RefreshTaskPinControls();
+  }
+  void RefreshTaskPinControls(){
+    if(!task_pin_toggle_)return;
+    const bool idle=!job_&&!microphone_.recording();
+    const auto id=action_->currentData().toString();
+    const bool pinned=task_pins_.contains(id);
+    task_pin_toggle_->setText(pinned?QStringLiteral("★ ショートカット解除"):QStringLiteral("☆ ショートカットに追加"));
+    task_pin_toggle_->setEnabled(idle&&!id.isEmpty());
+    for(auto* button:task_pin_buttons_)if(button)button->setEnabled(idle);
+  }
+  void ChooseTaskPin(int slot){
+    if(job_||microphone_.recording()||!isActiveWindow()||slot<0||slot>=task_pins_.size()||!CheckPrivacy())return;
+    const int index=action_->findData(task_pins_[slot]);
+    if(index<0)return;
+    CloseTaskSearch(true);
+    // Choosing the same operation retains the valid current candidate.
+    // Choosing another uses the normal explicit action-change path.
+    action_->setCurrentIndex(index);
+    if(source_)source_->setFocus();
+  }
+  void ToggleTaskPin(){ToggleTaskPinId(action_->currentData().toString());}
+  void ToggleTaskPinId(const QString& id){
+    if(job_||microphone_.recording()||!isActiveWindow()||!CheckPrivacy())return;
+    if(id.isEmpty()||action_->findData(id)<0)return;
+    const bool pinned=task_pins_.contains(id);
+    if(!pinned&&task_pins_.size()>=kTaskPinLimit){
+      status_->setText(QStringLiteral("ショートカットは6件までです。既存の1件を解除してから追加してください。"));return;
+    }
+    if(pinned)task_pins_.removeAll(id);else task_pins_.append(id);
+    SessionTaskPins()=task_pins_;
+    RefreshTaskPins();
+    if(task_search_panel_->isVisible())RefreshTaskSearch();
+    status_->setText(pinned?QStringLiteral("ショートカットを解除しました。"):
+      QStringLiteral("処理をショートカットに追加しました（この起動中のみ）。"));
+  }
+
   void CloseTaskSearch(bool refocus) {
     if(!task_search_panel_)return;
     const QSignalBlocker a(task_search_toggle_),b(task_search_query_),c(task_search_group_);
     task_search_toggle_->setChecked(false);task_search_query_->clear();
     task_search_group_->setCurrentIndex(0);task_search_list_->clear();
-    task_search_status_->clear();task_search_select_->setEnabled(false);task_search_panel_->hide();
+    task_search_status_->clear();task_search_select_->setEnabled(false);task_search_pin_->setEnabled(false);task_search_panel_->hide();
     if(refocus&&source_)source_->setFocus();
   }
   void SetTaskSearch(bool show) {
@@ -662,31 +761,45 @@ class DraftDialog final : public QDialog {
     if(auto* selected=task_search_list_->currentItem())previous=selected->data(Qt::UserRole).toString();
     const QSignalBlocker block(task_search_list_);
     task_search_list_->clear();int row=-1,total=0;
-    struct Hit {QString id,label;int score;};
+    struct Hit {QString id,label;int score;bool pinned;};
     std::vector<Hit> hits;
     const auto fold=[](const QString& value){return value.normalized(QString::NormalizationForm_KC).toCaseFolded().simplified();};
     const QString q=fold(task_search_query_->text());
     for(int i=0;i<action_->count();++i){
       const auto id=action_->itemData(i).toString(),label=action_->itemText(i);
-      if(!AssistantTaskMatches(id,label,task_search_query_->text(),task_search_group_->currentIndex()))continue;
+      const bool pinned=task_pins_.contains(id);
+      const int group=task_search_group_->currentIndex();
+      if(group==10&&!pinned)continue;
+      if(!AssistantTaskMatches(id,label,task_search_query_->text(),group==10?0:group))continue;
       int score=0;
       if(!q.isEmpty()){
         const QString name=fold(label),key=fold(id);
         score=q==key||q==name?4:name.startsWith(q)?3:name.contains(q)?2:key.contains(q)?1:0;
       }
-      hits.push_back({id,label,score});
+      hits.push_back({id,label,score,pinned});
     }
-    std::stable_sort(hits.begin(),hits.end(),[](const Hit& a,const Hit& b){return a.score>b.score;});
+    std::stable_sort(hits.begin(),hits.end(),[](const Hit& a,const Hit& b){
+      return a.score!=b.score?a.score>b.score:a.pinned&&!b.pinned;
+    });
     for(const auto& hit:hits){
-      auto* item=new QListWidgetItem(hit.label,task_search_list_);item->setData(Qt::UserRole,hit.id);
+      auto* item=new QListWidgetItem(hit.pinned?QStringLiteral("★ ")+hit.label:hit.label,task_search_list_);item->setData(Qt::UserRole,hit.id);
       if(hit.id==previous)row=total;
       ++total;
     }
     // A filtered result is never chosen automatically; only list focus.
     if(row<0&&total>0)row=0;
     if(row>=0)task_search_list_->setCurrentRow(row);
-    task_search_select_->setEnabled(total>0&&!job_&&!microphone_.recording());
+    RefreshTaskSearchSelection();
     task_search_status_->setText(total?QStringLiteral("%1件・選ぶまで処理しません").arg(total):QStringLiteral("該当なし"));
+  }
+  void RefreshTaskSearchSelection(){
+    if(!task_search_pin_||!task_search_select_)return;
+    const auto* item=task_search_list_->currentItem();
+    const bool enabled=item&&!job_&&!microphone_.recording();
+    const bool pinned=item&&task_pins_.contains(item->data(Qt::UserRole).toString());
+    task_search_select_->setEnabled(enabled);
+    task_search_pin_->setEnabled(enabled);
+    task_search_pin_->setText(pinned?QStringLiteral("★ 解除"):QStringLiteral("☆ 追加"));
   }
   void ChooseTaskSearch() {
     if(!task_search_panel_||!task_search_panel_->isVisible()||job_||microphone_.recording())return;
@@ -719,6 +832,7 @@ class DraftDialog final : public QDialog {
     memo_import_table_->setEnabled(free&&source_->toPlainText().contains(QChar('\t'))&&!source_->textCursor().hasSelection());
     action_->setEnabled(free);
     task_search_toggle_->setEnabled(free);
+    RefreshTaskPinControls();
     if(!free&&task_search_panel_->isVisible())CloseTaskSearch(false);
     cancel_->setEnabled(!free && (valid_||discovering_));
     RefreshHold();
@@ -730,7 +844,7 @@ class DraftDialog final : public QDialog {
   }
 
   static bool ReportOnly(const QString& task){
-    return task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-plan"||task=="table-value-audit"||task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract";
+    return task=="table-numeric-change"||task=="table-numeric-rollup"||task=="change-work-plan"||task=="meeting-followup"||task=="table-cross-count"||task=="reference-table-join"||task=="table-compare"||task=="table-change-plan"||task=="table-value-audit"||task=="draft-audit"||task=="task-register"||task=="verification-register"||task=="verification-compare"||task=="verification-handoff"||task=="task-compare"||task=="task-reference-date"||task=="task-progress"||task=="verification-target"||task=="verification-extract"||task=="task-scope"||task=="task-deadline-extract";
   }
   bool IsOllama()const {return action_->currentData().toString().startsWith("ollama-");}
   void UpdateOllamaPresetInfo(){
@@ -865,6 +979,10 @@ class DraftDialog final : public QDialog {
       status_->setText(QStringLiteral("ローカルモデルを選び、候補を作成してください。原文は確認して反映するまで変更されません。"));
     } else if(audit) {
       status_->setText(QStringLiteral("対象範囲の括弧・連続する同一行・句読点・英数字の全角半角を確認します。原文は変更せず、内容の正しさを保証しません。"));
+    } else if(action_->currentData().toString()=="table-numeric-change"){
+      status_->setText(QStringLiteral("分類列（1～2列）、前回列、今回列を各1行で指定し、同じ行に対応する前回と今回の値があるTSVを貼り付けます。同じ単位だけ比較し、空欄はゼロにしません。"));
+    } else if(action_->currentData().toString()=="table-numeric-rollup"){
+      status_->setText(QStringLiteral("1行目に分類列（最大2列をタブ区切り）、2行目に数値列、続けて同じ単位の見出し付きTSVを貼り付けます。半角数字、小数3桁・整数12桁以内のみ集計。空欄や形式対象外は別表に残します。"));
     } else if(action_->currentData().toString()=="table-cross-count"){
       status_->setText(QStringLiteral("1行目に「行集計列：拠点」、2行目に「列集計列：状態」、続けて見出し付きTSVを貼り付けます。全行を集計し、行列別合計・元行・空欄を別表に出します。"));
     } else if(action_->currentData().toString()=="reference-table-join"){
@@ -1080,6 +1198,12 @@ class DraftDialog final : public QDialog {
       }
       if(task_=="meeting-followup"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("決定事項・対応事項の明示見出し、記載内容、入力・出力上限を確認してください。原文は変更していません。"));return;
+      }
+      if(task_=="table-numeric-change"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("分類列・前回列・今回列、見出し、TSV形式、入出力上限を確認してください。原文は変更していません。"));return;
+      }
+      if(task_=="table-numeric-rollup"&&candidates.isEmpty()){
+        Invalidate();status_->setText(QStringLiteral("分類列・数値列、見出し、TSV形式、入力と出力の上限を確認してください。原文は変更していません。"));return;
       }
       if(task_=="table-cross-count"&&candidates.isEmpty()){
         Invalidate();status_->setText(QStringLiteral("2つの異なる集計列と見出し付きTSV、出力上限を確認してください。原文は変更していません。"));return;
@@ -1399,6 +1523,26 @@ class DraftDialog final : public QDialog {
       apply_->setEnabled(false);diff_toggle_->setEnabled(false);
       status_->setText(QStringLiteral("明記された事項だけを転記しました。確認保留と空欄は別のまま、課題メモは課題管理表に貼り付けできます。Excelへの貼り付け先は文字列形式にしてください。"));return;
     }
+    if(task_=="table-numeric-change"){
+      if(candidates.size()!=static_cast<int>(structured_notes::kTableNumericChangeLabels.size())){Invalidate();return;}
+      for(int i=0;i<candidates.size();++i){
+        const auto label=structured_notes::kTableNumericChangeLabels[i];
+        variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size())),candidates.at(i));
+      }
+      variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("両方の数値が有効な行だけ比較しました。増加・減少・対象外の各元行を保持。単位変換しません。Excelでは識別子列を文字列形式にしてください。"));return;
+    }
+    if(task_=="table-numeric-rollup"){
+      if(candidates.size()!=static_cast<int>(structured_notes::kTableNumericRollupLabels.size())){Invalidate();return;}
+      for(int i=0;i<candidates.size();++i){
+        const auto label=structured_notes::kTableNumericRollupLabels[i];
+        variations_->addItem(QString::fromUtf8(label.data(),static_cast<qsizetype>(label.size())),candidates.at(i));
+      }
+      variations_->show();target_->setReadOnly(true);target_->setPlainText(candidates.front());
+      apply_->setEnabled(false);diff_toggle_->setEnabled(false);
+      status_->setText(QStringLiteral("適合する数値のみを集計し、元行と対象外を分けました。単位変換は行いません。Excelでは識別子列を文字列形式にしてください。"));return;
+    }
     if(task_=="table-cross-count"){
       if(candidates.size()!=static_cast<int>(structured_notes::kTableCrossCountLabels.size())){Invalidate();return;}
       for(int i=0;i<candidates.size();++i){
@@ -1682,12 +1826,16 @@ class DraftDialog final : public QDialog {
   QPlainTextEdit* glossary_rules_ = nullptr;
   QCheckBox* glossary_hold_=nullptr;
   QComboBox* action_ = nullptr;
+  QStringList task_pins_;
+  QWidget* task_pin_panel_=nullptr;
+  QPushButton* task_pin_toggle_=nullptr;
+  std::array<QPushButton*,kTaskPinLimit> task_pin_buttons_{};
   QWidget* task_search_panel_=nullptr;
   QLineEdit* task_search_query_=nullptr;
   QComboBox* task_search_group_=nullptr;
   QListWidget* task_search_list_=nullptr;
   QLabel* task_search_status_=nullptr;
-  QPushButton* task_search_toggle_=nullptr,*task_search_select_=nullptr;
+  QPushButton* task_search_toggle_=nullptr,*task_search_select_=nullptr,*task_search_pin_=nullptr;
 
   QComboBox* variations_ = nullptr;
   QPushButton* cancel_ = nullptr;

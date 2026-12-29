@@ -7,6 +7,47 @@
 
 namespace mozc::gui::assist {
 namespace {
+TEST(DraftTest, NumericChangePreservesPairsAndDoesNotAssumeMissingZero) {
+  const auto source=QStringLiteral("分類列：拠点\tID\n前回列：旧GB\n今回列：新GB\n拠点\tID\t旧GB\t新GB\n本社\t001\t0.1\t0.3\n本社\t001\t5\t4.875\n辰巳\t001\t2.5\t2.5\n本社\t01\t\t1\n本社\t01\t1\t\n本社\t01\t\t\n\t001\t1\t9\n本社\t001\t0.1GB\t1\n本社\t001\t0\t0.005");
+  auto out=Suggestions("table-numeric-change",source);
+  ASSERT_EQ(out.size(),6);
+  EXPECT_TRUE(out[0].contains("入力 9行 / 両方有効 4行"));
+  EXPECT_TRUE(out[0].contains("前回合計 7.6 / 今回合計 7.68 / 増減 0.08"));
+  EXPECT_TRUE(out[1].contains("本社\t001\t3\t5.1\t5.18\t0.08\t2\t1\t0\t1,2,9"));
+  EXPECT_TRUE(out[2].contains("2\t-0.125\t減少\t本社\t001"));
+  EXPECT_EQ(out[3].count(QChar('\n')),2);
+  EXPECT_EQ(out[4].count(QChar('\n')),1);
+  EXPECT_EQ(out[5].count(QChar('\n')),5);
+  for(auto label:{"前回空欄","今回空欄","両方空欄","分類列空欄","数値形式対象外"})EXPECT_TRUE(out[5].contains(QString::fromUtf8(label)));
+  auto unsafe=source;unsafe.replace("0.3","＝2+2");EXPECT_TRUE(Suggestions("table-numeric-change",unsafe).isEmpty());
+  auto invalid=source;invalid.replace("今回列：新GB","今回列：旧GB");EXPECT_TRUE(Suggestions("table-numeric-change",invalid).isEmpty());
+  EXPECT_TRUE(AssistantTaskMatches("table-numeric-change","数値増減","容量 前回 今回 差分",1));
+  auto tpl=structured_notes::StructuredMemoTemplate("table-numeric-change");ASSERT_TRUE(tpl.has_value());
+  EXPECT_EQ(*tpl,"分類列：\n前回列：\n今回列：\n");
+}
+TEST(DraftTest, NumericRollupUsesExactDecimalAndPreservesEveryInputRow) {
+  const auto source=QStringLiteral("分類列：拠点\tID\n数値列：容量GB\n拠点\tID\t容量GB\n本社\t001\t0.1\n本社\t001\t0.2\n辰巳\t001\t1.250\n本社\t01\t2\n本社\t001\t\n\t001\t9\n本社\t001\t1GB\n本社\t001\t0.0001\n本社\t001\t0");
+  auto out=Suggestions("table-numeric-rollup",source);
+  ASSERT_EQ(out.size(),4);
+  EXPECT_TRUE(out[0].contains(QStringLiteral("入力 9行 / 集計 5行 / 合計 3.55")));
+  EXPECT_TRUE(out[1].contains(QStringLiteral("本社\t001\t3\t0.3\t0\t0.2\t1,2,9")));
+  EXPECT_TRUE(out[1].contains(QStringLiteral("辰巳\t001\t1\t1.25\t1.25\t1.25\t3")));
+  EXPECT_TRUE(out[1].contains(QStringLiteral("本社\t01\t1\t2\t2\t2\t4")));
+  EXPECT_TRUE(out[2].contains(QStringLiteral("9\t本社\t001\t0")));
+  EXPECT_TRUE(out[3].contains(QStringLiteral("5\t数値列空欄")));
+  EXPECT_TRUE(out[3].contains(QStringLiteral("6\t分類列空欄")));
+  EXPECT_TRUE(out[3].contains(QStringLiteral("7\t数値形式対象外")));
+  EXPECT_TRUE(out[3].contains(QStringLiteral("8\t数値形式対象外")));
+  EXPECT_EQ(out[2].count(QChar('\n')),5);
+  EXPECT_EQ(out[3].count(QChar('\n')),4);
+  const auto big=Suggestions("table-numeric-rollup",QStringLiteral("分類列：ID\n数値列：容量\nID\t容量\n001\t999999999999.999\n001\t999999999999.999"));ASSERT_EQ(big.size(),4);EXPECT_TRUE(big[0].contains("1999999999999.998"));
+  const auto held=Suggestions("table-numeric-rollup",QStringLiteral("分類列：ID\n数値列：容量\nID\t容量\n001\t1e2"));ASSERT_EQ(held.size(),4);EXPECT_TRUE(held[0].contains("対象なし"));
+  auto unsafe=source;unsafe.replace("0.1","＝1+1");EXPECT_TRUE(Suggestions("table-numeric-rollup",unsafe).isEmpty());
+  auto invalid=source;invalid.replace("数値列：容量GB","数値列：ID");EXPECT_TRUE(Suggestions("table-numeric-rollup",invalid).isEmpty());
+  EXPECT_TRUE(AssistantTaskMatches("table-numeric-rollup","分類別数値","Excel 容量 合計",1));
+  auto tpl=structured_notes::StructuredMemoTemplate("table-numeric-rollup");
+  ASSERT_TRUE(tpl.has_value());EXPECT_EQ(*tpl,"分類列：\n数値列：\n");
+}
 TEST(DraftTest, ChangeWorkPlanCopiesActualFieldsAndLeavesVerificationUnperformed) {
   const auto source=QStringLiteral("作業名：設定変更\n予定日時：1/12 22:00\n対象範囲：本社\n担当：甲\n影響：接続が一時中断\n実施条件：連絡済み\n中止条件：疎通確認NG\n連絡方法：内線\n\n変更項目：接続設定\n対象：PC-001\n変更前：001\n変更後：002\n実施手順：設定画面で変更\n確認方法：対象画面を確認\n期待結果：接続可能\n切戻し手順：元設定に戻す\n切戻し確認：変更前と一致\n備考：記録\n\n変更項目：別の確認\n対象：PC-002\n変更前：\n変更後：010\n確認方法：結果の記録\n期待結果：\n切戻し手順：");
   const auto result=Suggestions("change-work-plan",source);

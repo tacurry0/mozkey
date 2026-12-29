@@ -829,6 +829,145 @@ TEST_F(RekeyCorrectionTest, ChainedWorkPredictionPreservesTwoNativeActions) {
   }
 }
 
+TEST_F(RekeyCorrectionTest, ChainedWorkPredictionPreservesFourProcedureSteps) {
+  const std::string noun="しりょう",marker="を",noun_surface="資料";
+  const auto nominal=pos_.GetGeneralNounId(),particle=pos_.GetAdverbSegmentSuffixId();
+  const auto action=pos_.GetUnknownId();
+  const std::array<std::pair<std::string,std::string>,4> readings{{
+    {"かくにん","確認"},{"せってい","設定"},{"けんしょう","検証"},{"ていしゅつ","提出"}}};
+  const std::array<std::string,3> connectors{"してから","したうえで","したあとで"};
+  for(bool collapsed:{false,true})for(int mode=0;mode<8;++mode){
+    segments_.Clear();dictionary_.extra_tokens.clear();dictionary_.lookups=0;
+    config_.set_rekey_correction_level(mode==1?3:4);
+    options_.request_type=mode==2?RequestType::CONVERSION:RequestType::SUGGESTION;
+    context_.set_is_private_input(mode==3);
+    dictionary_.extra_tokens.emplace_back(noun,noun_surface,1200,nominal,nominal,dictionary::Token::NONE);
+    if(mode!=4)dictionary_.extra_tokens.emplace_back(marker,marker,100,particle,particle,dictionary::Token::NONE);
+    if(mode!=5)dictionary_.extra_tokens.emplace_back("せってい","設定",2300,action,action,dictionary::Token::NONE);
+    dictionary_.extra_tokens.emplace_back("けんしょう","検証",2400,action,action,dictionary::Token::NONE);
+    const std::string tail=mode==7?"しておいてください":"しておいてくだ";
+    std::string key=noun+marker,value=noun_surface+marker;
+    for(size_t i=0;i<readings.size();++i){
+      key+=readings[i].first;
+      value+=i==1&&mode==6?"設計":readings[i].second;
+      if(i<connectors.size()){key+=connectors[i];value+=connectors[i];}
+    }
+    key+=tail;value+=tail;
+    if(collapsed){
+      auto* top=Add(key,value);top->lid=nominal;top->rid=pos_.GetFunctionalId();
+      auto unit=[&](size_t k,size_t v,size_t ck,size_t cv){
+        const auto len=converter::EncodeLengths(k,v,ck,cv);ASSERT_TRUE(len);
+        top->inner_segment_boundary.push_back(*len);
+      };
+      unit(noun.size()+marker.size(),noun_surface.size()+marker.size(),noun.size(),noun_surface.size());
+      for(size_t i=0;i<readings.size();++i){
+        const auto& [k,v]=readings[i];const size_t c=i<connectors.size()?connectors[i].size():0;
+        unit(k.size()+c,v.size()+c,k.size(),v.size());
+      }
+      unit(tail.size(),tail.size(),0,0);
+    }else{
+      auto* n=Add(noun+marker,noun_surface+marker);n->content_key=noun;n->content_value=noun_surface;
+      n->lid=nominal;n->rid=particle;
+      for(size_t i=0;i<readings.size();++i){
+        const auto& [k,v]=readings[i];const std::string c=i<connectors.size()?connectors[i]:"";
+        const std::string surface=i==1&&mode==6?"設計":v;
+        auto* a=Add(k+c,surface+c);a->content_key=k;a->content_value=surface;a->lid=a->rid=action;
+      }
+      Add(tail,tail);
+    }
+    EXPECT_EQ(Run(key),mode==0)<<collapsed<<"/"<<mode;
+    const auto& last=segments_.conversion_segment(segments_.conversion_segments_size()-1);
+    if(mode==0){
+      ASSERT_EQ(last.candidates_size(),2);
+      EXPECT_EQ(last.candidate(1).value,collapsed?value+"さい":"しておいてください");
+      EXPECT_EQ(last.candidate(1).description,"Rekey 予測");
+      EXPECT_TRUE(last.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_FALSE(last.candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+      EXPECT_TRUE(last.candidate(1).attributes&converter::Attribute::NO_LEARNING);
+      EXPECT_FALSE(Run(key));
+    }else EXPECT_EQ(last.candidates_size(),1);
+    EXPECT_EQ(last.candidate(0).value,collapsed?value:tail);
+  }
+}
+
+TEST_F(RekeyCorrectionTest, CollapsedProcedureRepairsOnlyFinalRawAuxiliary) {
+  const auto action=pos_.GetUnknownId(),nominal=pos_.GetGeneralNounId();
+  for(bool attached:{false,true})for(bool private_input:{false,true}){
+    segments_.Clear();dictionary_.extra_tokens.clear();
+    dictionary_.extra_tokens.emplace_back("せってい","設定",2300,action,action,dictionary::Token::NONE);
+    context_.set_is_private_input(private_input);
+    options_.request_type=RequestType::CONVERSION;
+    config_.set_rekey_correction_level(4);
+    const std::string bad="してくたさい";
+    const std::string key="しりょうをかくにんしてからせっていしたうえでていしゅつ"+bad;
+    const std::string value="資料を確認してから設定したうえで提出"+bad;
+    auto* top=Add(key,value);top->lid=nominal;top->rid=pos_.GetFunctionalId();
+    auto unit=[&](std::string_view key,std::string_view value,std::string_view ck,std::string_view cv){
+      const auto len=converter::EncodeLengths(key.size(),value.size(),ck.size(),cv.size());
+      ASSERT_TRUE(len);top->inner_segment_boundary.push_back(*len);
+    };
+    unit("しりょうを","資料を","しりょう","資料");
+    unit("かくにんしてから","確認してから","かくにん","確認");
+    unit("せっていしたうえで","設定したうえで","せってい","設定");
+    if(attached)unit("ていしゅつ"+bad,"提出"+bad,"ていしゅつ","提出");
+    else{unit("ていしゅつ","提出","ていしゅつ","提出");unit(bad,bad,"","");}
+    EXPECT_EQ(Run(key),!private_input);
+    const auto& part=segments_.conversion_segment(0);
+    EXPECT_EQ(part.candidate(0).value,value);
+    if(private_input)EXPECT_EQ(part.candidates_size(),1);
+    else{
+      ASSERT_EQ(part.candidates_size(),2);
+      EXPECT_EQ(part.candidate(1).value,"資料を確認してから設定したうえで提出してください");
+      EXPECT_TRUE(part.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_FALSE(part.candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+      EXPECT_TRUE(part.candidate(1).attributes&converter::Attribute::NO_LEARNING);
+      EXPECT_FALSE(Run(key));
+    }
+  }
+}
+
+TEST_F(RekeyCorrectionTest, NativeProcedureKeepsConvertedConnectorSpellings) {
+  const auto action=pos_.GetUnknownId(),nominal=pos_.GetGeneralNounId();
+  for(bool collapsed:{false,true})for(bool private_input:{false,true}){
+    segments_.Clear();dictionary_.extra_tokens.clear();
+    dictionary_.extra_tokens.emplace_back("せってい","設定",2300,action,action,dictionary::Token::NONE);
+    context_.set_is_private_input(private_input);
+    config_.set_rekey_correction_level(4);
+    options_.request_type=RequestType::SUGGESTION;
+    const std::string key="かくにんしたうえでせっていしたあとでていしゅつしておいてくだ";
+    const std::string value="確認した上で設定した後で提出しておいてくだ";
+    const std::array<std::array<std::string,4>,6> units{{
+      {{"かくにんした","確認した","かくにん","確認"}},
+      {{"うえで","上で","うえ","上"}},
+      {{"せっていした","設定した","せってい","設定"}},
+      {{"あとで","後で","あと","後"}},
+      {{"ていしゅつ","提出","ていしゅつ","提出"}},
+      {{"しておいてくだ","しておいてくだ","",""}}}};
+    if(collapsed){
+      auto* top=Add(key,value);top->lid=nominal;top->rid=pos_.GetFunctionalId();
+      for(const auto& u:units){
+        const auto len=converter::EncodeLengths(u[0].size(),u[1].size(),u[2].size(),u[3].size());
+        ASSERT_TRUE(len);top->inner_segment_boundary.push_back(*len);
+      }
+    }else for(const auto& u:units){
+      auto* top=Add(u[0],u[1]);top->content_key=u[2];top->content_value=u[3];
+      top->lid=nominal;top->rid=pos_.GetFunctionalId();
+    }
+    EXPECT_EQ(Run(key),!private_input);
+    const auto& part=segments_.conversion_segment(segments_.conversion_segments_size()-1);
+    EXPECT_EQ(part.candidate(0).value,collapsed?value:"しておいてくだ");
+    if(private_input)EXPECT_EQ(part.candidates_size(),1);
+    else{
+      ASSERT_EQ(part.candidates_size(),2);
+      EXPECT_EQ(part.candidate(1).value,collapsed?value+"さい":"しておいてください");
+      EXPECT_EQ(part.candidate(1).description,"Rekey 予測");
+      EXPECT_TRUE(part.candidate(1).ranking_constraints&converter::RankingConstraint::NO_TOP);
+      EXPECT_FALSE(part.candidate(1).ranking_constraints&converter::RankingConstraint::REKEY_REVERSIBLE_LIVE_PREVIEW);
+      EXPECT_FALSE(Run(key));
+    }
+  }
+}
+
 TEST_F(RekeyCorrectionTest, TechnicalWorkPredictionPreservesExactNativeTerms) {
   const std::string term="ふぉーてぃげーと", value="FortiGate", head="かくにん", stem="確認";
   const auto nominal_pos=pos_.GetGeneralNounId(),particle_pos=pos_.GetAdverbSegmentSuffixId();

@@ -287,6 +287,9 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
       auto connective=rekey::RepairCollapsedDuplicateConnective(reading.substr(k),native_suffix,suffix_units,cases);
       if(duplicate&&connective&&duplicate->value!=connective->value)return std::nullopt;
       if(!duplicate)duplicate=std::move(connective);
+      auto procedural=rekey::RepairNativeProceduralTail(reading.substr(k),native_suffix,suffix_units,stems);
+      if(duplicate&&procedural&&duplicate->value!=procedural->value)return std::nullopt;
+      if(!duplicate)duplicate=std::move(procedural);
       if(duplicate&&v+duplicate->value.size()<=rekey::kShortClauseSurfaceBytes){
         duplicate->value=std::string(top.value.substr(0,v))+duplicate->value;
         return duplicate;
@@ -625,7 +628,11 @@ std::optional<rekey::Suggestion> RepairNativeMultiBoundary(
   if(keys!=reading)return std::nullopt;
   const MozcStems stems(dictionary,pos,options);
   const MozcCollapsedCaseWitness witness(dictionary,pos,options);
-  if(prediction)return rekey::PredictNativeCaseCompletion(reading,native,units,stems,witness);
+  if(prediction){
+    auto completion=rekey::PredictNativeCaseCompletion(reading,native,units,stems,witness);
+    if(!completion&&units.size()>=2)completion=rekey::PredictNativeActionCompletion(reading,native,stems,true);
+    return completion;
+  }
   return rekey::RepairNativeBoundaryWindow(reading,native,units,stems,witness);
 }
 
@@ -1176,11 +1183,25 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
         {reading, policy, predict,
          request.request().rekey_app_style(), polite, action_top}, dictionary);
   }
-  if(!suggestion&&predict&&policy.aggressive_candidates()&&!punctuated&&exact_native_keys){
-    // Full exact native scope, including independent inner boundaries. The
-    // existing prediction insertion still requires every earlier outer
-    // segment to remain an exact prefix; no multi-segment consumption.
-    suggestion=RepairNativeMultiBoundary(*segments,last,reading,dictionary_,pos_,request.options(),true);
+  if(predict&&policy.aggressive_candidates()&&!punctuated&&exact_native_keys){
+    // A kana-only generic prediction may use the same connector in kana.
+    // Prefer a fully corroborated native procedure only when that actual
+    // native spelling has already been converted to 上/後/前.
+    std::string native;
+    for(size_t i=0;i<=last;++i)native+=segments->conversion_segment(i).candidate(0).value;
+    const bool written=suggestion&&(
+        (native.find("した上で")!=std::string::npos&&suggestion->value.find("したうえで")!=std::string::npos)||
+        (native.find("した後で")!=std::string::npos&&suggestion->value.find("したあとで")!=std::string::npos)||
+        (native.find("する前に")!=std::string::npos&&suggestion->value.find("するまえに")!=std::string::npos));
+    if(!suggestion||written){
+      auto exact=RepairNativeMultiBoundary(*segments,last,reading,dictionary_,pos_,request.options(),true);
+      if(exact)suggestion=std::move(exact);
+      else if(written&&suggestion&&suggestion->kind==rekey::Kind::kCompletion){
+        // Do not replace an already converted connector with a different
+        // surface when the native procedure could not be verified.
+        suggestion.reset();
+      }
+    }
   }
   if (!suggestion && !personal && !punctuated && aggressive &&
       exact_native_keys && action_start != 0 && !action_top.empty()) {
