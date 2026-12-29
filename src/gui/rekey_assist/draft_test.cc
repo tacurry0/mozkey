@@ -7,6 +7,102 @@
 
 namespace mozc::gui::assist {
 namespace {
+TEST(DraftTest, EvidenceValueComparisonMapsDifferentColumnsAndPreservesBlanks) {
+ const auto input=QStringLiteral("【対象表】\nキー列：ID\nID\t期待OS\t期待状態\n001\t22\t有効\n01\t22\t有効\n002\t\t無効\n003\t22\t無効\n003\t21\t無効\n\t22\t有効\n004\t23\t有効\n005\t\t\n【資料：台帳】\nキー列：端末\n比較列：期待OS\tOS\nOS\t端末\n22\t001\n21\t01\n22\t002\n22\t003\n23\t004\n24\t004\n\t005\n20\t999\n22\t\n【資料：設定】\nキー列:Name\n比較列:期待状態\tState\nName\tState\n001\t有効\n01\t有効\n002\t\n003\t無効\n004\t無効\n005\t");
+ const auto r=Suggestions("table-evidence-values",input);ASSERT_EQ(r.size(),6);
+ EXPECT_TRUE(r[0].contains("対象 8行 / 資料 2件 / 比較指定 2項目"));
+ EXPECT_TRUE(r[0].contains("全項目一致 1行 / 不一致のみ 1行 / 保留のみ 5行 / 不一致と保留 1行"));
+ EXPECT_TRUE(r[0].contains("比較件数（対象行×比較指定） 16件\n一致 3件\n不一致 2件\n期待値空欄 1件\n実績値空欄 1件\n双方空欄 2件\n対象キー保留 6件\n資料なし 0件\n資料キー重複保留 1件"));
+ EXPECT_TRUE(r[1].contains("1\t台帳\t1\t期待OS\tOS\t22\t22\t一致\t001"));
+ EXPECT_TRUE(r[1].contains("2\t台帳\t2\t期待OS\tOS\t22\t21\t不一致\t01"));
+ EXPECT_TRUE(r[1].contains("3\t台帳\t3\t期待OS\tOS\t\t22\t期待値空欄\t002"));
+ EXPECT_TRUE(r[1].contains("3\t設定\t3\t期待状態\tState\t無効\t\t実績値空欄\t002"));
+ EXPECT_TRUE(r[1].contains("7\t台帳\t5,6\t期待OS\tOS\t23\t\t資料キー重複保留\t004"));
+ EXPECT_TRUE(r[1].contains("8\t設定\t6\t期待状態\tState\t\t\t双方空欄\t005"));
+ EXPECT_EQ(r[1].count(QChar('\n')),16);EXPECT_EQ(r[2].count(QChar('\n')),13);
+ EXPECT_TRUE(r[4].contains("7\t一意\t不一致・保留あり\t2\t0\t1\t1\t004"));
+ EXPECT_TRUE(r[3].contains("台帳\t期待OS\tOS\t8\t1\t1\t1\t0\t1\t3\t0\t1"));
+ EXPECT_TRUE(r[3].contains("設定\t期待状態\tState\t8\t2\t1\t0\t1\t1\t3\t0\t0"));
+ EXPECT_TRUE(r[5].contains("台帳\t8\t一意\t対象なし\t\t999"));
+ EXPECT_TRUE(r[5].contains("台帳\t9\t空欄\t判定保留\t\t"));
+ EXPECT_TRUE(r[5].contains("台帳\t4\t一意\t対象重複保留\t4,5\t003"));
+ EXPECT_TRUE(IsLocalRule("table-evidence-values"));
+ EXPECT_TRUE(AssistantTaskMatches("table-evidence-values","複数資料の照合","期待値 実績値",1));
+ auto tpl=structured_notes::StructuredMemoTemplate("table-evidence-values");ASSERT_TRUE(tpl);
+ EXPECT_EQ(*tpl,"【対象表】\nキー列：\n【資料：】\nキー列：\n比較列：\t\n【資料：】\nキー列：\n比較列：\t\n");
+}
+TEST(DraftTest, EvidenceValueComparisonRequiresExplicitMappingsAndExactValues) {
+ const auto input=QStringLiteral("【対象表】\nキー列：ID\nID\t版\t状態\n001\t01\tOK\n【資料：A】\nキー列：PC\n比較列：版\tVersion\n比較列：状態\tState\nPC\tState\tVersion\n001\tOK\t1\n【資料：B】\nキー列：No\n比較列：状態\t値\nNo\t値");
+ const auto r=Suggestions("table-evidence-values",input);ASSERT_EQ(r.size(),6);
+ EXPECT_TRUE(r[1].contains("版\tVersion\t01\t1\t不一致\t001"));
+ EXPECT_TRUE(r[1].contains("1\tB\t\t状態\t値\tOK\t\t資料なし\t001"));
+ EXPECT_TRUE(r[4].contains("1\t一意\t不一致・保留あり\t3\t1\t1\t1\t001"));
+ for(const auto& bad:{QString(input).replace("比較列：状態\t値\n",""),
+    QString(input).replace("比較列：版\tVersion","比較列：不明\tVersion"),
+    QString(input).replace("比較列：版\tVersion","比較列：版\tMissing"),
+    QString(input).replace("比較列：版\tVersion","比較列：ID\tVersion"),
+    QString(input).replace("比較列：版\tVersion","比較列：版\tPC"),
+    QString(input).replace("比較列：版\tVersion","比較列：版\tVersion\n比較列：版\tVersion"),
+    QString(input).replace("比較列：版\tVersion","比較列：版\tVersion\t余分"),
+    QString(input).replace("001\tOK\t1","001\tOK\t＝1+1"),
+    QString(input).replace("【資料：B】","【資料：﹦1+1】"),
+    QString(input).replace("001\tOK\t1","001\tOK\t\"1\"")})
+  EXPECT_TRUE(Suggestions("table-evidence-values",bad).isEmpty())<<bad.toStdString();
+}
+TEST(DraftTest, EvidenceCoverageDifferentSchemasAndExactKeyTuples) {
+ const auto input=QStringLiteral("【対象表】\nキー列：ID\t拠点\nID\t拠点\t担当\n001\tA\t甲\n01\tA\t乙\n002\tA\t丙\n003\tA\t重複1\n003\tA\t重複2\n\tB\t空欄\n004\tB\t丁\n【資料：端末台帳】\nキー列：端末番号\t場所\n場所\t端末番号\tOS\nA\t001\t22\nA\t01\t21\nA\t002\t22\nA\t002\t23\nA\t003\t22\nB\t999\t20\nB\t\t22\n【資料：更新台帳】\nキー列:Computer\tSite\n結果\tComputer\tSite\nOK\t001\tA\nNG\t002\tA\nOK\t004\tB");
+ const auto r=Suggestions("table-evidence-coverage",input);
+ ASSERT_EQ(r.size(),6);
+ EXPECT_TRUE(r[0].contains("対象 7行 / 一意 4行 / 対象キー空欄 1行 / 対象キー重複保留 2行"));
+ EXPECT_TRUE(r[0].contains("全資料一致 1行 / 一意だが未一致あり 3行 / 資料 2件"));
+ EXPECT_TRUE(r[1].contains("1\t一意\t全資料一致\t001\tA\t甲\t一致\t1\t一致\t1"));
+ EXPECT_TRUE(r[1].contains("2\t一意\t未一致あり\t01\tA\t乙\t一致\t2\t資料なし\t"));
+ EXPECT_TRUE(r[1].contains("3\t一意\t未一致あり\t002\tA\t丙\t資料重複保留\t3,4\t一致\t2"));
+ EXPECT_TRUE(r[1].contains("4\t重複保留\t対象保留\t003\tA\t重複1\t対象保留\t\t対象保留\t"));
+ EXPECT_TRUE(r[1].contains("6\t空欄\t対象保留\t\tB\t空欄"));
+ EXPECT_TRUE(r[1].contains("7\t一意\t未一致あり\t004\tB\t丁\t資料なし\t\t一致\t3"));
+ EXPECT_EQ(r[1].count(QChar('\n')),7);EXPECT_EQ(r[2].count(QChar('\n')),6);
+ EXPECT_TRUE(r[3].contains("端末台帳\t7\t4\t2\t1\t1\t1\t2\t1\t1"));
+ EXPECT_TRUE(r[3].contains("更新台帳\t3\t4\t3\t1\t0\t0\t0\t0\t0"));
+ EXPECT_EQ(r[4].count(QChar('\n')),10);EXPECT_EQ(r[5].count(QChar('\n')),5);
+ EXPECT_TRUE(r[5].contains("端末台帳\t5\t一意\t対象重複保留\t4,5\t003\tA"));
+ EXPECT_TRUE(r[5].contains("端末台帳\t6\t一意\t対象なし\t\t999\tB"));
+ EXPECT_TRUE(r[5].contains("端末台帳\t7\t空欄\t判定保留\t\t\tB"));
+ EXPECT_TRUE(IsLocalRule("table-evidence-coverage"));
+ EXPECT_TRUE(AssistantTaskMatches("table-evidence-coverage","資料の照合","複数資料 証跡",1));
+ auto tpl=structured_notes::StructuredMemoTemplate("table-evidence-coverage");ASSERT_TRUE(tpl);
+ EXPECT_EQ(*tpl,"【対象表】\nキー列：\n【資料：】\nキー列：\n【資料：】\nキー列：\n");
+}
+TEST(DraftTest, EvidenceCoverageEmptySourcesSafetyAndDifferentKeyCounts) {
+ const auto input=QStringLiteral("【対象表】\nキー列：ID\nID\n001\n【資料：A】\nキー列：PC\nPC\n【資料：B】\nキー列：No\nNo\n01");
+ const auto r=Suggestions("table-evidence-coverage",input);ASSERT_EQ(r.size(),6);
+ EXPECT_TRUE(r[1].contains("001\t資料なし\t\t資料なし\t"));
+ EXPECT_TRUE(r[3].contains("A\t0\t1\t0\t1\t0\t0\t0\t0\t0"));
+ EXPECT_TRUE(r[5].contains("B\t1\t一意\t対象なし\t\t01"));
+ auto empty=Suggestions("table-evidence-coverage",QString(input).replace("\n001\n","\n"));
+ ASSERT_EQ(empty.size(),6);EXPECT_TRUE(empty[0].contains("対象 0行"));
+ for(const auto& bad:{QString(input).replace("【資料：B】","【資料：A】"),
+    QString(input).replace("【資料：B】","【資料：】"),
+    QString(input).replace("【資料：B】","【資料：﹦1+1】"),
+    QString(input).replace("【資料：B】","【資料：名\t称】"),
+    QString(input).replace("【資料：B】","【資料：対象表】"),
+    QString(input).replace("キー列：PC","キー列：不明"),
+    QString(input).replace("キー列：PC","キー列：PC\tPC"),
+    QString(input).replace("キー列：PC\nPC","キー列：PC\tSite\nPC\tSite"),
+    QString(input).replace("\n01","\n＝1+1"),
+    QString(input).replace("\n01","\npassword"),
+    QString(input).replace("\n01","\n\"01\""),
+    QString(input).replace("\n01","\n01\t余分"),
+    QString(input).section("\n【資料：B】",0,0),
+    QString(input).replace("【対象表】","【資料：対象表】"),
+    QString(input).replace("\nID\n001","\nID\tID\n001\t001")})
+  EXPECT_TRUE(Suggestions("table-evidence-coverage",bad).isEmpty())<<bad.toStdString();
+ // Up to four independent exports; a fifth is rejected.
+ auto four=input+QStringLiteral("\n【資料：C】\nキー列：N\nN\n001\n【資料：D】\nキー列：Host\nHost\n001");
+ auto four_result=Suggestions("table-evidence-coverage",four);ASSERT_EQ(four_result.size(),6);
+ EXPECT_TRUE(four_result[0].contains("資料 4件"));
+ EXPECT_TRUE(Suggestions("table-evidence-coverage",four+QStringLiteral("\n【資料：E】\nキー列：N\nN")).isEmpty());
+}
 TEST(DraftTest, MultiSnapshotTraceThreePointsWithDuplicatesAndMissing) {
  const auto input=QStringLiteral("キー列：ID\t拠点\n追跡列：状態\t版\n【時点：朝】\nID\t拠点\t状態\t版\t備考\n001\tA\t未対応\t01\tx\n01\tA\t\t2\ty\n002\tA\tNG\t1\tz\n003\tA\tOK\t1\ta\n003\tA\tNG\t1\tb\n\tA\tOK\t1\t保留\n【時点：昼】\nID\t拠点\t状態\t版\t備考\n001\tA\t完了\t01\t変更\n01\tA\t\t2\ty\n002\tB\tNG\t1\tx\n003\tA\tOK\t1\t一意\n【時点：晩】\nID\t拠点\t状態\t版\t備考\n001\tA\t完了\t01\t備考だけ違う\n002\tA\tNG\t1\t再記録\n003\tA\tOK\t1\tx\n003\tA\tOK\t1\tx\n004\tB\t\t3\t新しい行");
  const auto r=Suggestions("table-snapshot-history",input);ASSERT_EQ(r.size(),7);

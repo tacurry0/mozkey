@@ -9,7 +9,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <utility>
 #include <vector>
 
 namespace mozc::rekey {
@@ -4365,6 +4364,49 @@ std::optional<ClauseBatchBounds> ValidateClauseBatch(
 }
 }  // namespace
 
+std::optional<std::vector<MixedClauseRange>> PunctuatedMixedRanges(
+    View typed,View native,std::span<const NativeClauseUnit> outer){
+  if(outer.empty()||outer.size()>kLongClauseUnits||typed.empty()||native.empty()||
+     typed.size()>kLongClauseReadingBytes||native.size()>kLongClauseSurfaceBytes)
+    return std::nullopt;
+  std::vector<MixedClauseRange> ranges;
+  size_t ka=0,va=0,begin=0,kb=0,vb=0,marks=0;
+  bool has_mark=false;
+  auto finish=[&](size_t end){
+    if(end==begin||end-begin>kShortClauseUnits||ka-kb>kShortClauseReadingBytes||
+       va-vb>kShortClauseSurfaceBytes||ranges.size()>=4)return false;
+    ranges.push_back({begin,end,kb,ka,vb,va});return true;
+  };
+  for(size_t i=0;i<outer.size();++i){
+    const auto& u=outer[i];
+    if(u.reading.empty()||u.surface.empty()||u.reading.size()>typed.size()-ka||
+       u.surface.size()>native.size()-va||typed.substr(ka,u.reading.size())!=u.reading||
+       native.substr(va,u.surface.size())!=u.surface)return std::nullopt;
+    if(u.mark){
+      if(u.reading!=u.surface||(u.reading!="、"&&u.reading!="。"&&u.reading!="！"&&u.reading!="？"))
+        return std::nullopt;
+      if(!marks){if(!finish(i))return std::nullopt;}
+      else if(marks>=2)return std::nullopt;
+      ++marks;has_mark=true;
+    }else{
+      // Technical readings may contain an internal prolonged vowel mark.
+      // All other bytes must be ordinary hiragana, never arbitrary ASCII.
+      std::string ordinary;
+      for(size_t at=0;at<u.reading.size();at+=kKana){
+        const auto cp=u.reading.substr(at,kKana);
+        if(at&&cp=="ー")continue;
+        ordinary+=cp;
+      }
+      if(!IsKana(ordinary)||u.reading.size()>kShortClauseReadingBytes)return std::nullopt;
+      if(marks){begin=i;kb=ka;vb=va;marks=0;}
+    }
+    ka+=u.reading.size();va+=u.surface.size();
+  }
+  if(ka!=typed.size()||va!=native.size()||!has_mark)return std::nullopt;
+  if(!marks&&!finish(outer.size()))return std::nullopt;
+  return ranges.empty()?std::nullopt:std::optional<std::vector<MixedClauseRange>>(std::move(ranges));
+}
+
 std::optional<NativeClauseRepair> RepairPersonalNativeClauses(
     std::span<const NativeClauseUnit> units,
     std::span<const PersonalReadingRule> rules,bool* blocked) {
@@ -5887,6 +5929,184 @@ std::optional<Suggestion> RepairNativeProceduralTail(View typed,View native,
       reversible?std::string(native.substr(0,value_end)):std::string()};
 }
 
+std::optional<NativeMixedSpan> MixedCorrectionSpan(
+    View typed,View native,View corrected,std::span<const NativeReadingSegment> outer,
+    size_t protected_value){
+  if(outer.empty()||outer.size()>kShortClauseUnits||typed.empty()||native.empty()||
+     corrected.empty()||typed.size()>kShortClauseReadingBytes||
+     native.size()>kShortClauseSurfaceBytes||corrected.size()>kShortClauseSurfaceBytes||
+     !protected_value||protected_value>=native.size()||corrected==native||
+     !corrected.starts_with(native.substr(0,protected_value)))return std::nullopt;
+  size_t ka=0,va=0;NativeMixedSpan span{0,0,0};
+  for(size_t i=0;i<outer.size();++i){
+    const auto& u=outer[i];
+    if(u.reading.empty()||u.surface.empty()||u.reading.size()>typed.size()-ka||
+       u.surface.size()>native.size()-va||typed.substr(ka,u.reading.size())!=u.reading||
+       native.substr(va,u.surface.size())!=u.surface)return std::nullopt;
+    // Select only a nonempty suffix. Prefix matching is byte-exact and all
+    // offsets are validated outer-unit boundaries, never guessed kana.
+    if(corrected.size()>va&&corrected.starts_with(native.substr(0,va)))span={i,ka,va};
+    ka+=u.reading.size();va+=u.surface.size();
+  }
+  if(ka!=typed.size()||va!=native.size()||corrected.substr(span.value_offset)==native.substr(span.value_offset))return std::nullopt;
+  return span;
+}
+
+// Correct a mistyped *internal* connective only in a complete procedure.
+// Keep the actual action nouns, intervening case phrases, already converted
+// connectors and final ending byte-for-byte. No live preview, generated
+// action, unconstrained edit-distance spelling, or tense/polarity change.
+std::optional<Suggestion> RepairNativeProcedureConnectors(
+    View typed,View native,std::span<const CollapsedGrammarUnit> units,
+    const StemDictionary& dictionary,const CollapsedCaseWitness& witness){
+  if(units.size()<2||units.size()>kShortClauseUnits||typed.size()>kShortClauseReadingBytes||
+     native.empty()||native.size()>kShortClauseSurfaceBytes||!IsKana(typed))return std::nullopt;
+  std::array<size_t,kShortClauseUnits+1> keys{},values{};
+  for(size_t i=0;i<units.size();++i){
+    const auto& u=units[i];const size_t k=keys[i],v=values[i];
+    if(u.reading.empty()||!IsKana(u.reading)||u.surface.empty()||
+       u.reading.size()>typed.size()-k||u.surface.size()>native.size()-v||
+       typed.substr(k,u.reading.size())!=u.reading||native.substr(v,u.surface.size())!=u.surface||
+       !u.reading.starts_with(u.content_reading)||!u.surface.starts_with(u.content_surface)||
+       u.content_reading.empty()!=u.content_surface.empty()||
+       (u.content_reading.empty()&&u.reading!=u.surface))return std::nullopt;
+    keys[i+1]=k+u.reading.size();values[i+1]=v+u.surface.size();
+  }
+  if(keys[units.size()]!=typed.size()||values[units.size()]!=native.size())return std::nullopt;
+  auto raw=[](const CollapsedGrammarUnit& u){
+    return u.reading==u.surface&&(u.content_reading.empty()||
+      (u.content_reading==u.reading&&u.content_surface==u.surface));
+  };
+  LookupBudget lookup(dictionary);
+  auto action=[&](size_t i){
+    if(i>=units.size())return false;
+    const auto& u=units[i];
+    if(u.content_reading==u.content_surface||
+       std::find(std::begin(kWorkStemReadings),std::end(kWorkStemReadings),u.content_reading)
+         ==std::end(kWorkStemReadings))return false;
+    const auto* s=lookup.Get(u.content_reading);
+    return s&&s->known&&s->cost<=4200&&s->surface==u.content_surface;
+  };
+  auto case_phrase=[&](size_t i)->std::optional<size_t>{
+    if(i>=units.size())return std::nullopt;
+    const auto& n=units[i];
+    if(n.content_reading.size()<2*kKana||n.content_reading.size()>27||
+       n.content_reading==n.content_surface||!IsActionSurface(n.content_surface))return std::nullopt;
+    auto k=n.reading.substr(n.content_reading.size()),v=n.surface.substr(n.content_surface.size());
+    if(k!=v)return std::nullopt;
+    size_t end=i+1;
+    if(k.empty()&&end<units.size()&&raw(units[end])){k=units[end].reading;++end;}
+    constexpr View cases[]={"を","に","へ","で","と","は","が","も"};
+    if(std::find(std::begin(cases),std::end(cases),k)==std::end(cases)||
+       !witness.Confirms(n.content_reading,n.content_surface,CollapsedCaseRole::kNominal)||
+       !witness.Confirms(k,k,CollapsedCaseRole::kParticle))return std::nullopt;
+    return end;
+  };
+  // Only one interior repeated kana, transposition or missing kana. Keep
+  // the conjugation prefix and final case/connector marker unchanged.
+  auto edit_ok=[](View bad,View good){
+    if(bad==good||!IsKana(bad)||good.size()<4*kKana)return false;
+    size_t at=0;
+    while(at<std::min(bad.size(),good.size())&&bad.substr(at,kKana)==good.substr(at,kKana))at+=kKana;
+    if(at<2*kKana||at>=good.size())return false;
+    if(bad.size()==good.size()+kKana)
+      return good.size()>=at+kKana&&bad.substr(at,kKana)==bad.substr(at-kKana,kKana)&&
+             bad.substr(at+kKana)==good.substr(at);
+    if(bad.size()+kKana==good.size())
+      return good.size()>=at+3*kKana&&bad.substr(at)==good.substr(at+kKana);
+    if(bad.size()!=good.size()||good.size()<at+3*kKana)return false;
+    return bad.substr(at,kKana)==good.substr(at+kKana,kKana)&&
+       bad.substr(at+kKana,kKana)==good.substr(at,kKana)&&
+       bad.substr(at+2*kKana)==good.substr(at+2*kKana);
+  };
+  auto connector=[&](View k,View v)->std::optional<View>{
+    // A legitimate connector always wins over spelling alternatives.
+    for(const auto& p:kProcedureConnectors)if(k==p.key)
+      return ProcedureConnector(k,v)?std::optional<View>(v):std::nullopt;
+    if(k!=v)return std::nullopt;
+    std::optional<View> result;
+    for(const auto& p:kProcedureConnectors)if(edit_ok(k,p.key)){
+      if(result&&*result!=p.key)return std::nullopt;
+      result=p.key;
+    }
+    return result;
+  };
+  // No new dictionary lookup on ordinary correct expressions. The cheap
+  // shape gate first requires a raw witnessed-boundary connector typo.
+  bool possible=false;
+  for(size_t i=0;i+1<units.size()&&!possible;++i){
+    const auto& u=units[i];
+    if(u.content_reading==u.content_surface||
+       std::find(std::begin(kWorkStemReadings),std::end(kWorkStemReadings),u.content_reading)
+       ==std::end(kWorkStemReadings))continue;
+    const size_t k=keys[i]+u.content_reading.size(),v=values[i]+u.content_surface.size();
+    for(size_t end=i+1;end<units.size();++end){
+      const auto ck=typed.substr(k,keys[end]-k),cv=native.substr(v,values[end]-v);
+      if(ck.size()>7*kKana)break;
+      if(end>i+1&&!raw(units[end-1]))break;
+      if(ck!=cv)continue;
+      const auto fix=connector(ck,cv);
+      if(fix&&*fix!=cv){possible=true;break;}
+    }
+  }
+  if(!possible)return std::nullopt;
+  constexpr View endings[]={"する","した","します","しました","しません","しませんでした",
+    "してください","していただけますか","していただけませんか","しておいてください",
+    "しておきます","しないでください","したいです","したくないです","しております",
+    "しています","していません","していました","していませんでした",
+    "しなければなりません","してもらえますか","してもらえませんか"};
+  size_t first=0;
+  for(size_t count=0;count<2;++count){
+    auto next=case_phrase(first);if(!next)break;first=*next;
+  }
+  if(!action(first))return std::nullopt;
+  struct Edit{size_t start,end;View value;};
+  std::vector<Edit> edits;
+  std::optional<std::string> result;
+  bool ambiguous=false;
+  auto search=[&](auto&& self,size_t at,size_t steps)->void{
+    if(ambiguous||!action(at)||steps>4)return;
+    const auto& head=units[at];
+    const size_t k=keys[at]+head.content_reading.size();
+    const size_t v=values[at]+head.content_surface.size();
+    bool rest_raw=typed.substr(k)==native.substr(v);
+    for(size_t j=at+1;j<units.size();++j)rest_raw&=raw(units[j]);
+    if(rest_raw&&std::find(std::begin(endings),std::end(endings),typed.substr(k))!=std::end(endings)){
+      if(steps<2)return;
+      std::string out;size_t cursor=0;
+      for(auto e:edits){out.append(native.substr(cursor,e.start-cursor));out.append(e.value);cursor=e.end;}
+      out.append(native.substr(cursor));
+      if(result&&*result!=out)ambiguous=true;
+      else result=std::move(out);
+      return;
+    }
+    if(steps==4)return;
+    for(size_t end=at+1;end<units.size();++end){
+      const auto ck=typed.substr(k,keys[end]-k),cv=native.substr(v,values[end]-v);
+      if(ck.size()>7*kKana)break;
+      auto fix=connector(ck,cv);if(!fix)continue;
+      const bool changed=*fix!=cv;
+      // A changed connector must be entirely raw kana in every constituent
+      // unit. Never correct a separately converted noun merely because its
+      // concatenated display happens to resemble a connective.
+      bool allowed=true;
+      if(changed)for(size_t j=at+1;j<end;++j)allowed&=raw(units[j]);
+      if(!allowed||(changed&&edits.size()==2))continue;
+      size_t next=end;
+      for(size_t count=0;count<2;++count){
+        auto after=case_phrase(next);if(!after)break;next=*after;
+      }
+      if(!action(next))continue;
+      if(changed)edits.push_back({v,values[end],*fix});
+      self(self,next,steps+1);
+      if(changed)edits.pop_back();
+    }
+  };
+  search(search,first,1);
+  if(ambiguous||!result||*result==native||result->size()>kShortClauseSurfaceBytes)return std::nullopt;
+  return Suggestion{Kind::kReading,std::move(*result),false,false};
+}
+
 std::optional<Suggestion> RepairNativeBoundaryWindow(View typed,View native,
     std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
     const CollapsedCaseWitness& witness){
@@ -5906,6 +6126,7 @@ std::optional<Suggestion> RepairNativeBoundaryWindow(View typed,View native,
   offer(RepairCollapsedDuplicateParticle(typed,native,units,witness,false));
   offer(RepairCollapsedDuplicateConnective(typed,native,units,witness));
   offer(RepairNativeProceduralTail(typed,native,units,dictionary,&witness,true));
+  offer(RepairNativeProcedureConnectors(typed,native,units,dictionary,witness));
   if(conflict||!chosen)return std::nullopt;
   return chosen;
 }

@@ -123,6 +123,8 @@ inline std::optional<View> StructuredMemoTemplate(View task) {
   if(task=="verification-register")return "検証項目：\n対象：\n検証条件：\n期待結果：\n実際の結果：\n判定：\n根拠：\n次の対応：\n備考：";
   // Input scaffolds, never example records or fabricated dates/values.
   // For Excel sections leave the table slots empty for whole-table paste.
+  if(task=="table-evidence-values")return "【対象表】\nキー列：\n【資料：】\nキー列：\n比較列：\t\n【資料：】\nキー列：\n比較列：\t\n";
+  if(task=="table-evidence-coverage")return "【対象表】\nキー列：\n【資料：】\nキー列：\n【資料：】\nキー列：\n";
   if(task=="table-snapshot-history")return "キー列：\n追跡列：\n【時点：】\n【時点：】\n【時点：】\n";
   if(task=="table-ipv4-ranges")return "IP列：\n範囲：\t\n【表】\n";
   if(task=="table-sort-select")return "出力列：\n並べ替え：\t文字\t昇順\n【表】\n";
@@ -2106,6 +2108,243 @@ inline std::optional<ReferenceTableJoin> JoinReferenceTable(View source){
 // Explicit start/end calendar intervals. Treat dates as one declared local
 // clock, not UTC or DST-aware elapsed time; minute-precision input is
 // calculated with :00 seconds and identified separately. No system clock.
+// Reconcile one authoritative target list with independent evidence exports.
+// Explicit per-source key column names allow different schemas and order.
+// No case folding, numeric conversion, guessing, row merging or network I/O.
+inline constexpr std::array<View,6> kEvidenceCoverageLabels={
+ "照合概要","全対象の資料別照合TSV","未一致・保留対象TSV","資料別集計TSV","全資料の元行照合TSV","資料側の未照合・保留TSV"};
+inline constexpr std::array<View,6> kEvidenceValuesLabels={
+ "照合概要","項目別の全比較TSV","不一致・保留項目TSV","資料・項目別集計TSV","対象別の照合結果TSV","資料側の未照合・保留TSV"};
+struct EvidenceCoverage {std::array<std::string,6> outputs;};
+inline std::optional<EvidenceCoverage> ReconcileEvidenceCoverage(View source,bool compare_values=false){
+ if(source.empty()||source.size()>32768)return std::nullopt;
+ using Row=std::vector<View>;
+ struct Export {View name;Row header,keys;std::vector<size_t> cols;std::vector<Row> rows;
+   std::map<Row,std::vector<size_t>> index;std::vector<std::pair<size_t,size_t>> pairs;};
+ auto next=[&](){const auto n=source.find('\n');auto line=source.substr(0,n);
+   source.remove_prefix(n==View::npos?source.size():n+1);if(line.ends_with("\r"))line.remove_suffix(1);return line;};
+ auto safe=[](View cell){return cell.empty()||(TaskCellSafe(cell)&&cell.find('"')==View::npos);};
+ auto valid_names=[&](const Row& row,size_t max){
+   if(row.empty()||row.size()>max)return false;
+   for(size_t i=0;i<row.size();++i)if(row[i].empty()||!safe(row[i])||
+     std::find(row.begin(),row.begin()+i,row[i])!=row.begin()+i)return false;
+   return true;
+ };
+ auto key_for=[](const Export& x,const Row& row){Row key;for(auto col:x.cols)key.push_back(row[col]);return key;};
+ auto incomplete=[](const Row& row){return std::any_of(row.begin(),row.end(),[](View cell){return cell.empty();});};
+ auto marker=next();if(marker!="【対象表】")return std::nullopt;
+ std::vector<Export> exports;size_t total=0;
+ while(true){
+   if(exports.size()>=5)return std::nullopt;
+   Export x;
+   if(exports.empty())x.name="対象表";
+   else{
+     if(!marker.starts_with("【資料：")||!marker.ends_with("】"))return std::nullopt;
+     marker.remove_prefix(View("【資料：").size());marker.remove_suffix(View("】").size());
+     if(marker.empty()||marker.size()>100||!safe(marker)||marker.find("【")!=View::npos||marker.find("】")!=View::npos||
+       std::any_of(exports.begin(),exports.end(),[&](const Export& old){return old.name==marker;}))return std::nullopt;
+     x.name=marker;
+   }
+   auto directive=next();
+   if(directive.starts_with("キー列："))directive.remove_prefix(View("キー列：").size());
+   else if(directive.starts_with("キー列:"))directive.remove_prefix(View("キー列:").size());
+   else return std::nullopt;
+   x.keys=RegisterTSVCells(directive);
+   auto line=next();std::vector<Row> requested;
+   if(compare_values&&!exports.empty()){
+     while(line.starts_with("比較列：")||line.starts_with("比較列:")){
+       const auto prefix=line.starts_with("比較列：")?View("比較列："):View("比較列:");
+       auto pair=RegisterTSVCells(line.substr(prefix.size()));
+       if(pair.size()!=2||pair[0].empty()||pair[1].empty()||!safe(pair[0])||!safe(pair[1])||requested.size()>=4||
+          std::find(requested.begin(),requested.end(),pair)!=requested.end())return std::nullopt;
+       requested.push_back(std::move(pair));line=next();
+     }
+     if(requested.empty())return std::nullopt;
+   }
+   x.header=RegisterTSVCells(line);
+   if(!valid_names(x.keys,4)||!valid_names(x.header,32)||
+     (!exports.empty()&&x.keys.size()!=exports.front().keys.size()))return std::nullopt;
+   for(auto key:x.keys){auto it=std::find(x.header.begin(),x.header.end(),key);
+     if(it==x.header.end())return std::nullopt;x.cols.push_back(static_cast<size_t>(it-x.header.begin()));}
+   if(compare_values&&!exports.empty())for(const auto& pair:requested){
+     const auto& target=exports.front();
+     auto t=std::find(target.header.begin(),target.header.end(),pair[0]);
+     auto e=std::find(x.header.begin(),x.header.end(),pair[1]);
+     if(t==target.header.end()||e==x.header.end())return std::nullopt;
+     size_t ti=static_cast<size_t>(t-target.header.begin()),ei=static_cast<size_t>(e-x.header.begin());
+     if(std::find(target.cols.begin(),target.cols.end(),ti)!=target.cols.end()||
+        std::find(x.cols.begin(),x.cols.end(),ei)!=x.cols.end())return std::nullopt;
+     x.pairs.emplace_back(ti,ei);
+   }
+   // Matrix adds source-status and source-row columns with reserved names.
+   if(exports.empty())for(auto h:x.header)if(h=="対象元行"||h=="対象キー状態"||h=="全資料照合"||
+      h.starts_with("資料状態：")||h.starts_with("資料元行："))return std::nullopt;
+   marker={};
+   while(!source.empty()){
+     auto line=next();if(line.starts_with("【資料：")){marker=line;break;}
+     if(line.empty()||++total>500)return std::nullopt;
+     auto cells=RegisterTSVCells(line);
+     if(cells.size()!=x.header.size()||!std::all_of(cells.begin(),cells.end(),safe))return std::nullopt;
+     auto key=key_for(x,cells);
+     if(!incomplete(key))x.index[key].push_back(x.rows.size());
+     x.rows.push_back(std::move(cells));
+   }
+   exports.push_back(std::move(x));if(marker.empty())break;
+ }
+ if(exports.size()<3)return std::nullopt;
+ const auto& target=exports.front();
+ EvidenceCoverage out;auto& [summary,matrix,unmatched,rollup,all_rows,issues]=out.outputs;
+ auto append=[](std::string& row,View value){row+='\t';row+=value;};
+ auto add_row=[&](std::string& dst,const std::string& row){dst+='\n';dst+=row;return dst.size()<=32768;};
+ auto references=[](const std::vector<size_t>& ids){std::string text;for(auto i:ids){if(!text.empty())text+=",";text+=std::to_string(i+1);}return text;};
+ if(compare_values){
+   // Exact target values versus each independently matched evidence row.
+   // Explicit field mapping only; empty expected/actual values never match.
+   constexpr std::array<View,8> kinds={"一致","不一致","期待値空欄","実績値空欄","双方空欄","対象キー保留","資料なし","資料キー重複保留"};
+   using Counts=std::array<size_t,8>;
+   std::vector<std::vector<Counts>> counts(exports.size());
+   size_t fields=0;for(size_t j=1;j<exports.size();++j){counts[j].resize(exports[j].pairs.size());fields+=exports[j].pairs.size();}
+   matrix="対象元行\t資料名\t資料元行\t期待列\t実績列\t期待値\t実績値\t判定";
+   for(auto name:target.keys)append(matrix,"対象キー："+std::string(name));
+   unmatched=matrix;
+   all_rows="対象元行\t対象キー状態\t総合判定\t比較項目数\t一致\t不一致\t保留";
+   for(auto name:target.keys)append(all_rows,"対象キー："+std::string(name));
+   rollup="資料名\t期待列\t実績列\t全対象行";
+   for(auto k:kinds)append(rollup,k);
+   issues="資料名\t資料元行\t資料キー状態\t対象キー状態\t対象元行";
+   for(auto name:target.keys)append(issues,"対象キー："+std::string(name));
+   Counts totals{};size_t full=0,mismatched=0,held=0,both=0,source_issues=0;
+   for(size_t i=0;i<target.rows.size();++i){
+     const auto& t=target.rows[i];const auto key=key_for(target,t);
+     const bool blank=incomplete(key),duplicate=!blank&&target.index.at(key).size()>1;
+     Counts each{};
+     for(size_t j=1;j<exports.size();++j){
+       const auto& x=exports[j];const auto iter=x.index.find(key);
+       const bool present=!blank&&!duplicate&&iter!=x.index.end();
+       const bool usable=present&&iter->second.size()==1;
+       std::string refs=present?references(iter->second):"";
+       for(size_t pi=0;pi<x.pairs.size();++pi){
+         const auto [tc,sc]=x.pairs[pi];View expected=t[tc],actual;
+         size_t status;
+         if(blank||duplicate)status=5;
+         else if(!present)status=6;
+         else if(!usable)status=7;
+         else {
+           actual=x.rows[iter->second.front()][sc];
+           if(expected.empty()&&actual.empty())status=4;
+           else if(expected.empty())status=2;
+           else if(actual.empty())status=3;
+           else status=expected==actual?0:1;
+         }
+         ++counts[j][pi][status];++each[status];++totals[status];
+         std::string row=std::to_string(i+1);append(row,x.name);append(row,refs);
+         append(row,target.header[tc]);append(row,x.header[sc]);append(row,expected);append(row,actual);append(row,kinds[status]);
+         for(auto cell:key)append(row,cell);
+         if(!add_row(matrix,row)||(status!=0&&!add_row(unmatched,row)))return std::nullopt;
+       }
+     }
+     const size_t holds=fields-each[0]-each[1];View state;
+     if(each[1]&&holds){state="不一致・保留あり";++both;}
+     else if(each[1]){state="不一致あり";++mismatched;}
+     else if(holds){state="保留あり";++held;}
+     else{state="全項目一致";++full;}
+     std::string row=std::to_string(i+1);append(row,blank?"空欄":duplicate?"重複保留":"一意");append(row,state);
+     for(auto n:{fields,each[0],each[1],holds})append(row,std::to_string(n));
+     for(auto cell:key)append(row,cell);
+     if(!add_row(all_rows,row))return std::nullopt;
+   }
+   for(size_t j=1;j<exports.size();++j){
+     const auto& x=exports[j];
+     for(size_t pi=0;pi<x.pairs.size();++pi){
+       const auto [tc,sc]=x.pairs[pi];std::string row(x.name);
+       append(row,target.header[tc]);append(row,x.header[sc]);append(row,std::to_string(target.rows.size()));
+       for(auto n:counts[j][pi])append(row,std::to_string(n));
+       if(!add_row(rollup,row))return std::nullopt;
+     }
+     for(size_t i=0;i<x.rows.size();++i){
+       const auto key=key_for(x,x.rows[i]);const bool blank=incomplete(key);
+       const bool duplicate=!blank&&x.index.at(key).size()>1;auto it=target.index.find(key);
+       const bool orphan=!blank&&it==target.index.end(),target_dup=!blank&&!orphan&&it->second.size()>1;
+       if(!(blank||duplicate||orphan||target_dup))continue;
+       ++source_issues;std::string row(x.name);
+       append(row,std::to_string(i+1));append(row,blank?"空欄":duplicate?"重複保留":"一意");
+       append(row,blank?"判定保留":orphan?"対象なし":target_dup?"対象重複保留":"対象一意");
+       append(row,blank||orphan?"":references(it->second));for(auto cell:key)append(row,cell);
+       if(!add_row(issues,row))return std::nullopt;
+     }
+   }
+   summary="複数資料の期待値・実績値照合\n対象 "+std::to_string(target.rows.size())+"行 / 資料 "+std::to_string(exports.size()-1)+"件 / 比較指定 "+std::to_string(fields)+"項目";
+   summary+="\n全項目一致 "+std::to_string(full)+"行 / 不一致のみ "+std::to_string(mismatched)+"行 / 保留のみ "+std::to_string(held)+"行 / 不一致と保留 "+std::to_string(both)+"行";
+   summary+="\n比較件数（対象行×比較指定） "+std::to_string(target.rows.size()*fields)+"件";
+   for(size_t k=0;k<totals.size();++k){summary+="\n";summary+=kinds[k];summary+=" "+std::to_string(totals[k])+"件";}
+   summary+="\n資料側の未照合・保留 "+std::to_string(source_issues)+"元行";
+   summary+="\n※ キーが双方一意のときだけ実績値を対応付け、指定した列間の原文を完全一致で比較。空欄・重複・未収録は保留、入力上の一致は実機の設定・検証の合格を保証しません。資料の元行・対象の元行は各見出しの次を1行目とします。";
+   for(const auto& v:out.outputs)if(v.empty()||v.size()>32768)return std::nullopt;
+   return out;
+ }
+ matrix="対象元行\t対象キー状態\t全資料照合";for(auto h:target.header)append(matrix,h);
+ for(size_t j=1;j<exports.size();++j){append(matrix,"資料状態："+std::string(exports[j].name));append(matrix,"資料元行："+std::string(exports[j].name));}
+ unmatched=matrix;
+ rollup="資料名\t資料入力行\t対象一意行\t一致\t資料なし\t資料重複保留\t資料キー空欄行\t資料キー重複行\t対象外キー行\t対象重複キーに対応する資料行";
+ all_rows="資料名\t資料元行\t資料キー状態\t対象キー状態\t対象元行";
+ for(size_t i=0;i<target.keys.size();++i){append(all_rows,"キー"+std::to_string(i+1)+"（"+std::string(target.keys[i])+"と対応）");}
+ issues=all_rows;
+ struct Count {size_t match=0,missing=0,duplicate=0,blank=0,source_dup=0,orphan=0,target_dup=0;};
+ std::vector<Count> counts(exports.size());
+ size_t valid=0,blank=0,dup=0,complete=0,incomplete_target=0;
+ for(size_t i=0;i<target.rows.size();++i){
+   const auto& cells=target.rows[i];const auto key=key_for(target,cells);
+   const bool empty=incomplete(key),ambiguous=!empty&&target.index.at(key).size()>1;
+   const bool unique=!empty&&!ambiguous;
+   if(empty)++blank;else if(ambiguous)++dup;else ++valid;
+   bool covered=unique;std::vector<std::pair<View,std::string>> states;
+   for(size_t j=1;j<exports.size();++j){
+     const auto& x=exports[j];auto it=x.index.find(key);auto& c=counts[j];
+     View status;std::string refs;
+     if(!unique){status="対象保留";covered=false;}
+     else if(it==x.index.end()){status="資料なし";covered=false;++c.missing;}
+     else if(it->second.size()!=1){status="資料重複保留";covered=false;++c.duplicate;refs=references(it->second);}
+     else{status="一致";++c.match;refs=references(it->second);}
+     states.emplace_back(status,std::move(refs));
+   }
+   if(covered)++complete;else if(unique)++incomplete_target;
+   std::string row=std::to_string(i+1);append(row,empty?"空欄":ambiguous?"重複保留":"一意");
+   append(row,covered?"全資料一致":unique?"未一致あり":"対象保留");
+   for(auto cell:cells)append(row,cell);
+   for(const auto& [status,refs]:states){append(row,status);append(row,refs);}
+   if(!add_row(matrix,row)||(!covered&&!add_row(unmatched,row)))return std::nullopt;
+ }
+ for(size_t j=1;j<exports.size();++j){
+   const auto& x=exports[j];auto& c=counts[j];
+   for(size_t i=0;i<x.rows.size();++i){
+     const auto key=key_for(x,x.rows[i]);const bool empty=incomplete(key);
+     const bool record_dup=!empty&&x.index.at(key).size()>1;
+     const auto it=target.index.find(key);
+     const bool absent=!empty&&it==target.index.end(),target_dup=!empty&&!absent&&it->second.size()>1;
+     if(empty)++c.blank;if(record_dup)++c.source_dup;if(absent)++c.orphan;if(target_dup)++c.target_dup;
+     std::string row(x.name);append(row,std::to_string(i+1));append(row,empty?"空欄":record_dup?"重複保留":"一意");
+     append(row,empty?"判定保留":absent?"対象なし":target_dup?"対象重複保留":"対象一意");
+     append(row,empty||absent?"":references(it->second));
+     for(auto cell:key)append(row,cell);
+     if(!add_row(all_rows,row)||((empty||record_dup||absent||target_dup)&&!add_row(issues,row)))return std::nullopt;
+   }
+   std::string row(x.name);
+   for(auto n:{x.rows.size(),valid,c.match,c.missing,c.duplicate,c.blank,c.source_dup,c.orphan,c.target_dup})append(row,std::to_string(n));
+   if(!add_row(rollup,row))return std::nullopt;
+ }
+ summary="複数資料の対象照合\n対象 "+std::to_string(target.rows.size())+"行 / 一意 "+std::to_string(valid)+
+    "行 / 対象キー空欄 "+std::to_string(blank)+"行 / 対象キー重複保留 "+std::to_string(dup)+
+    "行\n全資料一致 "+std::to_string(complete)+"行 / 一意だが未一致あり "+std::to_string(incomplete_target)+
+    "行 / 資料 "+std::to_string(exports.size()-1)+"件";
+ for(size_t j=1;j<exports.size();++j){
+   const auto& x=exports[j];const auto& c=counts[j];summary+="\n";summary+=x.name;
+   summary+="：一致 "+std::to_string(c.match)+" / 資料なし "+std::to_string(c.missing)+" / 資料重複保留 "+std::to_string(c.duplicate);
+ }
+ summary+="\n※ 各資料の指定列を記載順に完全一致。双方のキーが一意なら一致とし、空欄・重複は保留。資料なしは入力表に見つからないという意味で、作業の未実施・削除・異常は断定しません。資料側集計は元行数で一部重複計上。各見出しの次を1行目とします。";
+ for(const auto& value:out.outputs)if(value.empty()||value.size()>32768)return std::nullopt;
+ return out;
+}
+
 inline constexpr std::array<View,5> kTableDurationLabels={
   "集計概要","分類別所要時間TSV","各行の所要時間TSV","重複除外区間TSV","集計対象外の元行"
 };

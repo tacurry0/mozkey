@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "request/rekey_policy.h"
 
@@ -148,6 +149,12 @@ struct NativeClauseUnit {
   uint32_t boundary_after=0;
   bool mark=false;
 };
+// Ranges are whole outer native conversion segments, not arbitrary byte
+// splits. Japanese punctuation is independently witnessed by the caller.
+struct MixedClauseRange {size_t begin,end,key_begin,key_end,value_begin,value_end;};
+std::optional<std::vector<MixedClauseRange>> PunctuatedMixedRanges(
+    std::string_view typed,std::string_view native,
+    std::span<const NativeClauseUnit> outer);
 struct NativeClauseRepair { size_t start; std::string value; };
 std::optional<NativeClauseRepair> RepairInternalNativeClause(
     std::span<const NativeClauseUnit> units);
@@ -309,6 +316,13 @@ struct CollapsedGrammarUnit {
 std::optional<Suggestion> RepairCollapsedRepeatedAction(
     std::string_view typed,std::string_view native,
     std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary);
+// The repaired whole native string must preserve the exact validated mixed
+// prefix. Find the smallest suffix composed of complete outer segments
+// which contains the edit. Keep unchanged earlier conversions separate.
+struct NativeMixedSpan {size_t start,key_offset,value_offset;};
+std::optional<NativeMixedSpan> MixedCorrectionSpan(
+    std::string_view typed,std::string_view native,std::string_view corrected,
+    std::span<const NativeReadingSegment> outer,size_t protected_value);
 enum class CollapsedCaseRole {kNominal,kParticle,kPredicate,kConnective};
 class CollapsedCaseWitness {
  public:
@@ -359,6 +373,13 @@ std::optional<Suggestion> RepairNativeProceduralTail(
     std::string_view typed,std::string_view native,
     std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
     const CollapsedCaseWitness* witness=nullptr,bool allow_reversible_preview=false);
+// Complete, independently witnessed procedure with up to two raw internal
+// spelling errors; keep every lexical action/object and the finite ending.
+// Explicit selection only.
+std::optional<Suggestion> RepairNativeProcedureConnectors(
+    std::string_view typed,std::string_view native,
+    std::span<const CollapsedGrammarUnit> units,const StemDictionary& dictionary,
+    const CollapsedCaseWitness& witness);
 // Compare the independently witnessed duplicate repairs over a full
 // native multi-segment window. All output is explicit; conflicting repairs
 // are declined rather than picking one.

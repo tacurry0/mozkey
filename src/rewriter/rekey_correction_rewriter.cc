@@ -297,6 +297,14 @@ std::optional<rekey::Suggestion> RepairCollapsedTop(
         duplicate->reversible_live_preview=false;
         duplicate->live_preview_required_prefix.clear();
       }
+      auto internal_procedure=rekey::RepairNativeProcedureConnectors(
+          reading.substr(k),native_suffix,suffix_units,stems,cases);
+      if(duplicate&&internal_procedure&&duplicate->value!=internal_procedure->value)return std::nullopt;
+      if(!duplicate)duplicate=std::move(internal_procedure);
+      else if(internal_procedure){
+        duplicate->reversible_live_preview=false;
+        duplicate->live_preview_required_prefix.clear();
+      }
       if(duplicate&&v+duplicate->value.size()<=rekey::kShortClauseSurfaceBytes){
         duplicate->value=std::string(top.value.substr(0,v))+duplicate->value;
         return duplicate;
@@ -753,78 +761,187 @@ bool TryMixedNativePrediction(const ConversionRequest& request,Segments* segment
   return true;
 }
 
-bool TryMixedCollapsedCorrection(const ConversionRequest& request,Segments* segments,
-    const DictionaryInterface& dictionary,dictionary::PosMatcher pos) {
-  if(request.request_type()!=ConversionRequest::CONVERSION||
-     !rekey::Policy(request.config()).aggressive_candidates()||
-     request.request().rekey_app_style()==2||segments->conversion_segments_size()!=1)return false;
-  auto* segment=segments->mutable_conversion_segment(0);
-  if(segment->segment_type()!=Segment::FREE||segment->candidates_size()==0||
-     segment->key()!=request.key())return false;
-  const auto& top=segment->candidate(0);
+struct MixedCorrectionPlan {
+  size_t start,count;
+  std::string key,value;
+};
+std::optional<MixedCorrectionPlan> FindMixedCollapsedCorrection(
+    const ConversionRequest& request,const Segments& segments,
+    std::string_view reading,size_t begin,size_t end,
+    const DictionaryInterface& dictionary,dictionary::PosMatcher pos,bool* safe) {
+  *safe=false;
+  if(begin>=end||end>segments.conversion_segments_size()||
+     end-begin>rekey::kShortClauseUnits||reading.size()>rekey::kShortClauseReadingBytes)
+    return std::nullopt;
   constexpr uint32_t blocked=Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION|
       Attribute::COMMAND_CANDIDATE|Attribute::DISABLE_RESCORING|
       Attribute::PARTIALLY_KEY_CONSUMED|Attribute::NO_LEARNING|Attribute::NUMBER;
+  // Flatten only real free native units and their recorded inner lengths.
+  // The aggregate is a transient witness, not a modified converter segment.
+  converter::Candidate aggregate;
+  std::vector<rekey::NativeReadingSegment> outer;
+  for(size_t i=begin;i<end;++i){
+    const auto& part=segments.conversion_segment(i);
+    if(part.segment_type()!=Segment::FREE||part.candidates_size()==0)return std::nullopt;
+    const auto& current=part.candidate(0);
+    if(current.key!=part.key()||current.key.empty()||current.value.empty()||
+       (current.attributes&blocked)||!current.proper_noun_spans.empty()||
+       pos.IsUniqueNoun(current.lid)||pos.IsUniqueNoun(current.rid)||
+       current.effective_converted_segment_count()!=1||
+       !Util::IsValidUtf8(current.key)||!Util::IsValidUtf8(current.value))return std::nullopt;
+    for(const auto& c:part.candidates())
+      if(c->attributes&(Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION|Attribute::COMMAND_CANDIDATE))return std::nullopt;
+    if(current.inner_segment_boundary.empty()){
+      if(current.content_key.size()>current.key.size()||current.content_value.size()>current.value.size()||
+         !std::string_view(current.key).starts_with(current.content_key)||
+         !std::string_view(current.value).starts_with(current.content_value))return std::nullopt;
+      auto encoded=converter::EncodeLengths(current.key.size(),current.value.size(),
+          current.content_key.size(),current.content_value.size());
+      if(!encoded)return std::nullopt;
+      aggregate.inner_segment_boundary.push_back(*encoded);
+    }else{
+      size_t ka=0,va=0;
+      for(auto encoded:current.inner_segment_boundary){
+        const auto len=converter::DecodeLengths(encoded);
+        if(!len.key_len||!len.value_len||len.content_key_len>len.key_len||
+           len.content_value_len>len.value_len||len.key_len>current.key.size()-ka||
+           len.value_len>current.value.size()-va)return std::nullopt;
+        ka+=len.key_len;va+=len.value_len;
+        aggregate.inner_segment_boundary.push_back(encoded);
+      }
+      if(ka!=current.key.size()||va!=current.value.size())return std::nullopt;
+    }
+    aggregate.key+=current.key;aggregate.value+=current.value;
+    outer.push_back({current.key,current.value});
+    if(aggregate.inner_segment_boundary.size()>rekey::kShortClauseUnits||
+       aggregate.key.size()>rekey::kShortClauseReadingBytes||
+       aggregate.value.size()>rekey::kShortClauseSurfaceBytes)return std::nullopt;
+  }
+  const auto& top=aggregate;
   const bool ascii=rekey_tools::InlineNativeHasTechnicalAscii(top.value);
   const bool digits=rekey_tools::InlineNativeHasDigits(top.value);
-  if((!ascii&&!digits)||(ascii&&!request.config().enable_rekey_lexicon())||
-     (top.attributes&blocked)||!top.proper_noun_spans.empty()||pos.IsUniqueNoun(top.lid)||
-     pos.IsUniqueNoun(top.rid)||top.effective_converted_segment_count()!=1||
-     top.key!=request.key()||top.value.empty()||top.value.size()>rekey::kShortClauseSurfaceBytes||
-     !Util::IsValidUtf8(top.value)||top.inner_segment_boundary.size()<3||
-     top.inner_segment_boundary.size()>rekey::kShortClauseUnits)return false;
-  for(const auto& c:segment->candidates())
-    if(c->attributes&(Attribute::USER_DICTIONARY|Attribute::NO_MODIFICATION|Attribute::COMMAND_CANDIDATE))return false;
+  if((ascii&&!request.config().enable_rekey_lexicon())||
+     top.key!=reading)return std::nullopt;
   for(const auto& rule:request.config().rekey_typo_rules())
-    if(!rule.typed().empty()&&request.key().find(rule.typed())!=request.key().npos)return false;
+    if(!rule.typed().empty()&&request.key().find(rule.typed())!=request.key().npos)return std::nullopt;
   for(ConstChar32Iterator it(top.value);!it.Done();it.Next()){
     const auto cp=it.Get();
     if((cp>=0x41&&cp<=0x5a)||(cp>=0x61&&cp<=0x7a)||(cp>=0x30&&cp<=0x39)||
        (cp>=0xff10&&cp<=0xff19)||cp==0x20)continue;
     const auto script=Util::GetScriptType(cp);
-    if(script!=Util::HIRAGANA&&script!=Util::KATAKANA&&script!=Util::KANJI)return false;
+    if(script!=Util::HIRAGANA&&script!=Util::KATAKANA&&script!=Util::KANJI)return std::nullopt;
   }
   size_t ka=0,va=0;
   std::vector<rekey_tools::InlineNativeUnit> units;
   for(auto encoded:top.inner_segment_boundary){
     const auto len=converter::DecodeLengths(encoded);
     if(!len.key_len||!len.value_len||len.content_key_len>len.key_len||len.content_value_len>len.value_len||
-       ka+len.key_len>top.key.size()||va+len.value_len>top.value.size())return false;
+       ka+len.key_len>top.key.size()||va+len.value_len>top.value.size())return std::nullopt;
     const auto k=std::string_view(top.key).substr(ka,len.key_len),v=std::string_view(top.value).substr(va,len.value_len);
     auto ck=k.substr(0,len.content_key_len),cv=v.substr(0,len.content_value_len);
     if(!Util::IsValidUtf8(k)||!Util::IsValidUtf8(v)||ck.empty()!=cv.empty()||
-       (!ck.empty()&&!Util::IsValidUtf8(ck))||(!cv.empty()&&!Util::IsValidUtf8(cv)))return false;
-    if(ck.empty()){if(k!=v)return false;ck=k;cv=v;}
+       (!ck.empty()&&!Util::IsValidUtf8(ck))||(!cv.empty()&&!Util::IsValidUtf8(cv)))return std::nullopt;
+    if(ck.empty()){if(k!=v)return std::nullopt;ck=k;cv=v;}
     units.push_back({k,v,ck,cv});ka+=len.key_len;va+=len.value_len;
   }
-  if(ka!=top.key.size()||va!=top.value.size())return false;
+  if(ka!=top.key.size()||va!=top.value.size())return std::nullopt;
   const auto lookup=[](std::string_view k,std::string_view v){
     if(!rekey_tools::InlineNativeHasTechnicalAscii(v))return false;
     for(const auto& term:rekey::FindTerms(k))
       if((term.domain==rekey::kIT||term.domain==rekey::kWeb)&&term.text==v)return true;
     return false;
   };
-  auto mixed=rekey_tools::MixedCollapsedGrammarWitness(request.key(),top.value,units,lookup,
+  for(const auto& unit:units){
+    if(!rekey_tools::InlineKanaReading(unit.key,3)||unit.content_key.empty()||unit.content_value.empty()||
+       !unit.key.starts_with(unit.content_key)||!unit.value.starts_with(unit.content_value))return std::nullopt;
+    if(rekey_tools::InlineNativeHasTechnicalAscii(unit.value)&&
+       !rekey_tools::KnownTechnicalNativeUnit(unit,lookup))return std::nullopt;
+  }
+  *safe=true;
+  if((!ascii&&!digits)||units.size()<3)return std::nullopt;
+  auto mixed=rekey_tools::MixedCollapsedGrammarWitness(reading,top.value,units,lookup,
       request.config().enable_rekey_lexicon());
   const bool allow_raw_grammar=mixed.has_value();
-  if(!mixed)mixed=rekey_tools::UnpunctuatedMixedSuffix(request.key(),top.value,units,lookup,
+  if(!mixed)mixed=rekey_tools::UnpunctuatedMixedSuffix(reading,top.value,units,lookup,
       request.config().enable_rekey_lexicon());
-  if(!mixed)return false;
-  auto repair=RepairCollapsedTop(top,request.key(),dictionary,pos,request.options(),*mixed,allow_raw_grammar);
-  if(!repair||repair->kind!=rekey::Kind::kReading||repair->value==top.value)return false;
-  for(const auto& c:segment->candidates())if(c->value==repair->value)return false;
-  const auto lid=top.lid,rid=top.rid;const auto cost=top.cost;
+  if(!mixed)return std::nullopt;
+  auto repair=RepairCollapsedTop(top,reading,dictionary,pos,request.options(),*mixed,allow_raw_grammar);
+  if(!repair||repair->kind!=rekey::Kind::kReading||repair->value==top.value)return std::nullopt;
+  const auto span=rekey::MixedCorrectionSpan(reading,top.value,repair->value,outer,mixed->second);
+  if(!span)return std::nullopt;
+  return MixedCorrectionPlan{begin+span->start,outer.size()-span->start,
+      std::string(reading.substr(span->key_offset)),repair->value.substr(span->value_offset)};
+}
+
+bool InsertMixedCorrection(Segments* segments,MixedCorrectionPlan plan){
+  auto* segment=segments->mutable_conversion_segment(plan.start);
+  for(const auto& c:segment->candidates())
+    if(c->value==plan.value&&c->effective_converted_segment_count()==plan.count)return false;
+  const auto lid=segment->candidate(0).lid,rid=segment->candidate(0).rid;
+  const int cost=segment->candidate(0).cost;
   auto* candidate=segment->insert_candidate(1);if(!candidate)return false;
   candidate->lid=lid;candidate->rid=rid;candidate->cost=cost;
-  candidate->key=candidate->content_key=std::string(request.key());
-  candidate->value=candidate->content_value=std::move(repair->value);
-  candidate->category=converter::Candidate::OTHER;candidate->converted_segment_count=1;
+  candidate->key=candidate->content_key=std::move(plan.key);
+  candidate->value=candidate->content_value=std::move(plan.value);
+  candidate->category=converter::Candidate::OTHER;candidate->converted_segment_count=static_cast<uint32_t>(plan.count);
   candidate->ranking_constraints|=converter::RankingConstraint::NO_TOP;
-  // Keep the complete raw mixed candidate available only by explicit
-  // selection, never a reversible live auto-edit over a mixed prefix.
   candidate->attributes|=Attribute::NO_LEARNING|Attribute::NO_VARIANTS_EXPANSION|Attribute::NO_EXTRA_DESCRIPTION;
   candidate->description="Rekey 読み補正";
   return true;
+}
+bool TryMixedCollapsedCorrection(const ConversionRequest& request,Segments* segments,
+    const DictionaryInterface& dictionary,dictionary::PosMatcher pos) {
+  if(request.request_type()!=ConversionRequest::CONVERSION||
+     !rekey::Policy(request.config()).aggressive_candidates()||
+     request.request().rekey_app_style()==2||segments->conversion_segments_size()==0||
+     segments->conversion_segments_size()>rekey::kLongClauseUnits)return false;
+  bool has_mixed=false;
+  for(size_t i=0;i<segments->conversion_segments_size();++i){
+    const auto& part=segments->conversion_segment(i);
+    if(part.candidates_size()&&(rekey_tools::InlineNativeHasTechnicalAscii(part.candidate(0).value)||
+       rekey_tools::InlineNativeHasDigits(part.candidate(0).value))){has_mixed=true;break;}
+  }
+  if(!has_mixed)return false;
+  // Personal rules take precedence: never route a witnessed user rule
+  // through the system mixed-clause lane.
+  for(const auto& rule:request.config().rekey_typo_rules())
+    if(!rule.typed().empty()&&request.key().find(rule.typed())!=request.key().npos)return false;
+  std::vector<rekey::NativeClauseUnit> outer;
+  std::string reading,native;
+  bool mark=false;
+  for(size_t i=0;i<segments->conversion_segments_size();++i){
+    const auto& part=segments->conversion_segment(i);
+    if(part.segment_type()!=Segment::FREE||part.candidates_size()==0||
+       part.candidate(0).key!=part.key())return false;
+    const auto& top=part.candidate(0);const bool witnessed_mark=TerminalMark(part,pos,true);
+    mark|=witnessed_mark;
+    outer.push_back({top.key,top.value,0,witnessed_mark});
+    reading+=top.key;native+=top.value;
+    if(reading.size()>rekey::kLongClauseReadingBytes||native.size()>rekey::kLongClauseSurfaceBytes)return false;
+  }
+  if(reading!=request.key())return false;
+  if(!mark){
+    bool safe=false;
+    auto plan=FindMixedCollapsedCorrection(request,*segments,reading,0,outer.size(),dictionary,pos,&safe);
+    return plan&&InsertMixedCorrection(segments,std::move(*plan));
+  }
+  const auto ranges=rekey::PunctuatedMixedRanges(reading,native,outer);
+  if(!ranges)return false;
+  std::vector<MixedCorrectionPlan> plans;
+  // Validate all ranges before inserting any alternative. Each independently
+  // proven correction remains in its own clause; punctuation and later
+  // conversions stay separate. No automatic top promotion/live edit.
+  for(const auto& range:*ranges){
+    bool safe=false;
+    auto plan=FindMixedCollapsedCorrection(request,*segments,
+       std::string_view(reading).substr(range.key_begin,range.key_end-range.key_begin),
+       range.begin,range.end,dictionary,pos,&safe);
+    if(!safe)return false;
+    if(plan)plans.push_back(std::move(*plan));
+  }
+  bool modified=false;
+  for(auto& plan:plans)modified=InsertMixedCorrection(segments,std::move(plan))||modified;
+  return modified;
 }
 
 }  // namespace
@@ -890,7 +1007,7 @@ bool RekeyCorrectionRewriter::Rewrite(const ConversionRequest& request,
       request.key().size()>rekey::kShortClauseReadingBytes;
   if(extended&&!aggressive)return false;
   if(!extended&&predict&&policy.aggressive_candidates()&&TryMixedNativePrediction(request,segments,dictionary_,pos_))return true;
-  if(!extended&&aggressive&&TryMixedCollapsedCorrection(request,segments,dictionary_,pos_))return true;
+  if(aggressive&&TryMixedCollapsedCorrection(request,segments,dictionary_,pos_))return true;
   const size_t full_last = segments->conversion_segments_size() - 1;
   // The earlier punctuation path only supports terminal marks. A separate
   // self-contained branch handles one complete clause anywhere in a
