@@ -15,6 +15,7 @@
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
 #include "rewriter/rekey_work_suggestions.h"
+#include "rewriter/rekey_tools.h"
 #include "testing/gunit.h"
 
 namespace mozc {
@@ -1290,6 +1291,311 @@ TEST(RekeyWorkTest, StorageHeadroomArithmeticGrid) {
         const auto want=std::to_string(threshold)+"%"+(remaining>0?"まであと"+std::to_string(remaining)+"GB":"到達済み");
         EXPECT_EQ(r.items[0].value,want)<<key;
       }
+}
+
+
+TEST(RekeyWorkTest, ExplicitIPv4RangeMembershipAndOverlap) {
+  auto r=Suggest("192.168.1.10から192.168.1.30をCIDR",kDec,{});
+  ASSERT_EQ(r.items.size(),1);
+  EXPECT_EQ(r.items[0].value,"192.168.1.10/31, 192.168.1.12/30, 192.168.1.16/29, 192.168.1.24/30, 192.168.1.28/31, 192.168.1.30/32");
+  EXPECT_EQ(r.items[0].description,"6 CIDR・21アドレス・両端含む");
+  r=Suggest("０．０．０．０〜２５５．２５５．２５５．２５５をＣＩＤＲ",kDec,{});
+  ASSERT_EQ(r.items.size(),1);
+  EXPECT_EQ(r.items[0].value,"0.0.0.0/0");
+  EXPECT_EQ(r.items[0].description,"1 CIDR・4294967296アドレス・両端含む");
+  r=Suggest("255.255.255.255から255.255.255.255をcidr",kDec,{});
+  ASSERT_EQ(r.items.size(),1);EXPECT_EQ(r.items[0].value,"255.255.255.255/32");
+  struct C {const char* key;const char* value;};
+  for(const auto& c:{
+    C{"192.168.1.25が192.168.1.17/24に含まれるか","範囲内：192.168.1.0/24"},
+    C{"192.168.2.1が192.168.1.0/24の範囲内か","範囲外：192.168.1.0/24"},
+    C{"192.168.1.0が192.168.1.0/24にふくまれるか","範囲内（ネットワークアドレス）：192.168.1.0/24"},
+    C{"192.168.1.255が192.168.1.0/24に含まれるか","範囲内（ブロードキャスト）：192.168.1.0/24"},
+    C{"192.168.1.255が192.168.1.254/31に含まれるか","範囲内：192.168.1.254/31"},
+    C{"255.255.255.255が255.255.255.255/32に含まれるか","範囲内：255.255.255.255/32"},
+    C{"192.168.1.0/24と192.168.1.129/25の重複","重複あり：192.168.1.128/25"},
+    C{"192.168.1.0/25と192.168.1.128/25のちょうふく","重複なし"},
+    C{"192.168.1.129/25と192.168.1.0/24の重複","重複あり：192.168.1.128/25"},
+    C{"0.0.0.0/0と255.255.255.255/32の重複","重複あり：255.255.255.255/32"},
+    C{"10.0.0.0/24と10.0.0.0/24の重複","重複あり：10.0.0.0/24"}}){
+      const auto result=Suggest(c.key,kDec,{});
+      ASSERT_EQ(result.items.size(),1)<<c.key;
+      EXPECT_EQ(result.items[0].value,c.value)<<c.key;
+  }
+  for(const auto* bad:{"192.168.1.30から192.168.1.10をCIDR","192.168.1.010から192.168.1.30をCIDR",
+    "192.168.1.256から192.168.2.1をCIDR","192.168.1.10から30をCIDR","192.168.1.10から192.168.1.30",
+    "192.168.1.10から192.168.1.30をCIDR=","192.168.1.10が192.168.1.0/33に含まれるか",
+    "192.168.1.10が192.168.1.0/024に含まれるか","192.168.1.1:80が192.168.1.0/24に含まれるか",
+    "192.168.1.0/24と192.168.2.0/24の重複です","192.168.1.0/24と192.168.2.0の重複"}){
+    EXPECT_TRUE(Suggest(bad,kDec,{}).items.empty())<<bad;
+  }
+  Settings p;p.technical=false;
+  EXPECT_TRUE(Suggest("192.168.1.10から192.168.1.30をCIDR",kDec,p).items.empty());
+}
+
+TEST(RekeyWorkTest, IPv4MinimalBlockCoverGrid) {
+  using namespace mozc::rekey_tools;
+  const uint64_t bases[]={0,0x0A000000,0xC0A8FF00,0xFFFFFF00};
+  for(uint64_t base:bases)for(uint64_t start=0;start<256;start+=3)
+    for(uint64_t count:{1ull,2ull,3ull,7ull,16ull,31ull,127ull,256ull}){
+      const uint64_t lo=base+start,hi=std::min<uint64_t>(0xFFFFFFFFull,lo+count-1);
+      const std::string key=IPv4Text(static_cast<uint32_t>(lo))+"から"+
+        IPv4Text(static_cast<uint32_t>(hi))+"をCIDR";
+      const auto result=Suggest(key,kDec,{});
+      ASSERT_EQ(result.items.size(),1)<<key;
+      std::string_view list=result.items[0].value;
+      uint64_t cursor=lo,previous_start=0,previous_length=0;
+      while(!list.empty()){
+        const auto separator=list.find(", ");
+        const auto block=list.substr(0,separator);
+        const auto slash=block.find('/');
+        ASSERT_NE(slash,block.npos);
+        const auto first=ParseIPv4(block.substr(0,slash));
+        const auto p=UnsignedDecimal(block.substr(slash+1),32);
+        ASSERT_TRUE(first&&p);
+        const uint64_t length=uint64_t{1}<<(32-*p);
+        EXPECT_EQ(uint64_t(*first),cursor)<<key;
+        EXPECT_EQ(uint64_t(*first)%length,0u)<<key;
+        EXPECT_LE(cursor+length-1,hi)<<key;
+        // Two aligned adjacent siblings would be mergeable, hence not minimal.
+        if(previous_length==length)EXPECT_NE(previous_start%(2*length),0u)<<key;
+        previous_start=cursor;previous_length=length;cursor+=length;
+        if(separator==list.npos)break;
+        list.remove_prefix(separator+2);
+      }
+      EXPECT_EQ(cursor,hi+1)<<key;
+    }
+}
+
+TEST(RekeyWorkTest, ExplicitDailyAndBusinessCadenceWithSharedClock) {
+  struct Row {const char* key;const char* want;};
+  Settings p;p.holidays="2027-01-15,2027-01-21";
+  for(const auto& x:{
+    Row{"2027年1月12日から3営業日ごと4回各15時",
+        "2027年1月12日(火)、2027年1月18日(月)、2027年1月22日(金)、2027年1月27日(水) 各15:00"},
+    Row{"2027年1月14日から毎営業日4回",
+        "2027年1月14日(木)、2027年1月18日(月)、2027年1月19日(火)、2027年1月20日(水)"},
+    Row{"2028年2月28日から毎日3回",
+        "2028年2月28日(月)、2028年2月29日(火)、2028年3月1日(水)"},
+    Row{"2026年12月30日から2日ごと3回各午前9時半",
+        "2026年12月30日(水)、2027年1月1日(金)、2027年1月3日(日) 各9:30"},
+    Row{"2027年1月12日から隔週3回、各15:30",
+        "2027年1月12日(火)、2027年1月26日(火)、2027年2月9日(火) 各15:30"},
+    Row{"２０２７ねん１がつ１２にちから２にちごと３かいかく１５じ",
+        "2027年1月12日(火)、2027年1月14日(木)、2027年1月16日(土) 各15:00"}}) {
+    const auto r=Suggest(x.key,kDec,p);
+    ASSERT_EQ(r.items.size(),1)<<x.key;
+    EXPECT_EQ(r.items.front().value,x.want)<<x.key;
+  }
+  const auto r=Suggest("1月12日から3営業日ごと4回各15時",kDec,p);
+  ASSERT_EQ(r.items.size(),2);
+  EXPECT_EQ(r.items[0].description,"2027年・来年・3営業日ごと4回・土日と指定休日除外");
+  EXPECT_EQ(r.items[1].description,"2026年・今年・3営業日ごと4回・土日と指定休日除外");
+  for(const auto* bad:{"2027年1月15日から毎営業日3回",
+    "2027年1月16日から毎営業日3回","2027年1月12日から毎日1回",
+    "2027年1月12日から毎日9回","2027年1月12日から0日ごと3回",
+    "2027年1月12日から367日ごと3回","2027年1月12日から毎日3回各25時",
+    "2027年1月12日から毎日3回15時","2027年1月12日から毎日3回各",
+    "9999年12月30日から毎日3回","2027年2月29日から毎日3回",
+    "2027年1月12日から毎日3回各15時です"}) {
+    EXPECT_TRUE(Suggest(bad,kDec,p).items.empty())<<bad;
+  }
+  Settings off=p;off.times=false;
+  EXPECT_TRUE(Suggest("2027年1月12日から毎日3回各15時",kDec,off).items.empty());
+  EXPECT_FALSE(Suggest("2027年1月12日から毎日3回",kDec,off).items.empty());
+  off=p;off.dates=false;
+  EXPECT_TRUE(Suggest("2027年1月12日から毎日3回",kDec,off).items.empty());
+  p.holidays="not-a-date";
+  EXPECT_TRUE(Suggest("2027年1月12日から毎営業日3回",kDec,p).items.empty());
+  EXPECT_FALSE(Suggest("2027年1月12日から毎日3回",kDec,p).items.empty());
+}
+
+TEST(RekeyWorkTest, RepeatedCalendarAndBusinessIntervalsGrid) {
+  using namespace std::chrono;
+  Settings p;p.holidays="2027-01-15,2027-01-21";
+  for(unsigned d=1;d<=31;++d)for(unsigned step=1;step<=9;++step)
+    for(unsigned count=2;count<=8;++count)for(bool business:{false,true}){
+      auto date=sys_days(year(2027)/1/d);
+      const auto work=[](sys_days day){
+        return weekday(day).iso_encoding()<=5&&day!=sys_days(year(2027)/1/15)&&
+          day!=sys_days(year(2027)/1/21);
+      };
+      const std::string key="2027年1月"+std::to_string(d)+"日から"+std::to_string(step)+
+        (business?"営業日ごと":"日ごと")+std::to_string(count)+"回";
+      const auto result=Suggest(key,kDec,p);
+      if(business&&!work(date)){EXPECT_TRUE(result.items.empty())<<key;continue;}
+      ASSERT_EQ(result.items.size(),1)<<key;
+      std::string want;
+      for(unsigned i=0;i<count;++i){
+        if(i){
+          want+="、";
+          unsigned left=step;
+          while(left){date+=days(1);if(!business||work(date))--left;}
+        }
+        const auto ymd=year_month_day(date);
+        const char* jp[]={"日","月","火","水","木","金","土"};
+        want+=std::to_string(int(ymd.year()))+"年"+std::to_string(unsigned(ymd.month()))+
+          "月"+std::to_string(unsigned(ymd.day()))+"日("+jp[weekday(date).c_encoding()]+")";
+      }
+      EXPECT_EQ(result.items[0].value,want)<<key;
+    }
+}
+
+TEST(RekeyWorkTest, ExplicitIntegerAllocationAndCapacityGap) {
+  struct Row {const char* key;const char* first;const char* second;};
+  for(const auto& x:{
+    Row{"83台を3日に均等配分","28台×2日、27台×1日","27台～28台/日"},
+    Row{"90だいを3えいぎょうびにきんとうはいぶん","30台×3営業日","30台/営業日"},
+    Row{"83台を20台ずつに分割","5回（20台×4回、3台×1回）","5回"},
+    Row{"10件を20件ずつ分割","1回（10件×1回）","1回"},
+    Row{"８３台を３日で２０台ずつ","最大60台（23台不足）","最低5日"},
+    Row{"83台を5日で各20台ずつ","最大100台（17台余裕）",nullptr},
+    Row{"90台を3日で30台ずつ","最大90台（過不足なし）",nullptr},
+    Row{"2件を5班に均等配分","1件×2班、0件×3班","0件～1件/班"},
+    Row{"12個を3拠点に均等分割","4個×3拠点","4個/拠点"},
+    Row{"999999999件を999999999日で999999999件ずつ","最大999,999,998,000,000,001件（999,999,997,000,000,002件余裕）",nullptr}
+  }){
+    const auto r=Suggest(x.key,kDec,{});
+    ASSERT_EQ(r.items.size(),x.second?2u:1u)<<x.key;
+    EXPECT_EQ(r.items[0].value,x.first)<<x.key;
+    if(x.second)EXPECT_EQ(r.items[1].value,x.second)<<x.key;
+  }
+  for(auto bad:{"0台を3日に均等配分","83台を0日に均等配分",
+    "083台を3日に均等配分","83台を03日に均等配分","83台を3日に均等",
+    "83台を20件ずつ分割","83台を20台ずつ","83台を3日で0台ずつ",
+    "83台を3日で20件ずつ","83台を3日で20台ずつ予定","83台を3日に均等配分="}){
+    EXPECT_TRUE(Suggest(bad,kDec,{}).items.empty())<<bad;
+  }
+  Settings off;off.counts=false;
+  EXPECT_TRUE(Suggest("83台を3日に均等配分",kDec,off).items.empty());
+  EXPECT_TRUE(Suggest("83台を20台ずつに分割",kDec,off).items.empty());
+  EXPECT_TRUE(Suggest("83台を3日で20台ずつ",kDec,off).items.empty());
+}
+TEST(RekeyWorkTest, IntegerAllocationAndBatchGrid) {
+  for(unsigned total=1;total<=100;++total)for(unsigned n=1;n<=12;++n){
+    const std::string head=std::to_string(total)+"台を"+std::to_string(n);
+    const auto balance=Suggest(head+"日に均等配分",kDec,{});
+    const unsigned q=total/n,r=total%n;
+    const std::string want=(r?std::to_string(q+1)+"台×"+std::to_string(r)+"日、":"")+
+      std::to_string(q)+"台×"+std::to_string(n-r)+"日";
+    ASSERT_EQ(balance.items.size(),2u)<<head;
+    EXPECT_EQ(balance.items[0].value,want)<<head;
+    const auto batches=Suggest(head+"台ずつ分割",kDec,{});
+    ASSERT_EQ(batches.items.size(),2u)<<head;
+    EXPECT_EQ(batches.items[1].value,std::to_string(q+(r!=0))+"回")<<head;
+    for(unsigned per=1;per<=4;++per){
+      const auto capacity=Suggest(head+"日で"+std::to_string(per)+"台ずつ",kDec,{});
+      const unsigned max=n*per;
+      ASSERT_EQ(capacity.items.size(),max<total?2u:1u)<<head;
+      const std::string desc=max<total?std::to_string(total-max)+"台不足":
+          max>total?std::to_string(max-total)+"台余裕":"過不足なし";
+      EXPECT_EQ(capacity.items[0].value,"最大"+std::to_string(max)+"台（"+desc+"）")<<head;
+      if(max<total)EXPECT_EQ(capacity.items[1].value,"最低"+std::to_string((total+per-1)/per)+"日")<<head;
+    }
+  }
+}
+
+TEST(RekeyWorkTest, ExplicitMonthlyDeadlineAndBusinessBoundaries) {
+  Settings p;p.holidays="2027-01-29,2027-02-01,2027-03-31";
+  struct Row {const char* key;const char* value;};
+  for(const auto& x:{
+    Row{"2027年1月から毎月最終営業日3回各15時",
+        "2027年1月28日(木)、2027年2月26日(金)、2027年3月30日(火) 各15:00"},
+    Row{"2027年1月から毎月第1営業日3回","2027年1月1日(金)、2027年2月2日(火)、2027年3月1日(月)"},
+    Row{"2027年1月から毎月末3回","2027年1月31日(日)、2027年2月28日(日)、2027年3月31日(水)"},
+    Row{"2028年1月から毎月末3回","2028年1月31日(月)、2028年2月29日(火)、2028年3月31日(金)"},
+    Row{"2026年12月から毎月25日3回各9時半","2026年12月25日(金)、2027年1月25日(月)、2027年2月25日(木) 各9:30"},
+    Row{"２０２７ねん１がつからまいつき１５にち２かい","2027年1月15日(金)、2027年2月15日(月)"}}){
+    const auto got=Suggest(x.key,kDec,p);
+    ASSERT_EQ(got.items.size(),1u)<<x.key;
+    EXPECT_EQ(got.items[0].value,x.value)<<x.key;
+  }
+  const auto result=Suggest("1月から毎月末3回",kDec,{});
+  ASSERT_EQ(result.items.size(),2u);
+  EXPECT_EQ(result.items[0].description,"2027年・来年・毎月末3回");
+  EXPECT_EQ(result.items[1].description,"2026年・今年・毎月末3回");
+  for(auto bad:{"2027年1月から毎月31日3回","2027年1月から毎月30日2回",
+    "2027年1月から毎月末1回","2027年1月から毎月末13回",
+    "2027年13月から毎月末2回","9999年12月から毎月末2回",
+    "2027年1月から毎月末3回15時","2027年1月から毎月末3回各25時",
+    "2027年1月から毎月末3回各15時です","2027年1月から毎月末"}){
+    EXPECT_TRUE(Suggest(bad,kDec,p).items.empty())<<bad;
+  }
+  Settings off=p;off.times=false;
+  EXPECT_TRUE(Suggest("2027年1月から毎月末3回各15時",kDec,off).items.empty());
+  EXPECT_FALSE(Suggest("2027年1月から毎月末3回",kDec,off).items.empty());
+  off=p;off.dates=false;
+  EXPECT_TRUE(Suggest("2027年1月から毎月末3回",kDec,off).items.empty());
+  p.holidays="bad";
+  EXPECT_TRUE(Suggest("2027年1月から毎月最終営業日3回",kDec,p).items.empty());
+  EXPECT_FALSE(Suggest("2027年1月から毎月末3回",kDec,p).items.empty());
+}
+TEST(RekeyWorkTest, MonthlyDeadlineGregorianGrid) {
+  using namespace std::chrono;
+  const char* jp[]={"日","月","火","水","木","金","土"};
+  for(int y:{2024,2026,2027,2028,2099,2100})for(unsigned m=1;m<=12;++m)
+    for(unsigned n:{2u,3u,6u,12u})for(unsigned mode=0;mode<4;++mode){
+      const char* names[]={"末","最終営業日","第1営業日","25日"};
+      const auto key=std::to_string(y)+"年"+std::to_string(m)+"月から毎月"+names[mode]+std::to_string(n)+"回";
+      const auto got=Suggest(key,kDec,{});
+      ASSERT_EQ(got.items.size(),1u)<<key;
+      std::string want;
+      for(unsigned i=0;i<n;++i){
+        const auto ym=year(y)/month(m)+months(i);
+        sys_days d=mode==2?sys_days(ym/1):mode==3?sys_days(ym/25):sys_days(ym/last);
+        if(mode==1||mode==2)while(weekday(d).iso_encoding()>5)d+=days(mode==1?-1:1);
+        const year_month_day md(d);
+        if(i)want+="、";
+        want+=std::to_string(int(md.year()))+"年"+std::to_string(unsigned(md.month()))+
+          "月"+std::to_string(unsigned(md.day()))+"日("+jp[weekday(d).c_encoding()]+")";
+      }
+      EXPECT_EQ(got.items[0].value,want)<<key;
+    }
+}
+
+TEST(RekeyWorkTest, WeightedProgressAndPercentagePointDifferences) {
+  struct Row{const char* key;const char* want;};
+  for(const auto& x:{
+    Row{"50/60台と30/40台の合計","80台／100台（80%）"},
+    Row{"60台中50台と40台中30台の比較","-8.3ポイント"},
+    Row{"0/10件と10/10件の差","+100ポイント"},
+    Row{"10/10件から0/10件の比較","-100ポイント"},
+    Row{"0/20台、3/4台、2/3台の合計","5台／27台（18.5%）"},
+    Row{"10台中0台と10台中10台の合計","10台／20台（50%）"},
+    Row{"1/3台と2/6台の比較","差なし"},
+    Row{"1/999999998件と1/999999999件の差","-0.1ポイント未満"},
+    Row{"999999999/999999999件と999999999/999999999件の合計","1999999998件／1999999998件（100%）"},
+    Row{"５０／６０だいと３０／４０だいのごうけい","80台／100台（80%）"}}){
+    const auto got=Suggest(x.key,kDec,{});
+    ASSERT_EQ(got.items.size(),2u)<<x.key;
+    EXPECT_EQ(got.items[0].value,x.want)<<x.key;
+  }
+  for(auto bad:{"1/0台と2/3台の合計","2/1台と2/3台の合計",
+    "1/3台と2/3件の合計","01/3台と2/3台の合計","1/03台と2/3台の合計",
+    "3台中01台と3台中2台の合計","1/3台と2/3台","1/3台の合計",
+    "1/3台と2/3台と1/3台の比較","1/3台と2/3台の比較です","1/3台と2/3台の合計="}){
+    EXPECT_TRUE(Suggest(bad,kDec,{}).items.empty())<<bad;
+  }
+  Settings off;off.counts=false;
+  EXPECT_TRUE(Suggest("50/60台と30/40台の合計",kDec,off).items.empty());
+}
+TEST(RekeyWorkTest, WeightedProgressDifferenceGrid) {
+  for(unsigned at=1;at<=12;++at)for(unsigned bt=1;bt<=12;++bt)
+    for(unsigned a=0;a<=at;++a)for(unsigned b=0;b<=bt;++b){
+      const std::string key=std::to_string(a)+"/"+std::to_string(at)+"台と"+std::to_string(b)+"/"+std::to_string(bt)+"台";
+      const auto sum=Suggest(key+"の合計",kDec,{});
+      ASSERT_EQ(sum.items.size(),2u)<<key;
+      EXPECT_FALSE(sum.items[0].value.empty());
+      EXPECT_EQ(sum.items[1].value,"残り"+std::to_string(at+bt-a-b)+"台")<<key;
+      const auto cmp=Suggest(key+"の比較",kDec,{});
+      ASSERT_EQ(cmp.items.size(),2u)<<key;
+      const int diff=int(b*at)-int(a*bt);
+      const unsigned d=at*bt,n=unsigned(std::abs(diff));
+      const unsigned tenths=(n*1000+d/2)/d;
+      const std::string label=diff==0?"差なし":(diff>0?"+":"-")+
+        (tenths?std::to_string(tenths/10)+(tenths%10?"."+std::to_string(tenths%10):"")+"ポイント":"0.1ポイント未満");
+      EXPECT_EQ(cmp.items[0].value,label)<<key;
+    }
 }
 
 }  // namespace

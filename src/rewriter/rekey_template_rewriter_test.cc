@@ -4264,5 +4264,81 @@ TEST(RekeyToolsTest, MeetingDecisionContinuationsKeepPriorClauseAndConvertedTerm
   EXPECT_TRUE(c.values().empty());
 }
 
+TEST(RekeyToolsTest, ExplicitOperationalFeasibilityAndConstraints) {
+  using namespace mozc::rekey_tools;
+  struct C {std::string key,value,tail;std::vector<std::string> expected;};
+  const std::vector<C> cases={
+    {"ふくげんする","復元する","ことができま",{"ことができます。","ことができません。","ことができました。"}},
+    {"ふくげんする","復元する","ことができませ",{"ことができません。"}},
+    {"ふくげんする","復元する","ことができませんで",{"ことができませんでした。"}},
+    {"さぎょうする","作業する","ことができるかど",{"ことができるかどうか"}},
+    {"へんこうする","変更する","ことができるでしょ",{"ことができるでしょうか。"}},
+    {"へんこうする","変更する","ことがかのうでしょ",{"ことが可能でしょうか。"}},
+    {"せつぞくする","接続する","ことがかのうで",{"ことが可能です。","ことが可能でした。"}},
+    {"せつぞくする","接続する","ことはかのうでしょ",{"ことは可能でしょうか。"}},
+    {"ふくげんする","復元する","ことがこんなんで",{"ことが困難です。","ことが困難でした。"}},
+    {"たいおうする","対応する","ことはこんなんで",{"ことは困難です。"}},
+    {"さいきどうする","再起動する","ひつようはありませ",{"必要はありません。"}},
+    {"さいきどうする","再起動する","ひつようがなくなりま",{"必要がなくなります。","必要がなくなりました。"}},
+    {"こうしんする","更新する","ことをすいしょ",{"ことを推奨"}},
+    {"こうしんする","更新する","ことをすいしょうしま",{"ことを推奨します。","ことを推奨しました。"}},
+    {"さくじょする","削除する","ことをきんししま",{"ことを禁止します。","ことを禁止しました。"}},
+    {"さくじょする","削除する","ことはきんしされてい",{"ことは禁止されています。"}},
+    {"せつぞくする","接続する","ことはみとめられてい",{"ことは認められています。","ことは認められていません。"}},
+    {"せつぞくする","接続する","ことはみとめられていませ",{"ことは認められていません。"}}
+  };
+  for(const auto& c:cases){
+    const auto key=c.key+c.tail,value=c.value+c.tail;
+    InlinePhraseCollector offer(key);
+    OfferClauseContinuations(key,value,c.key,c.value,true,false,false,false,false,&offer);
+    std::vector<std::string> expected;
+    for(const auto& e:c.expected)expected.push_back(c.value+e);
+    EXPECT_EQ(offer.values(),expected)<<key;
+    for(size_t i=0;i<offer.values().size();++i){
+      EXPECT_TRUE(offer.readings()[i].starts_with(key));
+      EXPECT_TRUE(offer.values()[i].starts_with(c.value));
+    }
+    InlinePhraseCollector no(key);
+    OfferClauseContinuations(key,value,c.key,c.value,false,false,false,false,false,&no);
+    EXPECT_TRUE(no.values().empty())<<key;
+    InlinePhraseCollector altered(key);
+    OfferClauseContinuations(key,"別"+value,c.key,c.value,true,false,false,false,false,&altered);
+    EXPECT_TRUE(altered.values().empty())<<key;
+  }
+  for(const auto* tail:{"こと","ことが","ことを","ことができ","ことができません","ことがかのうです",
+        "ことをきんししました","ひつようはありません","ことはみとめられていません"}){
+    const std::string key="ふくげんする"+std::string(tail),value="復元する"+std::string(tail);
+    InlinePhraseCollector c(key);
+    OfferClauseContinuations(key,value,"ふくげんする","復元する",true,false,false,false,false,&c);
+    EXPECT_TRUE(c.values().empty())<<key;
+  }
+  InlinePhraseCollector not_adjective("おそいことができま");
+  OfferClauseContinuations("おそいことができま","遅いことができま","おそい","遅い",false,true,false,false,false,&not_adjective);
+  EXPECT_TRUE(not_adjective.values().empty());
+  InlinePhraseCollector past("おくったことができま");
+  OfferClauseContinuations("おくったことができま","送ったことができま","おくっ","送っ",false,false,true,true,false,&past);
+  EXPECT_TRUE(past.values().empty());
+  InlinePhraseCollector neg("ていししないことをすいしょうしま");
+  OfferPredicateContinuations("ていししないことをすいしょうしま","停止しないことをすいしょうしま","ていしし","停止し",false,true,&neg);
+  EXPECT_EQ(neg.values(),(std::vector<std::string>{"停止しないことを推奨します。","停止しないことを推奨しました。"}));
+}
+TEST(RekeyToolsTest, OperationalConstraintsKeepPriorClauseAndNativeConvertedTail) {
+  using namespace mozc::rekey_tools;
+  PredicateProfile p;p.terminal=true;
+  const std::string key="かくにんしてからへんこうすることがかのうでしょ";
+  InlinePhraseCollector a(key);
+  OfferWitnessedInnerPredicate(key,"確認してから変更することがかのうでしょ",
+    "かくにんしてから","確認してから","へんこうする","変更する","ことがかのうでしょ",p,IStemVoicing::kUnknown,&a);
+  EXPECT_EQ(a.values(),(std::vector<std::string>{"確認してから変更することが可能でしょうか。"}));
+  InlinePhraseCollector b(key);
+  OfferPreservedConvertedPredicate(key,"確認してから変更することが可能でしょ","かくにんしてから",
+    "確認してから","へんこうする","変更する",p,IStemVoicing::kUnknown,&b);
+  EXPECT_EQ(b.values(),(std::vector<std::string>{"確認してから変更することが可能でしょうか。"}));
+  InlinePhraseCollector altered(key);
+  OfferPreservedConvertedPredicate(key,"確認してから変更することが不可能でしょ","かくにんしてから",
+    "確認してから","へんこうする","変更する",p,IStemVoicing::kUnknown,&altered);
+  EXPECT_TRUE(altered.values().empty());
+}
+
 }  // namespace
 }  // namespace mozc

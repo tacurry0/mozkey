@@ -199,6 +199,9 @@ void DateExpression(string_view s, year_month_day today, Result& out) {
   }
 }
 
+string TimeText(unsigned minutes);
+std::optional<unsigned> WallTime(string_view s);
+
 // A written date anchors a deadline or bounded repeated schedule. A count
 // is explicit; no holiday guessing, prose completion or recurring action.
 void AnchoredDateExpression(string_view s, year_month_day today,
@@ -209,37 +212,85 @@ void AnchoredDateExpression(string_view s, year_month_day today,
   if (!from && !Take(s, {"の"})) return;
   if (s.empty()) return;
   int cadence = 0;
-  if (from && Take(s, {"毎週","まいしゅう"})) cadence = 7;
-  else if (from && Take(s, {"隔週","かくしゅう"})) cadence = 14;
+  bool business_cadence = false;
+  string cadence_label;
+  if (from && Take(s, {"毎週","まいしゅう"})) {
+    cadence = 7; cadence_label = "毎週";
+  } else if (from && Take(s, {"隔週","かくしゅう"})) {
+    cadence = 14; cadence_label = "隔週";
+  } else if (from && Take(s, {"毎日","まいにち"})) {
+    cadence = 1; cadence_label = "毎日";
+  } else if (from && Take(s, {"毎営業日","まいえいぎょうび"})) {
+    cadence = 1; business_cadence = true; cadence_label = "毎営業日";
+  }
   if (from && cadence == 0) {
     auto q = s;
-    auto n = Digits(q, 2, 52);
-    if (n && *n && Take(q, {"週間ごと","しゅうかんごと","週間毎","しゅうかんおき","週間おき"})) {
-      cadence = int(*n) * 7;
-      s = q;
+    const auto n = Digits(q, 3, 366);
+    if (n && *n) {
+      if (*n <= 52 && Take(q, {"週間ごと","しゅうかんごと","週間毎","しゅうかんおき","週間おき"})) {
+        cadence = int(*n) * 7;
+        cadence_label = *n == 1 ? "毎週" : *n == 2 ? "隔週" : to_string(*n)+"週間ごと";
+      } else if (Take(q, {"営業日ごと","えいぎょうびごと","営業日毎"})) {
+        cadence = int(*n); business_cadence = true;
+        cadence_label = to_string(*n)+"営業日ごと";
+      } else if (Take(q, {"日ごと","にちごと","日毎"})) {
+        cadence = int(*n); cadence_label = to_string(*n)+"日ごと";
+      }
+      if (cadence) s = q;
     }
   }
   const auto dates = Occurrences(*md, today);
   if (dates.empty()) return;
   const int current = int(today.year());
   if (cadence) {
-    auto count = Digits(s, 1, 8);
-    if (!count || *count < 2 || !Take(s, {"回","かい"}) || !s.empty()) return;
+    const auto count = Digits(s, 1, 8);
+    if (!count || *count < 2 || !Take(s, {"回","かい"})) return;
+    std::optional<unsigned> clock;
+    if (!s.empty()) {
+      if (!prefs.times || !Take(s, {"各","かく","、各","、かく"})) return;
+      clock = WallTime(s);
+      if (!clock) return;
+    }
+    std::optional<rekey_tools::BusinessCalendar> calendar;
+    if (business_cadence) {
+      if (prefs.holidays.size() > 8192) return;
+      string holidays(prefs.holidays);
+      std::replace(holidays.begin(), holidays.end(), ',', '\n');
+      calendar = rekey_tools::ParseBusinessCalendar(holidays, {});
+      if (!calendar->error.empty()) return;
+    }
     for (const auto start : dates) {
+      // Always include the written start. For business cadence, a holiday
+      // or weekend anchor is an inconsistent input, not an implicit shift.
+      if (calendar && (weekday(start).iso_encoding() > 5 ||
+                       calendar->holidays.contains(start))) continue;
+      std::vector<sys_days> schedule{start};
+      bool valid = true;
+      for (unsigned i = 1; i < *count; ++i) {
+        auto date = schedule.back() + days(cadence);
+        if (calendar) {
+          const auto r = rekey_tools::BusinessDayOffsetWithCalendar(schedule.back(), cadence, *calendar);
+          const auto resolved = rekey_tools::BusinessDate(r.iso);
+          if (!r.error.empty() || !resolved) { valid = false; break; }
+          date = *resolved;
+        }
+        if (int(year_month_day(date).year()) > 9999) { valid = false; break; }
+        schedule.push_back(date);
+      }
+      if (!valid) continue;
       const int y = int(year_month_day(start).year());
-      const auto last = start + days(cadence * int(*count - 1));
-      const int ey = int(year_month_day(last).year());
-      if (ey > 9999) continue;
+      const int ey = int(year_month_day(schedule.back()).year());
       const bool with_year = md->y || ey != y;
       string value;
-      for (unsigned i = 0; i < *count; ++i) {
-        const auto date = start + days(cadence * int(i));
-        if (i) value += "、";
+      for (const auto date : schedule) {
+        if (!value.empty()) value += "、";
         if (with_year) value += to_string(int(year_month_day(date).year())) + "年";
         value += ShortDate(date);
       }
+      if (clock) value += " 各" + TimeText(*clock);
       const string label = (ey == y ? YearLabel(y,current) : to_string(y)+"年→"+to_string(ey)+"年") +
-          "・" + (cadence == 7 ? string("毎週") : cadence == 14 ? string("隔週") : to_string(cadence/7)+"週間ごと") + to_string(*count) + "回";
+          "・" + cadence_label + to_string(*count) + "回" +
+          (calendar ? (calendar->holidays.empty() ? "・土日のみ除外" : "・土日と指定休日除外") : "");
       out.Add(std::move(value), label);
     }
     return;
@@ -597,6 +648,86 @@ std::optional<RelativeAnchor> ReadRelativeAnchor(string_view& s,sys_days today,
     if(w){s=tail;return RelativeAnchor{*inherited+days((*w+6)%7),inherited,"同じ週"};}
   }
   return {};
+}
+
+// Monthly operational deadlines from an explicit starting month and rule.
+// A fixed day must exist in every month; last/first business day uses only
+// the user's configured exclusions, never guessed public holidays.
+void MonthlyDeadlineSchedule(string_view s,year_month_day today,const Settings& prefs,Result& out){
+  int explicit_year=0;
+  if(s.find_first_not_of(kDigits)==4){
+    const auto y=Digits(s,4,9999);
+    if(!y||*y<1000||!Take(s,{"年","ねん"}))return;
+    explicit_year=int(*y);
+  }
+  const auto m=Digits(s,2,12);
+  if(!m||!*m||!Take(s,{"月","がつ"})||!Take(s,{"から"})||
+     !Take(s,{"毎月","まいつき","まいげつ"}))return;
+  enum Mode{Fixed,Last,FirstBusiness,LastBusiness};
+  Mode mode=Fixed;
+  unsigned day=0;
+  string rule;
+  if(Take(s,{"最終営業日","さいしゅうえいぎょうび","末営業日","まつえいぎょうび"})){
+    mode=LastBusiness;rule="最終営業日";
+  }else if(Take(s,{"第1営業日","だい1えいぎょうび","初営業日","はつえいぎょうび"})){
+    mode=FirstBusiness;rule="第1営業日";
+  }else if(Take(s,{"末日","まつじつ","末","まつ"})){
+    mode=Last;rule="末";
+  }else{
+    const auto d=Digits(s,2,31);
+    if(!d||!*d||!Take(s,{"日","にち"}))return;
+    day=*d;rule=to_string(day)+"日";
+  }
+  const auto count=Digits(s,2,12);
+  if(!count||*count<2||!Take(s,{"回","かい"}))return;
+  std::optional<unsigned> clock;
+  if(!s.empty()){
+    if(!prefs.times||!Take(s,{"各","かく","、各","、かく"}))return;
+    clock=WallTime(s);
+    if(!clock)return;
+  }
+  std::optional<rekey_tools::BusinessCalendar> calendar;
+  if(mode==FirstBusiness||mode==LastBusiness){
+    if(prefs.holidays.size()>8192)return;
+    string holidays(prefs.holidays);
+    std::replace(holidays.begin(),holidays.end(),',','\n');
+    calendar=rekey_tools::ParseBusinessCalendar(holidays,{});
+    if(!calendar->error.empty())return;
+  }
+  const auto pick=[&](year_month ym)->std::optional<sys_days>{
+    const int y=int(ym.year());
+    if(y<1||y>9999)return {};
+    if(mode==Fixed){
+      const year_month_day date=ym/day;
+      if(!date.ok())return {};
+      return sys_days(date);
+    }
+    const sys_days last=ym/std::chrono::last;
+    if(mode==Last)return last;
+    const sys_days first=ym/1;
+    auto d=mode==FirstBusiness?first:last;
+    const days step(mode==FirstBusiness?1:-1);
+    while(d>=first&&d<=last){
+      if(weekday(d).iso_encoding()<=5&&!calendar->holidays.contains(d))return d;
+      d+=step;
+    }
+    return {};
+  };
+  for(const auto anchor:Occurrences(MonthDay{explicit_year,*m,1,false},today)){
+    const year_month_day md(anchor);const auto ym=md.year()/md.month();
+    const int y=int(md.year());
+    string value;bool valid=true;
+    for(unsigned i=0;i<*count;++i){
+      const auto d=pick(ym+months(i));
+      if(!d){valid=false;break;}
+      if(!value.empty())value+="、";
+      value+=to_string(int(year_month_day(*d).year()))+"年"+ShortDate(*d);
+    }
+    if(!valid)continue;
+    if(clock)value+=" 各"+TimeText(*clock);
+    out.Add(std::move(value),YearLabel(y,int(today.year()))+"・毎月"+rule+to_string(*count)+"回"+
+       (calendar?(calendar->holidays.empty()?"・土日のみ除外":"・土日と指定休日除外"):""));
+  }
 }
 
 // Explicit month + ordinal weekday, independent of calendar locale. A
@@ -1338,6 +1469,143 @@ void ProgressTarget(string_view s, Result& out) {
   }
 }
 
+// Explicit workload allocation: integer quantities, no lost remainder,
+// no guessed worker count/schedule. A batch limit is not an observed rate.
+string AllocationGroup(string_view& s) {
+  if(Take(s,{"営業日","えいぎょうび"}))return "営業日";
+  if(Take(s,{"日","にち"}))return "日";
+  if(Take(s,{"週","しゅう"}))return "週";
+  if(Take(s,{"人","にん","名","めい"}))return "人";
+  if(Take(s,{"班","はん"}))return "班";
+  if(Take(s,{"拠点","きょてん"}))return "拠点";
+  if(Take(s,{"回","かい"}))return "回";
+  return {};
+}
+std::optional<unsigned> AllocationNumber(string_view& s,unsigned max) {
+  if(s.size()>1&&s.front()=='0'&&kDigits.find(s[1])!=s.npos)return {};
+  auto n=Digits(s,9,max);
+  if(!n||!*n)return {};
+  return n;
+}
+void Allocation(string_view s,Result& out) {
+  const auto total=AllocationNumber(s,999999999);
+  if(!total)return;
+  const string unit=Counter(s);
+  if(unit.empty()||!Take(s,{"を"}))return;
+  const auto n=AllocationNumber(s,999999999);
+  if(!n)return;
+  auto batch=s;
+  if(Counter(batch)==unit&&Take(batch,{"ずつ","づつ"})){
+    if(!Take(batch,{"に分割","にぶんかつ","分割","ぶんかつ"})||!batch.empty())return;
+    const uint64_t full=*total / *n, remainder=*total % *n, count=full+int(remainder>0);
+    string detail;
+    if(full)detail=to_string(*n)+unit+"×"+to_string(full)+"回";
+    if(remainder)detail+=(detail.empty()?"":"、")+to_string(remainder)+unit+"×1回";
+    out.Add(to_string(count)+"回（"+detail+"）","合計"+to_string(*total)+unit+"・1回最大"+to_string(*n)+unit);
+    out.Add(to_string(count)+"回",detail);
+    return;
+  }
+  const string group=AllocationGroup(s);
+  if(group.empty())return;
+  if(Take(s,{"に均等配分","にきんとうはいぶん","に均等分割","にきんとうぶんかつ","で均等配分","できんとうはいぶん"})&&s.empty()){
+    const uint64_t low=*total / *n,high_count=*total % *n,low_count=*n-high_count;
+    string value;
+    if(high_count)value=to_string(low+1)+unit+"×"+to_string(high_count)+group;
+    value+=(value.empty()?"":"、")+to_string(low)+unit+"×"+to_string(low_count)+group;
+    out.Add(value,"全"+to_string(*total)+unit+"・"+to_string(*n)+group+"へ整数配分");
+    out.Add(high_count?to_string(low)+unit+"～"+to_string(low+1)+unit+"/"+group:
+        to_string(low)+unit+"/"+group,"1"+group+"あたり・端数を残さない");
+    return;
+  }
+  // Count of groups plus an explicit per-group maximum. Report the
+  // capacity gap, not an estimate of actually completed work.
+  if(!Take(s,{"で各","でかく","で"}))return;
+  const auto limit=AllocationNumber(s,999999999);
+  if(!limit||Counter(s)!=unit||!Take(s,{"ずつ","づつ"})||!s.empty())return;
+  const uint64_t capacity=uint64_t(*n)* *limit;
+  const string cap=Commas(capacity)+unit;
+  const string detail=capacity<*total?Commas(*total-capacity)+unit+"不足":
+     capacity>*total?Commas(capacity-*total)+unit+"余裕":"過不足なし";
+  out.Add("最大"+cap+"（"+detail+"）",to_string(*n)+group+"×"+to_string(*limit)+unit+"・計算上");
+  if(capacity<*total){
+    const uint64_t minimum=(uint64_t(*total)+*limit-1)/ *limit;
+    out.Add("最低"+to_string(minimum)+group,"1"+group+"最大"+to_string(*limit)+unit);
+  }
+}
+// Explicit combined progress: denominators weight the result. A
+// percentage-point difference is NOT a relative percent change.
+struct WorkRatio {uint64_t done,total;string unit;};
+std::optional<WorkRatio> ReadWorkRatio(string_view& input){
+  auto s=input;
+  const auto a=AllocationNumber(s,999999999);
+  if(!a){
+    // Zero completed is valid, but leading zeros are not identifiers to
+    // reinterpret. A zero total remains invalid below.
+    s=input;if(!Take(s,{"0"})||(!s.empty()&&kDigits.find(s.front())!=s.npos))return {};
+  }
+  const uint64_t first=a?*a:0;
+  if(Take(s,{"/"})){
+    const auto total=AllocationNumber(s,999999999);
+    if(!total||first>*total)return {};
+    const string unit=Counter(s);if(unit.empty())return {};
+    input=s;return WorkRatio{first,*total,unit};
+  }
+  const string unit=Counter(s);
+  if(unit.empty()||!first||!Take(s,{"中","ちゅう"}))return {};
+  if(s.size()>1&&s.front()=='0'&&kDigits.find(s[1])!=s.npos)return {};
+  auto b=Digits(s,9,999999999);
+  if(!b||*b>first||Counter(s)!=unit)return {};
+  input=s;return WorkRatio{*b,first,unit};
+}
+string RatioText(const WorkRatio& r){
+ return to_string(r.done)+r.unit+"／"+to_string(r.total)+r.unit+"（"+Percentage(r.done,r.total)+"）";
+}
+// 0<=n<=d<=10^18: each digit multiply is <10^19, hence exact
+// in uint64 even on MSVC (no __int128 or floating-point rounding).
+uint64_t RatioTenths(uint64_t n,uint64_t d){
+ uint64_t q=n/d,r=n%d;
+ for(int i=0;i<3;++i){r*=10;q=q*10+r/d;r%=d;}
+ return q+uint64_t(r>=d-r);
+}
+string PointDelta(const WorkRatio& a,const WorkRatio& b){
+ const uint64_t left=a.done*b.total,right=b.done*a.total,den=a.total*b.total;
+ if(left==right)return "差なし";
+ const uint64_t diff=left>right?left-right:right-left;
+ const uint64_t q=RatioTenths(diff,den);
+ const string sign=right>left?"+":"-";
+ return sign+(q?to_string(q/10)+(q%10?"."+to_string(q%10):"")+"ポイント":"0.1ポイント未満");
+}
+void CombinedProgress(string_view s,Result& out){
+ enum Mode{Aggregate,Compare};
+ std::optional<Mode> mode;
+ for(auto suffix:{string_view("の合計"),string_view("のごうけい"),string_view("を合計"),string_view("をごうけい")}){
+  if(s.ends_with(suffix)){s.remove_suffix(suffix.size());mode=Aggregate;break;}
+ }
+ if(!mode)for(auto suffix:{string_view("の比較"),string_view("のひかく"),string_view("の差"),string_view("のさ")}){
+  if(s.ends_with(suffix)){s.remove_suffix(suffix.size());mode=Compare;break;}
+ }
+ if(!mode)return;
+ std::vector<WorkRatio> rows;
+ for(;;){
+  const auto r=ReadWorkRatio(s);
+  if(!r||rows.size()>=8||(!rows.empty()&&r->unit!=rows.front().unit))return;
+  rows.push_back(*r);
+  if(s.empty())break;
+  if(!Take(s,{"と","、","→","から"}))return;
+ }
+ if(rows.size()<2)return;
+ if(*mode==Compare){
+  if(rows.size()!=2)return;
+  out.Add(PointDelta(rows[0],rows[1]),"後者－前者・割合の差");
+  out.Add(RatioText(rows[0])+"→"+RatioText(rows[1]),"入力値をそのまま比較");
+  return;
+ }
+ WorkRatio sum{0,0,rows.front().unit};
+ for(const auto& r:rows){sum.done+=r.done;sum.total+=r.total;}
+ out.Add(RatioText(sum),"全"+to_string(rows.size())+"区分・分母を合算");
+ out.Add("残り"+to_string(sum.total-sum.done)+sum.unit,"合計"+to_string(sum.total)+sum.unit);
+}
+
 void Counts(string_view s, Result& out) {
   if (s.size() > 1 && s.front() == '0' && kDigits.find(s[1]) != s.npos) return;
   const auto a = Digits(s, 9, 999999999);
@@ -1603,7 +1871,91 @@ bool CapacityHeadroom(string_view s,Result& out) {
   return true;
 }
 
+// User-entered IPv4 address arithmetic only. Exact canonical octets
+// prevent ambiguous zero-padded identifiers. No DNS/traffic or firewall I/O.
+std::optional<uint32_t> CanonicalIPv4(string_view s) {
+  const auto address=rekey_tools::ParseIPv4(s);
+  return address&&rekey_tools::IPv4Text(*address)==s?address:std::nullopt;
+}
+struct IPv4Block {
+  uint64_t first,last;
+  unsigned prefix;
+};
+std::optional<IPv4Block> ReadIPv4Block(string_view s) {
+  const auto slash=s.find('/');
+  if(slash==s.npos)return {};
+  const auto ip=CanonicalIPv4(s.substr(0,slash));
+  const auto raw=s.substr(slash+1);
+  const auto prefix=UnsignedDecimal(raw,32);
+  if(!ip||!prefix||to_string(*prefix)!=raw)return {};
+  const uint64_t length=uint64_t{1}<<(32-*prefix);
+  const uint64_t first=uint64_t(*ip)/length*length;
+  return IPv4Block{first,first+length-1,*prefix};
+}
+string BlockText(const IPv4Block& b) {
+  return rekey_tools::IPv4Text(static_cast<uint32_t>(b.first))+"/"+to_string(b.prefix);
+}
+bool IPv4RangeExpression(string_view s,Result& out) {
+  for(auto suffix:{string_view("をCIDR"),string_view("をcidr"),string_view("をしーあいでぃーあーる")}){
+    if(!s.ends_with(suffix))continue;
+    s.remove_suffix(suffix.size());
+    size_t pos=s.npos,n=0;
+    for(auto separator:{string_view("から"),string_view("~"),string_view("〜")}){
+      const auto at=s.find(separator);
+      if(at!=s.npos){if(pos!=s.npos)return true;pos=at;n=separator.size();}
+    }
+    if(pos==s.npos)return true;
+    const auto lo=CanonicalIPv4(s.substr(0,pos)),hi=CanonicalIPv4(s.substr(pos+n));
+    if(!lo||!hi||*hi<*lo)return true;
+    uint64_t cursor=*lo;const uint64_t end=*hi;
+    string list;unsigned blocks=0;
+    while(cursor<=end){
+      // Largest aligned power-of-two block fitting the remaining range.
+      uint64_t length=uint64_t{1}<<32;unsigned prefix=0;
+      while(cursor%length||length>end-cursor+1){length>>=1;++prefix;}
+      if(!list.empty())list+=", ";
+      list+=BlockText({cursor,cursor+length-1,prefix});++blocks;
+      cursor+=length;
+    }
+    out.Add(list,to_string(blocks)+" CIDR・"+to_string(uint64_t(*hi)-*lo+1)+"アドレス・両端含む");
+    return true;
+  }
+  for(auto suffix:{string_view("に含まれるか"),string_view("にふくまれるか"),
+                   string_view("の範囲内か"),string_view("のはんいないか")}){
+    if(!s.ends_with(suffix))continue;
+    s.remove_suffix(suffix.size());
+    const auto pos=s.find("が");if(pos==s.npos)return true;
+    const auto ip=CanonicalIPv4(s.substr(0,pos));
+    const auto block=ReadIPv4Block(s.substr(pos+string_view("が").size()));
+    if(!ip||!block)return true;
+    const bool inside=uint64_t(*ip)>=block->first&&uint64_t(*ip)<=block->last;
+    string label=inside?"範囲内":"範囲外";
+    if(inside&&block->prefix<31){
+      if(*ip==block->first)label+="（ネットワークアドレス）";
+      else if(*ip==block->last)label+="（ブロードキャスト）";
+    }
+    out.Add(label+"："+BlockText(*block),"IPv4・計算上の包含");
+    return true;
+  }
+  for(auto suffix:{string_view("の重複"),string_view("のちょうふく"),string_view("のじゅうふく")}){
+    if(!s.ends_with(suffix))continue;
+    s.remove_suffix(suffix.size());
+    const auto pos=s.find("と");if(pos==s.npos)return true;
+    const auto a=ReadIPv4Block(s.substr(0,pos));
+    const auto b=ReadIPv4Block(s.substr(pos+string_view("と").size()));
+    if(!a||!b)return true;
+    if(a->last<b->first||b->last<a->first)out.Add("重複なし","IPv4・CIDR範囲の比較");
+    else {
+      const auto intersection=a->prefix>=b->prefix?*a:*b;
+      out.Add("重複あり："+BlockText(intersection),to_string(intersection.last-intersection.first+1)+"アドレス重複");
+    }
+    return true;
+  }
+  return false;
+}
+
 void Technical(string_view s, Result& out) {
+  if (IPv4RangeExpression(s,out)) return;
   if (CapacityHeadroom(s,out)) return;
   if (TransferExpression(s,out)) return;
   if (s.find('/') != s.npos && s.find('.') != s.npos) {
@@ -1796,7 +2148,8 @@ Result Suggest(std::string_view key, const Clock& now, const Settings& settings,
     if(settings.counts)DateRangeCount(s,now.today,settings,result);
     if(!result.items.empty())return result;
     if (numeric) {
-      MonthlyWeekdaySchedule(s,now.today,settings.times,result);
+      MonthlyDeadlineSchedule(s,now.today,settings,result);
+      if(result.items.empty())MonthlyWeekdaySchedule(s,now.today,settings.times,result);
       if(result.items.empty())AnchoredDateExpression(s, now.today, settings, result);
       if (result.items.empty()) DateCandidateList(s, now.today, settings.times, result);
       if (result.items.empty()) FullDateRange(s, now.today, settings.times, result);
@@ -1811,6 +2164,8 @@ Result Suggest(std::string_view key, const Clock& now, const Settings& settings,
   }
   if (result.items.empty() && settings.counts && settings.times && numeric) TaskEstimate(s,result);
   if (result.items.empty() && settings.counts && numeric) ProgressTarget(s,result);
+  if (result.items.empty() && settings.counts && numeric) Allocation(s,result);
+  if (result.items.empty() && settings.counts && numeric) CombinedProgress(s,result);
   if (result.items.empty() && settings.counts && numeric) Counts(s, result);
   if (result.items.empty() && settings.times) TimeExpression(s, now, result);
   if (result.items.empty() && settings.technical && numeric) Technical(s, result);
