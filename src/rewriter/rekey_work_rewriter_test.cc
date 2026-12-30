@@ -1598,5 +1598,227 @@ TEST(RekeyWorkTest, WeightedProgressDifferenceGrid) {
     }
 }
 
+
+TEST(RekeyWorkTest, MultiIntervalWorkTime) {
+  struct Row {const char* key; const char* want; const char* minutes; const char* detail;};
+  for(const auto& r:{
+    Row{"9:00～10:15と13:00～15:30の合計","3時間45分","225分","9:00～15:30（実働3時間45分、空き2時間45分）"},
+    Row{"9じから10じまでと13じから15じはんまでのじつどう","3時間30分","210分","9:00～15:30（実働3時間30分、空き3時間）"},
+    Row{"１３：００～１５：３０、９：００～１０：１５のごうけい","3時間45分","225分","9:00～15:30（実働3時間45分、空き2時間45分）"},
+    Row{"9:00~11:00と10:00~12:00の重複除外","3時間","180分","9:00～12:00（実働3時間、空き0分）"},
+    Row{"9:00~11:00と9:30~10:00のじゅうふくじょがい","2時間","120分","9:00～11:00（実働2時間、空き0分）"},
+    Row{"9:00~10:00と10:00~11:00の合計","2時間","120分","9:00～11:00（実働2時間、空き0分）"},
+    Row{"9:00~10:00と13:00~15:00の空き時間","3時間","180分","9:00～15:00（実働3時間、空き3時間）"},
+    Row{"9:00~9:15と9:30~9:45,10:00~10:15の合計","45分","45分","9:00～10:15（実働45分、空き30分）"},
+    Row{"午前9時～10時と午後1時～午後2時の合計","2時間","120分","9:00～14:00（実働2時間、空き3時間）"},
+    Row{"0:00~0:01と23:58~23:59の合計","2分","2分","0:00～23:59（実働2分、空き23時間57分）"}}){
+    const auto result=Suggest(r.key,kDec,{});
+    ASSERT_EQ(result.items.size(),std::string(r.want)==r.minutes?2u:3u)<<r.key;
+    EXPECT_EQ(result.items[0].value,r.want)<<r.key;
+    if(std::string(r.want)!=r.minutes)EXPECT_EQ(result.items[1].value,r.minutes)<<r.key;
+    EXPECT_EQ(result.items.back().value,r.detail)<<r.key;
+  }
+  for(const auto* bad:{"9:00~11:00と10:00~12:00の合計","9:00~11:00と10:00~12:00の空き時間",
+    "9:00~10:00と9:00~10:00の合計","23:00~1:00と3:00~4:00の合計",
+    "9:00~9:00と10:00~11:00の合計","9:00~10:00の合計","9:00~10:00と13:00の合計",
+    "9:00~10:00と13:00~15:00の合計です","9:00~10:00と13:00~15:00の合計=",
+    "9:00~10:00と24:00~25:00の合計","9:00~10:00と13:00~15:00と の合計",
+    "9:00~10:00と13:00~15:00までの重複除外です"}){
+    EXPECT_TRUE(Suggest(bad,kDec,{}).items.empty())<<bad;
+  }
+  Settings off;off.times=false;
+  EXPECT_TRUE(Suggest("9:00~10:00と13:00~15:00の合計",kDec,off).items.empty());
+}
+TEST(RekeyWorkTest, MultiIntervalUnionGrid) {
+  for(unsigned a=0;a<10;++a)for(unsigned b=a+1;b<=10;++b)
+    for(unsigned c=0;c<10;++c)for(unsigned d=c+1;d<=10;++d){
+      const auto clock=[](unsigned n){return "9:"+(n<10?std::string("0"):std::string())+std::to_string(n);};
+      const std::string key=clock(a)+"~"+clock(b)+"と"+clock(c)+"~"+clock(d);
+      unsigned n=0;for(unsigned m=0;m<10;++m)n+=((a<=m&&m<b)||(c<=m&&m<d));
+      const auto result=Suggest(key+"の重複除外",kDec,{});
+      ASSERT_EQ(result.items.size(),2u)<<key;
+      EXPECT_EQ(result.items[0].value,std::to_string(n)+"分")<<key;
+      const auto combined=Suggest(key+"の合計",kDec,{});
+      if(a<d&&c<b){EXPECT_TRUE(combined.items.empty())<<key;}
+      else{ASSERT_EQ(combined.items.size(),2u)<<key;EXPECT_EQ(combined.items[0].value,std::to_string(n)+"分")<<key;}
+    }
+}
+
+
+TEST(RekeyWorkTest, ExplicitStaffHourCapacityAndDivision) {
+  struct R{const char* key;const char* want;const char* second;};
+  for(const auto& r:{
+    R{"3人で2日間1日6時間の工数","36人時","6人日（1日6時間）"},
+    R{"4人×3日×7時間30分の工数","90人時","12人日（1日7時間30分）"},
+    R{"３にんで２にちかん１にち６じかんのこうすう","36人時","6人日（1日6時間）"},
+    R{"1人×1日×1分の工数","1人・分","1人日（1日1分）"},
+    R{"2人×1日×30分の工数","1人時","2人日（1日30分）"},
+    R{"36人時を3人で配分","1人あたり12時間","総工数36人時"},
+    R{"37.5人時を3人で2日間に配分","1人あたり1日6時間15分","総工数37.5人時"},
+    R{"1人時を7人で配分","1人あたり9分","総工数1人時"},
+    R{"1人時を7人で2日間に配分","1人あたり1日5分","総工数1人時"},
+    R{"1人時を1人で1日間に配分","1人あたり1日1時間","総工数1人時"}}){
+    const auto v=Suggest(r.key,kDec,{});
+    ASSERT_GE(v.items.size(),2u)<<r.key;
+    EXPECT_EQ(v.items[0].value,r.want)<<r.key;
+    EXPECT_EQ(v.items[1].value,r.second)<<r.key;
+  }
+  const auto rounded=Suggest("1人時を7人で配分",kDec,{});
+  ASSERT_EQ(rounded.items.size(),2u);
+  EXPECT_NE(rounded.items[0].description.find("切り上げ"),std::string::npos);
+  for(auto key:{"0人×1日×1時間の工数","01人×1日×1時間の工数","3人×0日×6時間の工数",
+    "3人×2日×25時間の工数","3人×2日×6時間","3人×2日×6時間の工数です",
+    "3人×2日×6時間の工数=","3人で2日間1日0時間の工数","0人時を3人で配分",
+    "1人時を0人で配分","1人時を3人で0日間に配分","1.01人時を3人で配分",
+    "1人月を3人で配分","100人時を1人で1日間に配分"}){
+    EXPECT_TRUE(Suggest(key,kDec,{}).items.empty())<<key;
+  }
+  Settings off;off.times=false;EXPECT_TRUE(Suggest("3人×2日×6時間の工数",kDec,off).items.empty());
+  off={};off.counts=false;EXPECT_TRUE(Suggest("36人時を3人で配分",kDec,off).items.empty());
+}
+TEST(RekeyWorkTest, StaffHourGrid) {
+  for(unsigned n=1;n<=12;++n)for(unsigned d=1;d<=8;++d)for(unsigned h=1;h<=12;++h){
+    const auto key=std::to_string(n)+"人×"+std::to_string(d)+"日×"+std::to_string(h)+"時間の工数";
+    const auto r=Suggest(key,kDec,{});
+    ASSERT_EQ(r.items.size(),2u)<<key;
+    EXPECT_EQ(r.items[0].value,std::to_string(n*d*h)+"人時")<<key;
+    EXPECT_EQ(r.items[1].value,std::to_string(n*d)+"人日（1日"+std::to_string(h)+"時間）")<<key;
+    const auto rev=Suggest(std::to_string(n*d*h)+"人時を"+std::to_string(n)+"人で"+std::to_string(d)+"日間に配分",kDec,{});
+    ASSERT_EQ(rev.items.size(),2u)<<key;
+    EXPECT_EQ(rev.items[0].value,"1人あたり1日"+std::to_string(h)+"時間")<<key;
+  }
+}
+
+
+TEST(RekeyWorkTest, DatedWorkplanCompletionAndMinimumRate) {
+  Settings p;
+  p.holidays="2027/01/15";
+  const auto business=Suggest("2027年1月12日から83台を毎営業日20台ずつ",kDec,p);
+  ASSERT_EQ(business.items.size(),2u);
+  EXPECT_EQ(business.items[0].value,"2027年1月19日(火)");
+  EXPECT_EQ(business.items[1].value,"1月12日(火)20台、1月13日(水)20台、1月14日(木)20台、1月18日(月)20台、1月19日(火)3台");
+  EXPECT_NE(business.items[0].description.find("5営業日"),std::string::npos);
+  const auto reverse=Suggest("2027年1月12日から1月19日までに83台を営業日で均等配分",kDec,p);
+  ASSERT_EQ(reverse.items.size(),2u);
+  EXPECT_EQ(reverse.items[0].value,"最低17台/営業日");
+  EXPECT_EQ(reverse.items[1].value,"17台×3営業日、16台×2営業日");
+  const auto no_holidays=Suggest("2027年1月12日から83台を毎営業日20台ずつ",kDec,{});
+  ASSERT_EQ(no_holidays.items.size(),2u);EXPECT_EQ(no_holidays.items[0].value,"2027年1月18日(月)");
+  const auto daily=Suggest("2026年12月30日から5件を毎日2件ずつ",kDec,p);
+  ASSERT_EQ(daily.items.size(),2u);
+  EXPECT_EQ(daily.items[0].value,"2027年1月1日(金)");
+  EXPECT_EQ(daily.items[1].value,"2026年12月30日(水)2件、2026年12月31日(木)2件、2027年1月1日(金)1件");
+  const auto reading=Suggest("２０２７ねん１がつ１２にちから８３だいをまいえいぎょうび２０だいずつ",kDec,p);
+  ASSERT_EQ(reading.items.size(),2u);EXPECT_EQ(reading.items[0].value,business.items[0].value);
+  const auto one=Suggest("2027年1月12日から2件を毎日3件ずつ",kDec,{});
+  ASSERT_EQ(one.items.size(),2u);EXPECT_EQ(one.items[0].value,"2027年1月12日(火)");EXPECT_EQ(one.items[1].value,"1月12日(火)2件");
+  const auto long_plan=Suggest("2027年1月12日から30件を毎日2件ずつ",kDec,{});
+  ASSERT_EQ(long_plan.items.size(),1u);EXPECT_EQ(long_plan.items[0].value,"2027年1月26日(火)");
+  for(auto key:{"2027年1月15日から83台を毎営業日20台ずつ","2027年1月16日から83台を毎営業日20台ずつ",
+    "2027年1月12日から0台を毎営業日20台ずつ","2027年1月12日から83台を毎営業日0台ずつ",
+    "2027年1月12日から83台を毎営業日20件ずつ","2027年1月12日から83台を毎営業日20台",
+    "2027年1月12日から83台を毎営業日20台ずつです","2027年1月12日から83台を毎営業日20台ずつ=",
+    "2027年1月19日から1月12日までに83台を営業日で均等配分",
+    "2027年1月16日から1月17日までに83台を営業日で均等配分",
+    "1月12日から1月19日までに83台を営業日で均等配分",
+    "2027年1月12日から1月19日までに83台を営業日で均等配分です"}){
+    EXPECT_TRUE(Suggest(key,kDec,p).items.empty())<<key;
+  }
+  Settings off=p;off.counts=false;
+  EXPECT_TRUE(Suggest("2027年1月12日から83台を毎営業日20台ずつ",kDec,off).items.empty());
+  off=p;off.dates=false;
+  EXPECT_TRUE(Suggest("2027年1月12日から83台を毎営業日20台ずつ",kDec,off).items.empty());
+  p.holidays="bad";EXPECT_TRUE(Suggest("2027年1月12日から83台を毎営業日20台ずつ",kDec,p).items.empty());
+  EXPECT_FALSE(Suggest("2027年1月12日から83台を毎日20台ずつ",kDec,p).items.empty());
+}
+TEST(RekeyWorkTest, DatedWorkplanCalendarGrid) {
+  using namespace std::chrono;
+  const char* jp[]={"日","月","火","水","木","金","土"};
+  for(unsigned first=1;first<=14;++first)for(unsigned total=1;total<=12;++total)
+    for(unsigned cap=1;cap<=6;++cap)for(bool business:{false,true}){
+      auto date=sys_days(year(2027)/1/first);
+      const auto key="2027年1月"+std::to_string(first)+"日から"+std::to_string(total)+"台を"+
+        (business?"毎営業日":"毎日")+std::to_string(cap)+"台ずつ";
+      const auto r=Suggest(key,kDec,{});
+      if(business&&weekday(date).iso_encoding()>5){EXPECT_TRUE(r.items.empty())<<key;continue;}
+      unsigned count=(total+cap-1)/cap;
+      while(--count){do{date+=days(1);}while(business&&weekday(date).iso_encoding()>5);}
+      const year_month_day d(date);
+      ASSERT_FALSE(r.items.empty())<<key;
+      EXPECT_EQ(r.items[0].value,std::to_string(int(d.year()))+"年"+std::to_string(unsigned(d.month()))+"月"+
+        std::to_string(unsigned(d.day()))+"日("+jp[weekday(date).c_encoding()]+")")<<key;
+    }
+}
+
+
+TEST(RekeyWorkTest, FixedRetentionWindowAndInverse) {
+  struct Row {const char* key;const char* first;const char* second;};
+  for (const auto& r:std::vector<Row>{
+      {"1時間ごとに168世代保持","最古まで6日23時間","168世代（1時間間隔）"},
+      {"30分間隔で48世代保持","最古まで23時間30分","48世代（30分間隔）"},
+      {"1日ごとに14世代保管","最古まで13日","14世代（1日間隔）"},
+      {"１じかんごとに１６８せだいほじ","最古まで6日23時間","168世代（1時間間隔）"},
+      {"15分間隔で1世代保持","最古まで0秒","1世代（15分間隔）"},
+      {"7日間を1時間間隔で保持","最低169世代","最古まで7日"},
+      {"7にちかんを1じかんかんかくでほじ","最低169世代","最古まで7日"},
+      {"24時間を30分間隔で保持","最低49世代","最古まで1日"},
+      {"90分間を60分間隔で保持","最低3世代","最古まで2時間"},
+      {"1日を2日間隔で保持","最低2世代","最古まで2日"},
+      {"30秒間隔で4世代保持","最古まで1分30秒","4世代（30秒間隔）"}}) {
+    const auto x=Suggest(r.key,kDec,{});
+    ASSERT_EQ(x.items.size(),2u)<<r.key;
+    EXPECT_EQ(x.items[0].value,r.first)<<r.key;
+    EXPECT_EQ(x.items[1].value,r.second)<<r.key;
+    EXPECT_FALSE(x.items[0].description.empty());
+  }
+  for(auto k:{"1時間ごとに168世代","1時間ごとに168世代保持です","1時間ごとに168世代保持=",
+      "0時間ごとに168世代保持","1時間ごとに0世代保持","1時間ごとに0168世代保持",
+      "01時間ごとに168世代保持","1時間ごとに1000000世代保持","00:30間隔で48世代保持",
+      "7日間を0時間間隔で保持","0日間を1時間間隔で保持","7日間を1時間間隔で保持です",
+      "7日間を1時間間隔","9999日間を1秒間隔で保持","9999日ごとに3世代保持",
+      "1時間間を30分間隔で保持","1月12日を1時間間隔で保持"}) {
+    EXPECT_TRUE(Suggest(k,kDec,{}).items.empty())<<k;
+  }
+  Settings off;off.times=false;
+  EXPECT_TRUE(Suggest("1時間ごとに168世代保持",kDec,off).items.empty());
+  off={};off.counts=false;
+  EXPECT_TRUE(Suggest("7日間を1時間間隔で保持",kDec,off).items.empty());
+}
+TEST(RekeyWorkTest, RetentionWindowIntegerGrid) {
+  for(unsigned period=1;period<=24;++period)for(unsigned target=1;target<=36;++target){
+    const unsigned n=(target+period-1)/period+1;
+    const auto a=Suggest(std::to_string(target)+"分間を"+std::to_string(period)+"分間隔で保持",kDec,{});
+    ASSERT_EQ(a.items.size(),2u);
+    EXPECT_EQ(a.items[0].value,"最低"+std::to_string(n)+"世代");
+    const auto b=Suggest(std::to_string(period)+"分ごとに"+std::to_string(n)+"世代保持",kDec,{});
+    ASSERT_EQ(b.items.size(),2u);
+    EXPECT_EQ(a.items[1].value,b.items[0].value);
+    EXPECT_GE((n-1)*period,target);
+    EXPECT_LT((n-2)*period,target);
+  }
+}
+
+TEST(RekeyWorkTest, RetentionWindowExplicitNewestTimestamp) {
+  for(const auto& [key,expected]:std::vector<std::pair<std::string,std::string>>{
+    {"2027年1月12日9時30分を最新として1時間ごとに168世代保持","2027年1月5日(火) 10:30"},
+    {"2027年1月1日0時30分を最新として1時間間隔で2世代保持","2026年12月31日(木) 23:30"},
+    {"2028年3月1日0時0分を最新として1日ごとに2世代保持","2028年2月29日(火) 0:00"},
+    {"2027ねん1がつ12にち9じ30ふんをさいしんとして30びょうかんかくで2せだいほじ","2027年1月12日(火) 9:29:30"},
+    {"2027/01/12 09:30を最新として30分間隔で1世代保持","2027年1月12日(火) 9:30"}}){
+    const auto r=Suggest(key,kDec,{});
+    ASSERT_EQ(r.items.size(),3u)<<key;
+    EXPECT_EQ(r.items[0].value,expected)<<key;
+    EXPECT_NE(r.items[0].description.find("実績ではない"),std::string::npos);
+  }
+  for(auto k:{"1月12日9時30分を最新として1時間ごとに168世代保持",
+      "2027年2月29日9時30分を最新として1時間ごとに2世代保持",
+      "2027年1月12日を最新として1時間ごとに168世代保持",
+      "2027年1月12日9時30分を最新として7日間を1時間間隔で保持"})
+    EXPECT_TRUE(Suggest(k,kDec,{}).items.empty())<<k;
+  Settings off;off.dates=false;
+  EXPECT_TRUE(Suggest("2027年1月12日9時30分を最新として1時間ごとに168世代保持",kDec,off).items.empty());
+  EXPECT_FALSE(Suggest("1時間ごとに168世代保持",kDec,off).items.empty());
+}
+
 }  // namespace
 }  // namespace mozc

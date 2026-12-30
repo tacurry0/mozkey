@@ -4340,5 +4340,70 @@ TEST(RekeyToolsTest, OperationalConstraintsKeepPriorClauseAndNativeConvertedTail
   EXPECT_TRUE(altered.values().empty());
 }
 
+
+TEST(RekeyToolsTest, ExplicitEvidenceStatusAndQualifiedReport) {
+  using namespace mozc::rekey_tools;
+  struct Case {std::string tail;std::vector<std::string> want;};
+  for(const auto& c:std::vector<Case>{
+    {"ことがかくにんできま",{"ことが確認できます。","ことが確認できません。","ことが確認できました。"}},
+    {"ことがかくにんできませ",{"ことが確認できません。"}},
+    {"ことがかくにんできませんで",{"ことが確認できませんでした。"}},
+    {"ことがかくにんできていま",{"ことが確認できています。","ことが確認できていません。","ことが確認できていました。"}},
+    {"ことがかくにんできていませ",{"ことが確認できていません。"}},
+    {"ことはまだかくにんできていませ",{"ことはまだ確認できていません。"}},
+    {"ことがかくにんされま",{"ことが確認されます。","ことが確認されました。"}},
+    {"ことがかくにんされていま",{"ことが確認されています。","ことが確認されていません。"}},
+    {"ことがわかりま",{"ことが分かります。","ことが分かりました。"}},
+    {"かどうかはふめいで",{"かどうかは不明です。","かどうかは不明でした。"}},
+    {"かどうかはげんじてんでふめいで",{"かどうかは現時点で不明です。"}},
+    {"かどうかはかくにんできていま",{"かどうかは確認できています。","かどうかは確認できていません。"}},
+    {"かどうかはかくにんできていませ",{"かどうかは確認できていません。"}},
+    {"かどうかはけんしょうちゅうで",{"かどうかは検証中です。","かどうかは検証中でした。"}},
+    {"ことをかくにんしたけっ",{"ことを確認した結果、"}},
+    {"ことをけんしょうしたけっ",{"ことを検証した結果、"}},
+    {"かどうかをかくにんしたう",{"かどうかを確認した上で、"}},
+    {"ことをかくにんしたう",{"ことを確認した上で、"}}}){
+    const std::string key="ふくげんする"+c.tail,native="復元する"+c.tail;
+    InlinePhraseCollector offer(key);
+    OfferClauseContinuations(key,native,"ふくげんする","復元する",true,false,false,false,false,&offer);
+    std::vector<std::string> expected;for(const auto& w:c.want)expected.push_back("復元する"+w);
+    EXPECT_EQ(offer.values(),expected)<<key;
+    for(const auto& r:offer.readings())EXPECT_TRUE(r.starts_with(key));
+    InlinePhraseCollector no(key);
+    OfferClauseContinuations(key,native,"ふくげんする","復元する",false,false,false,false,false,&no);
+    EXPECT_TRUE(no.values().empty())<<key;
+    InlinePhraseCollector changed(key);
+    OfferClauseContinuations(key,"別"+native,"ふくげんする","復元する",true,false,false,false,false,&changed);
+    EXPECT_TRUE(changed.values().empty())<<key;
+  }
+  for(const auto* tail:{"ことが","ことがかくにん","ことがかくにんできています","ことはまだかくにんできていません",
+       "かどうかは","かどうかはふめいです","かどうかはかくにんできていません","ことをかくにんしたけっか"}){
+    const std::string key="ふくげんする"+std::string(tail),native="復元する"+std::string(tail);
+    InlinePhraseCollector c(key);
+    OfferClauseContinuations(key,native,"ふくげんする","復元する",true,false,false,false,false,&c);
+    EXPECT_TRUE(c.values().empty())<<key;
+  }
+  InlinePhraseCollector neg("ていししないことがかくにんできま");
+  OfferPredicateContinuations("ていししないことがかくにんできま","停止しないことがかくにんできま","ていしし","停止し",false,true,&neg);
+  EXPECT_EQ(neg.values(),(std::vector<std::string>{"停止しないことが確認できます。","停止しないことが確認できません。","停止しないことが確認できました。"}));
+}
+TEST(RekeyToolsTest, EvidenceWordingPreservesConvertedPredicateAndPriorClause) {
+  using namespace mozc::rekey_tools;
+  PredicateProfile p;p.terminal=true;
+  const std::string key="かくにんしてからふくげんすることはまだかくにんできていませ";
+  InlinePhraseCollector a(key);
+  OfferWitnessedInnerPredicate(key,"確認してから復元することはまだかくにんできていませ",
+    "かくにんしてから","確認してから","ふくげんする","復元する","ことはまだかくにんできていませ",p,IStemVoicing::kUnknown,&a);
+  EXPECT_EQ(a.values(),(std::vector<std::string>{"確認してから復元することはまだ確認できていません。"}));
+  InlinePhraseCollector b(key);
+  OfferPreservedConvertedPredicate(key,"確認してから復元することはまだ確認できていませ",
+    "かくにんしてから","確認してから","ふくげんする","復元する",p,IStemVoicing::kUnknown,&b);
+  EXPECT_EQ(b.values(),(std::vector<std::string>{"確認してから復元することはまだ確認できていません。"}));
+  InlinePhraseCollector altered(key);
+  OfferPreservedConvertedPredicate(key,"確認してから復元することはまだ確認できています",
+    "かくにんしてから","確認してから","ふくげんする","復元する",p,IStemVoicing::kUnknown,&altered);
+  EXPECT_TRUE(altered.values().empty());
+}
+
 }  // namespace
 }  // namespace mozc

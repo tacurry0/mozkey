@@ -1303,6 +1303,63 @@ std::optional<unsigned> ReadDuration(string_view s) {
   return *n * 60 + extra;
 }
 
+
+// Multiple explicit same-day wall-clock intervals. Reject overnight and
+// overlaps unless the user explicitly requests a union with duplicates removed.
+void MultiIntervalTime(string_view s, Result& out) {
+  enum Mode { Sum, Gap, Union };
+  std::optional<Mode> mode;
+  for (auto suffix : {string_view("の重複除外"), string_view("のじゅうふくじょがい")})
+    if (s.ends_with(suffix)) {s.remove_suffix(suffix.size()); mode=Union; break;}
+  if (!mode) for (auto suffix : {string_view("の空き時間"), string_view("のあきじかん")})
+    if (s.ends_with(suffix)) {s.remove_suffix(suffix.size()); mode=Gap; break;}
+  if (!mode) for (auto suffix : {string_view("の合計"), string_view("のごうけい"),
+                                string_view("の実働"), string_view("のじつどう")})
+    if (s.ends_with(suffix)) {s.remove_suffix(suffix.size()); mode=Sum; break;}
+  if (!mode) return;
+  std::vector<std::pair<unsigned,unsigned>> ranges;
+  while (true) {
+    size_t split=s.npos; string_view separator;
+    for (auto candidate : {string_view("と"),string_view("、"),string_view(",")}) {
+      const size_t pos=s.find(candidate);
+      if(pos<split){split=pos;separator=candidate;}
+    }
+    string_view part=s.substr(0,split);
+    size_t index=part.npos; string_view connector;
+    for (auto candidate : {string_view("から"),string_view("~"),string_view("〜")}) {
+      const size_t pos=part.find(candidate);
+      if(pos<index){index=pos;connector=candidate;}
+    }
+    if (index==part.npos || ranges.size()>=8) return;
+    const auto start=WallTime(part.substr(0,index));
+    auto end_text=part.substr(index+connector.size());
+    for(auto suffix:{string_view("まで"),string_view("迄")})
+      if(end_text.ends_with(suffix)){end_text.remove_suffix(suffix.size());break;}
+    const auto end=WallTime(end_text);
+    if(!start||!end||*end<=*start)return;
+    ranges.emplace_back(*start,*end);
+    if(split==s.npos)break;
+    s.remove_prefix(split+separator.size());
+  }
+  if(ranges.size()<2)return;
+  std::sort(ranges.begin(),ranges.end());
+  unsigned begin=ranges[0].first,end=ranges[0].second,actual=end-begin;
+  for(size_t i=1;i<ranges.size();++i){
+    const auto [a,b]=ranges[i];
+    if(a<end){
+      if(*mode!=Union)return;
+      if(b>end)actual+=b-end;
+    }else actual+=b-a;
+    end=std::max(end,b);
+  }
+  const unsigned gap=end-begin-actual,answer=*mode==Gap?gap:actual;
+  const string note=*mode==Gap?"区間内の空き時間":*mode==Union?"重複を除いた実働":"同日・区間の実働合計";
+  out.Add(Duration(answer),note);
+  out.Add(to_string(answer)+"分",note);
+  out.Add(TimeText(begin)+"～"+TimeText(end)+"（実働"+Duration(actual)+"、空き"+Duration(gap)+"）",
+          to_string(ranges.size())+"区間・同日");
+}
+
 void TimeExpression(string_view s, const Clock& now, Result& out) {
   if (s.size() == 4 && s.find_first_not_of(kDigits) == s.npos) {
     const auto h = UnsignedDecimal(s.substr(0, 2), 23);
@@ -1487,6 +1544,162 @@ std::optional<unsigned> AllocationNumber(string_view& s,unsigned max) {
   if(!n||!*n)return {};
   return n;
 }
+
+// Explicit person-time, with the user supplying day length rather than
+// assuming an eight-hour day, work calendar, productivity or staffing.
+string PersonTime(uint64_t minutes) {
+  if(minutes%60==0)return to_string(minutes/60)+"人時";
+  if(minutes%3==0)return rekey_tools::Format(double(minutes)/60.0)+"人時";
+  return (minutes>=60?to_string(minutes/60)+"人時":"")+to_string(minutes%60)+"人・分";
+}
+void StaffHours(string_view s,Result& out){
+  auto original=s;
+  auto count=AllocationNumber(s,1000);
+  if(count&&Take(s,{"人","にん","名","めい"})){
+    const bool product=Take(s,{"×","*","かける"});
+    if(product||Take(s,{"で"})){
+      const auto days=AllocationNumber(s,366);
+      if(!days||!Take(s,{"日間","にちかん","日","にち"}))return;
+      if(product){if(!Take(s,{"×","*","かける"}))return;}
+      else if(!Take(s,{"1日","1にち"}))return;
+      bool command=false;
+      for(auto suffix:{string_view("の工数"),string_view("のこうすう")}){
+        if(s.ends_with(suffix)){s.remove_suffix(suffix.size());command=true;break;}
+      }
+      const auto length=ReadDuration(s);
+      if(!command||!length||!*length||*length>1440)return;
+      const uint64_t person_days=uint64_t(*count)* *days;
+      const uint64_t minutes=person_days* *length;
+      out.Add(PersonTime(minutes),to_string(*count)+"人×"+to_string(*days)+"日×"+Duration(*length)+"・計算上");
+      out.Add(to_string(person_days)+"人日（1日"+Duration(*length)+"）","日あたりの入力時間を維持");
+      return;
+    }
+  }
+  s=original;
+  size_t pos=s.npos;string_view unit;
+  for(auto marker:{string_view("人時"),string_view("にんじ")}){
+    const auto i=s.find(marker);if(i<pos){pos=i;unit=marker;}
+  }
+  if(pos==s.npos||pos==0)return;
+  const auto quantity=s.substr(0,pos);
+  if(quantity.size()>1&&quantity.front()=='0'&&kDigits.find(quantity[1])!=s.npos)return;
+  const auto amount=ReadDuration(string(quantity)+"時間");
+  if(!amount||!*amount)return;
+  s.remove_prefix(pos+unit.size());
+  if(!Take(s,{"を"}))return;
+  const auto workers=AllocationNumber(s,1000);
+  if(!workers||!Take(s,{"人","にん","名","めい"})||!Take(s,{"で"}))return;
+  std::optional<unsigned> days;
+  if(!s.empty()&&kDigits.find(s.front())!=s.npos){
+    days=AllocationNumber(s,366);
+    if(!days||!Take(s,{"日間","にちかん","日","にち"})||!Take(s,{"に"}))return;
+  }
+  if(!Take(s,{"配分","はいぶん","均等配分","きんとうはいぶん"})||!s.empty())return;
+  const uint64_t groups=uint64_t(*workers)*days.value_or(1),total=*amount;
+  const uint64_t whole=(total+groups-1)/groups;
+  if(days&&whole>1440)return;
+  out.Add("1人あたり"+string(days?"1日":"")+Duration(static_cast<unsigned>(whole)),
+    string(total%groups?"1分単位で切り上げ・":"均等配分・")+to_string(*workers)+"人"+(days?"×"+to_string(*days)+"日":""));
+  out.Add("総工数"+PersonTime(total),"入力された総工数・予定登録なし");
+}
+
+
+// Date-linked work planning. Calendar, quantity and throughput are explicit;
+// the computed finish date is not a claim of actual completion.
+void DatedWorkPlan(string_view s,year_month_day today,const Settings& prefs,Result& out){
+  const auto first=ReadDate(s);
+  if(!first||!Take(s,{"から"}))return;
+  bool inverse=false,next_year=false;
+  std::optional<MonthDay> last;
+  auto tail=s;
+  next_year=Take(tail,{"翌年","よくねん"});
+  const auto end=ReadDate(tail);
+  if(end&&Take(tail,{"までに"})){
+    if(!first->y||(next_year&&end->y))return;
+    s=tail;last=end;inverse=true;
+  }
+  const auto total=AllocationNumber(s,999999999);
+  if(!total)return;
+  const string unit=Counter(s);
+  if(unit.empty()||!Take(s,{"を"}))return;
+  bool business=false;
+  unsigned daily=0;
+  if(inverse){
+    business=Take(s,{"営業日で均等配分","えいぎょうびできんとうはいぶん","営業日に均等配分","えいぎょうびにきんとうはいぶん"});
+    if(!business&&!Take(s,{"暦日で均等配分","れきじつできんとうはいぶん","毎日に均等配分","まいにちにきんとうはいぶん"}))return;
+    if(!s.empty())return;
+  }else{
+    business=Take(s,{"毎営業日","まいえいぎょうび"});
+    if(!business&&!Take(s,{"毎日","まいにち"}))return;
+    const auto cap=AllocationNumber(s,999999999);
+    if(!cap||Counter(s)!=unit||!Take(s,{"ずつ","づつ"})||!s.empty())return;
+    daily=*cap;
+  }
+  std::optional<rekey_tools::BusinessCalendar> cal;
+  if(business){
+    if(prefs.holidays.size()>8192)return;
+    string holidays(prefs.holidays);
+    std::replace(holidays.begin(),holidays.end(),',','\n');
+    cal=rekey_tools::ParseBusinessCalendar(holidays,{});
+    if(!cal->error.empty())return;
+  }
+  const string period=business?"営業日":"日";
+  const auto working=[&](sys_days date){
+    return !business||(weekday(date).iso_encoding()<=5&&!cal->holidays.contains(date));
+  };
+  const auto full=[](sys_days date){return to_string(int(year_month_day(date).year()))+"年"+ShortDate(date);};
+  const sys_days upper=year(9999)/12/31;
+  for(const auto start:Occurrences(*first,today)){
+    if(inverse){
+      const int y=int(year_month_day(start).year());
+      const bool rollover=next_year||(!last->y&&first->m==12&&last->m==1);
+      const int ey=last->y?last->y:y+int(rollover);
+      if(ey<1||ey>9999)continue;
+      const year_month_day ed=year(ey)/last->m/last->d;
+      if(!ed.ok())continue;
+      const sys_days finish(ed);
+      const auto elapsed=(finish-start).count();
+      if(elapsed<0||elapsed>3660)continue;
+      unsigned n=0;
+      for(auto day=start;day<=finish;day+=days(1))if(working(day))++n;
+      if(!n)continue;
+      const unsigned low=*total/n,high=*total%n;
+      const string label=full(start)+"～"+full(finish)+"・"+to_string(n)+period+"・両端含む";
+      out.Add("最低"+to_string(low+int(high>0))+unit+"/"+period,label);
+      string allocation;
+      if(high)allocation=to_string(low+1)+unit+"×"+to_string(high)+period+"、";
+      allocation+=to_string(low)+unit+"×"+to_string(n-high)+period;
+      out.Add(allocation,"合計"+to_string(*total)+unit+"・計算上の均等配分");
+      continue;
+    }
+    if(!working(start))continue;
+    const unsigned needed=(*total-1)/daily+1;
+    if(needed>3660)continue;
+    sys_days finish=start;
+    if(cal){
+      const auto r=rekey_tools::BusinessDayOffsetWithCalendar(start,int(needed)-1,*cal);
+      const auto date=rekey_tools::BusinessDate(r.iso);
+      if(!r.error.empty()||!date)continue;
+      finish=*date;
+    }else finish+=days(needed-1);
+    if(finish>upper)continue;
+    const unsigned final_count=*total-(needed-1)*daily;
+    out.Add(full(finish),"計算上の完了日・"+full(start)+"から"+to_string(needed)+period+"・最終"+to_string(final_count)+unit+
+      (business?(cal->holidays.empty()?"・土日のみ除外":"・土日と指定休日除外"):""));
+    if(first->y&&needed<=8){
+      string list;
+      const bool cross=int(year_month_day(start).year())!=int(year_month_day(finish).year());
+      unsigned index=0;
+      for(auto day=start;day<=finish;day+=days(1)){
+        if(!working(day))continue;
+        if(!list.empty())list+="、";
+        list+=(cross?full(day):ShortDate(day))+to_string(++index==needed?final_count:daily)+unit;
+      }
+      out.Add(list,"合計"+to_string(*total)+unit+"・計算上の日別配分");
+    }
+  }
+}
+
 void Allocation(string_view s,Result& out) {
   const auto total=AllocationNumber(s,999999999);
   if(!total)return;
@@ -1709,6 +1922,93 @@ string TransferDuration(uint64_t seconds) {
     if (seconds>=unit) {value+=to_string(seconds/unit)+string(label);seconds%=unit;}
   }
   return value.empty()?"1秒未満":value;
+}
+
+// Fixed interval retention arithmetic: at the instant the newest
+// snapshot is created, N generations span N-1 intervals. A count alone
+// never establishes actual oldest backup, successful snapshots or policy.
+void RetentionWindow(string_view s, bool dates, Result& out) {
+  constexpr uint64_t kMax=9999ull*86400;
+  constexpr unsigned kMaxGenerations=999999;
+  auto duration=[](uint64_t n){return n?TransferDuration(n):string("0秒");};
+  auto interval=[](string_view text)->std::optional<uint64_t>{
+    // A bare clock is a time of day, not a recurrence. Require a unit.
+    if (text.find(':')!=text.npos||text.find('=')!=text.npos||
+        (text.size()>1&&text[0]=='0'&&kDigits.find(text[1])!=text.npos))return {};
+    if (!text.ends_with("分")&&!text.ends_with("ふん")&&!text.ends_with("ぷん")&&
+        !text.ends_with("時間")&&!text.ends_with("じかん")&&
+        !text.ends_with("日")&&!text.ends_with("にち")&&!text.ends_with("秒")&&
+        !text.ends_with("びょう")&&!text.ends_with("半")&&!text.ends_with("はん"))return {};
+    return TransferSeconds(text);
+  };
+  auto cut_suffix=[](string_view& text,std::initializer_list<string_view> suffixes){
+    for(auto suffix:suffixes)if(text.ends_with(suffix)){
+      text.remove_suffix(suffix.size());return true;
+    }
+    return false;
+  };
+  // An explicitly dated newest snapshot yields a theoretical oldest
+  // timestamp, without interpreting any local clock or actual storage log.
+  std::optional<sys_seconds> anchor;
+  for(auto marker:{string_view("を最新として"),string_view("をさいしんとして")}){
+    const auto pos=s.find(marker);
+    if(pos==s.npos)continue;
+    if(!dates)return;
+    const auto endpoint=ReadRangeEndpoint(s.substr(0,pos));
+    if(!endpoint||!endpoint->date.y||!endpoint->clock)return;
+    const auto md=endpoint->date;
+    const year_month_day d=year(md.y)/md.m/md.d;
+    if(!d.ok())return;
+    anchor=sys_days(d)+minutes(*endpoint->clock);
+    s.remove_prefix(pos+marker.size());break;
+  }
+  // Explicit target span, rounded upward. The two endpoints are both
+  // snapshots, so ceil(target/interval)+1 is the required generation count.
+  const auto target_sep=s.find("を");
+  if(target_sep!=s.npos){
+    if(anchor)return;
+    auto target_text=s.substr(0,target_sep),rhs=s.substr(target_sep+string_view("を").size());
+    if(!cut_suffix(rhs,{"間隔で保持","かんかくでほじ"}))return;
+    for (auto unit:{string_view("日間"),string_view("にちかん"),string_view("分間"),
+                    string_view("ふんかん"),string_view("ぷんかん"),string_view("秒間"),string_view("びょうかん")}){
+      if(target_text.ends_with(unit)){
+        const auto extra=unit.ends_with("間")?string_view("間"):string_view("かん");
+        target_text.remove_suffix(extra.size());break;
+      }
+    }
+    const auto target=interval(target_text),period=interval(rhs);
+    if(!target||!period||!*target||!*period||*target>kMax||*period>kMax)return;
+    const uint64_t needed=(*target+*period-1)/ *period+1;
+    if(needed>kMaxGenerations||(needed-1)>kMax/ *period)return;
+    out.Add("最低"+to_string(needed)+"世代","指定間隔で両端のスナップショットを保持する計算");
+    out.Add("最古まで"+duration((needed-1)* *period),"定間隔・最新取得直後の計算値");
+    return;
+  }
+  if(!cut_suffix(s,{"世代保持","せだいほじ","世代保管","せだいほかん"}))return;
+  for(auto separator:{string_view("ごとに"),string_view("毎に"),string_view("間隔で"),string_view("かんかくで")}){
+    const auto pos=s.find(separator);
+    if(pos==s.npos)continue;
+    const auto period=interval(s.substr(0,pos));auto count=s.substr(pos+separator.size());
+    if(!period||!*period||*period>kMax||(count.size()>1&&count[0]=='0'))return;
+    const auto generations=Digits(count,6,kMaxGenerations);
+    if(!generations||!*generations||!count.empty()||(*generations-1)>kMax/ *period)return;
+    const uint64_t span=uint64_t(*generations-1)* *period;
+    if(anchor){
+      const auto oldest=*anchor-seconds(span);
+      const auto day=floor<days>(oldest);
+      const year_month_day d(day);
+      if(!d.ok()||int(d.year())<1000||int(d.year())>9999)return;
+      const auto seconds_in_day=duration_cast<seconds>(oldest-day).count();
+      const auto remainder=seconds_in_day%60;
+      const string clock=TimeText(unsigned(seconds_in_day/60))+
+          (remainder?":"+Two(unsigned(remainder)):string());
+      out.Add(to_string(int(d.year()))+"年"+ShortDate(day)+" "+clock,
+              "計算上の最古・最新時刻と等間隔、実績ではない");
+    }
+    out.Add("最古まで"+duration(span),"最新取得直後・等間隔・"+to_string(*generations)+"世代");
+    out.Add(to_string(*generations)+"世代（"+duration(*period)+"間隔）","世代数×間隔ではなく、（世代数−1）×間隔");
+    return;
+  }
 }
 
 // Complete counter + elapsed time / per-item time phrases. These are
@@ -2148,7 +2448,8 @@ Result Suggest(std::string_view key, const Clock& now, const Settings& settings,
     if(settings.counts)DateRangeCount(s,now.today,settings,result);
     if(!result.items.empty())return result;
     if (numeric) {
-      MonthlyDeadlineSchedule(s,now.today,settings,result);
+      if(settings.counts)DatedWorkPlan(s,now.today,settings,result);
+      if(result.items.empty())MonthlyDeadlineSchedule(s,now.today,settings,result);
       if(result.items.empty())MonthlyWeekdaySchedule(s,now.today,settings.times,result);
       if(result.items.empty())AnchoredDateExpression(s, now.today, settings, result);
       if (result.items.empty()) DateCandidateList(s, now.today, settings.times, result);
@@ -2162,11 +2463,14 @@ Result Suggest(std::string_view key, const Clock& now, const Settings& settings,
     }
     if (result.items.empty()) RelativeDate(s, now.today, settings, previous_date, result);
   }
+  if (result.items.empty() && settings.counts && settings.times && numeric) RetentionWindow(s,settings.dates,result);
   if (result.items.empty() && settings.counts && settings.times && numeric) TaskEstimate(s,result);
+  if (result.items.empty() && settings.counts && settings.times && numeric) StaffHours(s,result);
   if (result.items.empty() && settings.counts && numeric) ProgressTarget(s,result);
   if (result.items.empty() && settings.counts && numeric) Allocation(s,result);
   if (result.items.empty() && settings.counts && numeric) CombinedProgress(s,result);
   if (result.items.empty() && settings.counts && numeric) Counts(s, result);
+  if (result.items.empty() && settings.times) MultiIntervalTime(s, result);
   if (result.items.empty() && settings.times) TimeExpression(s, now, result);
   if (result.items.empty() && settings.technical && numeric) Technical(s, result);
   return result;
