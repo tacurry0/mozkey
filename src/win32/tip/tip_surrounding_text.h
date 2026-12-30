@@ -63,6 +63,9 @@ struct TipSurroundingTextInfo {
   // True when surrounding text came from the legacy IMM32 document-feed
   // fallback rather than a synchronous TSF text-range read.
   bool used_legacy_imm32_fallback = false;
+  // Set only after a successful native query with an explicit ordinary
+  // InputScope, not a missing, unreadable or legacy scope.
+  bool rekey_has_explicit_ordinary_input_scope = false;
 };
 
 class TipSurroundingText {
@@ -139,6 +142,10 @@ class TipSurroundingTextUtil {
   static bool ShouldMoveAnchorForReconversion(
       bool move_anchor, bool retrieve_selected_text,
       const TipSurroundingTextInfo& info);
+
+  // A missing, mixed or specialized scope never attests this new feature.
+  static bool IsRekeyExplicitOrdinaryScope(
+      const std::vector<InputScope>& input_scopes);
 
   // Returns true when the scope list explicitly contains IS_PASSWORD.
   static bool ContainsPasswordInputScope(

@@ -273,6 +273,10 @@ std::string GetMozcToolCommand(TipLangBarCallback::ItemId menu_id) {
     case TipLangBarCallback::kWordRegister:
       // Open the word register dialog.
       return "word_register_dialog";
+    case TipLangBarCallback::kRekeyAssistant:
+      return "rekey_assistant";
+    case TipLangBarCallback::kRekeyInputTools:
+      return "rekey_input_tools";
     case TipLangBarCallback::kAbout:
       // Open the about dialog.
       return "about_dialog";
@@ -790,20 +794,30 @@ class TipTextServiceImpl
   STDMETHODIMP OnSetFocus(ITfDocumentMgr* focused,
                           ITfDocumentMgr* previous) override {
     GetThreadContext()->IncrementFocusRevision();
+    GetThreadContext()->InvalidateRekeyLiveTextOwner();
     OnDocumentMgrChanged(focused);
     return S_OK;
   }
   STDMETHODIMP OnPushContext(ITfContext* context) override {
+    if (thread_context_ != nullptr) {
+      thread_context_->InvalidateRekeyLiveTextOwner();
+    }
     EnsurePrivateContextExists(context);
     return S_OK;
   }
   STDMETHODIMP OnPopContext(ITfContext* context) override {
+    if (thread_context_ != nullptr) {
+      thread_context_->InvalidateRekeyLiveTextOwner();
+    }
     RemovePrivateContextIfExists(context);
     return S_OK;
   }
 
   // ITfThreadFocusSink
   STDMETHODIMP OnSetThreadFocus() override {
+    if (thread_context_ != nullptr) {
+      thread_context_->InvalidateRekeyLiveTextOwner();
+    }
     EnsureKanaLockUnlocked();
 
     // A temporary workaround for b/24793812.  When previous attempt to
@@ -830,6 +844,9 @@ class TipTextServiceImpl
     return S_OK;
   }
   STDMETHODIMP OnKillThreadFocus() override {
+    if (thread_context_ != nullptr) {
+      thread_context_->InvalidateRekeyLiveTextOwner();
+    }
     // See the comment in OnSetThreadFocus().
     TipUiHandler::OnFocusChange(this, nullptr);
     return S_OK;
@@ -994,6 +1011,8 @@ class TipTextServiceImpl
       case TipLangBarCallback::kProperty:
       case TipLangBarCallback::kDictionary:
       case TipLangBarCallback::kWordRegister:
+      case TipLangBarCallback::kRekeyAssistant:
+      case TipLangBarCallback::kRekeyInputTools:
       case TipLangBarCallback::kAbout:
         return SpawnTool(GetMozcToolCommand(menu_id));
       case TipLangBarCallback::kHelp:

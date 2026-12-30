@@ -447,6 +447,10 @@ mozc_cc_library(
     hdrs = ["tsf_profile.h"],
     tags = MOZC_TAGS.WIN_ONLY,
     target_compatible_with = ["@platforms//os:windows"],
+    visibility = [
+        "//gui/config_dialog:__pkg__",
+        "//win32:__subpackages__",
+    ],
     deps = [
         ":display_name_resource_h",
     ],

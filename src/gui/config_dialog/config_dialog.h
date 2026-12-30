@@ -52,11 +52,16 @@ class QLabel;
 namespace mozc {
 namespace gui {
 
+class RekeyLexiconSettings;
+class RekeySettings;
+
 class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   Q_OBJECT;
 
  public:
   ConfigDialog();
+  // Explicit language-bar entry. Uses the same transient draft and CAS Apply.
+  bool OpenInputToolsFromMenu();
 
   // Methods defined in the 'slots' section (Qt's extension) will be processed
   // by Qt's moc tool (moc.exe on Windows). Unfortunately, preprocessor macros
@@ -117,12 +122,16 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   void ConvertRendererAppearanceFromProto(const config::Config &config);
   void ConvertRendererAppearanceToProto(config::Config *config) const;
   void ConvertFromProto(const config::Config &config);
+  void ExportRekeyTheme();
+  void ImportRekeyTheme();
   bool Update();
   void Reload();
   void UpdateDependentControls();
   void RecordCurrentStateAsApplied();
   bool IsModified() const;
 
+  RekeySettings* rekey_settings_ = nullptr;
+  RekeyLexiconSettings* rekey_lexicon_ = nullptr;
   QWidget* conversion_status_preview_ = nullptr;
   // The settings-only controls are added to the existing Dictionary tab.
   QCheckBox* external_dictionary_enabled_ = nullptr;

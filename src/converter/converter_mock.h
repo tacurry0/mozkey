@@ -66,6 +66,26 @@ class StrictMockConverter : public ConverterInterface {
   MOCK_METHOD(void, FinishConversion,
               (const ConversionRequest& request, Segments* segments),
               (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativeAction,
+              (absl::string_view, absl::string_view), (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativeTe,
+              (const Segment&, const Segment*), (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativePolite,
+              (const Segment&), (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativeNegative,
+              (const Segment&), (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativeTerminal,
+              (const Segment&), (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativePast,
+              (const Segment&, const Segment*), (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativeConditional,
+              (const Segment&, const Segment*), (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativeTopic,
+              (const Segment&, const Segment*), (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativePredicate,
+              (const Segment&, bool), (const, override));
+  MOCK_METHOD(bool, ConfirmRekeyNativeAdjectiveKu,
+              (const Segment&), (const, override));
   MOCK_METHOD(void, CancelConversion, (Segments * segments), (const, override));
   MOCK_METHOD(void, ResetConversion, (Segments * segments), (const, override));
   MOCK_METHOD(void, RevertConversion, (Segments * segments), (const, override));

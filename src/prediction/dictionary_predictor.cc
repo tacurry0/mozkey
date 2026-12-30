@@ -694,7 +694,7 @@ int DictionaryPredictor::CalculatePrefixPenalty(
     const ConversionRequest& request, const Result& result) const {
   if (request.key() == result.key ||
       request.key().size() <= result.key.size()) {
-    LOG(WARNING) << "Invalid prefix key: " << result.key;
+    LOG(WARNING) << "Invalid prefix key";
     return 0;
   }
 

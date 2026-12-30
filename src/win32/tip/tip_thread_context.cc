@@ -31,6 +31,9 @@
 
 #include <cstdint>
 #include <limits>
+#include <optional>
+
+#include <wil/com.h>
 
 #include "base/win32/win_util.h"
 #include "win32/tip/tip_input_mode_manager.h"
@@ -57,6 +60,42 @@ void TipThreadContext::IncrementFocusRevision() {
   } else {
     focus_revision_ = 0;
   }
+}
+
+void TipThreadContext::InvalidateRekeyLiveTextOwner() {
+  ClearRecentCommit();
+  if (rekey_live_text_owner_generation_ != 0 &&
+      rekey_live_text_owner_generation_ != std::numeric_limits<uint64_t>::max()) {
+    ++rekey_live_text_owner_generation_;
+  } else {
+    // Never attest with a repeated epoch, even after theoretical overflow.
+    rekey_live_text_owner_generation_ = 0;
+  }
+}
+
+std::optional<uint64_t> TipThreadContext::GetRekeyLiveTextOwnerGeneration(
+    ITfThreadMgr* thread_manager, ITfContext* context) const {
+  if (!thread_manager || !context || rekey_live_text_owner_generation_ == 0 ||
+      use_async_lock_in_key_handler_) {
+    return std::nullopt;
+  }
+  BOOL foreground = FALSE;
+  wil::com_ptr_nothrow<ITfDocumentMgr> active_document;
+  wil::com_ptr_nothrow<ITfContext> active_context;
+  if (FAILED(thread_manager->IsThreadFocus(&foreground)) || !foreground ||
+      FAILED(thread_manager->GetFocus(&active_document)) || !active_document ||
+      FAILED(active_document->GetTop(&active_context)) || !active_context) {
+    return std::nullopt;
+  }
+  // Use QueryInterface, not a base cast; context interfaces may be proxies.
+  wil::com_ptr_nothrow<IUnknown> live_owner;
+  wil::com_ptr_nothrow<IUnknown> supplied_owner;
+  if (FAILED(active_context->QueryInterface(IID_PPV_ARGS(live_owner.put()))) ||
+      FAILED(context->QueryInterface(IID_PPV_ARGS(supplied_owner.put()))) ||
+      !live_owner || live_owner.get() != supplied_owner.get()) {
+    return std::nullopt;
+  }
+  return rekey_live_text_owner_generation_;
 }
 
 }  // namespace tsf

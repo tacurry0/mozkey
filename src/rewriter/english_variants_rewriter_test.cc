@@ -710,6 +710,48 @@ TEST_F(EnglishVariantsRewriterTest, CanonicalTechNamesAcrossModes) {
   }
 }
 
+TEST_F(EnglishVariantsRewriterTest, ExactAutoSpellingStaysFirst) {
+  for (const auto type : {ConversionRequest::CONVERSION,
+                          ConversionRequest::SUGGESTION,
+                          ConversionRequest::PREDICTION}) {
+    config::Config config;
+    config.set_preedit_method(config::Config::ROMAN);
+    config.set_auto_switch_composition_mode(false);
+    config.set_shift_key_mode_switch(config::Config::OFF);
+    AddTestEnglishException(&config, "snapshot", "snapshot");
+    commands::Request client_request;
+    auto table = std::make_shared<composer::Table>();
+    ASSERT_TRUE(table->InitializeWithRequestAndConfig(client_request, config));
+    composer::Composer composer(table, client_request, config);
+    for (char c : std::string("snapshot")) {
+      commands::KeyEvent key;
+      key.set_key_code(c);
+      ASSERT_TRUE(composer.InsertCharacterKeyEvent(key));
+    }
+    const ConversionRequest request = ConversionRequestBuilder()
+        .SetComposer(composer).SetConfig(config).SetRequest(client_request)
+        .SetRequestType(type).Build();
+    ASSERT_EQ(request.key(), "snapshot");
+    Segments segments;
+    Segment* segment = segments.add_segment();
+    segment->set_key(request.key());
+    auto* c = segment->add_candidate();
+    c->key = std::string(request.key());
+    c->content_key = c->key;
+    c->value = "Snapshot";
+    c->content_value = c->value;
+    EXPECT_TRUE(rewriter_->Rewrite(request, &segments));
+    ASSERT_GE(segment->candidates_size(), 3);
+    EXPECT_EQ(segment->candidate(0).value, "snapshot");
+    EXPECT_EQ(segment->candidate(1).value, "Snapshot");
+    EXPECT_EQ(segment->candidate(2).value, "SNAPSHOT");
+    const auto count = segment->candidates_size();
+    rewriter_->Rewrite(request, &segments);
+    EXPECT_EQ(segment->candidates_size(), count);
+    EXPECT_EQ(segment->candidate(0).value, "snapshot");
+  }
+}
+
 TEST_F(EnglishVariantsRewriterTest, CanonicalInJapaneseContext) {
   config::Config config;
   config.set_preedit_method(config::Config::ROMAN);

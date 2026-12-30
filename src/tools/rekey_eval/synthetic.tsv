@@ -1,0 +1,41 @@
+# label	key	expected	command
+# Conversion Match = substring in first result; Conversion Expected = whole candidate path, summed rank <= 9.
+daily_01	きょうはいいてんきです	天気	Conversion Match
+daily_02	あしたのよていをかくにんします	予定	Conversion Match
+daily_03	さんぽのあとでこうちゃをのみます	紅茶	Conversion Match
+daily_04	ぎゅうにゅうをかってかえります	牛乳	Conversion Match
+daily_05	このまえのえいがはたのしかった	映画	Conversion Match
+business_01	おせわになっております	お世話になっております	Conversion Match
+business_02	ごかくにんをおねがいいたします	ご確認	Conversion Match
+business_03	かいぎのぎじろくをてんぷします	議事録	Conversion Match
+business_04	にっていのちょうせいをおねがいします	日程	Conversion Match
+business_05	らいしゅうのうちあわせのあんないです	打ち合わせ	Conversion Match
+honorific_01	ごたいおうありがとうございます	ありがとうございます	Conversion Match
+honorific_02	ごかいとうをおまちしております	回答	Conversion Match
+honorific_03	おまたせしてもうしわけございません	申し訳	Conversion Match
+typo_01	おせわになております	お世話になっております	Conversion Expected	9
+typo_02	ありがとうござます	ありがとうございます	Conversion Expected	9
+typo_03	かくにんおねがします	確認お願いします	Conversion Expected	9
+typo_04	ごたいおうありがとうござます	ご対応ありがとうございます	Conversion Expected	9
+typo_05	きょうはいいてんきでね	今日はいい天気ですね	Conversion Expected	9
+typo_06	ぎじろくをかくにんしてくさだい	議事録を確認してください	Conversion Expected	9
+tech_01	うぃんどうずさーばー	Windows Server	Conversion Expected	9
+tech_02	あくてぃぶでぃれくとり	Active Directory	Conversion Expected	9
+tech_03	ぱわーしぇる	PowerShell	Conversion Expected	9
+tech_04	しのろじー	Synology	Conversion Expected	9
+tech_05	はいぱーばっくあっぷ	Hyper Backup	Conversion Expected	9
+tech_06	えるえーぴーえす	LAPS	Conversion Expected	9
+proper_01	とうきょうどーむ	東京ドーム	Conversion Match
+proper_02	こだいらし	小平市	Conversion Match
+proper_03	さっぽろし	札幌市	Conversion Match
+mixed_01	NASのきろくをかくにん	NAS	Conversion Match
+mixed_02	IPv6とVLANをかくにん	VLAN	Conversion Match
+number_01	つきあたりは500えん	500	Conversion Match
+number_02	25ねん5がつ	25	Conversion Match
+protected_01	192.0.2.31	192.0.2.31	Conversion Match
+protected_02	https://example.test/path	example.test	Conversion Match
+protected_03	synthetic@example.test	synthetic@example.test	Conversion Match
+colloquial_01	それめっちゃいいじゃん	めっちゃ	Conversion Match
+colloquial_02	ほんとなんかうれしいな	なんか	Conversion Match
+long_01	かいぎでかくにんしたないようをしゅうせいしらいしゅうのあさまでにみなさまへきょうゆうします	共有	Conversion Match
+long_02	きのうさぎょうでつかったしりょうはあとからかくにんできるようにはんごうをつけてほぞんしました	保存	Conversion Match

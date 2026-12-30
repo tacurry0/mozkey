@@ -107,6 +107,10 @@
     <!-- Check if the user have the administrative privileges. -->
     <Launch Condition="Privileged" Message="Rekey をインストールするには管理者権限が必要です。" />
     <Media Id="1" Cabinet="Mozc.cab" EmbedCab="yes" CompressionLevel="high" />
+    <!-- The fixed, verified offline language model uses a separate embedded
+         uncompressed cabinet. The full MSI still includes all bytes. This
+         allows an exact-hash offline transport to reuse an existing model. -->
+    <Media Id="2" Cabinet="ZenzModel.cab" EmbedCab="yes" CompressionLevel="none" />
 
     <?if $(var.MozcTIP64ArmPath) == "" and $(var.MozcTIP64XPath) == "" and $(var.MozcUniversalInstaller) == "" ?>
       <!--
@@ -321,7 +325,7 @@
 
         <Directory Id="ZenzModelsDir" Name="models">
           <Component Id="ZenzModel">
-            <File Id="zenz_v3_2_small_Q5_K_M_gguf" Name="zenz-v3.2-small-Q5_K_M.gguf" DiskId="1" Source="$(var.ZenzModelPath)" Vital="yes" KeyPath="yes" />
+            <File Id="zenz_v3_2_small_Q5_K_M_gguf" Name="zenz-v3.2-small-Q5_K_M.gguf" DiskId="2" Compressed="yes" Source="$(var.ZenzModelPath)" Vital="yes" KeyPath="yes" />
           </Component>
         </Directory>
 

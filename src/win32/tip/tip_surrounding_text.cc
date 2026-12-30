@@ -94,6 +94,8 @@ class SurroudingTextUpdater final : public TipComImplements<ITfEditSession> {
       std::vector<InputScope> input_scopes;
       if (SUCCEEDED(TipRangeUtil::GetInputScopes(
               selected_range.get(), edit_cookie, &input_scopes))) {
+        result_.rekey_has_explicit_ordinary_input_scope =
+            TipSurroundingTextUtil::IsRekeyExplicitOrdinaryScope(input_scopes);
         result_.is_private_input_scope =
             TipSurroundingTextUtil::ContainsPrivateInputScope(input_scopes);
 
@@ -486,6 +488,11 @@ bool TipSurroundingTextUtil::ShouldMoveAnchorForReconversion(
   }
   return info.has_selected_text && !info.selected_text.empty() &&
          !ContainsEmbeddedObject(info.selected_text);
+}
+
+bool TipSurroundingTextUtil::IsRekeyExplicitOrdinaryScope(
+    const std::vector<InputScope>& input_scopes) {
+  return input_scopes.size() == 1 && input_scopes.front() == IS_DEFAULT;
 }
 
 bool TipSurroundingTextUtil::ContainsPasswordInputScope(

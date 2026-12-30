@@ -53,6 +53,7 @@
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "request/options.h"
+#include "request/rekey_policy.h"
 
 namespace mozc {
 
@@ -304,6 +305,7 @@ class ConversionRequestBuilder {
         request_.config().use_spelling_correction();
     request_.options_.enable_rekey_reading_repair =
         request_.options_.use_spelling_correction &&
+        rekey::Policy(request_.config()).legacy_readings() &&
         !request_.incognito_mode() && !request_.context().is_private_input() &&
         request_.context().input_field_type() == commands::Context::NORMAL &&
         request_.composer().GetInputFieldType() == commands::Context::NORMAL &&

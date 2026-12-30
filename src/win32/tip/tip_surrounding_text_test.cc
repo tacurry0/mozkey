@@ -110,6 +110,22 @@ TEST(TipSurroundingTextUtilTest, ShouldMoveAnchorForReconversion) {
       true, true, info));
 }
 
+TEST(TipSurroundingTextUtilTest, RekeyPreviewNeedsExplicitOrdinaryScope) {
+  EXPECT_TRUE(TipSurroundingTextUtil::IsRekeyExplicitOrdinaryScope(
+      {IS_DEFAULT}));
+  EXPECT_FALSE(TipSurroundingTextUtil::IsRekeyExplicitOrdinaryScope({}));
+  EXPECT_FALSE(TipSurroundingTextUtil::IsRekeyExplicitOrdinaryScope(
+      {IS_PRIVATE}));
+  EXPECT_FALSE(TipSurroundingTextUtil::IsRekeyExplicitOrdinaryScope(
+      {IS_PASSWORD}));
+  EXPECT_FALSE(TipSurroundingTextUtil::IsRekeyExplicitOrdinaryScope(
+      {IS_DEFAULT, IS_PRIVATE}));
+  EXPECT_FALSE(TipSurroundingTextUtil::IsRekeyExplicitOrdinaryScope(
+      {IS_DEFAULT, IS_PASSWORD}));
+  EXPECT_FALSE(TipSurroundingTextUtil::IsRekeyExplicitOrdinaryScope(
+      {IS_DEFAULT, IS_URL}));
+}
+
 TEST(TipSurroundingTextUtilTest, ContainsPasswordInputScope) {
   EXPECT_FALSE(TipSurroundingTextUtil::ContainsPasswordInputScope({}));
   EXPECT_FALSE(TipSurroundingTextUtil::ContainsPasswordInputScope(

@@ -52,6 +52,8 @@ class TipLangBarCallback : public IUnknown {
     kProperty = 20,
     kDictionary = 21,
     kWordRegister = 22,
+    kRekeyAssistant = 23,
+    kRekeyInputTools = 24,
 
     // Help Menu
     kHelp = 30,

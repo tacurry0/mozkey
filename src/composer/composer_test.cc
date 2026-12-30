@@ -1481,6 +1481,63 @@ TEST_F(ComposerTest, UserDefinedEnglishExceptionExactAndContext) {
   EXPECT_EQ(composer_->GetStringForPreedit(), "これはgithubです");
 }
 
+TEST_F(ComposerTest, AutomaticEnglishSuffixNeedsVisibleLatin) {
+  config_->set_preedit_method(Config::ROMAN);
+  config_->set_auto_switch_composition_mode(false);
+  config_->set_enable_english_input_exceptions(true);
+  config_->set_shift_key_mode_switch(Config::OFF);
+  for (const char* word : {"snapshot", "made", "site"}) {
+    auto* rule = config_->add_english_input_exceptions();
+    rule->set_input(word);
+    rule->set_preferred(word);
+    rule->set_behavior(Config::EnglishInputException::AUTO_ASCII);
+  }
+  for (const char* word : {"youtube", "fedora"}) {
+    auto* rule = config_->add_english_input_exceptions();
+    rule->set_input(word);
+    rule->set_preferred(word);
+    rule->set_behavior(Config::EnglishInputException::AUTO_ASCII);
+    rule->set_system_preset_id(word);
+  }
+  ASSERT_TRUE(table_->InitializeWithRequestAndConfig(*request_, *config_));
+  const auto check = [&](const char* keys, const char* expected) {
+    SCOPED_TRACE(keys);
+    composer_->Reset();
+    for (char c : std::string(keys)) {
+      ASSERT_TRUE(InsertKey(std::string(1, c), composer_.get()));
+    }
+    EXPECT_EQ(composer_->GetStringForPreedit(), expected);
+  };
+  check("snapshot", "snapshot");
+  check("ashitasnapshot", "あしたsnapshot");
+  check("ashitamade", "あしたまで");
+  check("kakuninnsite", "かくにんして");
+  check("made", "made");
+  check("site", "site");
+  check("korehayoutube", "これはyoutube");
+  check("korehafedora", "これはfedora");
+
+  for (auto& rule : *config_->mutable_english_input_exceptions()) {
+    rule.set_behavior(Config::EnglishInputException::CANDIDATE_ONLY);
+  }
+  check("snapshot", "ｓなｐしょｔ");
+  // Personal typo candidate opt-in cannot turn a candidate-only exact
+  // spelling into an automatic preedit override.
+  config_->set_rekey_custom_english_typo_candidates(true);
+  check("snapshot", "ｓなｐしょｔ");
+  check("ashitamade", "あしたまで");
+  check("kakuninnsite", "かくにんして");
+
+  for (auto& rule : *config_->mutable_english_input_exceptions()) {
+    rule.set_behavior(Config::EnglishInputException::AUTO_ASCII);
+  }
+  check("snapshot", "snapshot");
+  config_->set_enable_english_input_exceptions(false);
+  check("snapshot", "ｓなｐしょｔ");
+}
+
+
+
 TEST_F(ComposerTest, UserDefinedEnglishExceptionDefaultOff) {
   config_->set_preedit_method(Config::ROMAN);
   config_->set_auto_switch_composition_mode(false);

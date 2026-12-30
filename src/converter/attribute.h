@@ -144,6 +144,9 @@ class RankingConstraint {
     // The candidate may be shown and learned, but must not remain at rank 0
     // after final ranking in normal conversion.
     NO_TOP = 1 << 0,
+    // Reading-repair evidence for a separate, reversible live display. Even
+    // qualified candidates keep NO_TOP and never implicitly change ranking.
+    REKEY_REVERSIBLE_LIVE_PREVIEW = 1 << 1,
   };
 };
 }  // namespace converter

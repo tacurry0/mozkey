@@ -1,0 +1,23 @@
+# Group | kana | exact expected surface (or - for abstain) | level | app | prediction | prior
+max_only	おせわになておりります	お世話になっております	4	2	0	-
+max_only	ありがとうござまます	ありがとうございます	4	2	0	-
+max_only	かくにんをおねがしましす	確認をお願いします	4	2	0	-
+max_only	ほうこくしましいた	報告しました	4	2	0	-
+max_only	ていしゅつをおねがいなみします	提出をお願いします	4	2	0	-
+max_only	ごたいおうありがとうござまます	ご対応ありがとうございます	4	2	0	-
+max_only	へんしんいたしめまた	返信いたしました	4	2	0	-
+clean	かくにんをおねがいします	-	4	2	0	-
+clean	かくにんしません	-	4	2	0	-
+clean	へんしんいたします	-	4	2	0	-
+clean	おせわになってます	-	4	2	0	-
+clean	さとうさんにおねがいします	-	4	2	0	-
+clean	ていしゅつしてない	-	4	2	0	-
+clean	ていしゅつをおねがいしま	-	4	2	0	-
+clean	ありがとうございません	-	4	2	0	-
+level	おせわになておりります	-	3	2	0	-
+level	ほうこくしましいた	-	3	2	0	-
+level	かくにんをおねがしましす	-	0	2	0	-
+protected	かくにんをおねがしましす	-	4	4	0	-
+protected	かくにんをおねがしましす	-	4	2	1	-
+protected	かくにんをPass123おねがしましす	-	4	2	0	-
+protected	かくにんをおねがしましす	-	5	2	0	-

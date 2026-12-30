@@ -68,6 +68,7 @@ class RendererStyleHandler {
   struct CandidateWindowEffectStyle {
     uint32_t opacity_percent = 100;
     WindowShadowStyle shadow;
+    uint32_t extra_spacing = 0;
   };
 
   struct RubyWindowStyle {

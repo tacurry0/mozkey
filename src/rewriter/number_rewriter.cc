@@ -888,8 +888,7 @@ bool NumberRewriter::RewriteOneSegment(const ConversionRequest& request,
         modified = true;
         continue;
       }
-      LOG(ERROR) << "arabic_content_value is not number: "
-                 << arabic_content_value;
+      LOG(ERROR) << "Unexpected non-numeric content";
       break;
     }
     const std::vector<NumberUtil::NumberString> output =

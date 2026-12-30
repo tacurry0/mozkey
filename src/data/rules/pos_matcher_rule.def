@@ -156,4 +156,43 @@ KagyoTaConnectionVerb ^動詞,(非自立|自立),*,*,五段・カ行(促音便|�
 # Do not match ウ音便, because "吸うた" is acceptable.
 WagyoRenyoConnectionVerb ^動詞,(非自立|自立),*,*,五段・ワ行促音便,連用形
 
+# Rekey: actual independent verb irrealis (negative stem), not a past/imperative.
+RekeyNegativeVerbStem ^動詞,自立,*,*,*,未然形,
+
+# Rekey: independent verb continuative stem for desire/intent expressions.
+RekeyDesireVerbStem ^動詞,自立,*,*,*,連用形,
+
+# Rekey: exact native nominal predicate, excluding proper names, numbers,
+# pronouns, particles and non-independent nouns.
+# OSS uses 形容動詞語幹 for regular na-adjectives (可能, 必要, 安全).
+# Exact generic stem only: leave determiner-specific IDs (こんな etc.) out.
+RekeyCopulaNominal (^名詞,(一般|サ変接続|形容詞語幹),|^名詞,形容動詞語幹,\x2a,\x2a,\x2a,\x2a,\x2a$)
+
+# Rekey: independent dictionary-form verb before a following clause.
+RekeyTerminalVerb ^動詞,自立,*,*,*,基本形,
+
 # LINT.ThenChange(//version.bzl)
+
+# Rekey: exact independent modern i-adjective dictionary form.
+RekeyTerminalAdjective ^形容詞,自立,*,*,*,基本形,
+
+# Rekey: independently witnessed i-adjective -ku form, not a verb or noun.
+RekeyContinuativeAdjective ^形容詞,自立,*,*,*,連用テ接続,
+
+# Rekey: exact independent lexical stem preceding a native past auxiliary.
+RekeyPastStem (^動詞,自立,*,*,*,(連用形|連用タ接続),|^形容詞,自立,*,*,*,連用タ接続,)
+# Rekey: terminal ta/da auxiliary (not copula, not te/conditional).
+RekeyPastMarker ^助動詞,*,*,*,特殊・タ,基本形,
+
+# Rekey: grammatical continuative/aspect and benefactive terminal auxiliaries.
+RekeyAspectAuxiliary ^動詞,非自立,*,*,*,基本形,(いる|おる|ある|おく|しまう|みる|くる|来る|いく|行く|いただく|頂く|もらう|くれる|あげる|てる)$
+
+# Rekey: exact conditional independent verb/adjective and ba conjunctive marker.
+RekeyConditionalStem ^(動詞|形容詞),自立,*,*,*,仮定形,
+RekeyConditionalMarker ^助詞,接続助詞,*,*,*,*,ば$
+
+# Rekey: independent te-form-compatible lexical stem, not an adjective or
+# an unconverted ordinary godan polite continuative. The typed て/で must
+# still be witnessed by the exact native reading and surface.
+RekeyTeVerbStem (^動詞,自立,*,*,(一段|一段・クレル|カ変・クル|カ変・来ル|サ変|サ変・スル|五段・サ行),連用形,|^動詞,自立,*,*,五段*,連用タ接続,)
+RekeyTeGenericTaStem ^動詞,自立,*,*,五段動詞,連用タ接続,

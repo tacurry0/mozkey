@@ -37,6 +37,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -1033,6 +1034,130 @@ TEST_F(ConverterTest, CommitSegmentValueWithMultiSegmentCandidate) {
   const Segment& final_seg1 = segments.history_segment(1);
   EXPECT_EQ(final_seg1.key(), "なかのです");
   EXPECT_EQ(final_seg1.candidate(0).value, "中野です");
+}
+
+TEST_F(ConverterTest, RekeyReadingRepairRequiresExplicitSelection) {
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Engine> engine,
+                       MockDataEngineFactory::Create());
+  std::shared_ptr<const ConverterInterface> converter = engine->GetConverter();
+  ASSERT_TRUE(converter);
+  const auto request = ConversionRequestBuilder()
+                           .SetRequestType(ConversionRequest::CONVERSION)
+                           .Build();
+
+  for (const bool choose_repair : {false, true}) {
+    SCOPED_TRACE(choose_repair);
+    Segments segments;
+    segments.set_max_history_segments_size(3);
+    const auto add = [&](Segment::SegmentType type, absl::string_view key,
+                         absl::string_view value) {
+      auto* segment = segments.add_segment();
+      segment->set_segment_type(type);
+      segment->set_key(key);
+      auto* candidate = segment->add_candidate();
+      candidate->key = candidate->content_key = std::string(key);
+      candidate->value = candidate->content_value = std::string(value);
+      return segment;
+    };
+    // A repair starting after an uncommitted object must not consume it,
+    // regardless of whether the original or the repair is selected.
+    {
+      add(Segment::FREE, "せっていを", "設定を");
+      auto* action = add(Segment::FREE, "かくにんして", "確認して");
+      auto* tail = action->add_candidate();
+      tail->key = tail->content_key = "かくにんしてくたさい";
+      tail->value = tail->content_value = "確認してください";
+      tail->converted_segment_count = 2;
+      tail->attributes = Attribute::NO_LEARNING;
+      tail->ranking_constraints = RankingConstraint::NO_TOP;
+      add(Segment::FREE, "くたさい", "くたさい");
+      ASSERT_TRUE(converter->CommitSegmentValue(
+          &segments, 1, choose_repair ? 1 : 0));
+      EXPECT_EQ(segments.conversion_segments_size(), 3);
+      converter->FinishConversion(request, &segments);
+      ASSERT_EQ(segments.history_segments_size(), choose_repair ? 2 : 3);
+      EXPECT_EQ(segments.history_segment(0).key(), "せっていを");
+      EXPECT_EQ(segments.history_segment(0).candidate(0).value, "設定を");
+      const auto& committed = segments.history_segment(1);
+      if (choose_repair) {
+        EXPECT_EQ(committed.key(), "かくにんしてくたさい");
+        EXPECT_EQ(committed.candidate(0).value, "確認してください");
+        EXPECT_EQ(committed.candidate(0).effective_converted_segment_count(), 1);
+        EXPECT_EQ(committed.candidate(0).attributes & Attribute::NO_LEARNING,
+                  Attribute::NO_LEARNING);
+      } else {
+        EXPECT_EQ(committed.key(), "かくにんして");
+        EXPECT_EQ(committed.candidate(0).value, "確認して");
+        EXPECT_EQ(segments.history_segment(2).candidate(0).value, "くたさい");
+      }
+      segments.Clear();
+    }
+    // The same explicit-only merge must keep the leading uncommitted unit
+    // when a business composition spans many native segments.
+    {
+      segments.Clear();segments.set_max_history_segments_size(32);
+      add(Segment::FREE,"しりょうを","資料を");
+      auto* first=add(Segment::FREE,"いたたけますか","いたたけますか");
+      std::string typed="いたたけますか",corrected="いただけますか",original="いたたけますか";
+      const std::pair<const char*,const char*> following[]={
+        {"。","。"},{"せっていを","設定を"},{"かくにんして","確認して"},
+        {"ください","ください"},{"。","。"},{"おくり","送り"},
+        {"まません","まません"},{"。","。"},{"しりょうを","資料を"},
+        {"よんで","読んで"},{"ください","ください"},{"。","。"},
+      };
+      for(const auto& [key,value]:following){
+        add(Segment::FREE,key,value);typed+=key;original+=value;
+        corrected+=std::string_view(key)=="まません"?"ません":value;
+      }
+      auto* fix=first->add_candidate();fix->key=fix->content_key=typed;
+      fix->value=fix->content_value=corrected;fix->converted_segment_count=1+std::size(following);
+      fix->attributes=Attribute::NO_LEARNING;fix->ranking_constraints=RankingConstraint::NO_TOP;
+      ASSERT_TRUE(converter->CommitSegmentValue(&segments,1,choose_repair?1:0));
+      EXPECT_EQ(segments.conversion_segments_size(),2+std::size(following));
+      converter->FinishConversion(request,&segments);
+      ASSERT_EQ(segments.history_segments_size(),choose_repair?2:2+std::size(following));
+      EXPECT_EQ(segments.history_segment(0).candidate(0).value,"資料を");
+      std::string actual;
+      for(size_t i=1;i<segments.history_segments_size();++i)actual+=segments.history_segment(i).candidate(0).value;
+      EXPECT_EQ(actual,choose_repair?corrected:original);
+      if(choose_repair){
+        EXPECT_EQ(segments.history_segment(1).key(),typed);
+        EXPECT_EQ(segments.history_segment(1).candidate(0).effective_converted_segment_count(),1);
+        EXPECT_TRUE(segments.history_segment(1).candidate(0).attributes&Attribute::NO_LEARNING);
+      }
+      segments.Clear();segments.set_max_history_segments_size(3);
+    }
+
+    add(Segment::HISTORY, "いつも", "いつも");
+    auto* first = add(Segment::FREE, "おせわになて", "お世話に名手");
+    auto* repair = first->add_candidate();
+    repair->key = repair->content_key = "おせわになております";
+    repair->value = repair->content_value = "お世話になっております";
+    repair->converted_segment_count = 2;
+    repair->attributes = Attribute::NO_LEARNING;
+    repair->ranking_constraints = RankingConstraint::NO_TOP;
+    add(Segment::FREE, "おります", "おります");
+
+    ASSERT_EQ(segments.conversion_segments_size(), 2);
+    ASSERT_TRUE(converter->CommitSegmentValue(&segments, 0, choose_repair ? 1 : 0));
+    EXPECT_EQ(segments.conversion_segments_size(), 2);
+    converter->FinishConversion(request, &segments);
+    EXPECT_EQ(segments.conversion_segments_size(), 0);
+    ASSERT_EQ(segments.history_segments_size(), choose_repair ? 2 : 3);
+    EXPECT_EQ(segments.history_segment(0).candidate(0).value, "いつも");
+    const auto& committed = segments.history_segment(1);
+    if (choose_repair) {
+      EXPECT_EQ(committed.key(), "おせわになております");
+      EXPECT_EQ(committed.candidate(0).value, "お世話になっております");
+      EXPECT_EQ(committed.candidate(0).effective_converted_segment_count(), 1);
+      EXPECT_EQ(committed.candidate(0).attributes & Attribute::NO_LEARNING,
+                Attribute::NO_LEARNING);
+    } else {
+      EXPECT_EQ(committed.key(), "おせわになて");
+      EXPECT_EQ(committed.candidate(0).value, "お世話に名手");
+      EXPECT_EQ(segments.history_segment(2).candidate(0).value, "おります");
+    }
+  }
 }
 
 TEST_F(ConverterTest, CommitSegments) {

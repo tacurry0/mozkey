@@ -328,14 +328,14 @@ static void UpdateRendererStyleFromConfigImpl(
       shared_config->ruby_window_shadow_angle_degrees(),
       shared_config->ruby_window_shadow_distance());
 
-  const RendererStyleHandler::CandidateWindowEffectStyle
+  RendererStyleHandler::CandidateWindowEffectStyle
       candidate_effect_style = BuildCandidateEffectStyle(
           shared_config->candidate_window_opacity_percent(),
           shared_config->candidate_window_shadow_size(),
           shared_config->candidate_window_shadow_opacity_percent(),
           shared_config->candidate_window_shadow_angle_degrees(),
           shared_config->candidate_window_shadow_distance());
-  const RendererStyleHandler::CandidateWindowEffectStyle
+  RendererStyleHandler::CandidateWindowEffectStyle
       suggestion_effect_style = BuildCandidateEffectStyle(
           shared_config->suggest_window_opacity_percent(),
           shared_config->suggest_window_shadow_size(),
@@ -343,6 +343,9 @@ static void UpdateRendererStyleFromConfigImpl(
           shared_config->suggest_window_shadow_angle_degrees(),
           shared_config->suggest_window_shadow_distance());
 
+  candidate_effect_style.extra_spacing = std::min<uint32_t>(
+      6, shared_config->rekey_candidate_extra_spacing());
+  suggestion_effect_style.extra_spacing = candidate_effect_style.extra_spacing;
   RendererStyleHandler::SetRendererWindowStyles(
       candidate_style, suggestion_style, ruby_style, candidate_corner_radius,
       suggestion_corner_radius, candidate_effect_style, suggestion_effect_style);

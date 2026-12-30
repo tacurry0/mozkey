@@ -1,0 +1,32 @@
+# Synthetic unseen objects / actions. New fixture only: do not tune against this.
+# group	reading	surface	level	style	predict	history	verified action top
+object_holdout_typo	しゅっきんまえにきろくをほぞんしてくたさい	保存してください	4	1	0	-	top=保存して
+object_holdout_typo	らいしゅうのよていをとうろくしてくさだい	登録してください	4	1	0	-	top=登録
+object_holdout_typo	かいしゃのせつびをてんけんしてくだささい	点検してください	4	0	0	-	top=点検
+object_holdout_typo	ごごのれんしゅうをちゅうししまました	中止しました	4	0	0	-	top=中止
+object_holdout_typo	せんしゅのせいせきをちょうさいたしましした	調査いたしました	4	0	0	-	top=調査
+object_holdout_typo	かいぎつうちのじどうそうしんをていしいたましした	停止いたしました	4	1	0	-	top=停止いたし
+object_holdout_typo	きのうのしあいのけっかをほうこくしてくさい	報告してください	4	0	0	-	top=報告して
+object_holdout_typo	きげんぎれのしょるいをさくじょしておりまます	削除しております	4	1	0	-	top=削除して
+object_holdout_typo	こんしゅうのぶんをしゅっかしておます	出荷しております	4	0	0	-	top=出荷
+object_holdout_typo	としょかんのしせつをりよういたしまます	利用いたします	4	0	0	-	top=利用
+object_holdout_typo	しあいごにどうぐをせいりしてくたさい	整理してください	4	0	0	-	top=整理
+object_holdout_typo	きょうしつのかぎをこうかんしてくさだい	交換してください	4	0	0	-	top=交換
+object_holdout_clean	しゅっきんまえにきろくをほぞんしてください	-	4	1	0	-	top=保存して
+object_holdout_clean	らいしゅうのよていをとうろくしてください	-	4	1	0	-	top=登録
+object_holdout_clean	かいしゃのせつびをてんけんしてください	-	4	0	0	-	top=点検
+object_holdout_clean	ごごのれんしゅうをちゅうししました	-	4	0	0	-	top=中止
+object_holdout_clean	せんしゅのせいせきをちょうさいたしました	-	4	0	0	-	top=調査
+object_holdout_clean	かいぎつうちのじどうそうしんをていしいたしました	-	4	1	0	-	top=停止いたし
+object_holdout_clean	きのうのしあいのけっかをほうこくしてください	-	4	0	0	-	top=報告して
+object_holdout_clean	きげんぎれのしょるいをさくじょしております	-	4	1	0	-	top=削除して
+object_holdout_clean	こんしゅうのぶんをしゅっかしております	-	4	0	0	-	top=出荷
+object_holdout_clean	としょかんのしせつをりよういたします	-	4	0	0	-	top=利用
+object_holdout_clean	しあいごにどうぐをせいりしてください	-	4	0	0	-	top=整理
+object_holdout_clean	きょうしつのかぎをこうかんしてください	-	4	0	0	-	top=交換
+object_holdout_other	らいしゅうのよていをとうろくしておきます	-	4	0	0	-	top=登録して
+object_holdout_other	きょうしつのかぎをこうかんしたくない	-	4	0	0	-	top=交換して
+object_holdout_other	としょかんのしせつをりようしません	-	4	1	0	-	top=利用
+object_holdout_other	だいじなしょるいをさくじょしませんでした	-	4	0	0	-	top=削除
+object_holdout_other	ごごのれんしゅうをちゅうししていました	-	4	0	0	-	top=中止
+object_holdout_other	せんしゅのせいせきをちょうさしてみたい	-	4	0	0	-	top=調査

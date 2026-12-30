@@ -1,0 +1,18 @@
+load("//:build_defs.bzl", "mozc_cc_binary")
+
+mozc_cc_binary(
+    name = "rekey_eval",
+    testonly = 1,
+    srcs = ["rekey_eval.cc"],
+    deps = [
+        "//base:init_mozc",
+        "//base:system_util",
+        "//base/file:temp_dir",
+        "//converter:quality_regression_util",
+        "//data_manager/oss:oss_data_manager",
+        "//engine",
+        "//protocol:config_cc_proto",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/log:check",
+    ],
+)

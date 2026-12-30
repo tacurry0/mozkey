@@ -354,6 +354,15 @@ class Session {
   // composition (including a pending live-conversion request).
   bool live_conversion_from_composition_ = false;
 
+  // A visible overlay, not converter state. No raw document context is copied
+  // here. Consumed by the next actual key or discarded on a context action.
+  struct RekeyLiveReadingPreview {
+    int32_t revision;
+    uint64_t native_focus_generation;
+    std::string value;
+  };
+  std::optional<RekeyLiveReadingPreview> rekey_live_reading_preview_;
+
   // An explicit Zenz conversion is accepted when the next ordinary text key
   // starts a new composition. Automatic Zenz corrections keep live editing.
   // Keep this intent independent of pending asynchronous Zenz state: a failed
@@ -780,6 +789,11 @@ class Session {
   std::pair<std::string, std::string>
   GetPendingLiveConversionDisplayCommitStrings() const;
   bool CommitPendingLiveConversionDisplayDirectly(
+      mozc::commands::Command* command);
+  void MaybeShowRekeyLiveReadingPreview(
+      const mozc::commands::Input& source, mozc::commands::Command* command);
+  bool CommitRekeyLiveReadingPreview(
+      const RekeyLiveReadingPreview& preview,
       mozc::commands::Command* command);
   bool CommitPendingLiveConversionDisplayForSubmit(
       mozc::commands::Command* command);

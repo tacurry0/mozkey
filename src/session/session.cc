@@ -38,6 +38,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -57,8 +58,10 @@
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_interface.h"
 #include "engine/pinned_candidate_store.h"
+#include "engine/rekey_mixed_romaji.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
+#include "request/rekey_policy.h"
 #include "session/ime_context.h"
 #include "session/key_event_transformer.h"
 #include "session/keymap.h"
@@ -86,27 +89,9 @@ using ::mozc::engine::ConversionPreferences;
 using ::mozc::engine::EngineConverterInterface;
 
 #if defined(_WIN32) && defined(MOZC_LEFT_CONTEXT_DEBUG)
-std::wstring Utf8ToWideForDebug(absl::string_view s) {
-  if (s.empty()) {
-    return std::wstring();
-  }
-
-  const int input_size = static_cast<int>(s.size());
-  const int wide_size =
-      ::MultiByteToWideChar(CP_UTF8, 0, s.data(), input_size, nullptr, 0);
-  if (wide_size <= 0) {
-    return L"<invalid utf8>";
-  }
-
-  std::wstring w(wide_size, L'\0');
-  ::MultiByteToWideChar(CP_UTF8, 0, s.data(), input_size, w.data(), wide_size);
-  return w;
-}
-
-void MozcLeftContextDebugOutput(absl::string_view message) {
-  std::wstring w = Utf8ToWideForDebug(message);
-  w.push_back(L'\n');
-  ::OutputDebugStringW(w.c_str());
+// Never forward free-form context strings to the system debugger.
+void MozcLeftContextDebugOutput(absl::string_view) {
+  ::OutputDebugStringW(L"[mozc-left-context] context event (redacted)\n");
 }
 #endif  // defined(_WIN32) && defined(MOZC_LEFT_CONTEXT_DEBUG)
 
@@ -1206,6 +1191,23 @@ bool IsZenzPersistentPersonalizationContextAllowed(const ImeContext& context) {
          !context.GetRequest().is_incognito_mode();
 }
 
+// Existing profiles keep the previous explicit, read-only private-input
+// behavior. Once a correction level is chosen, restrict all Zenz requests,
+// including manual invocations and delayed callbacks, to ordinary fields.
+bool CanRunZenz(const ImeContext& context, bool manual = false) {
+  const auto& config = context.GetConfig();
+  const auto policy = rekey::Policy(config);
+  if (policy.configured &&
+      (!IsZenzPersistentPersonalizationContextAllowed(context) ||
+       context.client_context().is_private_input() ||
+       context.client_context().input_field_type() != commands::Context::NORMAL ||
+       context.composer().GetInputFieldType() != commands::Context::NORMAL)) {
+    return false;
+  }
+  return manual ? policy.manual_zenz()
+                : policy.automatic_zenz() && config.use_zenz_live_correction();
+}
+
 bool CanReuseZenzFeedbackAutomatically(const ImeContext& context) {
   return context.GetConfig().use_zenz_feedback_reuse() &&
          IsZenzPersistentPersonalizationContextAllowed(context);
@@ -1742,6 +1744,142 @@ bool IsPureSpaceKey(const commands::KeyEvent& key) {
   return true;
 }
 
+// These are placement guards, not text sent to any scorer. Both surrounding
+// ranges and the focus revision must be positively supplied by the native
+// host. Reject quoted literals and a caret before existing non-space text.
+bool IsSafeRekeyLiveReadingContext(const commands::Context& client,
+                                   bool initial) {
+  if (!client.has_revision() || !client.has_preceding_text() ||
+      !client.has_following_text() ||
+      client.rekey_live_native_focus_generation() == 0 ||
+      client.is_private_input() ||
+      client.input_field_type() != commands::Context::NORMAL ||
+      client.suppress_suggestion() || client.vertical_writing()) {
+    return false;
+  }
+  absl::string_view before = client.preceding_text();
+  const absl::string_view after = client.following_text();
+  if (after.find_first_not_of(" \t\r\n") != absl::string_view::npos) {
+    return false;
+  }
+  for (absl::string_view forbidden : {"「", "」", "『", "』", "“", "”",
+                                      "（", "）", "〈", "〉", "〔", "〕",
+                                      "[", "]", "\"", "'", "`"}) {
+    if (before.find(forbidden) != absl::string_view::npos) return false;
+  }
+  if (!initial) return true;
+  // The current physical caret can be inside TSF's composing range, so
+  // earlier preedit may appear in later snapshots of preceding_text. Apply
+  // the sentence-start boundary only to the initial composition snapshot.
+  const size_t end = before.find_last_not_of(" \t");
+  if (end != absl::string_view::npos) before = before.substr(0, end + 1);
+  return end == absl::string_view::npos || before.ends_with('\n') ||
+         before.ends_with("。") || before.ends_with("！") ||
+         before.ends_with("？");
+}
+
+bool IsRekeyReadingRepairEligible(const ImeContext& context) {
+  const auto& cfg = context.GetConfig();
+  const auto& composer = context.composer();
+  return cfg.use_spelling_correction() &&
+         rekey::Policy(cfg).aggressive_candidates() &&
+         !cfg.incognito_mode() && !cfg.presentation_mode() &&
+         !context.GetRequest().is_incognito_mode() &&
+         context.GetRequest().rekey_app_style() < 4 &&
+         composer.GetInputFieldType() == commands::Context::NORMAL &&
+         composer.GetInputMode() == transliteration::HIRAGANA &&
+         composer.GetLength() <= 48 && composer.GetLength() >= 4 &&
+         composer.GetCursor() == composer.GetLength() &&
+         composer.GetPendingRomanInputLength() == 0;
+}
+
+bool IsRekeyLiveReadingPreviewEligible(const ImeContext& context) {
+  return context.GetConfig().use_live_conversion() &&
+      IsRekeyReadingRepairEligible(context);
+}
+
+std::string RekeyMixedReadingRaw(absl::string_view reading,
+                                const composer::Composer& composer) {
+  // Read exact physical Roman keys only for bounded settled lowercase
+  // leftover onsets. The previously single-letter-only gate prevented the
+  // engine's verified digraph/two-separated-onset repair from being reached.
+  // Existing native focus/scope/selection/commit guards remain unchanged.
+  if(!engine::rekey_mixed::EligibleRawReadingShape(
+      std::string_view(reading.data(),reading.size())))return {};
+  return composer.GetRawString();
+}
+
+bool IsPlainRekeyLiveSendKey(const commands::Input& input) {
+  return input.type() == commands::Input::SEND_KEY && input.has_key() &&
+         input.key().input_style() == commands::KeyEvent::FOLLOW_MODE &&
+         input.key().modifier_keys_size() == 0 &&
+         input.key().modifiers() == 0 && input.has_context();
+}
+
+bool OfferRekeyMixedOnSpace(ImeContext& context,const commands::Input& input) {
+  if(!IsPlainRekeyLiveSendKey(input)||!IsPureSpaceKey(input.key())||
+     !IsRekeyReadingRepairEligible(context))return false;
+  const auto& initial=context.client_context();
+  const auto& current=input.context();
+  if(!IsSafeRekeyLiveReadingContext(initial,true)||
+     !IsSafeRekeyLiveReadingContext(current,false)||
+     initial.revision()!=current.revision()||
+     initial.following_text()!=current.following_text()||
+     initial.rekey_live_native_focus_generation()!=current.rekey_live_native_focus_generation())
+    return false;
+  const auto reading=context.composer().GetQueryForConversion();
+  const auto raw=RekeyMixedReadingRaw(reading,context.composer());
+  if(raw.empty())return false;
+  return context.mutable_converter()->OfferRekeyMixedReadingCandidate(reading,raw);
+}
+
+bool PreferRekeyGreetingOnSpace(ImeContext& context,
+                                const commands::Input& input) {
+  const auto& key = input.key();
+  if (input.type() != commands::Input::SEND_KEY || !input.has_key() ||
+      !IsPureSpaceKey(key) ||
+      (key.has_modifiers() && key.modifiers() != 0) ||
+      key.input_style() != commands::KeyEvent::FOLLOW_MODE) {
+    return false;
+  }
+  const auto& cfg = context.GetConfig();
+  const auto& client = context.client_context();
+  const auto& composer = context.composer();
+  // Limit the user's requested first-candidate exception to the full,
+  // uncommitted typo. Independent spelling and 最強 remain opt-in.
+  if (!rekey::Policy(cfg).aggressive_candidates() ||
+      !cfg.use_spelling_correction() || cfg.incognito_mode() ||
+      cfg.presentation_mode() || context.GetRequest().is_incognito_mode() ||
+      context.GetRequest().rekey_app_style() >= 4 ||
+      composer.GetInputFieldType() != commands::Context::NORMAL ||
+      composer.GetCursor() != composer.GetLength() ||
+      composer.GetQueryForConversion() != "よおしくおねがいします") {
+    return false;
+  }
+  // Conversion mode keeps an earlier client snapshot. Also inspect the
+  // supplied Space context without overwriting that snapshot.
+  const auto allowed_context = [](const commands::Context& client) {
+    if (client.is_private_input() ||
+        client.input_field_type() != commands::Context::NORMAL) {
+      return false;
+    }
+    const absl::string_view before = client.preceding_text();
+    const absl::string_view after = client.following_text();
+    for (const absl::string_view open : {"「", "『", "（", "\"", "'", "`"}) {
+      if (before.ends_with(open)) return false;
+    }
+    for (const absl::string_view close : {"」", "』", "）", "\"", "'", "`"}) {
+      if (after.starts_with(close)) return false;
+    }
+    return true;
+  };
+  if (!allowed_context(client) ||
+      (input.has_context() && !allowed_context(input.context()))) {
+    return false;
+  }
+  return context.mutable_converter()->PreferRekeyGreetingCandidate();
+}
+
 // Set session state to the given state and also update related status.
 void SetSessionState(const ImeContext::State state, ImeContext* context) {
   const ImeContext::State prev_state = context->state();
@@ -2087,6 +2225,11 @@ bool Session::SendCommand(commands::Command* command) {
   TransformInput(command->mutable_input());
 
   const commands::SessionCommand& session_command = command->input().command();
+  // A focus-driven SUBMIT, candidate action or cursor update is never
+  // permission to apply the last visible optional reading repair.
+  if (session_command.type() != commands::SessionCommand::GET_STATUS) {
+    rekey_live_reading_preview_.reset();
+  }
   // SEND_COMMAND bypasses SendKey's generation invalidation. Candidate
   // selection/highlighting, cursor movement, and other client-side actions
   // must cancel a pending macro too, even when the reading stays unchanged.
@@ -2253,7 +2396,7 @@ bool Session::SendCommand(commands::Command* command) {
       break;
     }
     default:
-      LOG(WARNING) << "Unknown command" << *command;
+      LOG(WARNING) << "Unknown session command";
       result = DoNothing(command);
       break;
   }
@@ -3219,6 +3362,8 @@ bool Session::SendKeyCompositionState(commands::Command* command) {
 }
 
 bool Session::SendKeyConversionState(commands::Command* command) {
+  const auto preview =
+      std::exchange(rekey_live_reading_preview_, std::nullopt);
   keymap::CommandSequence command_sequence;
   const keymap::KeyMapManager* keymap = &context_->GetKeyMapManager();
   const bool is_prediction =
@@ -3282,6 +3427,12 @@ bool Session::SendKeyConversionState(commands::Command* command) {
   }
 
   const commands::KeyEvent& input_key = command->input().key();
+
+  if (preview && live_keymap_active && command_sequence.size() == 1 &&
+      key_command == keymap::ConversionState::COMMIT &&
+      CommitRekeyLiveReadingPreview(*preview, command)) {
+    return true;
+  }
 
   ZenzDebugOutput(absl::StrCat(
       "[zenz-feedback] SendKeyConversionState"
@@ -3458,6 +3609,22 @@ bool Session::SendKeyConversionState(commands::Command* command) {
         IsPureSpaceKey(input_key) &&
         HasVisibleZenzLiveCorrection()) {
       return RevertZenzLiveCorrectionToNormalConversion(command);
+    }
+
+    // Only normal live conversion, on its first explicit plain Space.
+    // The deferred/visible Zenz paths above retain their original behavior.
+    if (live_keymap_active && command_sequence.size() == 1 &&
+        key_command == keymap::ConversionState::CONVERT_NEXT &&
+        (PreferRekeyGreetingOnSpace(*context_, command->input()) ||
+         (!pending_zenz_live_.pending&&OfferRekeyMixedOnSpace(*context_,command->input())))) {
+      ClearZenzLiveCorrectionState();
+      live_conversion_active_ = false;
+      live_conversion_from_composition_ = false;
+      manual_zenz_commit_on_next_input_ = false;
+      context_->mutable_converter()->SetCandidateListVisible(true);
+      command->mutable_output()->set_consumed(true);
+      Output(command);
+      return true;
     }
 
     // IME-off commits the current user-visible presentation before switching
@@ -3771,6 +3938,15 @@ void Session::SetTable(std::shared_ptr<const composer::Table> table) {
 void Session::SetConfig(std::shared_ptr<const config::Config> config) {
   DCHECK(config);
   ClearUndoContext();
+  const auto& old = context_->GetConfig();
+  if (pending_zenz_live_.pending &&
+      (old.has_rekey_correction_level() != config->has_rekey_correction_level() ||
+       old.rekey_correction_level() != config->rekey_correction_level() ||
+       old.incognito_mode() != config->incognito_mode() ||
+       old.use_zenz_live_correction() != config->use_zenz_live_correction() ||
+       old.use_live_conversion() != config->use_live_conversion())) {
+    CancelPendingZenzLiveCorrection();
+  }
   if (config->use_auto_conversion() || suppress_live_conversion_) {
     // Keep the shared user config unchanged. Also protect callers that
     // supply a Config directly instead of using ConfigHandler's normalization.
@@ -4400,6 +4576,7 @@ void Session::CancelPendingLiveConversion() {
 }
 
 void Session::ClearLiveConversionState() {
+  rekey_live_reading_preview_.reset();
   ++live_conversion_generation_;
 
   live_conversion_active_ = false;
@@ -4427,6 +4604,7 @@ void Session::ClearLiveConversionState() {
 }
 
 void Session::CancelLiveConversionForEditing() {
+  rekey_live_reading_preview_.reset();
   manual_zenz_commit_on_next_input_ = false;
   if (HasDeferredZenzLivePresentation()) {
     RestoreDeferredZenzLivePresentationForEditing();
@@ -4555,7 +4733,7 @@ bool Session::MaybeStartLiveConversionAfterEditing(
     commands::Command* command) {
   const config::Config& config = context_->GetConfig();
   const bool suppress_zenz_for_edit =
-      config.use_zenz_live_correction() &&
+      CanRunZenz(*context_) &&
       config.defer_live_conversion_display_until_zenz_result();
   return MaybeStartLiveConversionInternal(
       command, /*allow_zenz_live_correction=*/!suppress_zenz_for_edit,
@@ -4608,7 +4786,7 @@ bool Session::MaybeStartLiveConversionInternal(
   // produced by Convert(), not against the previous hidden Mozc result.
   std::optional<DeferredZenzLivePresentation> deferred_zenz_presentation;
   const config::Config& config = context_->GetConfig();
-  if (allow_zenz_live_correction && config.use_zenz_live_correction() &&
+  if (allow_zenz_live_correction && CanRunZenz(*context_) &&
       config.defer_live_conversion_display_until_zenz_result()) {
     DeferredZenzLivePresentation state;
     state.previous_live_key = live_conversion_key_;
@@ -4745,7 +4923,7 @@ bool Session::MaybeStartLiveConversionInternal(
 
   pending_live_conversion_presentation_.reset();
   live_conversion_protected_spans_.clear();
-  if (context_->GetConfig().use_zenz_live_correction()) {
+  if (CanRunZenz(*context_)) {
     live_conversion_protected_spans_ = BuildZenzProtectedConversionSpans(
         context_->converter(), command->output(), live_conversion_key_,
         live_conversion_value_);
@@ -4824,6 +5002,19 @@ bool Session::MaybeStartLiveConversionInternal(
         command->mutable_output());
   }
 
+  // Prefer a settled dictionary repair only on the normal, attested timer.
+  // This never re-attests a Zenz callback and leaves the native candidates
+  // intact. For anything without a verified repair, keep the Zenz path below.
+  if (allow_zenz_live_correction && CanRunZenz(*context_) &&
+      !config.defer_live_conversion_display_until_zenz_result() &&
+      !should_hold_pending_roman_suggestion &&
+      command->input().type() == commands::Input::SEND_COMMAND &&
+      command->input().command().type() ==
+          commands::SessionCommand::APPLY_LIVE_CONVERSION) {
+    MaybeShowRekeyLiveReadingPreview(live_conversion_suggestion_input, command);
+    if (rekey_live_reading_preview_.has_value()) return true;
+  }
+
   if (allow_zenz_live_correction &&
       MaybeApplyZenzFeedbackLiveCorrection(command)) {
     return true;
@@ -4880,6 +5071,129 @@ bool Session::MaybeStartLiveConversionInternal(
       OverrideOutputWithDeferredZenzLivePresentation(command);
     }
   }
+  // Leave Mozc's cached display/suggestions, conversion, its guards and any
+  // queued/visible Zenz result exactly as they were. An overlay is rendered
+  // only from a settled, visible native pass after the Zenz paths decline.
+  if (!zenz_scheduled && !should_hold_pending_roman_suggestion) {
+    MaybeShowRekeyLiveReadingPreview(live_conversion_suggestion_input,
+                                    command);
+  }
+  return true;
+}
+
+void Session::MaybeShowRekeyLiveReadingPreview(
+    const commands::Input& source, commands::Command* command) {
+  if (!command->output().has_preedit() || command->output().has_result() ||
+      !IsRekeyLiveReadingPreviewEligible(*context_) ||
+      HasVisibleZenzLiveCorrection() || HasDeferredZenzLivePresentation() ||
+      pending_zenz_live_.pending || !IsPlainRekeyLiveSendKey(source) ||
+      source.key().has_special_key() || !source.key().has_key_code()) {
+    return;
+  }
+  const auto& initial = context_->client_context();
+  const auto& current = source.context();
+  if (!IsSafeRekeyLiveReadingContext(initial, /*initial=*/true) ||
+      !IsSafeRekeyLiveReadingContext(current, /*initial=*/false) ||
+      initial.revision() != current.revision() ||
+      initial.following_text() != current.following_text() ||
+      initial.rekey_live_native_focus_generation() !=
+          current.rekey_live_native_focus_generation()) {
+    return;
+  }
+  const auto& update = command->input();
+  if (update.type() == commands::Input::SEND_COMMAND) {
+    // Timer delivery can outlive the key's focus even when the old session
+    // still exists. Require the TSF callback's revision and owner epoch.
+    // Never re-read or retain document ranges from a timer.
+    if (update.command().type() !=
+            commands::SessionCommand::APPLY_LIVE_CONVERSION ||
+        !update.has_context() || !update.context().has_revision() ||
+        update.context().revision() != current.revision() ||
+        update.context().rekey_live_native_focus_generation() !=
+            current.rekey_live_native_focus_generation() ||
+        update.context().is_private_input() ||
+        update.context().input_field_type() != commands::Context::NORMAL) {
+      return;
+    }
+  } else if (!IsPlainRekeyLiveSendKey(update) ||
+             !update.context().has_revision() ||
+             update.context().revision() != current.revision() ||
+             update.context().rekey_live_native_focus_generation() !=
+                 current.rekey_live_native_focus_generation()) {
+    return;
+  }
+  const std::string reading = context_->composer().GetQueryForConversion();
+  auto value = context_->converter().GetRekeyReversibleLivePreview(
+          reading, RekeyMixedReadingRaw(reading, context_->composer()));
+  if (value.empty()) return;
+
+  auto* output = command->mutable_output();
+  // No window should show a focused *different* native value while this
+  // local preedit-only overlay is visible. Space opens the native options.
+  output->clear_candidate_window();
+  output->clear_all_candidate_words();
+  live_conversion_suggestion_candidate_window_.Clear();
+  live_conversion_suggestion_context_.reset();
+  live_conversion_holds_passive_suggestion_ = false;
+  auto* preedit = output->mutable_preedit();
+  preedit->Clear();
+  AddPreeditSegment(reading, value, commands::Preedit::Segment::UNDERLINE,
+                    preedit);
+  preedit->set_cursor(Util::CharsLen(value));
+  rekey_live_reading_preview_ =
+      RekeyLiveReadingPreview{current.revision(),
+                              current.rekey_live_native_focus_generation(),
+                              std::move(value)};
+}
+
+bool Session::CommitRekeyLiveReadingPreview(
+    const RekeyLiveReadingPreview& preview, commands::Command* command) {
+  const auto& input = command->input();
+  const auto& original = context_->client_context();
+  if (!IsPlainRekeyLiveSendKey(input) || !input.key().has_special_key() ||
+      input.key().special_key() != commands::KeyEvent::ENTER ||
+      !IsRekeyLiveReadingPreviewEligible(*context_) ||
+      HasVisibleZenzLiveCorrection() || HasDeferredZenzLivePresentation() ||
+      pending_zenz_live_.pending ||
+      !IsSafeRekeyLiveReadingContext(input.context(), /*initial=*/false) ||
+      !IsSafeRekeyLiveReadingContext(original, /*initial=*/true) ||
+      input.context().revision() != preview.revision ||
+      original.revision() != preview.revision ||
+      input.context().rekey_live_native_focus_generation() !=
+          preview.native_focus_generation ||
+      original.rekey_live_native_focus_generation() !=
+          preview.native_focus_generation ||
+      input.context().following_text() != original.following_text()) {
+    return false;
+  }
+  // Some TSF hosts include the live preedit in the left range, other hosts
+  // omit it. Require the full unchanged left anchor in either case. A
+  // shorter suffix could reflect a host range cap or an intervening deletion;
+  // the available evidence cannot tell them apart, so keep native behavior.
+  const absl::string_view original_before = original.preceding_text();
+  absl::string_view latest_before = input.context().preceding_text();
+  if (latest_before != original_before) {
+    if (!latest_before.ends_with(preview.value)) return false;
+    latest_before.remove_suffix(preview.value.size());
+    if (latest_before != original_before) return false;
+  }
+  const std::string reading = context_->composer().GetQueryForConversion();
+  if (context_->converter().GetRekeyReversibleLivePreview(
+          reading, RekeyMixedReadingRaw(reading, context_->composer())) !=
+      preview.value) {
+    return false;
+  }
+
+  // Commit only in response to this physical Enter after rendering, never
+  // during punctuation/typing, focus navigation, or a client SUBMIT.
+  // Undo restores the unmodified composing text without rolling back any
+  // history record, because this path does not submit a candidate to learning.
+  CancelLiveConversionForEditing();
+  PushDirectCommitUndoContext();
+  ClearPendingRerankedPreeditCommitAfterConvertCancel();
+  ClearLiveConversionState();
+  CommitStringDirectly(reading, preview.value, command);
+  *context_->mutable_output() = command->output();
   return true;
 }
 
@@ -7086,7 +7400,7 @@ bool Session::MaybeApplyZenzFeedbackLiveCorrection(
     return false;
   }
 
-  if (!config.use_zenz_live_correction()) {
+  if (!CanRunZenz(*context_)) {
     return false;
   }
 
@@ -7342,7 +7656,8 @@ bool Session::ForceZenzLiveCorrection(
   // Explicit user action. Build a regular Mozc conversion as the baseline,
   // then run the existing asynchronous Zenz validation/adoption pipeline.
   // A manual request must never convert or export a password preedit.
-  if (context_->composer().GetInputFieldType() == commands::Context::PASSWORD) {
+  if (!CanRunZenz(*context_, /*manual=*/true) ||
+      context_->composer().GetInputFieldType() == commands::Context::PASSWORD) {
     return DoNothing(command);
   }
   const bool previously_live = live_conversion_active_;
@@ -7443,7 +7758,7 @@ bool Session::MaybeScheduleZenzLiveCorrection(
     const bool bypass_automatic_feedback) {
   const config::Config& config = context_->GetConfig();
 
-  if (!forced && !config.use_zenz_live_correction()) {
+  if (!CanRunZenz(*context_, forced)) {
     return false;
   }
 
@@ -7852,6 +8167,14 @@ bool Session::AdvancePendingZenzLiveCorrection(
 
   const config::Config& config = context_->GetConfig();
   const absl::Time now = Clock::GetAbslTime();
+  // Even a matching key and generation cannot authorize polling or adoption
+  // after the field or privacy policy has changed.
+  if (!CanRunZenz(*context_, pending_zenz_live_.forced) ||
+      context_->composer().GetInputFieldType() == commands::Context::PASSWORD) {
+    CancelPendingZenzLiveCorrection();
+    return OutputCurrentLiveConversionAfterZenzStop(
+        command, "zenz_policy_changed");
+  }
   const uint32_t timeout_msec = GetZenzLiveCorrectionTimeoutMsec(config);
   const uint32_t deferred_presentation_timeout_msec =
       GetZenzDeferredPresentationTimeoutMsec(config);
@@ -8782,7 +9105,7 @@ void Session::RefreshClientContextAfterCommitForNextInput(
 
 bool Session::InsertCharacter(commands::Command* command) {
   if (!command->input().has_key()) {
-    LOG(ERROR) << "No key event: " << command->input();
+    LOG(ERROR) << "No key event in command";
     return false;
   }
 
@@ -10709,6 +11032,7 @@ bool Session::DeleteSelectedCandidate(commands::Command* command) {
 bool Session::Convert(commands::Command* command) {
   CancelPendingLiveConversion();
   command->mutable_output()->set_consumed(true);
+  const bool initial_composition = context_->state() == ImeContext::COMPOSITION;
   const std::string composition = context_->composer().GetQueryForConversion();
   const bool should_show_candidate_window_on_initial_conversion =
       context_->state() == ImeContext::COMPOSITION &&
@@ -10770,7 +11094,12 @@ bool Session::Convert(commands::Command* command) {
   // Re-conversion supersedes the hiragana choice implied by an earlier Cancel.
   ClearPendingRerankedPreeditCommitAfterConvertCancel();
   SetSessionState(ImeContext::CONVERSION, context_.get());
-  if (should_show_candidate_window_on_initial_conversion) {
+  const bool preferred_greeting =
+      initial_composition && PreferRekeyGreetingOnSpace(*context_, command->input());
+  const bool mixed_alternative=initial_composition&&!preferred_greeting&&
+      !HasVisibleZenzLiveCorrection()&&!HasDeferredZenzLivePresentation()&&
+      !pending_zenz_live_.pending&&OfferRekeyMixedOnSpace(*context_,command->input());
+  if (should_show_candidate_window_on_initial_conversion || preferred_greeting || mixed_alternative) {
     context_->mutable_converter()->SetCandidateListVisible(true);
   }
   Output(command);
@@ -11189,6 +11518,7 @@ void Session::OutputFromState(commands::Command* command) {
 }
 
 void Session::Output(commands::Command* command) {
+  rekey_live_reading_preview_.reset();
   OutputMode(command);
   context_->mutable_converter()->PopOutput(context_->composer(),
                                            command->mutable_output());

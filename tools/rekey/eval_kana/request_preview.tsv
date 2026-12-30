@@ -1,0 +1,28 @@
+# Synthetic examples. The preview bit is generator-only, not Windows focus or UI.
+action	かくにんしてくたさい	確認してください	4	0	0	-	preview=1
+action	たいおうしてくたさい	対応してください	4	0	0	-	preview=1
+action	ほうこくしてくたさい	報告してください	4	0	0	-	preview=1
+action	ほぞんしてくたさい	保存してください	4	0	0	-	preview=1
+anchored_tail	きのうのせっていをかくにんしてくたさい	確認してください	4	0	0	-	top=確認して	preview=1
+anchored_tail	しゅっきんまえにきろくをほぞんしてくたさい	保存してください	4	0	0	-	top=保存して	preview=1
+anchored_tail	しごとのさぎょうをほうこくしてくたさい	報告してください	4	0	0	-	top=報告して	preview=1
+anchored_tail	しあいごにどうぐをせいりしてくたさい	整理してください	4	0	0	-	top=整理	preview=1
+control	かくにんしてください	-	4	0	0	-	preview=0
+control	かくにんしてくたさ	-	4	0	0	-	preview=0
+control	かくにんしてくたさい	確認してください	3	0	0	-	preview=0
+control	かくにんしてくたさい	-	1	0	0	-	preview=0
+control	かくにんしてくたさい	確認してください	4	0	1	-	preview=0
+control	きのうのせっていをかくにんしてくたさい	-	4	0	0	-	preview=0
+control	きのうのせっていをかくにんしてくたさい	-	4	0	0	-	top=確認書	preview=0
+control	かいぎでききました	会議できました	4	0	0	-	preview=0
+control	たなかさんをかくにんしてくたさい	-	4	0	0	-	preview=0
+control	さいせつぞくしてくたさい	-	4	0	0	-	preview=0
+control	てすとしてくたさい	-	4	0	0	-	preview=0
+next_scope	かくにんしてくだい	確認してください	4	0	0	-	preview=1
+next_scope	ほぞんしてくさだい	保存してください	4	0	0	-	preview=1
+next_scope	おせわになっておりす	お世話になっております	4	0	0	-	preview=1
+next_scope	いつもおせわになっておりす	いつもお世話になっております	4	0	0	-	preview=1
+next_scope	かくにんしてくださ	-	4	0	0	-	preview=0
+next_scope	かくにんしてくださいね	-	4	0	0	-	preview=0
+next_scope	おせわになっておりまう	お世話になっております	4	0	0	-	preview=0
+next_scope	おせわになっております	-	4	0	0	-	preview=0

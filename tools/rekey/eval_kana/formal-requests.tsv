@@ -1,0 +1,2416 @@
+# Synthetic grammatical request families; same actual OSS stem ranker.
+formal	かくにんしていただけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=1
+formal	かくにんしていただけないでしょか	確認していただけないでしょうか	4	0	0	-	preview=1
+formal	かくにんしていただけれればさいわいです	確認していただければ幸いです	4	0	0	-	preview=1
+formal	かくにんしていただけるとたすかりります	確認していただけると助かります	4	0	0	-	preview=1
+formal	かくにんしていただきありがとうござます	確認していただきありがとうございます	4	0	0	-	preview=1
+formal	かくにんしてくださりありがとございます	確認してくださりありがとうございます	4	0	0	-	preview=1
+formal	かくにんしておいていただけまますか	確認しておいていただけますか	4	0	0	-	preview=1
+formal	かくにんしておいていただけますでしょか	確認しておいていただけますでしょうか	4	0	0	-	preview=1
+formal	かくにんしておいていただけないでしょか	確認しておいていただけないでしょうか	4	0	0	-	preview=1
+formal	かくにんしておいてくたさい	確認しておいてください	4	0	0	-	preview=1
+formal	ごかくにんいただけますでしょか	ご確認いただけますでしょうか	4	0	0	-	preview=1
+formal	ごかくにんいただけないでしょか	ご確認いただけないでしょうか	4	0	0	-	preview=1
+formal	ごかくにんいただけれればさいわいです	ご確認いただければ幸いです	4	0	0	-	preview=1
+formal	ごかくにんいただきありがとうござます	ご確認いただきありがとうございます	4	0	0	-	preview=1
+formal	ほぞんしていただけますでしょか	保存していただけますでしょうか	4	0	0	-	preview=1
+formal	ほぞんしていただけないでしょか	保存していただけないでしょうか	4	0	0	-	preview=1
+formal	ほぞんしていただけれればさいわいです	保存していただければ幸いです	4	0	0	-	preview=1
+formal	ほぞんしていただけるとたすかりります	保存していただけると助かります	4	0	0	-	preview=1
+formal	ほぞんしていただきありがとうござます	保存していただきありがとうございます	4	0	0	-	preview=1
+formal	ほぞんしてくださりありがとございます	保存してくださりありがとうございます	4	0	0	-	preview=1
+formal	ほぞんしておいていただけまますか	保存しておいていただけますか	4	0	0	-	preview=1
+formal	ほぞんしておいていただけますでしょか	保存しておいていただけますでしょうか	4	0	0	-	preview=1
+formal	ほぞんしておいていただけないでしょか	保存しておいていただけないでしょうか	4	0	0	-	preview=1
+formal	ほぞんしておいてくたさい	保存しておいてください	4	0	0	-	preview=1
+formal	ごほぞんいただけますでしょか	ご保存いただけますでしょうか	4	0	0	-	preview=1
+formal	ごほぞんいただけないでしょか	ご保存いただけないでしょうか	4	0	0	-	preview=1
+formal	ごほぞんいただけれればさいわいです	ご保存いただければ幸いです	4	0	0	-	preview=1
+formal	ごほぞんいただきありがとうござます	ご保存いただきありがとうございます	4	0	0	-	preview=1
+formal	れんらくしていただけますでしょか	連絡していただけますでしょうか	4	0	0	-	preview=1
+formal	れんらくしていただけないでしょか	連絡していただけないでしょうか	4	0	0	-	preview=1
+formal	れんらくしていただけれればさいわいです	連絡していただければ幸いです	4	0	0	-	preview=1
+formal	れんらくしていただけるとたすかりります	連絡していただけると助かります	4	0	0	-	preview=1
+formal	れんらくしていただきありがとうござます	連絡していただきありがとうございます	4	0	0	-	preview=1
+formal	れんらくしてくださりありがとございます	連絡してくださりありがとうございます	4	0	0	-	preview=1
+formal	れんらくしておいていただけまますか	連絡しておいていただけますか	4	0	0	-	preview=1
+formal	れんらくしておいていただけますでしょか	連絡しておいていただけますでしょうか	4	0	0	-	preview=1
+formal	れんらくしておいていただけないでしょか	連絡しておいていただけないでしょうか	4	0	0	-	preview=1
+formal	れんらくしておいてくたさい	連絡しておいてください	4	0	0	-	preview=1
+formal	ごれんらくいただけますでしょか	ご連絡いただけますでしょうか	4	0	0	-	preview=1
+formal	ごれんらくいただけないでしょか	ご連絡いただけないでしょうか	4	0	0	-	preview=1
+formal	ごれんらくいただけれればさいわいです	ご連絡いただければ幸いです	4	0	0	-	preview=1
+formal	ごれんらくいただきありがとうござます	ご連絡いただきありがとうございます	4	0	0	-	preview=1
+formal	たいおうしていただけますでしょか	対応していただけますでしょうか	4	0	0	-	preview=1
+formal	たいおうしていただけないでしょか	対応していただけないでしょうか	4	0	0	-	preview=1
+formal	たいおうしていただけれればさいわいです	対応していただければ幸いです	4	0	0	-	preview=1
+formal	たいおうしていただけるとたすかりります	対応していただけると助かります	4	0	0	-	preview=1
+formal	たいおうしていただきありがとうござます	対応していただきありがとうございます	4	0	0	-	preview=1
+formal	たいおうしてくださりありがとございます	対応してくださりありがとうございます	4	0	0	-	preview=1
+formal	たいおうしておいていただけまますか	対応しておいていただけますか	4	0	0	-	preview=1
+formal	たいおうしておいていただけますでしょか	対応しておいていただけますでしょうか	4	0	0	-	preview=1
+formal	たいおうしておいていただけないでしょか	対応しておいていただけないでしょうか	4	0	0	-	preview=1
+formal	たいおうしておいてくたさい	対応しておいてください	4	0	0	-	preview=1
+formal	ごたいおういただけますでしょか	ご対応いただけますでしょうか	4	0	0	-	preview=1
+formal	ごたいおういただけないでしょか	ご対応いただけないでしょうか	4	0	0	-	preview=1
+formal	ごたいおういただけれればさいわいです	ご対応いただければ幸いです	4	0	0	-	preview=1
+formal	ごたいおういただきありがとうござます	ご対応いただきありがとうございます	4	0	0	-	preview=1
+formal	しゅうせいしていただけますでしょか	修正していただけますでしょうか	4	0	0	-	preview=1
+formal	しゅうせいしていただけないでしょか	修正していただけないでしょうか	4	0	0	-	preview=1
+formal	しゅうせいしていただけれればさいわいです	修正していただければ幸いです	4	0	0	-	preview=1
+formal	しゅうせいしていただけるとたすかりります	修正していただけると助かります	4	0	0	-	preview=1
+formal	しゅうせいしていただきありがとうござます	修正していただきありがとうございます	4	0	0	-	preview=1
+formal	しゅうせいしてくださりありがとございます	修正してくださりありがとうございます	4	0	0	-	preview=1
+formal	しゅうせいしておいていただけまますか	修正しておいていただけますか	4	0	0	-	preview=1
+formal	しゅうせいしておいていただけますでしょか	修正しておいていただけますでしょうか	4	0	0	-	preview=1
+formal	しゅうせいしておいていただけないでしょか	修正しておいていただけないでしょうか	4	0	0	-	preview=1
+formal	しゅうせいしておいてくたさい	修正しておいてください	4	0	0	-	preview=1
+formal	ごしゅうせいいただけますでしょか	ご修正いただけますでしょうか	4	0	0	-	preview=1
+formal	ごしゅうせいいただけないでしょか	ご修正いただけないでしょうか	4	0	0	-	preview=1
+formal	ごしゅうせいいただけれればさいわいです	ご修正いただければ幸いです	4	0	0	-	preview=1
+formal	ごしゅうせいいただきありがとうござます	ご修正いただきありがとうございます	4	0	0	-	preview=1
+formal	せっていしていただけますでしょか	設定していただけますでしょうか	4	0	0	-	preview=1
+formal	せっていしていただけないでしょか	設定していただけないでしょうか	4	0	0	-	preview=1
+formal	せっていしていただけれればさいわいです	設定していただければ幸いです	4	0	0	-	preview=1
+formal	せっていしていただけるとたすかりります	設定していただけると助かります	4	0	0	-	preview=1
+formal	せっていしていただきありがとうござます	設定していただきありがとうございます	4	0	0	-	preview=1
+formal	せっていしてくださりありがとございます	設定してくださりありがとうございます	4	0	0	-	preview=1
+formal	せっていしておいていただけまますか	設定しておいていただけますか	4	0	0	-	preview=1
+formal	せっていしておいていただけますでしょか	設定しておいていただけますでしょうか	4	0	0	-	preview=1
+formal	せっていしておいていただけないでしょか	設定しておいていただけないでしょうか	4	0	0	-	preview=1
+formal	せっていしておいてくたさい	設定しておいてください	4	0	0	-	preview=1
+formal	ごせっていいただけますでしょか	ご設定いただけますでしょうか	4	0	0	-	preview=1
+formal	ごせっていいただけないでしょか	ご設定いただけないでしょうか	4	0	0	-	preview=1
+formal	ごせっていいただけれればさいわいです	ご設定いただければ幸いです	4	0	0	-	preview=1
+formal	ごせっていいただきありがとうござます	ご設定いただきありがとうございます	4	0	0	-	preview=1
+clean	かくにんしていただけますでしょうか	-	4	0	0	-	preview=0
+clean	かくにんしていただけないでしょうか	-	4	0	0	-	preview=0
+clean	ごかくにんいただければさいわいです	-	4	0	0	-	preview=0
+clean	ほぞんしておいてください	-	4	0	0	-	preview=0
+clean	れんらくしていただきありがとうございます	-	4	0	0	-	preview=0
+clean	ごれんらくくださりありがとうございます	-	4	0	0	-	preview=0
+partial	かくにんしていただけますでしょ	-	4	0	0	-	preview=0
+partial	ごかくにんいただければ	-	4	0	0	-	preview=0
+protected	てすとしていただけますでしょか	-	4	0	0	-	preview=0
+protected	こうしんしていただけますでしょか	-	4	0	0	-	preview=0
+scope	かくにんいただけますでしょか	-	4	0	0	-	preview=0
+scope	かくにんをいただけますでしょか	-	4	0	0	-	preview=0
+scope	ごかくにんをいただけますでしょか	-	4	0	0	-	preview=0
+scope	しりょうをかくにんしていただけますでしょか	-	4	0	0	-	preview=0
+level	かくにんしていただけますでしょか	-	3	0	0	-	preview=0
+level	ごほぞんいただけないでしょか	-	3	0	0	-	preview=0
+object	しりょうをかくにんしていただけますでしょか	確認していただけますでしょうか	4	0	0	-	top=確認して	preview=1
+object	せっていをれんらくしておいてくたさい	連絡しておいてください	4	0	0	-	top=連絡	preview=1
+scope	しりょうをかくにんしていただけますでしょか	-	4	0	0	-	top=確認書	preview=0
+# 0.8.0 complete advice and follow-up suffixes (real OSS stem ranker).
+advice_direct	かくにんしないほううがよいです	確認しない方がよいです	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしないほううがよいです	確認しない方がよいです	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないほうがよいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないほうがよいです	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないほううがよいです	-	2	0	0	-	preview=0
+advice_direct	かくにんしないほううがいいです	確認しない方がいいです	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしないほううがいいです	確認しない方がいいです	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないほうがいいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないほうがいいです	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないほううがいいです	-	2	0	0	-	preview=0
+advice_direct	かくにんしたほううがいいです	確認した方がいいです	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしたほううがいいです	確認した方がいいです	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたほうがいいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたほうがいいです	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたほううがいいです	-	2	0	0	-	preview=0
+advice_direct	かくにんしたほうがよいでしょか	確認した方がよいでしょうか	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしたほうがよいでしょか	確認した方がよいでしょうか	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたほうがよいでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたほうがよいでしょうか	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたほうがよいでしょか	-	2	0	0	-	preview=0
+advice_direct	かくにんしないほうがよいでしょか	確認しない方がよいでしょうか	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしないほうがよいでしょか	確認しない方がよいでしょうか	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないほうがよいでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないほうがよいでしょうか	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないほうがよいでしょか	-	2	0	0	-	preview=0
+advice_direct	かくにんしてももんだいありりません	確認しても問題ありません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしてももんだいありりません	確認しても問題ありません	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてももんだいありません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてももんだいありません	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてももんだいありりません	-	2	0	0	-	preview=0
+advice_direct	かくにんしてももんだいないでしょか	確認しても問題ないでしょうか	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしてももんだいないでしょか	確認しても問題ないでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてももんだいないでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてももんだいないでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてももんだいないでしょか	-	2	0	0	-	preview=0
+advice_direct	かくにんしなくてももんだいありりません	確認しなくても問題ありません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしなくてももんだいありりません	確認しなくても問題ありません	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしなくてももんだいありません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしなくてももんだいありません	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしなくてももんだいありりません	-	2	0	0	-	preview=0
+advice_direct	かくにんしなくてももんだいないでしょか	確認しなくても問題ないでしょうか	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしなくてももんだいないでしょか	確認しなくても問題ないでしょうか	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしなくてももんだいないでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしなくてももんだいないでしょうか	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしなくてももんだいないでしょか	-	2	0	0	-	preview=0
+advice_direct	かくにんしないといけけません	確認しないといけません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしないといけけません	確認しないといけません	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないといけません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないといけません	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないといけけません	-	2	0	0	-	preview=0
+advice_direct	かくにんしなくてはいけけません	確認しなくてはいけません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしなくてはいけけません	確認しなくてはいけません	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしなくてはいけません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしなくてはいけません	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしなくてはいけけません	-	2	0	0	-	preview=0
+advice_direct	かくにんしておくひつようがありります	確認しておく必要があります	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしておくひつようがありります	確認しておく必要があります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしておくひつようがあります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしておくひつようがあります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしておくひつようがありります	-	2	0	0	-	preview=0
+advice_direct	かくにんしておくひつようはありりません	確認しておく必要はありません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしておくひつようはありりません	確認しておく必要はありません	4	0	0	-	top=確認して	preview=1
+protect	かくにんしておくひつようはありません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしておくひつようはありません	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしておくひつようはありりません	-	2	0	0	-	preview=0
+advice_direct	かくにんしてかられんらくくします	確認してから連絡します	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしてかられんらくくします	確認してから連絡します	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてかられんらくします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてかられんらくします	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてかられんらくくします	-	2	0	0	-	preview=0
+advice_direct	かくにんしてからほうこくくします	確認してから報告します	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしてからほうこくくします	確認してから報告します	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからほうこくします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからほうこくします	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてからほうこくくします	-	2	0	0	-	preview=0
+advice_direct	かくにんしたあとでかくにんんします	確認した後で確認します	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしたあとでかくにんんします	確認した後で確認します	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたあとでかくにんします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたあとでかくにんします	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたあとでかくにんんします	-	2	0	0	-	preview=0
+advice_direct	かくにんしてからはんだんんします	確認してから判断します	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしてからはんだんんします	確認してから判断します	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからはんだんします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからはんだんします	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてからはんだんんします	-	2	0	0	-	preview=0
+# 0.8.2 observed-state report suffixes (real OSS stem ranker).
+advice_direct	かくにんしていることがわわかりました	確認していることが分かりました	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていることがわわかりました	確認していることが分かりました	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていることがわかりました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていることがわかりました	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていることがわわかりました	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないことがわわかりました	確認していないことが分かりました	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないことがわわかりました	確認していないことが分かりました	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないことがわかりました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないことがわかりました	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないことがわわかりました	-	2	0	0	-	preview=0
+advice_direct	かくにんしているかもししれません	確認しているかもしれません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしているかもししれません	確認しているかもしれません	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているかもしれません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているかもしれません	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているかもししれません	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないかもししれません	確認していないかもしれません	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないかもししれません	確認していないかもしれません	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないかもしれません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないかもしれません	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないかもししれません	-	2	0	0	-	preview=0
+advice_direct	かくにんしているかどうかふめめいです	確認しているかどうか不明です	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしているかどうかふめめいです	確認しているかどうか不明です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているかどうかふめいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているかどうかふめいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているかどうかふめめいです	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないかどうかふめめいです	確認していないかどうか不明です	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないかどうかふめめいです	確認していないかどうか不明です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないかどうかふめいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないかどうかふめいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないかどうかふめめいです	-	2	0	0	-	preview=0
+advice_direct	かくにんしているかのううせいがあります	確認している可能性があります	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしているかのううせいがあります	確認している可能性があります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているかのうせいがあります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているかのうせいがあります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているかのううせいがあります	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないかのううせいがあります	確認していない可能性があります	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないかのううせいがあります	確認していない可能性があります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないかのうせいがあります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないかのうせいがあります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないかのううせいがあります	-	2	0	0	-	preview=0
+advice_direct	かくにんしているようにみみえます	確認しているように見えます	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしているようにみみえます	確認しているように見えます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているようにみえます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているようにみえます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているようにみみえます	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないようにみみえます	確認していないように見えます	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないようにみみえます	確認していないように見えます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないようにみえます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないようにみえます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないようにみみえます	-	2	0	0	-	preview=0
+advice_direct	かくにんしているとおももわれます	確認していると思われます	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしているとおももわれます	確認していると思われます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているとおもわれます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているとおもわれます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているとおももわれます	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないとおももわれます	確認していないと思われます	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないとおももわれます	確認していないと思われます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないとおもわれます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないとおもわれます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないとおももわれます	-	2	0	0	-	preview=0
+advice_direct	かくにんしていることがはんめめいしました	確認していることが判明しました	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていることがはんめめいしました	確認していることが判明しました	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていることがはんめいしました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていることがはんめいしました	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていることがはんめめいしました	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないことがはんめめいしました	確認していないことが判明しました	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないことがはんめめいしました	確認していないことが判明しました	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないことがはんめいしました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないことがはんめいしました	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないことがはんめめいしました	-	2	0	0	-	preview=0
+advice_direct	かくにんしているかかくにんんちゅうです	確認しているか確認中です	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしているかかくにんんちゅうです	確認しているか確認中です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているかかくにんちゅうです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているかかくにんちゅうです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているかかくにんんちゅうです	-	2	0	0	-	preview=0
+advice_direct	かくにんしていないかかくにんんちゅうです	確認していないか確認中です	4	0	0	-	preview=1
+advice_object	しりょうをかくにんしていないかかくにんんちゅうです	確認していないか確認中です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないかかくにんちゅうです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないかかくにんちゅうです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないかかくにんんちゅうです	-	2	0	0	-	preview=0
+# 0.8.4 state continuity and recovery suffixes (real OSS stem ranker).
+sequence_direct	かくにんしたままになってています	確認したままになっています	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしたままになってています	確認したままになっています	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたままになっています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたままになっています	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたままになってています	-	2	0	0	-	preview=0
+sequence_direct	かくにんしないままになってています	確認しないままになっています	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしないままになってています	確認しないままになっています	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないままになっています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないままになっています	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないままになってています	-	2	0	0	-	preview=0
+sequence_direct	かくにんしているじょううたいです	確認している状態です	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしているじょううたいです	確認している状態です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているじょうたいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているじょうたいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているじょううたいです	-	2	0	0	-	preview=0
+sequence_direct	かくにんしていないじょううたいです	確認していない状態です	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしていないじょううたいです	確認していない状態です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないじょうたいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないじょうたいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていないじょううたいです	-	2	0	0	-	preview=0
+sequence_direct	かくにんしていたじょううたいです	確認していた状態です	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしていたじょううたいです	確認していた状態です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていたじょうたいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていたじょうたいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていたじょううたいです	-	2	0	0	-	preview=0
+sequence_direct	かくにんしていなかったじょううたいです	確認していなかった状態です	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしていなかったじょううたいです	確認していなかった状態です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていなかったじょうたいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていなかったじょうたいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていなかったじょううたいです	-	2	0	0	-	preview=0
+sequence_direct	かくにんしているあいだはつかかえません	確認している間は使えません	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしているあいだはつかかえません	確認している間は使えません	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているあいだはつかえません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているあいだはつかえません	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているあいだはつかかえません	-	2	0	0	-	preview=0
+sequence_direct	かくにんしているあいだはつかかえます	確認している間は使えます	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしているあいだはつかかえます	確認している間は使えます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているあいだはつかえます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているあいだはつかえます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているあいだはつかかえます	-	2	0	0	-	preview=0
+sequence_direct	かくにんしてからまもなくおわわります	確認してから間もなく終わります	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしてからまもなくおわわります	確認してから間もなく終わります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからまもなくおわります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからまもなくおわります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてからまもなくおわわります	-	2	0	0	-	preview=0
+sequence_direct	かくにんしてからしばらくたちちました	確認してからしばらく経ちました	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしてからしばらくたちちました	確認してからしばらく経ちました	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからしばらくたちました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからしばらくたちました	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてからしばらくたちちました	-	2	0	0	-	preview=0
+sequence_direct	かくにんしてからしばらくまってくたさい	確認してからしばらく待ってください	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしてからしばらくまってくたさい	確認してからしばらく待ってください	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからしばらくまってください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからしばらくまってください	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてからしばらくまってくたさい	-	2	0	0	-	preview=0
+sequence_direct	かくにんしたところせいじょうになりりました	確認したところ正常になりました	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしたところせいじょうになりりました	確認したところ正常になりました	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたところせいじょうになりました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたところせいじょうになりました	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたところせいじょうになりりました	-	2	0	0	-	preview=0
+sequence_direct	かくにんしなおしたところかいぜぜんしました	確認し直したところ改善しました	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしなおしたところかいぜぜんしました	確認し直したところ改善しました	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしなおしたところかいぜんしました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしなおしたところかいぜんしました	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしなおしたところかいぜぜんしました	-	2	0	0	-	preview=0
+sequence_direct	かくにんしているとちゅううです	確認している途中です	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしているとちゅううです	確認している途中です	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているとちゅうです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているとちゅうです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているとちゅううです	-	2	0	0	-	preview=0
+sequence_direct	かくにんしているとこころです	確認しているところです	4	0	0	-	preview=1
+sequence_object	しりょうをかくにんしているとこころです	確認しているところです	4	0	0	-	top=確認して	preview=1
+protect	かくにんしているところです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしているところです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしているとこころです	-	2	0	0	-	preview=0
+# 0.8.6 scheduled actions and conditional follow-up (real OSS stem ranker).
+schedule_direct	かくにんすることになってています	確認することになっています	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんすることになってています	確認することになっています	4	0	0	-	top=確認する	preview=1
+protect	かくにんすることになっています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんすることになっています	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんすることになってています	-	2	0	0	-	preview=0
+schedule_direct	かくにんするよてていになっています	確認する予定になっています	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするよてていになっています	確認する予定になっています	4	0	0	-	top=確認する	preview=1
+protect	かくにんするよていになっています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするよていになっています	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするよてていになっています	-	2	0	0	-	preview=0
+schedule_direct	かくにんするよてていでした	確認する予定でした	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするよてていでした	確認する予定でした	4	0	0	-	top=確認する	preview=1
+protect	かくにんするよていでした	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするよていでした	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするよてていでした	-	2	0	0	-	preview=0
+schedule_direct	かくにんするひつようがあるでしょか	確認する必要があるでしょうか	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするひつようがあるでしょか	確認する必要があるでしょうか	4	0	0	-	top=確認する	preview=1
+protect	かくにんするひつようがあるでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするひつようがあるでしょうか	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするひつようがあるでしょか	-	2	0	0	-	preview=0
+schedule_direct	かくにんするひつようはないでしょか	確認する必要はないでしょうか	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするひつようはないでしょか	確認する必要はないでしょうか	4	0	0	-	top=確認する	preview=1
+protect	かくにんするひつようはないでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするひつようはないでしょうか	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするひつようはないでしょか	-	2	0	0	-	preview=0
+schedule_direct	かくにんするかどうかけんととうしています	確認するかどうか検討しています	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするかどうかけんととうしています	確認するかどうか検討しています	4	0	0	-	top=確認する	preview=1
+protect	かくにんするかどうかけんとうしています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするかどうかけんとうしています	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするかどうかけんととうしています	-	2	0	0	-	preview=0
+schedule_direct	かくにんするかどうかはきままっていません	確認するかどうかは決まっていません	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするかどうかはきままっていません	確認するかどうかは決まっていません	4	0	0	-	top=確認する	preview=1
+protect	かくにんするかどうかはきまっていません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするかどうかはきまっていません	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするかどうかはきままっていません	-	2	0	0	-	preview=0
+schedule_direct	かくにんするようにおねがいいたたします	確認するようにお願いいたします	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするようにおねがいいたたします	確認するようにお願いいたします	4	0	0	-	top=確認する	preview=1
+protect	かくにんするようにおねがいいたします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするようにおねがいいたします	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするようにおねがいいたたします	-	2	0	0	-	preview=0
+schedule_direct	かくにんするようにしていただだけますか	確認するようにしていただけますか	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするようにしていただだけますか	確認するようにしていただけますか	4	0	0	-	top=確認する	preview=1
+protect	かくにんするようにしていただけますか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするようにしていただけますか	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするようにしていただだけますか	-	2	0	0	-	preview=0
+schedule_direct	かくにんするようにししています	確認するようにしています	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするようにししています	確認するようにしています	4	0	0	-	top=確認する	preview=1
+protect	かくにんするようにしています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするようにしています	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするようにししています	-	2	0	0	-	preview=0
+schedule_direct	かくにんしないようにしてくたさい	確認しないようにしてください	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんしないようにしてくたさい	確認しないようにしてください	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないようにしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないようにしてください	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないようにしてくたさい	-	2	0	0	-	preview=0
+schedule_direct	かくにんしないことになってています	確認しないことになっています	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんしないことになってています	確認しないことになっています	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないことになっています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないことになっています	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないことになってています	-	2	0	0	-	preview=0
+schedule_direct	かくにんしなかったためかくにんんします	確認しなかったため確認します	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんしなかったためかくにんんします	確認しなかったため確認します	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしなかったためかくにんします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしなかったためかくにんします	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしなかったためかくにんんします	-	2	0	0	-	preview=0
+schedule_direct	かくにんするばあいはれんらくしてくたさい	確認する場合は連絡してください	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんするばあいはれんらくしてくたさい	確認する場合は連絡してください	4	0	0	-	top=確認する	preview=1
+protect	かくにんするばあいはれんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするばあいはれんらくしてください	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするばあいはれんらくしてくたさい	-	2	0	0	-	preview=0
+schedule_direct	かくにんしないばあいはれんらくしてくたさい	確認しない場合は連絡してください	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんしないばあいはれんらくしてくたさい	確認しない場合は連絡してください	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないばあいはれんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないばあいはれんらくしてください	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないばあいはれんらくしてくたさい	-	2	0	0	-	preview=0
+schedule_direct	かくにんしたられんらくしてくたさい	確認したら連絡してください	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんしたられんらくしてくたさい	確認したら連絡してください	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたられんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたられんらくしてください	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたられんらくしてくたさい	-	2	0	0	-	preview=0
+schedule_direct	かくにんしたらかくにんしてくたさい	確認したら確認してください	4	0	0	-	preview=1
+schedule_object	しりょうをかくにんしたらかくにんしてくたさい	確認したら確認してください	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたらかくにんしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたらかくにんしてください	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたらかくにんしてくたさい	-	2	0	0	-	preview=0
+# 0.8.8 two independent internal repeated kana (real OSS stem ranker).
+double_repeat_direct	かくにんしていいただけますでししょうか	確認していただけますでしょうか	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしていいただけますでししょうか	確認していただけますでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていただけますでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていただけますでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいただけますでししょうか	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいただけますでしょうか	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしていいただければさいわわいです	確認していただければ幸いです	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしていいただければさいわわいです	確認していただければ幸いです	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていただければさいわいです	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていただければさいわいです	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいただければさいわわいです	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいただければさいわいです	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしていいただけるとたすかかります	確認していただけると助かります	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしていいただけるとたすかかります	確認していただけると助かります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていただけるとたすかります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていただけるとたすかります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいただけるとたすかかります	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいただけるとたすかります	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしておおいていただけますでししょうか	確認しておいていただけますでしょうか	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしておおいていただけますでししょうか	確認しておいていただけますでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしておいていただけますでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしておいていただけますでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしておおいていただけますでししょうか	-	2	0	0	-	preview=0
+triple_group	かくにんしておおおいていただけますでしょうか	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしてもももんだいありりません	確認しても問題ありません	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしてもももんだいありりません	確認しても問題ありません	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてももんだいありません	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてももんだいありません	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてもももんだいありりません	-	2	0	0	-	preview=0
+triple_group	かくにんしてももももんだいありません	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしておおくひつようがああります	確認しておく必要があります	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしておおくひつようがああります	確認しておく必要があります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしておくひつようがあります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしておくひつようがあります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしておおくひつようがああります	-	2	0	0	-	preview=0
+triple_group	かくにんしておおおくひつようがあります	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしていいることがわかりりました	確認していることが分かりました	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしていいることがわかりりました	確認していることが分かりました	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていることがわかりました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていることがわかりました	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいることがわかりりました	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいることがわかりました	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしていいないかのうせいがああります	確認していない可能性があります	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしていいないかのうせいがああります	確認していない可能性があります	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていないかのうせいがあります	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていないかのうせいがあります	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいないかのうせいがああります	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいないかのうせいがあります	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしてかからしばらくまってくください	確認してからしばらく待ってください	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしてかからしばらくまってくください	確認してからしばらく待ってください	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからしばらくまってください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからしばらくまってください	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてかからしばらくまってくください	-	2	0	0	-	preview=0
+triple_group	かくにんしてかかからしばらくまってください	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしたとところせいじょうになりりました	確認したところ正常になりました	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしたとところせいじょうになりりました	確認したところ正常になりました	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたところせいじょうになりました	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたところせいじょうになりました	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたとところせいじょうになりりました	-	2	0	0	-	preview=0
+triple_group	かくにんしたととところせいじょうになりました	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんするかかどうかけんとうしてています	確認するかどうか検討しています	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんするかかどうかけんとうしてています	確認するかどうか検討しています	4	0	0	-	top=確認する	preview=1
+protect	かくにんするかどうかけんとうしています	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするかどうかけんとうしています	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするかかどうかけんとうしてています	-	2	0	0	-	preview=0
+triple_group	かくにんするかかかどうかけんとうしています	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんするよようにおねがいいたたします	確認するようにお願いいたします	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんするよようにおねがいいたたします	確認するようにお願いいたします	4	0	0	-	top=確認する	preview=1
+protect	かくにんするようにおねがいいたします	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするようにおねがいいたします	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするよようにおねがいいたたします	-	2	0	0	-	preview=0
+triple_group	かくにんするよよようにおねがいいたします	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしないいようにしてくください	確認しないようにしてください	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしないいようにしてくください	確認しないようにしてください	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないようにしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないようにしてください	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないいようにしてくください	-	2	0	0	-	preview=0
+triple_group	かくにんしないいいようにしてください	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんするばばあいはれんらくしてくください	確認する場合は連絡してください	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんするばばあいはれんらくしてくください	確認する場合は連絡してください	4	0	0	-	top=確認する	preview=1
+protect	かくにんするばあいはれんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするばあいはれんらくしてください	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするばばあいはれんらくしてくください	-	2	0	0	-	preview=0
+triple_group	かくにんするばばばあいはれんらくしてください	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしないいばあいはれんらくしてくください	確認しない場合は連絡してください	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしないいばあいはれんらくしてくください	確認しない場合は連絡してください	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないばあいはれんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないばあいはれんらくしてください	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないいばあいはれんらくしてくください	-	2	0	0	-	preview=0
+triple_group	かくにんしないいいばあいはれんらくしてください	-	4	0	0	-	preview=0
+double_repeat_direct	かくにんしたららかくにんしてくください	確認したら確認してください	4	0	0	-	preview=1
+double_repeat_object	しりょうをかくにんしたららかくにんしてくください	確認したら確認してください	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたらかくにんしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたらかくにんしてください	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたららかくにんしてくください	-	2	0	0	-	preview=0
+triple_group	かくにんしたらららかくにんしてください	-	4	0	0	-	preview=0
+# 0.8.10 internal repeat plus recognized closing typo (real OSS stem ranker).
+repeat_closing_direct	かくにんしていいただけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしていいただけますでしょか	確認していただけますでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていただけますでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていただけますでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいただけますでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいただけますでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんしていいただけますでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしておおいていただけますでしょか	確認しておいていただけますでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしておおいていただけますでしょか	確認しておいていただけますでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしておいていただけますでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしておいていただけますでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしておおいていただけますでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんしておおおいていただけますでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんしておおいていただけますでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしていいただけないでしょか	確認していただけないでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしていいただけないでしょか	確認していただけないでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていただけないでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていただけないでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいただけないでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいただけないでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんしていいただけないでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしてもももんだいないでしょか	確認しても問題ないでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしてもももんだいないでしょか	確認しても問題ないでしょうか	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてももんだいないでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてももんだいないでしょうか	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてもももんだいないでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんしてももももんだいないでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんしてもももんだいないでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしないいほうがよいでしょか	確認しない方がよいでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしないいほうがよいでしょか	確認しない方がよいでしょうか	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないほうがよいでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないほうがよいでしょうか	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないいほうがよいでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんしないいいほうがよいでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんしないいほうがよいでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんするひひつようがあるでしょか	確認する必要があるでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんするひひつようがあるでしょか	確認する必要があるでしょうか	4	0	0	-	top=確認する	preview=1
+protect	かくにんするひつようがあるでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするひつようがあるでしょうか	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするひひつようがあるでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんするひひひつようがあるでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんするひひつようがあるでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんするひひつようはないでしょか	確認する必要はないでしょうか	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんするひひつようはないでしょか	確認する必要はないでしょうか	4	0	0	-	top=確認する	preview=1
+protect	かくにんするひつようはないでしょうか	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするひつようはないでしょうか	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするひひつようはないでしょか	-	2	0	0	-	preview=0
+triple_group	かくにんするひひひつようはないでしょか	-	4	0	0	-	preview=0
+incomplete	かくにんするひひつようはないでしょ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしてかからしばらくまってくたさい	確認してからしばらく待ってください	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしてかからしばらくまってくたさい	確認してからしばらく待ってください	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてからしばらくまってください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてからしばらくまってください	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてかからしばらくまってくたさい	-	2	0	0	-	preview=0
+triple_group	かくにんしてかかからしばらくまってくたさい	-	4	0	0	-	preview=0
+incomplete	かくにんしてかからしばらくまってくたさ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしないいようにしてくたさい	確認しないようにしてください	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしないいようにしてくたさい	確認しないようにしてください	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないようにしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないようにしてください	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないいようにしてくたさい	-	2	0	0	-	preview=0
+triple_group	かくにんしないいいようにしてくたさい	-	4	0	0	-	preview=0
+incomplete	かくにんしないいようにしてくたさ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんするばばあいはれんらくしてくだささい	確認する場合は連絡してください	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんするばばあいはれんらくしてくだささい	確認する場合は連絡してください	4	0	0	-	top=確認する	preview=1
+protect	かくにんするばあいはれんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんするばあいはれんらくしてください	-	4	0	0	-	top=確認する	preview=0
+disabled	かくにんするばばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+triple_group	かくにんするばばばあいはれんらくしてくだささい	-	4	0	0	-	preview=0
+incomplete	かくにんするばばあいはれんらくしてくだささ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしないいばあいはれんらくしてくだい	確認しない場合は連絡してください	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしないいばあいはれんらくしてくだい	確認しない場合は連絡してください	4	0	0	-	top=確認しな	preview=1
+protect	かくにんしないばあいはれんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしないばあいはれんらくしてください	-	4	0	0	-	top=確認しな	preview=0
+disabled	かくにんしないいばあいはれんらくしてくだい	-	2	0	0	-	preview=0
+triple_group	かくにんしないいいばあいはれんらくしてくだい	-	4	0	0	-	preview=0
+incomplete	かくにんしないいばあいはれんらくしてくだ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしたらられんらくしてくたさい	確認したら連絡してください	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしたらられんらくしてくたさい	確認したら連絡してください	4	0	0	-	top=確認した	preview=1
+protect	かくにんしたられんらくしてください	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしたられんらくしてください	-	4	0	0	-	top=確認した	preview=0
+disabled	かくにんしたらられんらくしてくたさい	-	2	0	0	-	preview=0
+triple_group	かくにんしたららられんらくしてくたさい	-	4	0	0	-	preview=0
+incomplete	かくにんしたらられんらくしてくたさ	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしていいただきありがとうござます	確認していただきありがとうございます	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしていいただきありがとうござます	確認していただきありがとうございます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしていただきありがとうございます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしていただきありがとうございます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしていいただきありがとうござます	-	2	0	0	-	preview=0
+triple_group	かくにんしていいいただきありがとうござます	-	4	0	0	-	preview=0
+incomplete	かくにんしていいただきありがとうござま	-	4	0	0	-	preview=0
+repeat_closing_direct	かくにんしてくくださりありがとございます	確認してくださりありがとうございます	4	0	0	-	preview=1
+repeat_closing_object	しりょうをかくにんしてくくださりありがとございます	確認してくださりありがとうございます	4	0	0	-	top=確認して	preview=1
+protect	かくにんしてくださりありがとうございます	-	4	0	0	-	preview=0
+protect_object	しりょうをかくにんしてくださりありがとうございます	-	4	0	0	-	top=確認して	preview=0
+disabled	かくにんしてくくださりありがとございます	-	2	0	0	-	preview=0
+triple_group	かくにんしてくくくださりありがとございます	-	4	0	0	-	preview=0
+incomplete	かくにんしてくくださりありがとございま	-	4	0	0	-	preview=0
+# 0.8.12 repeated action and closing explicit candidate (real OSS stem ranker).
+lexical_closing_direct	かくくにんしてくたさい	確認してください	4	0	0	-	preview=1
+lexical_closing_object	しりょうをかくくにんしてくたさい	確認してください	4	0	0	-	top=かくくにんして	preview=0
+protect	かくにんしてください	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしてくたさい	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしてくたさい	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしておいてくたさい	確認しておいてください	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしておいてくたさい	確認しておいてください	4	0	0	-	top=かくくにんして	preview=0
+protect	かくにんしておいてください	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしておいてくたさい	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしておいてくたさい	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしていただけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしていただけますでしょか	確認していただけますでしょうか	4	0	0	-	top=かくくにんして	preview=0
+protect	かくにんしていただけますでしょうか	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしていただけますでしょか	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしていただけますでしょか	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしていただけないでしょか	確認していただけないでしょうか	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしていただけないでしょか	確認していただけないでしょうか	4	0	0	-	top=かくくにんして	preview=0
+protect	かくにんしていただけないでしょうか	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしていただけないでしょか	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしていただけないでしょか	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしてもよろしいでしょか	確認してもよろしいでしょうか	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしてもよろしいでしょか	確認してもよろしいでしょうか	4	0	0	-	top=かくくにんして	preview=0
+protect	かくにんしてもよろしいでしょうか	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしてもよろしいでしょか	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしてもよろしいでしょか	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしないようにしてくたさい	確認しないようにしてください	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしないようにしてくたさい	確認しないようにしてください	4	0	0	-	top=かくくにんしな	preview=0
+protect	かくにんしないようにしてください	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしないようにしてくたさい	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしないようにしてくたさい	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんするばあいはれんらくしてくだささい	確認する場合は連絡してください	4	0	0	-	preview=1
+lexical_closing_object	しりょうをかくくにんするばあいはれんらくしてくだささい	確認する場合は連絡してください	4	0	0	-	top=かくくにんする	preview=0
+protect	かくにんするばあいはれんらくしてください	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんするばあいはれんらくしてくだささい	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしたらかくにんしてくだい	確認したら確認してください	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんしたらかくにんしてくだい	確認したら確認してください	4	0	0	-	top=かくくにんした	preview=0
+protect	かくにんしたらかくにんしてください	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしたらかくにんしてくだい	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしたらかくにんしてくだい	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんするひつようがあるでしょか	確認する必要があるでしょうか	4	0	0	-	preview=0
+lexical_closing_object	しりょうをかくくにんするひつようがあるでしょか	確認する必要があるでしょうか	4	0	0	-	top=かくくにんする	preview=0
+protect	かくにんするひつようがあるでしょうか	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんするひつようがあるでしょか	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんするひつようがあるでしょか	-	2	0	0	-	preview=0
+lexical_closing_direct	かくくにんしていただきありがとうござます	確認していただきありがとうございます	4	0	0	-	preview=1
+lexical_closing_object	しりょうをかくくにんしていただきありがとうござます	確認していただきありがとうございます	4	0	0	-	top=かくくにんして	preview=0
+protect	かくにんしていただきありがとうございます	-	4	0	0	-	preview=0
+protected_native	しりょうをかくくにんしていただきありがとうござます	-	4	0	0	-	top=確認書	preview=0
+disabled	かくくにんしていただきありがとうござます	-	2	0	0	-	preview=0
+# 0.8.15 combined missing work-noun kana and closing candidate (real OSS stem ranker).
+missing_action_closing	うけけしてくたさい	受付してください	4	0	0	-	preview=0
+missing_action_object	しりょうをうけけしてくたさい	受付してください	4	0	0	-	top=うけけして	preview=0
+disabled	うけけしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをうけけしてくたさい	-	4	0	0	-	top=受付書	preview=0
+protected_app	うけけしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	うけけしておいてくたさい	受付しておいてください	4	0	0	-	preview=0
+missing_action_object	しりょうをうけけしておいてくたさい	受付しておいてください	4	0	0	-	top=うけけして	preview=0
+disabled	うけけしておいてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをうけけしておいてくたさい	-	4	0	0	-	top=受付書	preview=0
+protected_app	うけけしておいてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	うけけしていただけますでしょか	受付していただけますでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをうけけしていただけますでしょか	受付していただけますでしょうか	4	0	0	-	top=うけけして	preview=0
+disabled	うけけしていただけますでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをうけけしていただけますでしょか	-	4	0	0	-	top=受付書	preview=0
+protected_app	うけけしていただけますでしょか	-	4	4	0	-	preview=0
+missing_action_closing	うけけしてもよろしいでしょか	受付してもよろしいでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをうけけしてもよろしいでしょか	受付してもよろしいでしょうか	4	0	0	-	top=うけけして	preview=0
+disabled	うけけしてもよろしいでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをうけけしてもよろしいでしょか	-	4	0	0	-	top=受付書	preview=0
+protected_app	うけけしてもよろしいでしょか	-	4	4	0	-	preview=0
+missing_action_closing	うけけしないようにしてくたさい	受付しないようにしてください	4	0	0	-	preview=0
+missing_action_object	しりょうをうけけしないようにしてくたさい	受付しないようにしてください	4	0	0	-	top=うけけしな	preview=0
+disabled	うけけしないようにしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをうけけしないようにしてくたさい	-	4	0	0	-	top=受付書	preview=0
+protected_app	うけけしないようにしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	うけけするばあいはれんらくしてくだささい	受付する場合は連絡してください	4	0	0	-	preview=0
+missing_action_object	しりょうをうけけするばあいはれんらくしてくだささい	受付する場合は連絡してください	4	0	0	-	top=うけけする	preview=0
+disabled	うけけするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+different_native	しりょうをうけけするばあいはれんらくしてくだささい	-	4	0	0	-	top=受付書	preview=0
+protected_app	うけけするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+missing_action_closing	えんちうしてくたさい	延長してください	4	0	0	-	preview=0
+missing_action_object	しりょうをえんちうしてくたさい	延長してください	4	0	0	-	top=えんちうして	preview=0
+disabled	えんちうしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをえんちうしてくたさい	-	4	0	0	-	top=延長書	preview=0
+protected_app	えんちうしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	えんちうしておいてくたさい	延長しておいてください	4	0	0	-	preview=0
+missing_action_object	しりょうをえんちうしておいてくたさい	延長しておいてください	4	0	0	-	top=えんちうして	preview=0
+disabled	えんちうしておいてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをえんちうしておいてくたさい	-	4	0	0	-	top=延長書	preview=0
+protected_app	えんちうしておいてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	えんちうしていただけますでしょか	延長していただけますでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをえんちうしていただけますでしょか	延長していただけますでしょうか	4	0	0	-	top=えんちうして	preview=0
+disabled	えんちうしていただけますでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをえんちうしていただけますでしょか	-	4	0	0	-	top=延長書	preview=0
+protected_app	えんちうしていただけますでしょか	-	4	4	0	-	preview=0
+missing_action_closing	えんちうしてもよろしいでしょか	延長してもよろしいでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをえんちうしてもよろしいでしょか	延長してもよろしいでしょうか	4	0	0	-	top=えんちうして	preview=0
+disabled	えんちうしてもよろしいでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをえんちうしてもよろしいでしょか	-	4	0	0	-	top=延長書	preview=0
+protected_app	えんちうしてもよろしいでしょか	-	4	4	0	-	preview=0
+missing_action_closing	えんちうしないようにしてくたさい	延長しないようにしてください	4	0	0	-	preview=0
+missing_action_object	しりょうをえんちうしないようにしてくたさい	延長しないようにしてください	4	0	0	-	top=えんちうしな	preview=0
+disabled	えんちうしないようにしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをえんちうしないようにしてくたさい	-	4	0	0	-	top=延長書	preview=0
+protected_app	えんちうしないようにしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	えんちうするばあいはれんらくしてくだささい	延長する場合は連絡してください	4	0	0	-	preview=0
+missing_action_object	しりょうをえんちうするばあいはれんらくしてくだささい	延長する場合は連絡してください	4	0	0	-	top=えんちうする	preview=0
+disabled	えんちうするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+different_native	しりょうをえんちうするばあいはれんらくしてくだささい	-	4	0	0	-	top=延長書	preview=0
+protected_app	えんちうするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+missing_action_closing	かいょしてくたさい	解除してください	4	0	0	-	preview=0
+missing_action_object	しりょうをかいょしてくたさい	解除してください	4	0	0	-	top=かいょして	preview=0
+disabled	かいょしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをかいょしてくたさい	-	4	0	0	-	top=解除書	preview=0
+protected_app	かいょしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	かいょしておいてくたさい	解除しておいてください	4	0	0	-	preview=0
+missing_action_object	しりょうをかいょしておいてくたさい	解除しておいてください	4	0	0	-	top=かいょして	preview=0
+disabled	かいょしておいてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをかいょしておいてくたさい	-	4	0	0	-	top=解除書	preview=0
+protected_app	かいょしておいてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	かいょしていただけますでしょか	解除していただけますでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをかいょしていただけますでしょか	解除していただけますでしょうか	4	0	0	-	top=かいょして	preview=0
+disabled	かいょしていただけますでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをかいょしていただけますでしょか	-	4	0	0	-	top=解除書	preview=0
+protected_app	かいょしていただけますでしょか	-	4	4	0	-	preview=0
+missing_action_closing	かいょしてもよろしいでしょか	解除してもよろしいでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをかいょしてもよろしいでしょか	解除してもよろしいでしょうか	4	0	0	-	top=かいょして	preview=0
+disabled	かいょしてもよろしいでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをかいょしてもよろしいでしょか	-	4	0	0	-	top=解除書	preview=0
+protected_app	かいょしてもよろしいでしょか	-	4	4	0	-	preview=0
+missing_action_closing	かいょしないようにしてくたさい	解除しないようにしてください	4	0	0	-	preview=0
+missing_action_object	しりょうをかいょしないようにしてくたさい	解除しないようにしてください	4	0	0	-	top=かいょしな	preview=0
+disabled	かいょしないようにしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをかいょしないようにしてくたさい	-	4	0	0	-	top=解除書	preview=0
+protected_app	かいょしないようにしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	かいょするばあいはれんらくしてくだささい	解除する場合は連絡してください	4	0	0	-	preview=0
+missing_action_object	しりょうをかいょするばあいはれんらくしてくだささい	解除する場合は連絡してください	4	0	0	-	top=かいょする	preview=0
+disabled	かいょするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+different_native	しりょうをかいょするばあいはれんらくしてくだささい	-	4	0	0	-	top=解除書	preview=0
+protected_app	かいょするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+missing_action_closing	かにんしてくたさい	確認してください	4	0	0	-	preview=1
+missing_action_object	しりょうをかにんしてくたさい	確認してください	4	0	0	-	top=かにんして	preview=0
+disabled	かにんしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをかにんしてくたさい	-	4	0	0	-	top=確認書	preview=0
+protected_app	かにんしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	かにんしておいてくたさい	確認しておいてください	4	0	0	-	preview=0
+missing_action_object	しりょうをかにんしておいてくたさい	確認しておいてください	4	0	0	-	top=かにんして	preview=0
+disabled	かにんしておいてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをかにんしておいてくたさい	-	4	0	0	-	top=確認書	preview=0
+protected_app	かにんしておいてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	かにんしていただけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをかにんしていただけますでしょか	確認していただけますでしょうか	4	0	0	-	top=かにんして	preview=0
+disabled	かにんしていただけますでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをかにんしていただけますでしょか	-	4	0	0	-	top=確認書	preview=0
+protected_app	かにんしていただけますでしょか	-	4	4	0	-	preview=0
+missing_action_closing	かにんしてもよろしいでしょか	確認してもよろしいでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをかにんしてもよろしいでしょか	確認してもよろしいでしょうか	4	0	0	-	top=かにんして	preview=0
+disabled	かにんしてもよろしいでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをかにんしてもよろしいでしょか	-	4	0	0	-	top=確認書	preview=0
+protected_app	かにんしてもよろしいでしょか	-	4	4	0	-	preview=0
+missing_action_closing	かにんしないようにしてくたさい	確認しないようにしてください	4	0	0	-	preview=0
+missing_action_object	しりょうをかにんしないようにしてくたさい	確認しないようにしてください	4	0	0	-	top=かにんしな	preview=0
+disabled	かにんしないようにしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをかにんしないようにしてくたさい	-	4	0	0	-	top=確認書	preview=0
+protected_app	かにんしないようにしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	かにんするばあいはれんらくしてくだささい	確認する場合は連絡してください	4	0	0	-	preview=1
+missing_action_object	しりょうをかにんするばあいはれんらくしてくだささい	確認する場合は連絡してください	4	0	0	-	top=かにんする	preview=0
+disabled	かにんするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+different_native	しりょうをかにんするばあいはれんらくしてくだささい	-	4	0	0	-	top=確認書	preview=0
+protected_app	かにんするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+missing_action_closing	きうゆうしてくたさい	共有してください	4	0	0	-	preview=1
+missing_action_object	しりょうをきうゆうしてくたさい	共有してください	4	0	0	-	top=きうゆうして	preview=0
+disabled	きうゆうしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをきうゆうしてくたさい	-	4	0	0	-	top=共有書	preview=0
+protected_app	きうゆうしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	きうゆうしておいてくたさい	共有しておいてください	4	0	0	-	preview=0
+missing_action_object	しりょうをきうゆうしておいてくたさい	共有しておいてください	4	0	0	-	top=きうゆうして	preview=0
+disabled	きうゆうしておいてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをきうゆうしておいてくたさい	-	4	0	0	-	top=共有書	preview=0
+protected_app	きうゆうしておいてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	きうゆうしていただけますでしょか	共有していただけますでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをきうゆうしていただけますでしょか	共有していただけますでしょうか	4	0	0	-	top=きうゆうして	preview=0
+disabled	きうゆうしていただけますでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをきうゆうしていただけますでしょか	-	4	0	0	-	top=共有書	preview=0
+protected_app	きうゆうしていただけますでしょか	-	4	4	0	-	preview=0
+missing_action_closing	きうゆうしてもよろしいでしょか	共有してもよろしいでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをきうゆうしてもよろしいでしょか	共有してもよろしいでしょうか	4	0	0	-	top=きうゆうして	preview=0
+disabled	きうゆうしてもよろしいでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをきうゆうしてもよろしいでしょか	-	4	0	0	-	top=共有書	preview=0
+protected_app	きうゆうしてもよろしいでしょか	-	4	4	0	-	preview=0
+missing_action_closing	きうゆうしないようにしてくたさい	共有しないようにしてください	4	0	0	-	preview=0
+missing_action_object	しりょうをきうゆうしないようにしてくたさい	共有しないようにしてください	4	0	0	-	top=きうゆうしな	preview=0
+disabled	きうゆうしないようにしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをきうゆうしないようにしてくたさい	-	4	0	0	-	top=共有書	preview=0
+protected_app	きうゆうしないようにしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	きうゆうするばあいはれんらくしてくだささい	共有する場合は連絡してください	4	0	0	-	preview=1
+missing_action_object	しりょうをきうゆうするばあいはれんらくしてくだささい	共有する場合は連絡してください	4	0	0	-	top=きうゆうする	preview=0
+disabled	きうゆうするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+different_native	しりょうをきうゆうするばあいはれんらくしてくだささい	-	4	0	0	-	top=共有書	preview=0
+protected_app	きうゆうするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+missing_action_closing	きうりょくしてくたさい	協力してください	4	0	0	-	preview=1
+missing_action_object	しりょうをきうりょくしてくたさい	協力してください	4	0	0	-	top=きうりょくして	preview=0
+disabled	きうりょくしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをきうりょくしてくたさい	-	4	0	0	-	top=協力書	preview=0
+protected_app	きうりょくしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	きうりょくしておいてくたさい	協力しておいてください	4	0	0	-	preview=0
+missing_action_object	しりょうをきうりょくしておいてくたさい	協力しておいてください	4	0	0	-	top=きうりょくして	preview=0
+disabled	きうりょくしておいてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをきうりょくしておいてくたさい	-	4	0	0	-	top=協力書	preview=0
+protected_app	きうりょくしておいてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	きうりょくしていただけますでしょか	協力していただけますでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをきうりょくしていただけますでしょか	協力していただけますでしょうか	4	0	0	-	top=きうりょくして	preview=0
+disabled	きうりょくしていただけますでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをきうりょくしていただけますでしょか	-	4	0	0	-	top=協力書	preview=0
+protected_app	きうりょくしていただけますでしょか	-	4	4	0	-	preview=0
+missing_action_closing	きうりょくしてもよろしいでしょか	協力してもよろしいでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをきうりょくしてもよろしいでしょか	協力してもよろしいでしょうか	4	0	0	-	top=きうりょくして	preview=0
+disabled	きうりょくしてもよろしいでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをきうりょくしてもよろしいでしょか	-	4	0	0	-	top=協力書	preview=0
+protected_app	きうりょくしてもよろしいでしょか	-	4	4	0	-	preview=0
+missing_action_closing	きうりょくしないようにしてくたさい	協力しないようにしてください	4	0	0	-	preview=0
+missing_action_object	しりょうをきうりょくしないようにしてくたさい	協力しないようにしてください	4	0	0	-	top=きうりょくしな	preview=0
+disabled	きうりょくしないようにしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをきうりょくしないようにしてくたさい	-	4	0	0	-	top=協力書	preview=0
+protected_app	きうりょくしないようにしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	きうりょくするばあいはれんらくしてくだささい	協力する場合は連絡してください	4	0	0	-	preview=1
+missing_action_object	しりょうをきうりょくするばあいはれんらくしてくだささい	協力する場合は連絡してください	4	0	0	-	top=きうりょくする	preview=0
+disabled	きうりょくするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+different_native	しりょうをきうりょくするばあいはれんらくしてくだささい	-	4	0	0	-	top=協力書	preview=0
+protected_app	きうりょくするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+missing_action_closing	けんうしてくたさい	検討してください	4	0	0	-	preview=0
+missing_action_object	しりょうをけんうしてくたさい	検討してください	4	0	0	-	top=けんうして	preview=0
+disabled	けんうしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをけんうしてくたさい	-	4	0	0	-	top=検討書	preview=0
+protected_app	けんうしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	けんうしておいてくたさい	検討しておいてください	4	0	0	-	preview=0
+missing_action_object	しりょうをけんうしておいてくたさい	検討しておいてください	4	0	0	-	top=けんうして	preview=0
+disabled	けんうしておいてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをけんうしておいてくたさい	-	4	0	0	-	top=検討書	preview=0
+protected_app	けんうしておいてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	けんうしていただけますでしょか	検討していただけますでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをけんうしていただけますでしょか	検討していただけますでしょうか	4	0	0	-	top=けんうして	preview=0
+disabled	けんうしていただけますでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをけんうしていただけますでしょか	-	4	0	0	-	top=検討書	preview=0
+protected_app	けんうしていただけますでしょか	-	4	4	0	-	preview=0
+missing_action_closing	けんうしてもよろしいでしょか	検討してもよろしいでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをけんうしてもよろしいでしょか	検討してもよろしいでしょうか	4	0	0	-	top=けんうして	preview=0
+disabled	けんうしてもよろしいでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをけんうしてもよろしいでしょか	-	4	0	0	-	top=検討書	preview=0
+protected_app	けんうしてもよろしいでしょか	-	4	4	0	-	preview=0
+missing_action_closing	けんうしないようにしてくたさい	検討しないようにしてください	4	0	0	-	preview=0
+missing_action_object	しりょうをけんうしないようにしてくたさい	検討しないようにしてください	4	0	0	-	top=けんうしな	preview=0
+disabled	けんうしないようにしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをけんうしないようにしてくたさい	-	4	0	0	-	top=検討書	preview=0
+protected_app	けんうしないようにしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	けんうするばあいはれんらくしてくだささい	検討する場合は連絡してください	4	0	0	-	preview=0
+missing_action_object	しりょうをけんうするばあいはれんらくしてくだささい	検討する場合は連絡してください	4	0	0	-	top=けんうする	preview=0
+disabled	けんうするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+different_native	しりょうをけんうするばあいはれんらくしてくだささい	-	4	0	0	-	top=検討書	preview=0
+protected_app	けんうするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+missing_action_closing	けんしうしてくたさい	検証してください	4	0	0	-	preview=0
+missing_action_object	しりょうをけんしうしてくたさい	検証してください	4	0	0	-	top=けんしうして	preview=0
+disabled	けんしうしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをけんしうしてくたさい	-	4	0	0	-	top=検証書	preview=0
+protected_app	けんしうしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	けんしうしておいてくたさい	検証しておいてください	4	0	0	-	preview=0
+missing_action_object	しりょうをけんしうしておいてくたさい	検証しておいてください	4	0	0	-	top=けんしうして	preview=0
+disabled	けんしうしておいてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをけんしうしておいてくたさい	-	4	0	0	-	top=検証書	preview=0
+protected_app	けんしうしておいてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	けんしうしていただけますでしょか	検証していただけますでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをけんしうしていただけますでしょか	検証していただけますでしょうか	4	0	0	-	top=けんしうして	preview=0
+disabled	けんしうしていただけますでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをけんしうしていただけますでしょか	-	4	0	0	-	top=検証書	preview=0
+protected_app	けんしうしていただけますでしょか	-	4	4	0	-	preview=0
+missing_action_closing	けんしうしてもよろしいでしょか	検証してもよろしいでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをけんしうしてもよろしいでしょか	検証してもよろしいでしょうか	4	0	0	-	top=けんしうして	preview=0
+disabled	けんしうしてもよろしいでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをけんしうしてもよろしいでしょか	-	4	0	0	-	top=検証書	preview=0
+protected_app	けんしうしてもよろしいでしょか	-	4	4	0	-	preview=0
+missing_action_closing	けんしうしないようにしてくたさい	検証しないようにしてください	4	0	0	-	preview=0
+missing_action_object	しりょうをけんしうしないようにしてくたさい	検証しないようにしてください	4	0	0	-	top=けんしうしな	preview=0
+disabled	けんしうしないようにしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをけんしうしないようにしてくたさい	-	4	0	0	-	top=検証書	preview=0
+protected_app	けんしうしないようにしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	けんしうするばあいはれんらくしてくだささい	検証する場合は連絡してください	4	0	0	-	preview=0
+missing_action_object	しりょうをけんしうするばあいはれんらくしてくだささい	検証する場合は連絡してください	4	0	0	-	top=けんしうする	preview=0
+disabled	けんしうするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+different_native	しりょうをけんしうするばあいはれんらくしてくだささい	-	4	0	0	-	top=検証書	preview=0
+protected_app	けんしうするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+missing_action_closing	さくょしてくたさい	削除してください	4	0	0	-	preview=0
+missing_action_object	しりょうをさくょしてくたさい	削除してください	4	0	0	-	top=さくょして	preview=0
+disabled	さくょしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをさくょしてくたさい	-	4	0	0	-	top=削除書	preview=0
+protected_app	さくょしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	さくょしておいてくたさい	削除しておいてください	4	0	0	-	preview=0
+missing_action_object	しりょうをさくょしておいてくたさい	削除しておいてください	4	0	0	-	top=さくょして	preview=0
+disabled	さくょしておいてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをさくょしておいてくたさい	-	4	0	0	-	top=削除書	preview=0
+protected_app	さくょしておいてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	さくょしていただけますでしょか	削除していただけますでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをさくょしていただけますでしょか	削除していただけますでしょうか	4	0	0	-	top=さくょして	preview=0
+disabled	さくょしていただけますでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをさくょしていただけますでしょか	-	4	0	0	-	top=削除書	preview=0
+protected_app	さくょしていただけますでしょか	-	4	4	0	-	preview=0
+missing_action_closing	さくょしてもよろしいでしょか	削除してもよろしいでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをさくょしてもよろしいでしょか	削除してもよろしいでしょうか	4	0	0	-	top=さくょして	preview=0
+disabled	さくょしてもよろしいでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをさくょしてもよろしいでしょか	-	4	0	0	-	top=削除書	preview=0
+protected_app	さくょしてもよろしいでしょか	-	4	4	0	-	preview=0
+missing_action_closing	さくょしないようにしてくたさい	削除しないようにしてください	4	0	0	-	preview=0
+missing_action_object	しりょうをさくょしないようにしてくたさい	削除しないようにしてください	4	0	0	-	top=さくょしな	preview=0
+disabled	さくょしないようにしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをさくょしないようにしてくたさい	-	4	0	0	-	top=削除書	preview=0
+protected_app	さくょしないようにしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	さくょするばあいはれんらくしてくだささい	削除する場合は連絡してください	4	0	0	-	preview=0
+missing_action_object	しりょうをさくょするばあいはれんらくしてくだささい	削除する場合は連絡してください	4	0	0	-	top=さくょする	preview=0
+disabled	さくょするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+different_native	しりょうをさくょするばあいはれんらくしてくだささい	-	4	0	0	-	top=削除書	preview=0
+protected_app	さくょするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+missing_action_closing	しうかいしてくたさい	紹介してください	4	0	0	-	preview=1
+missing_action_object	しりょうをしうかいしてくたさい	紹介してください	4	0	0	-	top=しうかいして	preview=0
+disabled	しうかいしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをしうかいしてくたさい	-	4	0	0	-	top=紹介書	preview=0
+protected_app	しうかいしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	しうかいしておいてくたさい	紹介しておいてください	4	0	0	-	preview=0
+missing_action_object	しりょうをしうかいしておいてくたさい	紹介しておいてください	4	0	0	-	top=しうかいして	preview=0
+disabled	しうかいしておいてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをしうかいしておいてくたさい	-	4	0	0	-	top=紹介書	preview=0
+protected_app	しうかいしておいてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	しうかいしていただけますでしょか	紹介していただけますでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをしうかいしていただけますでしょか	紹介していただけますでしょうか	4	0	0	-	top=しうかいして	preview=0
+disabled	しうかいしていただけますでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをしうかいしていただけますでしょか	-	4	0	0	-	top=紹介書	preview=0
+protected_app	しうかいしていただけますでしょか	-	4	4	0	-	preview=0
+missing_action_closing	しうかいしてもよろしいでしょか	紹介してもよろしいでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをしうかいしてもよろしいでしょか	紹介してもよろしいでしょうか	4	0	0	-	top=しうかいして	preview=0
+disabled	しうかいしてもよろしいでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをしうかいしてもよろしいでしょか	-	4	0	0	-	top=紹介書	preview=0
+protected_app	しうかいしてもよろしいでしょか	-	4	4	0	-	preview=0
+missing_action_closing	しうかいしないようにしてくたさい	紹介しないようにしてください	4	0	0	-	preview=0
+missing_action_object	しりょうをしうかいしないようにしてくたさい	紹介しないようにしてください	4	0	0	-	top=しうかいしな	preview=0
+disabled	しうかいしないようにしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをしうかいしないようにしてくたさい	-	4	0	0	-	top=紹介書	preview=0
+protected_app	しうかいしないようにしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	しうかいするばあいはれんらくしてくだささい	紹介する場合は連絡してください	4	0	0	-	preview=1
+missing_action_object	しりょうをしうかいするばあいはれんらくしてくだささい	紹介する場合は連絡してください	4	0	0	-	top=しうかいする	preview=0
+disabled	しうかいするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+different_native	しりょうをしうかいするばあいはれんらくしてくだささい	-	4	0	0	-	top=紹介書	preview=0
+protected_app	しうかいするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+missing_action_closing	しうしゅうしてくたさい	収集してください	4	0	0	-	preview=1
+missing_action_object	しりょうをしうしゅうしてくたさい	収集してください	4	0	0	-	top=しうしゅうして	preview=0
+disabled	しうしゅうしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをしうしゅうしてくたさい	-	4	0	0	-	top=収集書	preview=0
+protected_app	しうしゅうしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	しうしゅうしておいてくたさい	収集しておいてください	4	0	0	-	preview=0
+missing_action_object	しりょうをしうしゅうしておいてくたさい	収集しておいてください	4	0	0	-	top=しうしゅうして	preview=0
+disabled	しうしゅうしておいてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをしうしゅうしておいてくたさい	-	4	0	0	-	top=収集書	preview=0
+protected_app	しうしゅうしておいてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	しうしゅうしていただけますでしょか	収集していただけますでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをしうしゅうしていただけますでしょか	収集していただけますでしょうか	4	0	0	-	top=しうしゅうして	preview=0
+disabled	しうしゅうしていただけますでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをしうしゅうしていただけますでしょか	-	4	0	0	-	top=収集書	preview=0
+protected_app	しうしゅうしていただけますでしょか	-	4	4	0	-	preview=0
+missing_action_closing	しうしゅうしてもよろしいでしょか	収集してもよろしいでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをしうしゅうしてもよろしいでしょか	収集してもよろしいでしょうか	4	0	0	-	top=しうしゅうして	preview=0
+disabled	しうしゅうしてもよろしいでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをしうしゅうしてもよろしいでしょか	-	4	0	0	-	top=収集書	preview=0
+protected_app	しうしゅうしてもよろしいでしょか	-	4	4	0	-	preview=0
+missing_action_closing	しうしゅうしないようにしてくたさい	収集しないようにしてください	4	0	0	-	preview=0
+missing_action_object	しりょうをしうしゅうしないようにしてくたさい	収集しないようにしてください	4	0	0	-	top=しうしゅうしな	preview=0
+disabled	しうしゅうしないようにしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをしうしゅうしないようにしてくたさい	-	4	0	0	-	top=収集書	preview=0
+protected_app	しうしゅうしないようにしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	しうしゅうするばあいはれんらくしてくだささい	収集する場合は連絡してください	4	0	0	-	preview=1
+missing_action_object	しりょうをしうしゅうするばあいはれんらくしてくだささい	収集する場合は連絡してください	4	0	0	-	top=しうしゅうする	preview=0
+disabled	しうしゅうするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+different_native	しりょうをしうしゅうするばあいはれんらくしてくだささい	-	4	0	0	-	top=収集書	preview=0
+protected_app	しうしゅうするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+missing_action_closing	しうせいしてくたさい	修正してください	4	0	0	-	preview=1
+missing_action_object	しりょうをしうせいしてくたさい	修正してください	4	0	0	-	top=しうせいして	preview=0
+disabled	しうせいしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをしうせいしてくたさい	-	4	0	0	-	top=修正書	preview=0
+protected_app	しうせいしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	しうせいしておいてくたさい	修正しておいてください	4	0	0	-	preview=0
+missing_action_object	しりょうをしうせいしておいてくたさい	修正しておいてください	4	0	0	-	top=しうせいして	preview=0
+disabled	しうせいしておいてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをしうせいしておいてくたさい	-	4	0	0	-	top=修正書	preview=0
+protected_app	しうせいしておいてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	しうせいしていただけますでしょか	修正していただけますでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをしうせいしていただけますでしょか	修正していただけますでしょうか	4	0	0	-	top=しうせいして	preview=0
+disabled	しうせいしていただけますでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをしうせいしていただけますでしょか	-	4	0	0	-	top=修正書	preview=0
+protected_app	しうせいしていただけますでしょか	-	4	4	0	-	preview=0
+missing_action_closing	しうせいしてもよろしいでしょか	修正してもよろしいでしょうか	4	0	0	-	preview=0
+missing_action_object	しりょうをしうせいしてもよろしいでしょか	修正してもよろしいでしょうか	4	0	0	-	top=しうせいして	preview=0
+disabled	しうせいしてもよろしいでしょか	-	2	0	0	-	preview=0
+different_native	しりょうをしうせいしてもよろしいでしょか	-	4	0	0	-	top=修正書	preview=0
+protected_app	しうせいしてもよろしいでしょか	-	4	4	0	-	preview=0
+missing_action_closing	しうせいしないようにしてくたさい	修正しないようにしてください	4	0	0	-	preview=0
+missing_action_object	しりょうをしうせいしないようにしてくたさい	修正しないようにしてください	4	0	0	-	top=しうせいしな	preview=0
+disabled	しうせいしないようにしてくたさい	-	2	0	0	-	preview=0
+different_native	しりょうをしうせいしないようにしてくたさい	-	4	0	0	-	top=修正書	preview=0
+protected_app	しうせいしないようにしてくたさい	-	4	4	0	-	preview=0
+missing_action_closing	しうせいするばあいはれんらくしてくだささい	修正する場合は連絡してください	4	0	0	-	preview=1
+missing_action_object	しりょうをしうせいするばあいはれんらくしてくだささい	修正する場合は連絡してください	4	0	0	-	top=しうせいする	preview=0
+disabled	しうせいするばあいはれんらくしてくだささい	-	2	0	0	-	preview=0
+different_native	しりょうをしうせいするばあいはれんらくしてくだささい	-	4	0	0	-	top=修正書	preview=0
+protected_app	しうせいするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+# 0.8.17 two separate repeated kana in fixed whole expressions (reversible preview).
+double_expression	おせせわにになっております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせせわにになっております	-	4	4	0	-	preview=0
+double_prefixed	いつもおせせわにになっております	いつもお世話になっております	4	0	0	-	preview=1
+triple_explicit	おせわににになっております	お世話になっております	4	0	0	-	preview=0
+double_expression	おせせわにななっております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせせわにななっております	-	4	4	0	-	preview=0
+double_prefixed	いつもおせせわにななっております	いつもお世話になっております	4	0	0	-	preview=1
+triple_explicit	おせわになななっております	お世話になっております	4	0	0	-	preview=0
+double_expression	おせせわになっっております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせせわになっっております	-	4	4	0	-	preview=0
+double_prefixed	いつもおせせわになっっております	いつもお世話になっております	4	0	0	-	preview=1
+triple_explicit	おせわになっっっております	お世話になっております	4	0	0	-	preview=0
+double_expression	おせせわになってております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせせわになってております	-	4	4	0	-	preview=0
+double_prefixed	いつもおせせわになってております	いつもお世話になっております	4	0	0	-	preview=1
+triple_explicit	おせわになっててております	お世話になっております	4	0	0	-	preview=0
+double_expression	おせせわになっておおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせせわになっておおります	-	4	4	0	-	preview=0
+double_prefixed	いつもおせせわになっておおります	いつもお世話になっております	4	0	0	-	preview=1
+triple_explicit	おせわになっておおおります	お世話になっております	4	0	0	-	preview=0
+double_expression	おせせわになっておりります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせせわになっておりります	-	4	4	0	-	preview=0
+double_prefixed	いつもおせせわになっておりります	いつもお世話になっております	4	0	0	-	preview=1
+triple_explicit	おせわになっておりりります	お世話になっております	4	0	0	-	preview=0
+double_expression	おせわわにななっております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわわにななっております	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわわにななっております	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわわになっっております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわわになっっております	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわわになっっております	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわわになってております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわわになってております	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわわになってております	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわわになっておおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわわになっておおります	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわわになっておおります	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわわになっておりります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわわになっておりります	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわわになっておりります	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわにになっっております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわにになっっております	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわにになっっております	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわにになってております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわにになってております	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわにになってております	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわにになっておおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわにになっておおります	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわにになっておおります	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわにになっておりります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわにになっておりります	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわにになっておりります	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわにななってております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわにななってております	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわにななってております	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわにななっておおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわにななっておおります	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわにななっておおります	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわにななっておりります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわにななっておりります	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわにななっておりります	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわになっっておおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわになっっておおります	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわになっっておおります	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわになっっておりります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわになっっておりります	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわになっっておりります	いつもお世話になっております	4	0	0	-	preview=1
+double_expression	おせわになってておりります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわになってておりります	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわになってておりります	いつもお世話になっております	4	0	0	-	preview=1
+clean	おせわになっております	-	4	0	0	-	preview=0
+double_expression	おせせわにになってます	お世話になってます	4	0	0	-	preview=1
+protected_app	おせせわにになってます	-	4	4	0	-	preview=0
+double_prefixed	いつもおせせわにになってます	いつもお世話になってます	4	0	0	-	preview=1
+triple_explicit	おせわににになってます	お世話になってます	4	0	0	-	preview=0
+double_expression	おせせわにななってます	お世話になってます	4	0	0	-	preview=1
+protected_app	おせせわにななってます	-	4	4	0	-	preview=0
+double_prefixed	いつもおせせわにななってます	いつもお世話になってます	4	0	0	-	preview=1
+triple_explicit	おせわになななってます	お世話になってます	4	0	0	-	preview=0
+double_expression	おせせわになっってます	お世話になってます	4	0	0	-	preview=1
+protected_app	おせせわになっってます	-	4	4	0	-	preview=0
+double_prefixed	いつもおせせわになっってます	いつもお世話になってます	4	0	0	-	preview=1
+triple_explicit	おせわになっっってます	お世話になってます	4	0	0	-	preview=0
+double_expression	おせせわになっててます	お世話になってます	4	0	0	-	preview=1
+protected_app	おせせわになっててます	-	4	4	0	-	preview=0
+double_prefixed	いつもおせせわになっててます	いつもお世話になってます	4	0	0	-	preview=1
+triple_explicit	おせわになってててます	お世話になってます	4	0	0	-	preview=0
+double_expression	おせわわにななってます	お世話になってます	4	0	0	-	preview=1
+protected_app	おせわわにななってます	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわわにななってます	いつもお世話になってます	4	0	0	-	preview=1
+double_expression	おせわわになっってます	お世話になってます	4	0	0	-	preview=1
+protected_app	おせわわになっってます	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわわになっってます	いつもお世話になってます	4	0	0	-	preview=1
+double_expression	おせわわになっててます	お世話になってます	4	0	0	-	preview=1
+protected_app	おせわわになっててます	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわわになっててます	いつもお世話になってます	4	0	0	-	preview=1
+double_expression	おせわにになっってます	お世話になってます	4	0	0	-	preview=1
+protected_app	おせわにになっってます	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわにになっってます	いつもお世話になってます	4	0	0	-	preview=1
+double_expression	おせわにになっててます	お世話になってます	4	0	0	-	preview=1
+protected_app	おせわにになっててます	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわにになっててます	いつもお世話になってます	4	0	0	-	preview=1
+double_expression	おせわにななっててます	お世話になってます	4	0	0	-	preview=1
+protected_app	おせわにななっててます	-	4	4	0	-	preview=0
+double_prefixed	いつもおせわにななっててます	いつもお世話になってます	4	0	0	-	preview=1
+clean	おせわになってます	-	4	0	0	-	preview=0
+double_expression	おつつかれれさまでした	お疲れ様でした	4	0	0	-	preview=1
+protected_app	おつつかれれさまでした	-	4	4	0	-	preview=0
+triple_explicit	おつかれれれさまでした	お疲れ様でした	4	0	0	-	preview=0
+double_expression	おつつかれささまでした	お疲れ様でした	4	0	0	-	preview=1
+protected_app	おつつかれささまでした	-	4	4	0	-	preview=0
+triple_explicit	おつかれさささまでした	お疲れ様でした	4	0	0	-	preview=0
+double_expression	おつつかれさままでした	お疲れ様でした	4	0	0	-	preview=1
+protected_app	おつつかれさままでした	-	4	4	0	-	preview=0
+triple_explicit	おつかれさまままでした	お疲れ様でした	4	0	0	-	preview=0
+double_expression	おつつかれさまででした	お疲れ様でした	4	0	0	-	preview=1
+protected_app	おつつかれさまででした	-	4	4	0	-	preview=0
+triple_explicit	おつかれさまでででした	お疲れ様でした	4	0	0	-	preview=0
+double_expression	おつかかれささまでした	お疲れ様でした	4	0	0	-	preview=1
+protected_app	おつかかれささまでした	-	4	4	0	-	preview=0
+double_expression	おつかかれさままでした	お疲れ様でした	4	0	0	-	preview=1
+# 0.8.19 two separated omitted kana in long, fixed whole expressions (reversible preview).
+double_omission	おせにっております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせにっております	-	4	4	0	-	preview=0
+prefixed_omission	いつもおせにっております	いつもお世話になっております	4	0	0	-	preview=1
+double_omission	おせになております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせになております	-	4	4	0	-	preview=0
+prefixed_omission	いつもおせになております	いつもお世話になっております	4	0	0	-	preview=1
+double_omission	おせになっおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせになっおります	-	4	4	0	-	preview=0
+prefixed_omission	いつもおせになっおります	いつもお世話になっております	4	0	0	-	preview=1
+ambiguous_omission	おせになってります	-	4	0	0	-	preview=0
+protected_app	おせになってります	-	4	4	0	-	preview=0
+ambiguous_omission	いつもおせになってります	-	4	0	0	-	preview=0
+ambiguous_omission	おせになっておます	-	4	0	0	-	preview=0
+protected_app	おせになっておます	-	4	4	0	-	preview=0
+ambiguous_omission	いつもおせになっておます	-	4	0	0	-	preview=0
+double_omission	おせわなております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわなております	-	4	4	0	-	preview=0
+prefixed_omission	いつもおせわなております	いつもお世話になっております	4	0	0	-	preview=1
+double_omission	おせわなっおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわなっおります	-	4	4	0	-	preview=0
+prefixed_omission	いつもおせわなっおります	いつもお世話になっております	4	0	0	-	preview=1
+ambiguous_omission	おせわなってります	-	4	0	0	-	preview=0
+protected_app	おせわなってります	-	4	4	0	-	preview=0
+ambiguous_omission	いつもおせわなってります	-	4	0	0	-	preview=0
+ambiguous_omission	おせわなっておます	-	4	0	0	-	preview=0
+protected_app	おせわなっておます	-	4	4	0	-	preview=0
+ambiguous_omission	いつもおせわなっておます	-	4	0	0	-	preview=0
+double_omission	おせわにっおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわにっおります	-	4	4	0	-	preview=0
+prefixed_omission	いつもおせわにっおります	いつもお世話になっております	4	0	0	-	preview=1
+ambiguous_omission	おせわにってります	-	4	0	0	-	preview=0
+protected_app	おせわにってります	-	4	4	0	-	preview=0
+ambiguous_omission	いつもおせわにってります	-	4	0	0	-	preview=0
+ambiguous_omission	おせわにっておます	-	4	0	0	-	preview=0
+protected_app	おせわにっておます	-	4	4	0	-	preview=0
+ambiguous_omission	いつもおせわにっておます	-	4	0	0	-	preview=0
+ambiguous_omission	おせわになてります	-	4	0	0	-	preview=0
+protected_app	おせわになてります	-	4	4	0	-	preview=0
+ambiguous_omission	いつもおせわになてります	-	4	0	0	-	preview=0
+ambiguous_omission	おせわになておます	-	4	0	0	-	preview=0
+protected_app	おせわになておます	-	4	4	0	-	preview=0
+ambiguous_omission	いつもおせわになておます	-	4	0	0	-	preview=0
+ambiguous_omission	おせわになっおます	-	4	0	0	-	preview=0
+protected_app	おせわになっおます	-	4	4	0	-	preview=0
+ambiguous_omission	いつもおせわになっおます	-	4	0	0	-	preview=0
+clean	おせわになっております	-	4	0	0	-	preview=0
+double_omission	もうわございません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうわございません	-	4	4	0	-	preview=0
+double_omission	もうわけざいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうわけざいません	-	4	4	0	-	preview=0
+double_omission	もうわけごいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうわけごいません	-	4	4	0	-	preview=0
+double_omission	もうわけござません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうわけござません	-	4	4	0	-	preview=0
+double_omission	もうわけございせん	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうわけございせん	-	4	4	0	-	preview=0
+double_omission	もうしけざいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしけざいません	-	4	4	0	-	preview=0
+double_omission	もうしけごいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしけごいません	-	4	4	0	-	preview=0
+double_omission	もうしけござません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしけござません	-	4	4	0	-	preview=0
+double_omission	もうしけございせん	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしけございせん	-	4	4	0	-	preview=0
+double_omission	もうしわごいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわごいません	-	4	4	0	-	preview=0
+double_omission	もうしわござません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわござません	-	4	4	0	-	preview=0
+double_omission	もうしわございせん	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわございせん	-	4	4	0	-	preview=0
+double_omission	もうしわけざません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわけざません	-	4	4	0	-	preview=0
+double_omission	もうしわけざいせん	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわけざいせん	-	4	4	0	-	preview=0
+double_omission	もうしわけごいせん	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわけごいせん	-	4	4	0	-	preview=0
+clean	もうしわけございません	-	4	0	0	-	preview=0
+double_omission	よろくねがいします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろくねがいします	-	4	4	0	-	preview=0
+double_omission	よろくおがいします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろくおがいします	-	4	4	0	-	preview=0
+double_omission	よろくおねいします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろくおねいします	-	4	4	0	-	preview=0
+double_omission	よろくおねがします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろくおねがします	-	4	4	0	-	preview=0
+double_omission	よろくおねがいます	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろくおねがいます	-	4	4	0	-	preview=0
+double_omission	よろしおがいします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしおがいします	-	4	4	0	-	preview=0
+double_omission	よろしおねいします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしおねいします	-	4	4	0	-	preview=0
+double_omission	よろしおねがします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしおねがします	-	4	4	0	-	preview=0
+double_omission	よろしおねがいます	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしおねがいます	-	4	4	0	-	preview=0
+double_omission	よろしくねいします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくねいします	-	4	4	0	-	preview=0
+double_omission	よろしくねがします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくねがします	-	4	4	0	-	preview=0
+double_omission	よろしくねがいます	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくねがいます	-	4	4	0	-	preview=0
+double_omission	よろしくおがします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくおがします	-	4	4	0	-	preview=0
+double_omission	よろしくおがいます	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくおがいます	-	4	4	0	-	preview=0
+double_omission	よろしくおねいます	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくおねいます	-	4	4	0	-	preview=0
+clean	よろしくおねがいします	-	4	0	0	-	preview=0
+double_omission	よろくねがいいたします	よろしくお願いいたします	4	0	0	-	preview=1
+protected_app	よろくねがいいたします	-	4	4	0	-	preview=0
+double_omission	よろくおがいいたします	よろしくお願いいたします	4	0	0	-	preview=1
+protected_app	よろくおがいいたします	-	4	4	0	-	preview=0
+double_omission	よろくおねいいたします	よろしくお願いいたします	4	0	0	-	preview=1
+protected_app	よろくおねいいたします	-	4	4	0	-	preview=0
+ambiguous_omission	よろくおねがいいします	-	4	0	0	-	preview=0
+protected_app	よろくおねがいいします	-	4	4	0	-	preview=0
+double_omission	よろくおねがいいたます	よろしくお願いいたします	4	0	0	-	preview=1
+protected_app	よろくおねがいいたます	-	4	4	0	-	preview=0
+double_omission	よろしおがいいたします	よろしくお願いいたします	4	0	0	-	preview=1
+protected_app	よろしおがいいたします	-	4	4	0	-	preview=0
+# 0.8.22 separated repeat and omission in long fixed expressions (reversible preview).
+mixed_expression	おせになっっております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせになっっております	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせになっっております	いつもお世話になっております	4	0	0	-	preview=1
+mixed_expression	おせになっておおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせになっておおります	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせになっておおります	いつもお世話になっております	4	0	0	-	preview=1
+mixed_expression	おせになっておりります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせになっておりります	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせになっておりります	いつもお世話になっております	4	0	0	-	preview=1
+mixed_expression	おせになってております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせになってております	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせになってております	いつもお世話になっております	4	0	0	-	preview=1
+mixed_expression	おせわなっておおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわなっておおります	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせわなっておおります	いつもお世話になっております	4	0	0	-	preview=1
+mixed_expression	おせわなっておりります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわなっておりります	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせわなっておりります	いつもお世話になっております	4	0	0	-	preview=1
+mixed_expression	おせわなってております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわなってております	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせわなってております	いつもお世話になっております	4	0	0	-	preview=1
+mixed_expression	おせわにっておおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわにっておおります	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせわにっておおります	いつもお世話になっております	4	0	0	-	preview=1
+mixed_expression	おせわにっておりります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわにっておりります	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせわにっておりります	いつもお世話になっております	4	0	0	-	preview=1
+mixed_expression	おせわになておりります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわになておりります	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせわになておりります	いつもお世話になっております	4	0	0	-	preview=1
+mixed_expression	おせわにになっおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわにになっおります	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせわにになっおります	いつもお世話になっております	4	0	0	-	preview=1
+mixed_expression	おせわわになっおります	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわわになっおります	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせわわになっおります	いつもお世話になっております	4	0	0	-	preview=1
+mixed_expression	おせわわになております	お世話になっております	4	0	0	-	preview=1
+protected_app	おせわわになております	-	4	4	0	-	preview=0
+mixed_prefixed	いつもおせわわになております	いつもお世話になっております	4	0	0	-	preview=1
+clean	おせわになっております	-	4	0	0	-	preview=0
+mixed_expression	もうしけございいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしけございいません	-	4	4	0	-	preview=0
+mixed_expression	もうしけございまません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしけございまません	-	4	4	0	-	preview=0
+mixed_expression	もうしけござざいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしけござざいません	-	4	4	0	-	preview=0
+mixed_expression	もうししわけごいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうししわけごいません	-	4	4	0	-	preview=0
+mixed_expression	もうししわけございせん	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうししわけございせん	-	4	4	0	-	preview=0
+mixed_expression	もうししわけござません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうししわけござません	-	4	4	0	-	preview=0
+mixed_expression	もうししわけざいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうししわけざいません	-	4	4	0	-	preview=0
+mixed_expression	もうしわけけございせん	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわけけございせん	-	4	4	0	-	preview=0
+mixed_expression	もうしわけけござません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわけけござません	-	4	4	0	-	preview=0
+mixed_expression	もうしわけごございせん	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわけごございせん	-	4	4	0	-	preview=0
+mixed_expression	もうしわけざいまません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわけざいまません	-	4	4	0	-	preview=0
+mixed_expression	もうしわございいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわございいません	-	4	4	0	-	preview=0
+mixed_expression	もうしわございまません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわございまません	-	4	4	0	-	preview=0
+mixed_expression	もうしわわけごいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわわけごいません	-	4	4	0	-	preview=0
+mixed_expression	もうしわわけございせん	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわわけございせん	-	4	4	0	-	preview=0
+mixed_expression	もうしわわけござません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうしわわけござません	-	4	4	0	-	preview=0
+mixed_expression	もうわけごございません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうわけごございません	-	4	4	0	-	preview=0
+mixed_expression	もうわけございいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうわけございいません	-	4	4	0	-	preview=0
+mixed_expression	もうわけございまません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうわけございまません	-	4	4	0	-	preview=0
+mixed_expression	もうわけござざいません	申し訳ございません	4	0	0	-	preview=1
+protected_app	もうわけござざいません	-	4	4	0	-	preview=0
+clean	もうしわけございません	-	4	0	0	-	preview=0
+mixed_expression	よろくおねがいしします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろくおねがいしします	-	4	4	0	-	preview=0
+mixed_expression	よろくおねががいします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろくおねががいします	-	4	4	0	-	preview=0
+mixed_expression	よろくおねねがいします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろくおねねがいします	-	4	4	0	-	preview=0
+mixed_expression	よろしおねがいしします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしおねがいしします	-	4	4	0	-	preview=0
+mixed_expression	よろしおねががいします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしおねががいします	-	4	4	0	-	preview=0
+mixed_expression	よろしくおおねがいます	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくおおねがいます	-	4	4	0	-	preview=0
+mixed_expression	よろしくおおねがします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくおおねがします	-	4	4	0	-	preview=0
+mixed_expression	よろしくおがいしします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくおがいしします	-	4	4	0	-	preview=0
+mixed_expression	よろしくおねねがいます	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくおねねがいます	-	4	4	0	-	preview=0
+mixed_expression	よろしくくおねいします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくくおねいします	-	4	4	0	-	preview=0
+mixed_expression	よろしくくおねがいます	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくくおねがいます	-	4	4	0	-	preview=0
+mixed_expression	よろしくくおねがします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくくおねがします	-	4	4	0	-	preview=0
+mixed_expression	よろしくねがいしします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろしくねがいしします	-	4	4	0	-	preview=0
+mixed_expression	よろししくおがいします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろししくおがいします	-	4	4	0	-	preview=0
+mixed_expression	よろししくおねいします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろししくおねいします	-	4	4	0	-	preview=0
+mixed_expression	よろししくおねがいます	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろししくおねがいます	-	4	4	0	-	preview=0
+mixed_expression	よろししくおねがします	よろしくお願いします	4	0	0	-	preview=1
+protected_app	よろししくおねがします	-	4	4	0	-	preview=0
+clean	よろしくおねがいします	-	4	0	0	-	preview=0
+mixed_expression	よろくおねがいいたしします	よろしくお願いいたします	4	0	0	-	preview=1
+protected_app	よろくおねがいいたしします	-	4	4	0	-	preview=0
+mixed_expression	よろくおねがいいたたします	よろしくお願いいたします	4	0	0	-	preview=1
+protected_app	よろくおねがいいたたします	-	4	4	0	-	preview=0
+# 0.8.23 independently proven work noun and closing repairs (reversible direct preview).
+compound_direct	うけけしてくたさい	受付してください	4	0	0	-	preview=0
+compound_object	しりょうをうけけしてくたさい	受付してください	4	0	0	-	top=うけけして	preview=0
+compound_protected	うけけしてくたさい	-	4	4	0	-	preview=0
+compound_direct	うけけしておいてくたさい	受付しておいてください	4	0	0	-	preview=0
+compound_object	しりょうをうけけしておいてくたさい	受付しておいてください	4	0	0	-	top=うけけして	preview=0
+compound_protected	うけけしておいてくたさい	-	4	4	0	-	preview=0
+compound_direct	うけけしていただけますでしょか	受付していただけますでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをうけけしていただけますでしょか	受付していただけますでしょうか	4	0	0	-	top=うけけして	preview=0
+compound_protected	うけけしていただけますでしょか	-	4	4	0	-	preview=0
+compound_direct	うけけしてもよろしいでしょか	受付してもよろしいでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをうけけしてもよろしいでしょか	受付してもよろしいでしょうか	4	0	0	-	top=うけけして	preview=0
+compound_protected	うけけしてもよろしいでしょか	-	4	4	0	-	preview=0
+compound_direct	うけけしないようにしてくたさい	受付しないようにしてください	4	0	0	-	preview=0
+compound_object	しりょうをうけけしないようにしてくたさい	受付しないようにしてください	4	0	0	-	top=うけけしな	preview=0
+compound_protected	うけけしないようにしてくたさい	-	4	4	0	-	preview=0
+compound_direct	うけけするばあいはれんらくしてくだささい	受付する場合は連絡してください	4	0	0	-	preview=0
+compound_object	しりょうをうけけするばあいはれんらくしてくだささい	受付する場合は連絡してください	4	0	0	-	top=うけけする	preview=0
+compound_protected	うけけするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+compound_direct	うけけしたらかくにんしてくだい	受付したら確認してください	4	0	0	-	preview=0
+compound_object	しりょうをうけけしたらかくにんしてくだい	受付したら確認してください	4	0	0	-	top=うけけした	preview=0
+compound_protected	うけけしたらかくにんしてくだい	-	4	4	0	-	preview=0
+compound_direct	うけけするひつようがあるでしょか	受付する必要があるでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをうけけするひつようがあるでしょか	受付する必要があるでしょうか	4	0	0	-	top=うけけする	preview=0
+compound_protected	うけけするひつようがあるでしょか	-	4	4	0	-	preview=0
+compound_direct	うけけしていただきありがとうござます	受付していただきありがとうございます	4	0	0	-	preview=0
+compound_object	しりょうをうけけしていただきありがとうござます	受付していただきありがとうございます	4	0	0	-	top=うけけして	preview=0
+compound_protected	うけけしていただきありがとうござます	-	4	4	0	-	preview=0
+compound_direct	えんちうしてくたさい	延長してください	4	0	0	-	preview=0
+compound_object	しりょうをえんちうしてくたさい	延長してください	4	0	0	-	top=えんちうして	preview=0
+compound_protected	えんちうしてくたさい	-	4	4	0	-	preview=0
+compound_direct	えんちうしておいてくたさい	延長しておいてください	4	0	0	-	preview=0
+compound_object	しりょうをえんちうしておいてくたさい	延長しておいてください	4	0	0	-	top=えんちうして	preview=0
+compound_protected	えんちうしておいてくたさい	-	4	4	0	-	preview=0
+compound_direct	えんちうしていただけますでしょか	延長していただけますでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをえんちうしていただけますでしょか	延長していただけますでしょうか	4	0	0	-	top=えんちうして	preview=0
+compound_protected	えんちうしていただけますでしょか	-	4	4	0	-	preview=0
+compound_direct	えんちうしてもよろしいでしょか	延長してもよろしいでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをえんちうしてもよろしいでしょか	延長してもよろしいでしょうか	4	0	0	-	top=えんちうして	preview=0
+compound_protected	えんちうしてもよろしいでしょか	-	4	4	0	-	preview=0
+compound_direct	えんちうしないようにしてくたさい	延長しないようにしてください	4	0	0	-	preview=0
+compound_object	しりょうをえんちうしないようにしてくたさい	延長しないようにしてください	4	0	0	-	top=えんちうしな	preview=0
+compound_protected	えんちうしないようにしてくたさい	-	4	4	0	-	preview=0
+compound_direct	えんちうするばあいはれんらくしてくだささい	延長する場合は連絡してください	4	0	0	-	preview=0
+compound_object	しりょうをえんちうするばあいはれんらくしてくだささい	延長する場合は連絡してください	4	0	0	-	top=えんちうする	preview=0
+compound_protected	えんちうするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+compound_direct	えんちうしたらかくにんしてくだい	延長したら確認してください	4	0	0	-	preview=0
+compound_object	しりょうをえんちうしたらかくにんしてくだい	延長したら確認してください	4	0	0	-	top=えんちうした	preview=0
+compound_protected	えんちうしたらかくにんしてくだい	-	4	4	0	-	preview=0
+compound_direct	えんちうするひつようがあるでしょか	延長する必要があるでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをえんちうするひつようがあるでしょか	延長する必要があるでしょうか	4	0	0	-	top=えんちうする	preview=0
+compound_protected	えんちうするひつようがあるでしょか	-	4	4	0	-	preview=0
+compound_direct	えんちうしていただきありがとうござます	延長していただきありがとうございます	4	0	0	-	preview=0
+compound_object	しりょうをえんちうしていただきありがとうござます	延長していただきありがとうございます	4	0	0	-	top=えんちうして	preview=0
+compound_protected	えんちうしていただきありがとうござます	-	4	4	0	-	preview=0
+compound_direct	えんょうしてくたさい	延長してください	4	0	0	-	preview=1
+compound_object	しりょうをえんょうしてくたさい	延長してください	4	0	0	-	top=えんょうして	preview=0
+compound_protected	えんょうしてくたさい	-	4	4	0	-	preview=0
+compound_direct	えんょうしておいてくたさい	延長しておいてください	4	0	0	-	preview=0
+compound_object	しりょうをえんょうしておいてくたさい	延長しておいてください	4	0	0	-	top=えんょうして	preview=0
+compound_protected	えんょうしておいてくたさい	-	4	4	0	-	preview=0
+compound_direct	えんょうしていただけますでしょか	延長していただけますでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをえんょうしていただけますでしょか	延長していただけますでしょうか	4	0	0	-	top=えんょうして	preview=0
+compound_protected	えんょうしていただけますでしょか	-	4	4	0	-	preview=0
+compound_direct	えんょうしてもよろしいでしょか	延長してもよろしいでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをえんょうしてもよろしいでしょか	延長してもよろしいでしょうか	4	0	0	-	top=えんょうして	preview=0
+compound_protected	えんょうしてもよろしいでしょか	-	4	4	0	-	preview=0
+compound_direct	えんょうしないようにしてくたさい	延長しないようにしてください	4	0	0	-	preview=0
+compound_object	しりょうをえんょうしないようにしてくたさい	延長しないようにしてください	4	0	0	-	top=えんょうしな	preview=0
+compound_protected	えんょうしないようにしてくたさい	-	4	4	0	-	preview=0
+compound_direct	えんょうするばあいはれんらくしてくだささい	延長する場合は連絡してください	4	0	0	-	preview=1
+compound_object	しりょうをえんょうするばあいはれんらくしてくだささい	延長する場合は連絡してください	4	0	0	-	top=えんょうする	preview=0
+compound_protected	えんょうするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+compound_direct	えんょうしたらかくにんしてくだい	延長したら確認してください	4	0	0	-	preview=0
+compound_object	しりょうをえんょうしたらかくにんしてくだい	延長したら確認してください	4	0	0	-	top=えんょうした	preview=0
+compound_protected	えんょうしたらかくにんしてくだい	-	4	4	0	-	preview=0
+compound_direct	えんょうするひつようがあるでしょか	延長する必要があるでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをえんょうするひつようがあるでしょか	延長する必要があるでしょうか	4	0	0	-	top=えんょうする	preview=0
+compound_protected	えんょうするひつようがあるでしょか	-	4	4	0	-	preview=0
+compound_direct	えんょうしていただきありがとうござます	延長していただきありがとうございます	4	0	0	-	preview=1
+compound_object	しりょうをえんょうしていただきありがとうござます	延長していただきありがとうございます	4	0	0	-	top=えんょうして	preview=0
+compound_protected	えんょうしていただきありがとうござます	-	4	4	0	-	preview=0
+compound_direct	かいょしてくたさい	解除してください	4	0	0	-	preview=0
+compound_object	しりょうをかいょしてくたさい	解除してください	4	0	0	-	top=かいょして	preview=0
+compound_protected	かいょしてくたさい	-	4	4	0	-	preview=0
+compound_direct	かいょしておいてくたさい	解除しておいてください	4	0	0	-	preview=0
+compound_object	しりょうをかいょしておいてくたさい	解除しておいてください	4	0	0	-	top=かいょして	preview=0
+compound_protected	かいょしておいてくたさい	-	4	4	0	-	preview=0
+compound_direct	かいょしていただけますでしょか	解除していただけますでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをかいょしていただけますでしょか	解除していただけますでしょうか	4	0	0	-	top=かいょして	preview=0
+compound_protected	かいょしていただけますでしょか	-	4	4	0	-	preview=0
+compound_direct	かいょしてもよろしいでしょか	解除してもよろしいでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをかいょしてもよろしいでしょか	解除してもよろしいでしょうか	4	0	0	-	top=かいょして	preview=0
+compound_protected	かいょしてもよろしいでしょか	-	4	4	0	-	preview=0
+compound_direct	かいょしないようにしてくたさい	解除しないようにしてください	4	0	0	-	preview=0
+compound_object	しりょうをかいょしないようにしてくたさい	解除しないようにしてください	4	0	0	-	top=かいょしな	preview=0
+compound_protected	かいょしないようにしてくたさい	-	4	4	0	-	preview=0
+compound_direct	かいょするばあいはれんらくしてくだささい	解除する場合は連絡してください	4	0	0	-	preview=0
+compound_object	しりょうをかいょするばあいはれんらくしてくだささい	解除する場合は連絡してください	4	0	0	-	top=かいょする	preview=0
+compound_protected	かいょするばあいはれんらくしてくだささい	-	4	4	0	-	preview=0
+compound_direct	かいょしたらかくにんしてくだい	解除したら確認してください	4	0	0	-	preview=0
+compound_object	しりょうをかいょしたらかくにんしてくだい	解除したら確認してください	4	0	0	-	top=かいょした	preview=0
+compound_protected	かいょしたらかくにんしてくだい	-	4	4	0	-	preview=0
+compound_direct	かいょするひつようがあるでしょか	解除する必要があるでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをかいょするひつようがあるでしょか	解除する必要があるでしょうか	4	0	0	-	top=かいょする	preview=0
+compound_protected	かいょするひつようがあるでしょか	-	4	4	0	-	preview=0
+compound_direct	かいょしていただきありがとうござます	解除していただきありがとうございます	4	0	0	-	preview=0
+compound_object	しりょうをかいょしていただきありがとうござます	解除していただきありがとうございます	4	0	0	-	top=かいょして	preview=0
+compound_protected	かいょしていただきありがとうござます	-	4	4	0	-	preview=0
+compound_direct	かにんしてくたさい	確認してください	4	0	0	-	preview=1
+compound_object	しりょうをかにんしてくたさい	確認してください	4	0	0	-	top=かにんして	preview=0
+compound_protected	かにんしてくたさい	-	4	4	0	-	preview=0
+compound_direct	かにんしておいてくたさい	確認しておいてください	4	0	0	-	preview=0
+compound_object	しりょうをかにんしておいてくたさい	確認しておいてください	4	0	0	-	top=かにんして	preview=0
+compound_protected	かにんしておいてくたさい	-	4	4	0	-	preview=0
+compound_direct	かにんしていただけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをかにんしていただけますでしょか	確認していただけますでしょうか	4	0	0	-	top=かにんして	preview=0
+compound_protected	かにんしていただけますでしょか	-	4	4	0	-	preview=0
+compound_direct	かにんしてもよろしいでしょか	確認してもよろしいでしょうか	4	0	0	-	preview=0
+compound_object	しりょうをかにんしてもよろしいでしょか	確認してもよろしいでしょうか	4	0	0	-	top=かにんして	preview=0
+compound_protected	かにんしてもよろしいでしょか	-	4	4	0	-	preview=0
+# Missing dakuten + independently observed fixed closing. Synthetic only.
+compound-direct	かくにんしていたたけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	かくにんしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	かくにんしていたたけないでしょか	確認していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	かくにんしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	かくにんしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	かくにんしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	かくにんしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	かくにんしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	かくにんしてくたさりありがとうござます	確認してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	かくにんしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	かくにんしてくたさりありがとございます	確認してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	かくにんしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	かくにんしておいていたたけますでしょか	確認しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	かくにんしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	かくにんしておいていたたけないでしょか	確認しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	かくにんしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	かくにんさせていたたいてもよろしいでしょか	確認させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	かくにんさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	かくにんしていたたいてもよろしいでしょか	確認していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	かくにんしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをかくにんしていたたけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=1	top=確認して
+protect-off	かくにんしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	かくにんしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをかくにんしていたたけないでしょか	確認していただけないでしょうか	4	0	0	-	preview=1	top=確認して
+protect-off	かくにんしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	かくにんしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをかくにんしていたたきありがとうござます	-	4	0	0	-	preview=0	top=確認して
+protect-off	かくにんしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	かくにんしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	かくにんしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かくにんしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かくにんしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かくにんしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かくにんしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	ほぞんしていたたけますでしょか	保存していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	ほぞんしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	ほぞんしていたたけないでしょか	保存していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	ほぞんしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	ほぞんしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	ほぞんしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	ほぞんしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	ほぞんしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	ほぞんしてくたさりありがとうござます	保存してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	ほぞんしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	ほぞんしてくたさりありがとございます	保存してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	ほぞんしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	ほぞんしておいていたたけますでしょか	保存しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	ほぞんしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	ほぞんしておいていたたけないでしょか	保存しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	ほぞんしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	ほぞんさせていたたいてもよろしいでしょか	保存させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	ほぞんさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	ほぞんしていたたいてもよろしいでしょか	保存していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	ほぞんしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをほぞんしていたたけますでしょか	保存していただけますでしょうか	4	0	0	-	preview=1	top=保存して
+protect-off	ほぞんしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	ほぞんしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをほぞんしていたたけないでしょか	保存していただけないでしょうか	4	0	0	-	preview=1	top=保存して
+protect-off	ほぞんしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	ほぞんしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをほぞんしていたたきありがとうござます	-	4	0	0	-	preview=0	top=保存して
+protect-off	ほぞんしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	ほぞんしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	ほぞんしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	ほぞんしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	ほぞんしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	ほぞんしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	ほぞんしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	れんらくしていたたけますでしょか	連絡していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	れんらくしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	れんらくしていたたけないでしょか	連絡していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	れんらくしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	れんらくしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	れんらくしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	れんらくしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	れんらくしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	れんらくしてくたさりありがとうござます	連絡してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	れんらくしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	れんらくしてくたさりありがとございます	連絡してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	れんらくしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	れんらくしておいていたたけますでしょか	連絡しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	れんらくしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	れんらくしておいていたたけないでしょか	連絡しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	れんらくしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	れんらくさせていたたいてもよろしいでしょか	連絡させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	れんらくさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	れんらくしていたたいてもよろしいでしょか	連絡していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	れんらくしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをれんらくしていたたけますでしょか	連絡していただけますでしょうか	4	0	0	-	preview=1	top=連絡して
+protect-off	れんらくしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	れんらくしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをれんらくしていたたけないでしょか	連絡していただけないでしょうか	4	0	0	-	preview=1	top=連絡して
+protect-off	れんらくしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	れんらくしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをれんらくしていたたきありがとうござます	-	4	0	0	-	preview=0	top=連絡して
+protect-off	れんらくしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	れんらくしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	れんらくしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	れんらくしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	れんらくしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	れんらくしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	れんらくしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	へんこうしていたたけますでしょか	変更していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	へんこうしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	へんこうしていたたけないでしょか	変更していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	へんこうしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	へんこうしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	へんこうしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	へんこうしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	へんこうしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	へんこうしてくたさりありがとうござます	変更してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	へんこうしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	へんこうしてくたさりありがとございます	変更してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	へんこうしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	へんこうしておいていたたけますでしょか	変更しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	へんこうしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	へんこうしておいていたたけないでしょか	変更しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	へんこうしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	へんこうさせていたたいてもよろしいでしょか	変更させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	へんこうさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	へんこうしていたたいてもよろしいでしょか	変更していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	へんこうしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをへんこうしていたたけますでしょか	変更していただけますでしょうか	4	0	0	-	preview=1	top=変更して
+protect-off	へんこうしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	へんこうしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをへんこうしていたたけないでしょか	変更していただけないでしょうか	4	0	0	-	preview=1	top=変更して
+protect-off	へんこうしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	へんこうしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをへんこうしていたたきありがとうござます	-	4	0	0	-	preview=0	top=変更して
+protect-off	へんこうしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	へんこうしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	へんこうしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	へんこうしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	へんこうしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	へんこうしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	へんこうしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	とうろくしていたたけますでしょか	登録していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	とうろくしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	とうろくしていたたけないでしょか	登録していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	とうろくしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	とうろくしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	とうろくしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	とうろくしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	とうろくしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	とうろくしてくたさりありがとうござます	登録してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	とうろくしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	とうろくしてくたさりありがとございます	登録してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	とうろくしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	とうろくしておいていたたけますでしょか	登録しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	とうろくしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	とうろくしておいていたたけないでしょか	登録しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	とうろくしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	とうろくさせていたたいてもよろしいでしょか	登録させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	とうろくさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	とうろくしていたたいてもよろしいでしょか	登録していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	とうろくしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをとうろくしていたたけますでしょか	登録していただけますでしょうか	4	0	0	-	preview=1	top=登録して
+protect-off	とうろくしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	とうろくしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをとうろくしていたたけないでしょか	登録していただけないでしょうか	4	0	0	-	preview=1	top=登録して
+protect-off	とうろくしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	とうろくしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをとうろくしていたたきありがとうござます	-	4	0	0	-	preview=0	top=登録して
+protect-off	とうろくしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	とうろくしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	とうろくしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	とうろくしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	とうろくしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	とうろくしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	とうろくしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	せっていしていたたけますでしょか	設定していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	せっていしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	せっていしていたたけないでしょか	設定していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	せっていしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	せっていしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	せっていしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	せっていしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	せっていしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	せっていしてくたさりありがとうござます	設定してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	せっていしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	せっていしてくたさりありがとございます	設定してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	せっていしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	せっていしておいていたたけますでしょか	設定しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	せっていしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	せっていしておいていたたけないでしょか	設定しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	せっていしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	せっていさせていたたいてもよろしいでしょか	設定させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	せっていさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	せっていしていたたいてもよろしいでしょか	設定していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	せっていしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをせっていしていたたけますでしょか	設定していただけますでしょうか	4	0	0	-	preview=1	top=設定して
+protect-off	せっていしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	せっていしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをせっていしていたたけないでしょか	設定していただけないでしょうか	4	0	0	-	preview=1	top=設定して
+protect-off	せっていしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	せっていしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをせっていしていたたきありがとうござます	-	4	0	0	-	preview=0	top=設定して
+protect-off	せっていしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	せっていしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	せっていしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	せっていしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	せっていしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	せっていしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	せっていしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	さくせいしていたたけますでしょか	作成していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	さくせいしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	さくせいしていたたけないでしょか	作成していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	さくせいしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	さくせいしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	さくせいしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	さくせいしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	さくせいしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	さくせいしてくたさりありがとうござます	作成してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	さくせいしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	さくせいしてくたさりありがとございます	作成してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	さくせいしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	さくせいしておいていたたけますでしょか	作成しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	さくせいしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	さくせいしておいていたたけないでしょか	作成しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	さくせいしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	さくせいさせていたたいてもよろしいでしょか	作成させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	さくせいさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	さくせいしていたたいてもよろしいでしょか	作成していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	さくせいしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをさくせいしていたたけますでしょか	作成していただけますでしょうか	4	0	0	-	preview=1	top=作成して
+protect-off	さくせいしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	さくせいしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをさくせいしていたたけないでしょか	作成していただけないでしょうか	4	0	0	-	preview=1	top=作成して
+protect-off	さくせいしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	さくせいしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをさくせいしていたたきありがとうござます	-	4	0	0	-	preview=0	top=作成して
+protect-off	さくせいしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	さくせいしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	さくせいしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	さくせいしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	さくせいしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	さくせいしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	さくせいしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	しょりしていたたけますでしょか	処理していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	しょりしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	しょりしていたたけないでしょか	処理していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	しょりしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	しょりしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	しょりしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	しょりしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	しょりしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	しょりしてくたさりありがとうござます	処理してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	しょりしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	しょりしてくたさりありがとございます	処理してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	しょりしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	しょりしておいていたたけますでしょか	処理しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	しょりしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	しょりしておいていたたけないでしょか	処理しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	しょりしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	しょりさせていたたいてもよろしいでしょか	処理させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	しょりさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	しょりしていたたいてもよろしいでしょか	処理していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	しょりしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをしょりしていたたけますでしょか	処理していただけますでしょうか	4	0	0	-	preview=1	top=処理して
+protect-off	しょりしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	しょりしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをしょりしていたたけないでしょか	処理していただけないでしょうか	4	0	0	-	preview=1	top=処理して
+protect-off	しょりしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	しょりしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをしょりしていたたきありがとうござます	-	4	0	0	-	preview=0	top=処理して
+protect-off	しょりしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	しょりしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	しょりしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しょりしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しょりしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しょりしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しょりしていたたけいでしょか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしていたたけますでしょか	-	4	0	0	-	preview=0
+protect-correct	こうしんしていただけますでしょうか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしていたたけないでしょか	-	4	0	0	-	preview=0
+protect-correct	こうしんしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	こうしんしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	こうしんしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしてくたさりありがとうござます	-	4	0	0	-	preview=0
+protect-correct	こうしんしてくださりありがとうございます	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしてくたさりありがとございます	-	4	0	0	-	preview=0
+protect-correct	こうしんしてくださりありがとうございます	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしておいていたたけますでしょか	-	4	0	0	-	preview=0
+protect-correct	こうしんしておいていただけますでしょうか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしておいていたたけないでしょか	-	4	0	0	-	preview=0
+protect-correct	こうしんしておいていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんさせていたたいてもよろしいでしょか	-	4	0	0	-	preview=0
+protect-correct	こうしんさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	こうしんしていたたいてもよろしいでしょか	-	4	0	0	-	preview=0
+protect-correct	こうしんしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	しりょうをこうしんしていたたけますでしょか	-	4	0	0	-	preview=0	top=更新して
+protect-off	こうしんしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	こうしんしていたたけますでしょか	-	4	4	0	-	preview=0
+protect-compound-ambiguous	しりょうをこうしんしていたたけないでしょか	-	4	0	0	-	preview=0	top=更新して
+protect-off	こうしんしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	こうしんしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-ambiguous	しりょうをこうしんしていたたきありがとうござます	-	4	0	0	-	preview=0	top=更新して
+protect-off	こうしんしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	こうしんしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	こうしんしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	こうしんしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	こうしんしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	こうしんしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	こうしんしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	そうしんしていたたけますでしょか	送信していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	そうしんしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	そうしんしていたたけないでしょか	送信していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	そうしんしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	そうしんしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	そうしんしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	そうしんしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	そうしんしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	そうしんしてくたさりありがとうござます	送信してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	そうしんしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	そうしんしてくたさりありがとございます	送信してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	そうしんしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	そうしんしておいていたたけますでしょか	送信しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	そうしんしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	そうしんしておいていたたけないでしょか	送信しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	そうしんしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	そうしんさせていたたいてもよろしいでしょか	送信させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	そうしんさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	そうしんしていたたいてもよろしいでしょか	送信していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	そうしんしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをそうしんしていたたけますでしょか	送信していただけますでしょうか	4	0	0	-	preview=1	top=送信して
+protect-off	そうしんしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	そうしんしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをそうしんしていたたけないでしょか	送信していただけないでしょうか	4	0	0	-	preview=1	top=送信して
+protect-off	そうしんしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	そうしんしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをそうしんしていたたきありがとうござます	-	4	0	0	-	preview=0	top=送信して
+protect-off	そうしんしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	そうしんしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	そうしんしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	そうしんしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	そうしんしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	そうしんしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	そうしんしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしていたたけますでしょか	修正していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	しゅうせいしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしていたたけないでしょか	修正していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	しゅうせいしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	しゅうせいしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	しゅうせいしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	しゅうせいしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	しゅうせいしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしてくたさりありがとうござます	修正してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	しゅうせいしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしてくたさりありがとございます	修正してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	しゅうせいしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしておいていたたけますでしょか	修正しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	しゅうせいしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしておいていたたけないでしょか	修正しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	しゅうせいしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	しゅうせいさせていたたいてもよろしいでしょか	修正させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	しゅうせいさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	しゅうせいしていたたいてもよろしいでしょか	修正していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	しゅうせいしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをしゅうせいしていたたけますでしょか	修正していただけますでしょうか	4	0	0	-	preview=1	top=修正して
+protect-off	しゅうせいしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	しゅうせいしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをしゅうせいしていたたけないでしょか	修正していただけないでしょうか	4	0	0	-	preview=1	top=修正して
+protect-off	しゅうせいしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	しゅうせいしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをしゅうせいしていたたきありがとうござます	-	4	0	0	-	preview=0	top=修正して
+protect-off	しゅうせいしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	しゅうせいしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	しゅうせいしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しゅうせいしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しゅうせいしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しゅうせいしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	しゅうせいしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-direct	かいとうしていたたけますでしょか	回答していただけますでしょうか	4	0	0	-	preview=1
+protect-correct	かいとうしていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	かいとうしていたたけないでしょか	回答していただけないでしょうか	4	0	0	-	preview=1
+protect-correct	かいとうしていただけないでしょうか	-	4	0	0	-	preview=0
+protect-compound-too-close	かいとうしていたたきありがとうござます	-	4	0	0	-	preview=0
+protect-correct	かいとうしていただきありがとうございます	-	4	0	0	-	preview=0
+protect-compound-too-close	かいとうしていたたきありがとございます	-	4	0	0	-	preview=0
+protect-correct	かいとうしていただきありがとうございます	-	4	0	0	-	preview=0
+compound-direct	かいとうしてくたさりありがとうござます	回答してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	かいとうしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	かいとうしてくたさりありがとございます	回答してくださりありがとうございます	4	0	0	-	preview=1
+protect-correct	かいとうしてくださりありがとうございます	-	4	0	0	-	preview=0
+compound-direct	かいとうしておいていたたけますでしょか	回答しておいていただけますでしょうか	4	0	0	-	preview=1
+protect-correct	かいとうしておいていただけますでしょうか	-	4	0	0	-	preview=0
+compound-direct	かいとうしておいていたたけないでしょか	回答しておいていただけないでしょうか	4	0	0	-	preview=1
+protect-correct	かいとうしておいていただけないでしょうか	-	4	0	0	-	preview=0
+compound-direct	かいとうさせていたたいてもよろしいでしょか	回答させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	かいとうさせていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-direct	かいとうしていたたいてもよろしいでしょか	回答していただいてもよろしいでしょうか	4	0	0	-	preview=1
+protect-correct	かいとうしていただいてもよろしいでしょうか	-	4	0	0	-	preview=0
+compound-object	しりょうをかいとうしていたたけますでしょか	回答していただけますでしょうか	4	0	0	-	preview=1	top=回答して
+protect-off	かいとうしていたたけますでしょか	-	0	0	0	-	preview=0
+protect-app	かいとうしていたたけますでしょか	-	4	4	0	-	preview=0
+compound-object	しりょうをかいとうしていたたけないでしょか	回答していただけないでしょうか	4	0	0	-	preview=1	top=回答して
+protect-off	かいとうしていたたけないでしょか	-	0	0	0	-	preview=0
+protect-app	かいとうしていたたけないでしょか	-	4	4	0	-	preview=0
+protect-compound-too-close	しりょうをかいとうしていたたきありがとうござます	-	4	0	0	-	preview=0	top=回答して
+protect-off	かいとうしていたたきありがとうござます	-	0	0	0	-	preview=0
+protect-app	かいとうしていたたきありがとうござます	-	4	4	0	-	preview=0
+protect-incomplete-or-third	かいとうしていたたけますでしょ	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かいとうしていたたけますで	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かいとうしていたたけま	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かいとうしていだたけますでしょか	-	4	0	0	-	preview=0
+protect-incomplete-or-third	かいとうしていたたけいでしょか	-	4	0	0	-	preview=0
+compound-honorific	ごかくにんいたたけますでしょか	ご確認いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごかくにんいたたけますでしょか	ご確認いただけますでしょうか	4	0	0	-	preview=1	top=ご確認いた
+compound-honorific	ごかくにんいたたけないでしょか	ご確認いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごかくにんいたたけないでしょか	ご確認いただけないでしょうか	4	0	0	-	preview=1	top=ご確認いた
+compound-honorific	ごほぞんいたたけますでしょか	ご保存いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごほぞんいたたけますでしょか	ご保存いただけますでしょうか	4	0	0	-	preview=1	top=ご保存いた
+compound-honorific	ごほぞんいたたけないでしょか	ご保存いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごほぞんいたたけないでしょか	ご保存いただけないでしょうか	4	0	0	-	preview=1	top=ご保存いた
+compound-honorific	ごれんらくいたたけますでしょか	ご連絡いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごれんらくいたたけますでしょか	ご連絡いただけますでしょうか	4	0	0	-	preview=1	top=ご連絡いた
+compound-honorific	ごれんらくいたたけないでしょか	ご連絡いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごれんらくいたたけないでしょか	ご連絡いただけないでしょうか	4	0	0	-	preview=1	top=ご連絡いた
+compound-honorific	ごへんこういたたけますでしょか	ご変更いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごへんこういたたけますでしょか	ご変更いただけますでしょうか	4	0	0	-	preview=1	top=ご変更いた
+compound-honorific	ごへんこういたたけないでしょか	ご変更いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごへんこういたたけないでしょか	ご変更いただけないでしょうか	4	0	0	-	preview=1	top=ご変更いた
+compound-honorific	ごとうろくいたたけますでしょか	ご登録いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごとうろくいたたけますでしょか	ご登録いただけますでしょうか	4	0	0	-	preview=1	top=ご登録いた
+compound-honorific	ごとうろくいたたけないでしょか	ご登録いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごとうろくいたたけないでしょか	ご登録いただけないでしょうか	4	0	0	-	preview=1	top=ご登録いた
+compound-honorific	ごせっていいたたけますでしょか	ご設定いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごせっていいたたけますでしょか	ご設定いただけますでしょうか	4	0	0	-	preview=1	top=ご設定いた
+compound-honorific	ごせっていいたたけないでしょか	ご設定いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごせっていいたたけないでしょか	ご設定いただけないでしょうか	4	0	0	-	preview=1	top=ご設定いた
+compound-honorific	ごさくせいいたたけますでしょか	ご作成いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごさくせいいたたけますでしょか	ご作成いただけますでしょうか	4	0	0	-	preview=1	top=ご作成いた
+compound-honorific	ごさくせいいたたけないでしょか	ご作成いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごさくせいいたたけないでしょか	ご作成いただけないでしょうか	4	0	0	-	preview=1	top=ご作成いた
+compound-honorific	ごしょりいたたけますでしょか	ご処理いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごしょりいたたけますでしょか	ご処理いただけますでしょうか	4	0	0	-	preview=1	top=ご処理いた
+compound-honorific	ごしょりいたたけないでしょか	ご処理いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごしょりいたたけないでしょか	ご処理いただけないでしょうか	4	0	0	-	preview=1	top=ご処理いた
+protect-compound-ambiguous	ごこうしんいたたけますでしょか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	しりょうをごこうしんいたたけますでしょか	-	4	0	0	-	preview=0	top=ご更新いた
+protect-compound-ambiguous	ごこうしんいたたけないでしょか	-	4	0	0	-	preview=0
+protect-compound-ambiguous	しりょうをごこうしんいたたけないでしょか	-	4	0	0	-	preview=0	top=ご更新いた
+compound-honorific	ごそうしんいたたけますでしょか	ご送信いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごそうしんいたたけますでしょか	ご送信いただけますでしょうか	4	0	0	-	preview=1	top=ご送信いた
+compound-honorific	ごそうしんいたたけないでしょか	ご送信いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごそうしんいたたけないでしょか	ご送信いただけないでしょうか	4	0	0	-	preview=1	top=ご送信いた
+compound-honorific	ごしゅうせいいたたけますでしょか	ご修正いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごしゅうせいいたたけますでしょか	ご修正いただけますでしょうか	4	0	0	-	preview=1	top=ご修正いた
+compound-honorific	ごしゅうせいいたたけないでしょか	ご修正いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごしゅうせいいたたけないでしょか	ご修正いただけないでしょうか	4	0	0	-	preview=1	top=ご修正いた
+compound-honorific	ごかいとういたたけますでしょか	ご回答いただけますでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごかいとういたたけますでしょか	ご回答いただけますでしょうか	4	0	0	-	preview=1	top=ご回答いた
+compound-honorific	ごかいとういたたけないでしょか	ご回答いただけないでしょうか	4	0	0	-	preview=1
+compound-honorific	しりょうをごかいとういたたけないでしょか	ご回答いただけないでしょうか	4	0	0	-	preview=1	top=ご回答いた
+
+# Separated licensed formal omissions, synthetic and unchanged lexical witness.
+omission_direct	かくにんしていただますでしょか	確認していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしていただけますでしょうか	-	4	0	0	-
+omission_guard	かくにんしていただますでしょか	-	3	0	0	-
+omission_guard	かくにんしていただますでしょか	-	4	4	0	-
+omission_guard	かくにんしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしていただますでしょか	確認していただけますでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしていただますでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんしていたけますでしょか	確認していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしていただけますでしょうか	-	4	0	0	-
+omission_guard	かくにんしていたけますでしょか	-	3	0	0	-
+omission_guard	かくにんしていたけますでしょか	-	4	4	0	-
+omission_guard	かくにんしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしていたけますでしょか	確認していただけますでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしていたけますでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんしていただないでしょか	確認していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしていただけないでしょうか	-	4	0	0	-
+omission_guard	かくにんしていただないでしょか	-	3	0	0	-
+omission_guard	かくにんしていただないでしょか	-	4	4	0	-
+omission_guard	かくにんしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしていただないでしょか	確認していただけないでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしていただないでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんしていたけないでしょか	確認していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしていただけないでしょうか	-	4	0	0	-
+omission_guard	かくにんしていたけないでしょか	-	3	0	0	-
+omission_guard	かくにんしていたけないでしょか	-	4	4	0	-
+omission_guard	かくにんしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしていたけないでしょか	確認していただけないでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしていたけないでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんしておいていただますでしょか	確認しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	かくにんしておいていただますでしょか	-	3	0	0	-
+omission_guard	かくにんしておいていただますでしょか	-	4	4	0	-
+omission_guard	かくにんしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしておいていただますでしょか	確認しておいていただけますでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしておいていただますでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんしておいていたけないでしょか	確認しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	かくにんしておいていたけないでしょか	-	3	0	0	-
+omission_guard	かくにんしておいていたけないでしょか	-	4	4	0	-
+omission_guard	かくにんしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしておいていたけないでしょか	確認しておいていただけないでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしておいていたけないでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんしていただいもよろしいでしょか	確認していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	かくにんしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	かくにんしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	かくにんしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをかくにんしていただいもよろしいでしょか	確認していただいてもよろしいでしょうか	4	0	0	-	top=確認して	preview=1
+omission_guard	しりょうをかくにんしていただいもよろしいでしょか	-	4	0	0	-	top=確認書
+omission_direct	かくにんさせていただてもよろしいでしょか	確認させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	かくにんさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	かくにんさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	かくにんさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	かくにんさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	ほぞんしていただますでしょか	保存していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしていただけますでしょうか	-	4	0	0	-
+omission_guard	ほぞんしていただますでしょか	-	3	0	0	-
+omission_guard	ほぞんしていただますでしょか	-	4	4	0	-
+omission_guard	ほぞんしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしていただますでしょか	保存していただけますでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしていただますでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんしていたけますでしょか	保存していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしていただけますでしょうか	-	4	0	0	-
+omission_guard	ほぞんしていたけますでしょか	-	3	0	0	-
+omission_guard	ほぞんしていたけますでしょか	-	4	4	0	-
+omission_guard	ほぞんしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしていたけますでしょか	保存していただけますでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしていたけますでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんしていただないでしょか	保存していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしていただけないでしょうか	-	4	0	0	-
+omission_guard	ほぞんしていただないでしょか	-	3	0	0	-
+omission_guard	ほぞんしていただないでしょか	-	4	4	0	-
+omission_guard	ほぞんしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしていただないでしょか	保存していただけないでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしていただないでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんしていたけないでしょか	保存していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしていただけないでしょうか	-	4	0	0	-
+omission_guard	ほぞんしていたけないでしょか	-	3	0	0	-
+omission_guard	ほぞんしていたけないでしょか	-	4	4	0	-
+omission_guard	ほぞんしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしていたけないでしょか	保存していただけないでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしていたけないでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんしておいていただますでしょか	保存しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	ほぞんしておいていただますでしょか	-	3	0	0	-
+omission_guard	ほぞんしておいていただますでしょか	-	4	4	0	-
+omission_guard	ほぞんしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしておいていただますでしょか	保存しておいていただけますでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしておいていただますでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんしておいていたけないでしょか	保存しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	ほぞんしておいていたけないでしょか	-	3	0	0	-
+omission_guard	ほぞんしておいていたけないでしょか	-	4	4	0	-
+omission_guard	ほぞんしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしておいていたけないでしょか	保存しておいていただけないでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしておいていたけないでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんしていただいもよろしいでしょか	保存していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	ほぞんしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	ほぞんしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	ほぞんしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをほぞんしていただいもよろしいでしょか	保存していただいてもよろしいでしょうか	4	0	0	-	top=保存して	preview=1
+omission_guard	しりょうをほぞんしていただいもよろしいでしょか	-	4	0	0	-	top=保存書
+omission_direct	ほぞんさせていただてもよろしいでしょか	保存させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	ほぞんさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	ほぞんさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	ほぞんさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	ほぞんさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	れんらくしていただますでしょか	連絡していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしていただけますでしょうか	-	4	0	0	-
+omission_guard	れんらくしていただますでしょか	-	3	0	0	-
+omission_guard	れんらくしていただますでしょか	-	4	4	0	-
+omission_guard	れんらくしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしていただますでしょか	連絡していただけますでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしていただますでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくしていたけますでしょか	連絡していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしていただけますでしょうか	-	4	0	0	-
+omission_guard	れんらくしていたけますでしょか	-	3	0	0	-
+omission_guard	れんらくしていたけますでしょか	-	4	4	0	-
+omission_guard	れんらくしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしていたけますでしょか	連絡していただけますでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしていたけますでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくしていただないでしょか	連絡していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしていただけないでしょうか	-	4	0	0	-
+omission_guard	れんらくしていただないでしょか	-	3	0	0	-
+omission_guard	れんらくしていただないでしょか	-	4	4	0	-
+omission_guard	れんらくしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしていただないでしょか	連絡していただけないでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしていただないでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくしていたけないでしょか	連絡していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしていただけないでしょうか	-	4	0	0	-
+omission_guard	れんらくしていたけないでしょか	-	3	0	0	-
+omission_guard	れんらくしていたけないでしょか	-	4	4	0	-
+omission_guard	れんらくしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしていたけないでしょか	連絡していただけないでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしていたけないでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくしておいていただますでしょか	連絡しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	れんらくしておいていただますでしょか	-	3	0	0	-
+omission_guard	れんらくしておいていただますでしょか	-	4	4	0	-
+omission_guard	れんらくしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしておいていただますでしょか	連絡しておいていただけますでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしておいていただますでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくしておいていたけないでしょか	連絡しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	れんらくしておいていたけないでしょか	-	3	0	0	-
+omission_guard	れんらくしておいていたけないでしょか	-	4	4	0	-
+omission_guard	れんらくしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしておいていたけないでしょか	連絡しておいていただけないでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしておいていたけないでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくしていただいもよろしいでしょか	連絡していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	れんらくしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	れんらくしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	れんらくしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをれんらくしていただいもよろしいでしょか	連絡していただいてもよろしいでしょうか	4	0	0	-	top=連絡して	preview=1
+omission_guard	しりょうをれんらくしていただいもよろしいでしょか	-	4	0	0	-	top=連絡書
+omission_direct	れんらくさせていただてもよろしいでしょか	連絡させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	れんらくさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	れんらくさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	れんらくさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	れんらくさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	へんこうしていただますでしょか	変更していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしていただけますでしょうか	-	4	0	0	-
+omission_guard	へんこうしていただますでしょか	-	3	0	0	-
+omission_guard	へんこうしていただますでしょか	-	4	4	0	-
+omission_guard	へんこうしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしていただますでしょか	変更していただけますでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしていただますでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうしていたけますでしょか	変更していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしていただけますでしょうか	-	4	0	0	-
+omission_guard	へんこうしていたけますでしょか	-	3	0	0	-
+omission_guard	へんこうしていたけますでしょか	-	4	4	0	-
+omission_guard	へんこうしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしていたけますでしょか	変更していただけますでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしていたけますでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうしていただないでしょか	変更していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしていただけないでしょうか	-	4	0	0	-
+omission_guard	へんこうしていただないでしょか	-	3	0	0	-
+omission_guard	へんこうしていただないでしょか	-	4	4	0	-
+omission_guard	へんこうしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしていただないでしょか	変更していただけないでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしていただないでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうしていたけないでしょか	変更していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしていただけないでしょうか	-	4	0	0	-
+omission_guard	へんこうしていたけないでしょか	-	3	0	0	-
+omission_guard	へんこうしていたけないでしょか	-	4	4	0	-
+omission_guard	へんこうしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしていたけないでしょか	変更していただけないでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしていたけないでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうしておいていただますでしょか	変更しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	へんこうしておいていただますでしょか	-	3	0	0	-
+omission_guard	へんこうしておいていただますでしょか	-	4	4	0	-
+omission_guard	へんこうしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしておいていただますでしょか	変更しておいていただけますでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしておいていただますでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうしておいていたけないでしょか	変更しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	へんこうしておいていたけないでしょか	-	3	0	0	-
+omission_guard	へんこうしておいていたけないでしょか	-	4	4	0	-
+omission_guard	へんこうしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしておいていたけないでしょか	変更しておいていただけないでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしておいていたけないでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうしていただいもよろしいでしょか	変更していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	へんこうしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	へんこうしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	へんこうしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをへんこうしていただいもよろしいでしょか	変更していただいてもよろしいでしょうか	4	0	0	-	top=変更して	preview=1
+omission_guard	しりょうをへんこうしていただいもよろしいでしょか	-	4	0	0	-	top=変更書
+omission_direct	へんこうさせていただてもよろしいでしょか	変更させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	へんこうさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	へんこうさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	へんこうさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	へんこうさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	とうろくしていただますでしょか	登録していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしていただけますでしょうか	-	4	0	0	-
+omission_guard	とうろくしていただますでしょか	-	3	0	0	-
+omission_guard	とうろくしていただますでしょか	-	4	4	0	-
+omission_guard	とうろくしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしていただますでしょか	登録していただけますでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしていただますでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくしていたけますでしょか	登録していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしていただけますでしょうか	-	4	0	0	-
+omission_guard	とうろくしていたけますでしょか	-	3	0	0	-
+omission_guard	とうろくしていたけますでしょか	-	4	4	0	-
+omission_guard	とうろくしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしていたけますでしょか	登録していただけますでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしていたけますでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくしていただないでしょか	登録していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしていただけないでしょうか	-	4	0	0	-
+omission_guard	とうろくしていただないでしょか	-	3	0	0	-
+omission_guard	とうろくしていただないでしょか	-	4	4	0	-
+omission_guard	とうろくしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしていただないでしょか	登録していただけないでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしていただないでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくしていたけないでしょか	登録していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしていただけないでしょうか	-	4	0	0	-
+omission_guard	とうろくしていたけないでしょか	-	3	0	0	-
+omission_guard	とうろくしていたけないでしょか	-	4	4	0	-
+omission_guard	とうろくしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしていたけないでしょか	登録していただけないでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしていたけないでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくしておいていただますでしょか	登録しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	とうろくしておいていただますでしょか	-	3	0	0	-
+omission_guard	とうろくしておいていただますでしょか	-	4	4	0	-
+omission_guard	とうろくしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしておいていただますでしょか	登録しておいていただけますでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしておいていただますでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくしておいていたけないでしょか	登録しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	とうろくしておいていたけないでしょか	-	3	0	0	-
+omission_guard	とうろくしておいていたけないでしょか	-	4	4	0	-
+omission_guard	とうろくしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしておいていたけないでしょか	登録しておいていただけないでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしておいていたけないでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくしていただいもよろしいでしょか	登録していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	とうろくしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	とうろくしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	とうろくしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをとうろくしていただいもよろしいでしょか	登録していただいてもよろしいでしょうか	4	0	0	-	top=登録して	preview=1
+omission_guard	しりょうをとうろくしていただいもよろしいでしょか	-	4	0	0	-	top=登録書
+omission_direct	とうろくさせていただてもよろしいでしょか	登録させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	とうろくさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	とうろくさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	とうろくさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	とうろくさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	そうしんしていただますでしょか	送信していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしていただけますでしょうか	-	4	0	0	-
+omission_guard	そうしんしていただますでしょか	-	3	0	0	-
+omission_guard	そうしんしていただますでしょか	-	4	4	0	-
+omission_guard	そうしんしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしていただますでしょか	送信していただけますでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしていただますでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんしていたけますでしょか	送信していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしていただけますでしょうか	-	4	0	0	-
+omission_guard	そうしんしていたけますでしょか	-	3	0	0	-
+omission_guard	そうしんしていたけますでしょか	-	4	4	0	-
+omission_guard	そうしんしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしていたけますでしょか	送信していただけますでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしていたけますでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんしていただないでしょか	送信していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしていただけないでしょうか	-	4	0	0	-
+omission_guard	そうしんしていただないでしょか	-	3	0	0	-
+omission_guard	そうしんしていただないでしょか	-	4	4	0	-
+omission_guard	そうしんしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしていただないでしょか	送信していただけないでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしていただないでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんしていたけないでしょか	送信していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしていただけないでしょうか	-	4	0	0	-
+omission_guard	そうしんしていたけないでしょか	-	3	0	0	-
+omission_guard	そうしんしていたけないでしょか	-	4	4	0	-
+omission_guard	そうしんしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしていたけないでしょか	送信していただけないでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしていたけないでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんしておいていただますでしょか	送信しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	そうしんしておいていただますでしょか	-	3	0	0	-
+omission_guard	そうしんしておいていただますでしょか	-	4	4	0	-
+omission_guard	そうしんしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしておいていただますでしょか	送信しておいていただけますでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしておいていただますでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんしておいていたけないでしょか	送信しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	そうしんしておいていたけないでしょか	-	3	0	0	-
+omission_guard	そうしんしておいていたけないでしょか	-	4	4	0	-
+omission_guard	そうしんしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしておいていたけないでしょか	送信しておいていただけないでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしておいていたけないでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんしていただいもよろしいでしょか	送信していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	そうしんしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	そうしんしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	そうしんしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをそうしんしていただいもよろしいでしょか	送信していただいてもよろしいでしょうか	4	0	0	-	top=送信して	preview=1
+omission_guard	しりょうをそうしんしていただいもよろしいでしょか	-	4	0	0	-	top=送信書
+omission_direct	そうしんさせていただてもよろしいでしょか	送信させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	そうしんさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	そうしんさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	そうしんさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	そうしんさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	しゅうせいしていただますでしょか	修正していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしていただけますでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしていただますでしょか	-	3	0	0	-
+omission_guard	しゅうせいしていただますでしょか	-	4	4	0	-
+omission_guard	しゅうせいしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしていただますでしょか	修正していただけますでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしていただますでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいしていたけますでしょか	修正していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしていただけますでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしていたけますでしょか	-	3	0	0	-
+omission_guard	しゅうせいしていたけますでしょか	-	4	4	0	-
+omission_guard	しゅうせいしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしていたけますでしょか	修正していただけますでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしていたけますでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいしていただないでしょか	修正していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしていただけないでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしていただないでしょか	-	3	0	0	-
+omission_guard	しゅうせいしていただないでしょか	-	4	4	0	-
+omission_guard	しゅうせいしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしていただないでしょか	修正していただけないでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしていただないでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいしていたけないでしょか	修正していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしていただけないでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしていたけないでしょか	-	3	0	0	-
+omission_guard	しゅうせいしていたけないでしょか	-	4	4	0	-
+omission_guard	しゅうせいしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしていたけないでしょか	修正していただけないでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしていたけないでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいしておいていただますでしょか	修正しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしておいていただますでしょか	-	3	0	0	-
+omission_guard	しゅうせいしておいていただますでしょか	-	4	4	0	-
+omission_guard	しゅうせいしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしておいていただますでしょか	修正しておいていただけますでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしておいていただますでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいしておいていたけないでしょか	修正しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしておいていたけないでしょか	-	3	0	0	-
+omission_guard	しゅうせいしておいていたけないでしょか	-	4	4	0	-
+omission_guard	しゅうせいしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしておいていたけないでしょか	修正しておいていただけないでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしておいていたけないでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいしていただいもよろしいでしょか	修正していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	しゅうせいしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	しゅうせいしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	しゅうせいしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをしゅうせいしていただいもよろしいでしょか	修正していただいてもよろしいでしょうか	4	0	0	-	top=修正して	preview=1
+omission_guard	しりょうをしゅうせいしていただいもよろしいでしょか	-	4	0	0	-	top=修正書
+omission_direct	しゅうせいさせていただてもよろしいでしょか	修正させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	しゅうせいさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	しゅうせいさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	しゅうせいさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	しゅうせいさせていただてもよろしいでしょか	-	4	0	1	-
+omission_direct	かいとうしていただますでしょか	回答していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしていただけますでしょうか	-	4	0	0	-
+omission_guard	かいとうしていただますでしょか	-	3	0	0	-
+omission_guard	かいとうしていただますでしょか	-	4	4	0	-
+omission_guard	かいとうしていただますでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしていただますでしょか	回答していただけますでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしていただますでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうしていたけますでしょか	回答していただけますでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしていただけますでしょうか	-	4	0	0	-
+omission_guard	かいとうしていたけますでしょか	-	3	0	0	-
+omission_guard	かいとうしていたけますでしょか	-	4	4	0	-
+omission_guard	かいとうしていたけますでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしていたけますでしょか	回答していただけますでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしていたけますでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうしていただないでしょか	回答していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしていただけないでしょうか	-	4	0	0	-
+omission_guard	かいとうしていただないでしょか	-	3	0	0	-
+omission_guard	かいとうしていただないでしょか	-	4	4	0	-
+omission_guard	かいとうしていただないでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしていただないでしょか	回答していただけないでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしていただないでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうしていたけないでしょか	回答していただけないでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしていただけないでしょうか	-	4	0	0	-
+omission_guard	かいとうしていたけないでしょか	-	3	0	0	-
+omission_guard	かいとうしていたけないでしょか	-	4	4	0	-
+omission_guard	かいとうしていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしていたけないでしょか	回答していただけないでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしていたけないでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうしておいていただますでしょか	回答しておいていただけますでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしておいていただけますでしょうか	-	4	0	0	-
+omission_guard	かいとうしておいていただますでしょか	-	3	0	0	-
+omission_guard	かいとうしておいていただますでしょか	-	4	4	0	-
+omission_guard	かいとうしておいていただますでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしておいていただますでしょか	回答しておいていただけますでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしておいていただますでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうしておいていたけないでしょか	回答しておいていただけないでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしておいていただけないでしょうか	-	4	0	0	-
+omission_guard	かいとうしておいていたけないでしょか	-	3	0	0	-
+omission_guard	かいとうしておいていたけないでしょか	-	4	4	0	-
+omission_guard	かいとうしておいていたけないでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしておいていたけないでしょか	回答しておいていただけないでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしておいていたけないでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうしていただいもよろしいでしょか	回答していただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうしていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	かいとうしていただいもよろしいでしょか	-	3	0	0	-
+omission_guard	かいとうしていただいもよろしいでしょか	-	4	4	0	-
+omission_guard	かいとうしていただいもよろしいでしょか	-	4	0	1	-
+omission_object	しりょうをかいとうしていただいもよろしいでしょか	回答していただいてもよろしいでしょうか	4	0	0	-	top=回答して	preview=1
+omission_guard	しりょうをかいとうしていただいもよろしいでしょか	-	4	0	0	-	top=回答書
+omission_direct	かいとうさせていただてもよろしいでしょか	回答させていただいてもよろしいでしょうか	4	0	0	-	preview=1
+omission_guard	かいとうさせていただいてもよろしいでしょうか	-	4	0	0	-
+omission_guard	かいとうさせていただてもよろしいでしょか	-	3	0	0	-
+omission_guard	かいとうさせていただてもよろしいでしょか	-	4	4	0	-
+omission_guard	かいとうさせていただてもよろしいでしょか	-	4	0	1	-

@@ -1858,8 +1858,7 @@ std::vector<Result> UserHistoryPredictor::MakeResults(
 
     // Suppress broken utf8 string just in case.
     if (!Util::IsValidUtf8(result_entry->value())) {
-      DLOG(ERROR) << "Invalid UTF8: "
-                  << absl::BytesToHexString(result_entry->value());
+      DLOG(ERROR) << "Invalid UTF-8 in history result";
       continue;
     }
 
@@ -2061,8 +2060,7 @@ void UserHistoryPredictor::Insert(
   value = absl::StripTrailingAsciiWhitespace(value);
 
   if (!Util::IsValidUtf8(key) || !Util::IsValidUtf8(value)) {
-    DLOG(ERROR) << "Invalid UTF8: " << absl::BytesToHexString(key) << " "
-                << absl::BytesToHexString(value);
+    DLOG(ERROR) << "Invalid UTF-8 in history key/value";
     return;
   }
 
@@ -2140,8 +2138,7 @@ void UserHistoryPredictor::Insert(
     InsertNextEntry(next_fp, *entry);
   }
 
-  MOZC_VLOG(2) << entry->key() << " " << entry->value()
-               << " has been inserted: " << *entry;
+  MOZC_VLOG(2) << "History entry inserted";
 }
 
 void UserHistoryPredictor::MaybeRemoveUnselectedHistory(
@@ -2954,8 +2951,7 @@ void UserHistoryPredictor::MaybeProcessPartialRevertEntry(
     absl::string_view ckey = committed_entry.key();
     // temporal workaround for b/450398740
     if (!Util::IsValidUtf8(cvalue) || !Util::IsValidUtf8(ckey)) {
-      DLOG(ERROR) << "Invalid UTF8: " << absl::BytesToHexString(cvalue) << " "
-                  << absl::BytesToHexString(ckey);
+      DLOG(ERROR) << "Invalid UTF-8 in commit";
       continue;
     }
     const int32_t value_end = value_begin + cvalue.size();

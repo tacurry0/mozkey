@@ -103,15 +103,26 @@ TEST_F(VersionRewriterTest, MobileEnvironmentTest) {
   }
 }
 
-
 TEST_F(VersionRewriterTest, RewriteTestVersion) {
+  // The Windows OSS build is the independent Rekey product. Do not derive
+  // expectations from kProductPrefix: a regression to the upstream name must
+  // fail this test. Keep both the Japanese and ASCII trigger cases covered.
+  const auto expect_brand = [](const Segments& segments) {
 #ifdef GOOGLE_JAPANESE_INPUT_BUILD
-  constexpr absl::string_view kVersionPrefixExpected = "GoogleJapaneseInput-";
-  constexpr absl::string_view kVersionPrefixUnexpected = "Mozc-";
-#else   // GOOGLE_JAPANESE_INPUT_BUILD
-  constexpr absl::string_view kVersionPrefixExpected = "Mozc-";
-  constexpr absl::string_view kVersionPrefixUnexpected = "GoogleJapaneseInput-";
-#endif  // GOOGLE_JAPANESE_INPUT_BUILD
+    constexpr absl::string_view kExpected = "GoogleJapaneseInput-";
+    constexpr absl::string_view kOther[] = {"Mozc-", "Rekey-"};
+#elif defined(_WIN32)
+    constexpr absl::string_view kExpected = "Rekey-";
+    constexpr absl::string_view kOther[] = {"Mozc-", "GoogleJapaneseInput-"};
+#else
+    constexpr absl::string_view kExpected = "Mozc-";
+    constexpr absl::string_view kOther[] = {"Rekey-", "GoogleJapaneseInput-"};
+#endif
+    EXPECT_TRUE(VersionRewriterTest::FindCandidateWithPrefix(kExpected, segments));
+    for (const auto prefix : kOther) {
+      EXPECT_FALSE(VersionRewriterTest::FindCandidateWithPrefix(prefix, segments));
+    }
+  };
 
   VersionRewriter version_rewriter(kDummyDataVersion);
 
@@ -121,20 +132,14 @@ TEST_F(VersionRewriterTest, RewriteTestVersion) {
     VersionRewriterTest::AddSegment("ばーじょん", "バージョン", &segments);
 
     EXPECT_TRUE(version_rewriter.Rewrite(request, &segments));
-    EXPECT_TRUE(VersionRewriterTest::FindCandidateWithPrefix(
-        kVersionPrefixExpected, segments));
-    EXPECT_FALSE(VersionRewriterTest::FindCandidateWithPrefix(
-        kVersionPrefixUnexpected, segments));
+    expect_brand(segments);
   }
   {
     Segments segments;
     VersionRewriterTest::AddSegment("Version", "Version", &segments);
 
     EXPECT_TRUE(version_rewriter.Rewrite(request, &segments));
-    EXPECT_TRUE(VersionRewriterTest::FindCandidateWithPrefix(
-        kVersionPrefixExpected, segments));
-    EXPECT_FALSE(VersionRewriterTest::FindCandidateWithPrefix(
-        kVersionPrefixUnexpected, segments));
+    expect_brand(segments);
   }
 }
 

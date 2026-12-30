@@ -137,6 +137,11 @@ class Client : public ClientInterface {
       absl::string_view reading, uint32_t max_entries_per_source,
       commands::DictionaryCostLookupResult* result);
 
+  // With no replacement reads the current local dictionary counters.
+  // A write compares *snapshot with the server and returns the saved state.
+  bool RekeyLexiconHistory(std::string* snapshot,
+                           const std::string* replacement = nullptr);
+
   bool ClearUserHistory() override;
   bool ClearUserPrediction() override;
   bool ClearUnusedUserPrediction() override;
@@ -180,11 +185,6 @@ class Client : public ClientInterface {
     SERVER_FATAL              // cannot start server (binary is broken/missing)
   };
 
-  // Dump the recent user inputs to specified file with label
-  // This is used for debugging
-  void DumpHistorySnapshot(absl::string_view filename,
-                           absl::string_view label) const;
-
   // Start server:
   // * Return true if server is launched successfully or server is already
   //   running.
@@ -227,11 +227,6 @@ class Client : public ClientInterface {
   void PushHistory(const commands::Input& input,
                    const commands::Output& output);
   void ResetHistory();
-
-  // The alias of
-  // DumpHistorySnapshot("query_of_death.log", "QUERY OF DEATH");
-  // and history_inputs_.clear();
-  void DumpQueryOfDeath();
 
   // Execute |input| and check the version by seeing the
   // initial response. If a new version is available, automatically

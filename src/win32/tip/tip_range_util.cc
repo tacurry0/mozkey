@@ -215,15 +215,20 @@ HRESULT TipRangeUtil::GetInputScopes(ITfRange* range, TfEditCookie read_cookie,
     return S_OK;
   }
 
+  if (variant.punkVal == nullptr) return E_NOINTERFACE;
   auto input_scope = ComQuery<ITfInputScope>(variant.punkVal);
+  if (!input_scope) return E_NOINTERFACE;
   InputScope* input_scopes_buffer = nullptr;
   UINT num_input_scopes = 0;
   result = input_scope->GetInputScopes(&input_scopes_buffer, &num_input_scopes);
   if (FAILED(result)) {
     return result;
   }
-  input_scopes->assign(input_scopes_buffer,
-                       input_scopes_buffer + num_input_scopes);
+  if (num_input_scopes != 0 && input_scopes_buffer == nullptr) return E_FAIL;
+  if (num_input_scopes != 0) {
+    input_scopes->assign(input_scopes_buffer,
+                         input_scopes_buffer + num_input_scopes);
+  }
   ::CoTaskMemFree(input_scopes_buffer);
   return S_OK;
 }

@@ -166,14 +166,21 @@ bool PromoteCanonicalEnglishCandidate(const ConversionRequest& request,
   Segment* segment = segments->mutable_conversion_segment(0);
   if (segment->key() != request.key()) return false;
   const std::string raw = request.composer().GetRawString();
+  // The exact raw AUTO spelling can already be the preferred spelling.
+  // Do not move that same candidate out of the first slot a second time.
+  const bool raw_is_preferred_auto =
+      rule->behavior() == composer::EnglishInputExceptions::Entry::AUTO_ASCII &&
+      raw == canonical;
   bool modified = PutCandidateAt(segment, canonical, request.key(), 0);
-  modified |= PutCandidateAt(segment, raw, request.key(), 1);
+  if (!raw_is_preferred_auto) {
+    modified |= PutCandidateAt(segment, raw, request.key(), 1);
+  }
 
   // Offer standard English casing alternatives without changing the actual
   // keystrokes or F10 transliteration. Candidates share the exact raw reading,
   // so the existing Ctrl+Del suppression dictionary can hide each surface
   // independently (e.g. "github" -> "GitHub" without hiding "github").
-  int next_index = 2;
+  int next_index = raw_is_preferred_auto ? 1 : 2;
   std::string capitalized(raw);
   Util::CapitalizeString(&capitalized);
   if (capitalized != canonical && capitalized != raw) {
@@ -254,7 +261,9 @@ bool PromoteCanonicalEnglishInContext(const ConversionRequest& request,
           // Single-token segments retain all four independent surface choices.
           if (segment_key == word) {
             modified |= PutCandidateAt(&seg, canonical, word, 0);
-            modified |= PutCandidateAt(&seg, word, word, 1);
+            if (word != canonical) {
+              modified |= PutCandidateAt(&seg, word, word, 1);
+            }
           } else {
             // Only rewrite a uniquely located span. If the same bytes appear
             // anywhere else in this segment, raw-to-surface alignment is

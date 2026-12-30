@@ -16,6 +16,7 @@
 #include "converter/segments.h"
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
+#include "request/rekey_policy.h"
 #include "session/zenz_feedback_store.h"
 #include "session/zenz_orthography_policy.h"
 #include "session/zenz_output_validator.h"
@@ -382,7 +383,13 @@ int ZenzFeedbackCandidateRewriter::capability(
     return RewriterInterface::NOT_AVAILABLE;
   }
 
-  if (!request.config().use_zenz_feedback_reuse()) {
+  const auto policy = rekey::Policy(request.config());
+  if (!policy.automatic_zenz() ||
+      (policy.configured &&
+       (request.context().is_private_input() ||
+        request.context().input_field_type() != commands::Context::NORMAL ||
+        request.composer().GetInputFieldType() != commands::Context::NORMAL)) ||
+      !request.config().use_zenz_feedback_reuse()) {
     return RewriterInterface::NOT_AVAILABLE;
   }
 

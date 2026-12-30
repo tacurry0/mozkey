@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,17 @@ import re
 import shutil
 import sys
 import tempfile
+import urllib.error
 import urllib.request
+
+
+# Availability fallbacks for the same dated bytes, never identity sources.
+# Your.org is listed on Wikimedia's dump mirror page. The FreeBSD ports
+# distcache carries the same file pinned by japanese/mozc3-server/distinfo.
+WIKI_MIRROR_URLS = (
+    'https://dumps.wikimedia.your.org/jawiki/{snapshot}/{filename}',
+    'https://distcache.freebsd.org/ports-distfiles/mozc3/{filename}',
+)
 
 
 def read_lock(path: Path) -> dict:
@@ -32,6 +43,9 @@ def read_lock(path: Path) -> dict:
             raise ValueError(f'Malformed {name} SHA256')
         if not isinstance(data[name]['bytes'], int) or data[name]['bytes'] <= 0:
             raise ValueError(f'Malformed {name} byte count')
+    snapshot = data['wikipedia']['snapshot']
+    if not isinstance(snapshot, str) or not re.fullmatch('[0-9]{8}', snapshot):
+        raise ValueError('Wikipedia snapshot must be a YYYYMMDD date')
     if data['wikipedia']['filename'] != f"jawiki-{data['wikipedia']['snapshot']}-pages-articles-multistream-index.txt.bz2":
         raise ValueError('Wikipedia filename/snapshot mismatch')
     if data['wikipedia']['url'] != f"https://dumps.wikimedia.org/jawiki/{data['wikipedia']['snapshot']}/{data['wikipedia']['filename']}":
@@ -51,6 +65,22 @@ def fingerprint(path: Path) -> tuple[int, str]:
 
 def verify(path: Path, spec: dict) -> bool:
     return path.is_file() and fingerprint(path) == (spec['bytes'], spec['sha256'].upper())
+
+
+def download_wiki(url: str, tmp: Path, spec: dict) -> None:
+    req = urllib.request.Request(url, headers={'User-Agent': 'Mozkey-dictionary-reproducibility/1.0'})
+    total = 0
+    with urllib.request.urlopen(req, timeout=60) as response, tmp.open('wb') as output:
+        while True:
+            block = response.read(1024 * 1024)
+            if not block:
+                break
+            total += len(block)
+            if total > spec['bytes']:
+                raise RuntimeError(f'Downloaded Wikipedia index exceeds locked byte count: {url}')
+            output.write(block)
+    if not verify(tmp, spec):
+        raise RuntimeError(f'Wikipedia downloaded snapshot differs from locked SHA256/size: {url}')
 
 
 def stage_wiki(repo: Path, lock: dict) -> Path:
@@ -80,27 +110,27 @@ def stage_wiki(repo: Path, lock: dict) -> Path:
             finally:
                 tmp.unlink(missing_ok=True)
 
-    # Do not touch generated dictionaries if a stable snapshot is unavailable.
-    with tempfile.NamedTemporaryFile(dir=target.parent, suffix='.part', delete=False) as tf:
-        tmp = Path(tf.name)
-    try:
-        req = urllib.request.Request(spec['url'], headers={'User-Agent': 'Mozkey-dictionary-reproducibility/1.0'})
-        total = 0
-        with urllib.request.urlopen(req, timeout=60) as response, tmp.open('wb') as output:
-            while True:
-                block = response.read(1024 * 1024)
-                if not block:
-                    break
-                total += len(block)
-                if total > spec['bytes']:
-                    raise RuntimeError('Downloaded Wikipedia index exceeds locked byte count')
-                output.write(block)
-        if not verify(tmp, spec):
-            raise RuntimeError(f'Wikipedia downloaded snapshot differs from locked SHA256: {spec["url"]}')
-        os.replace(tmp, target)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return target.resolve()
+    # Only transport/availability errors trigger a mirror; a byte-count or
+    # digest mismatch is an integrity error and still stops the build.
+    urls = [spec['url'], *(template.format(**spec) for template in WIKI_MIRROR_URLS)]
+    errors = []
+    for i, url in enumerate(urls):
+        with tempfile.NamedTemporaryFile(dir=target.parent, suffix='.part', delete=False) as tf:
+            tmp = Path(tf.name)
+        try:
+            try:
+                download_wiki(url, tmp, spec)
+            except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as e:
+                errors.append(f'{url}: {e}')
+                continue
+            os.replace(tmp, target)
+            if i:
+                print(f'WARNING: Wikimedia origin unavailable; verified pinned Wikipedia index '
+                      f'from {url} ({errors[0]}).', file=sys.stderr)
+            return target.resolve()
+        finally:
+            tmp.unlink(missing_ok=True)
+    raise RuntimeError('No source could supply the locked Wikipedia index: ' + '; '.join(errors))
 
 
 def patch_merge_make(text: str, lock: dict) -> str:

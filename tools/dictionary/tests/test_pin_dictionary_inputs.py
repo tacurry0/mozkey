@@ -2,11 +2,15 @@
 """Offline regression tests: locked imports must fail closed."""
 from __future__ import annotations
 import hashlib
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -82,6 +86,63 @@ def generate_jawiki_hit_dict():
     def test_missing_cache_does_not_silently_use_latest(self):
         # A failing URL is not tested via network; fixed link validation is tested above.
         self.assertNotIn('/latest/',self.lock['wikipedia']['url'])
+
+    @staticmethod
+    def synthetic_download(lock, payload):
+        return {**lock, 'wikipedia': {
+            **lock['wikipedia'], 'bytes': len(payload),
+            'sha256': hashlib.sha256(payload).hexdigest().upper()}}
+
+    def test_official_download_does_not_contact_mirror(self):
+        payload = b'synthetic pinned index'
+        lock = self.synthetic_download(self.lock, payload)
+        with tempfile.TemporaryDirectory() as td, patch('urllib.request.urlopen') as opener:
+            opener.return_value = BytesIO(payload)
+            self.assertEqual(stage_wiki(Path(td), lock).read_bytes(), payload)
+            self.assertEqual(opener.call_count, 1)
+            self.assertEqual(opener.call_args.args[0].full_url, lock['wikipedia']['url'])
+
+    def test_mirror_receives_exact_pin_after_transport_error(self):
+        payload = b'synthetic pinned index'
+        lock = self.synthetic_download(self.lock, payload)
+        filename = lock['wikipedia']['filename']
+        origin = lock['wikipedia']['url']
+        mirror = f'https://dumps.wikimedia.your.org/jawiki/20261001/{filename}'
+        distcache = f'https://distcache.freebsd.org/ports-distfiles/mozc3/{filename}'
+        with tempfile.TemporaryDirectory() as td, patch('urllib.request.urlopen') as opener:
+            opener.side_effect = [URLError(TimeoutError('WinError 10060')),
+                                  HTTPError(mirror, 404, 'Not Found', None, None), BytesIO(payload)]
+            warnings = StringIO()
+            with redirect_stderr(warnings):
+                staged = stage_wiki(Path(td), lock)
+            self.assertEqual(staged.read_bytes(), payload)
+            self.assertEqual([c.args[0].full_url for c in opener.call_args_list], [origin, mirror, distcache])
+            self.assertIn(distcache, warnings.getvalue())
+            self.assertEqual(sorted(staged.parent.iterdir()), [staged])
+            self.assertEqual(stage_wiki(Path(td), lock), staged)
+            self.assertEqual(opener.call_count, 3)  # Existing exact-byte cache is reused.
+
+    def test_mirror_with_wrong_bytes_is_not_staged(self):
+        payload = b'synthetic pinned index'
+        lock = self.synthetic_download(self.lock, payload)
+        for bad_data in (b'X' * len(payload), payload + b'!', payload[:-1]):
+            with (tempfile.TemporaryDirectory() as td,
+                  patch('urllib.request.urlopen') as opener, self.subTest(size=len(bad_data))):
+                opener.side_effect = [URLError('offline'), BytesIO(bad_data), BytesIO(payload)]
+                with self.assertRaisesRegex(RuntimeError, 'locked (byte count|SHA256/size)'):
+                    stage_wiki(Path(td), lock)
+                self.assertEqual(opener.call_count, 2)
+                self.assertFalse(list((Path(td) / 'dist/dictionary/locked-sources').iterdir()))
+
+    def test_unavailable_mirrors_leave_no_partial_files(self):
+        lock = self.synthetic_download(self.lock, b'synthetic pinned index')
+        with tempfile.TemporaryDirectory() as td, patch('urllib.request.urlopen') as opener:
+            opener.side_effect = [TimeoutError('origin timeout'), URLError('mirror unavailable'),
+                                  ConnectionResetError('distcache reset')]
+            with self.assertRaisesRegex(RuntimeError, 'origin timeout.*mirror unavailable.*distcache reset'):
+                stage_wiki(Path(td), lock)
+            self.assertEqual(opener.call_count, 3)
+            self.assertFalse(list((Path(td) / 'dist/dictionary/locked-sources').iterdir()))
 
     def test_daily_bazel_inputs_explicit(self):
         build=(ROOT.parent.parent/'src/data/dictionary_koyasi/BUILD.bazel').read_text('utf-8')

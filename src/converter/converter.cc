@@ -63,6 +63,7 @@
 #include "converter/reverse_converter.h"
 #include "converter/segments.h"
 #include "dictionary/dictionary_interface.h"
+#include "dictionary/dictionary_token.h"
 #include "dictionary/pos_matcher.h"
 #include "engine/contextual_candidate_reranker.h"
 #include "engine/modules.h"
@@ -70,7 +71,9 @@
 #include "prediction/result.h"
 #include "protocol/commands.pb.h"
 #include "request/conversion_request.h"
+#include "request/options.h"
 #include "request/request_util.h"
+#include "rewriter/rekey_kana.h"
 #include "rewriter/rewriter_interface.h"
 #include "transliteration/transliteration.h"
 
@@ -268,8 +271,7 @@ bool Converter::StartPrediction(const ConversionRequest& request,
     // Prediction can fail for keys like "12". Even in such cases, rewriters
     // (e.g., number and variant rewriters) can populate some candidates.
     // Therefore, this is not an error.
-    MOZC_VLOG(1) << "PredictForRequest failed for key: "
-                 << segments->segment(0).key();
+    MOZC_VLOG(1) << "PredictForRequest failed";
   }
   ApplyPostProcessing(request, segments);
   return IsValidSegments(request, *segments);
@@ -1417,6 +1419,283 @@ bool Converter::EvaluateExternalConversionSegments(
   return true;
 }
 
+bool Converter::ConfirmRekeyNativeAction(absl::string_view reading,
+                                        absl::string_view value) const {
+  if(reading.size()<9||reading.size()>27||value.empty()||
+     !Util::IsValidUtf8(value)||Util::GetScriptType(value)!=Util::KANJI)return false;
+  rekey::StemRanker ranker;
+  ConversionOptions options;
+  options.kana_modifier_insensitive_conversion=false;
+  options.enable_hyphenless_zipcode_alias=false;
+  using Callback=dictionary::DictionaryInterface::Callback;
+  dictionary::InlineCallback callback;
+  callback.OnToken([&](absl::string_view key,absl::string_view actual,
+                       const dictionary::Token& token){
+    if(key!=reading||actual!=reading||token.key!=reading)return Callback::TRAVERSE_CONTINUE;
+    const bool action=pos_matcher_.IsUnknown(token.lid)&&
+        pos_matcher_.IsUnknown(token.rid)&&token.attributes==dictionary::Token::NONE;
+    const bool user=token.attributes&dictionary::Token::USER_DICTIONARY;
+    const bool proper=pos_matcher_.IsUniqueNoun(token.lid)||pos_matcher_.IsUniqueNoun(token.rid);
+    return ranker.Consider(token.value,token.cost,action,user,proper)?
+        Callback::TRAVERSE_CONTINUE:Callback::TRAVERSE_DONE;
+  });
+  // Explicit user dictionary evidence blocks even where a merged
+  // dictionary suppresses a duplicate token.
+  bool protected_user=false;
+  dictionary::InlineCallback user_callback;
+  user_callback.OnToken([&](absl::string_view,absl::string_view,const dictionary::Token& token){
+    if(token.key==reading){protected_user=true;return Callback::TRAVERSE_DONE;}
+    return Callback::TRAVERSE_CONTINUE;
+  });
+  user_dictionary_.LookupPrefix(reading,&user_callback);
+  if(protected_user)return false;
+  modules().GetDictionary().LookupExact(reading,options,&callback);
+  const auto stem=ranker.Finish();
+  return stem.known&&stem.surface==value&&stem.cost<=4200;
+}
+
+bool Converter::ConfirmRekeyNativeTe(const Segment& current,
+                                    const Segment* before) const {
+  auto native=[&](const Segment& s)->std::optional<rekey::NativeTeUnit>{
+    if(s.segment_type()!=Segment::FREE||s.candidates_size()==0)return std::nullopt;
+    const auto& top=s.candidate(0);
+    if(top.key!=s.key()||top.effective_converted_segment_count()!=1||
+       top.value.empty()||!Util::IsValidUtf8(top.value)||
+       !top.proper_noun_spans.empty())return std::nullopt;
+    return rekey::NativeTeUnit{
+      std::string_view(s.key().data(),s.key().size()),top.value,top.content_key,top.content_value,
+      pos_matcher_.IsWeakCompoundVerbSuffix(top.lid),pos_matcher_.IsWeakCompoundVerbSuffix(top.rid),
+      pos_matcher_.IsTeSuffix(top.lid),pos_matcher_.IsTeSuffix(top.rid),
+      pos_matcher_.IsVerbSuffix(top.lid),pos_matcher_.IsVerbSuffix(top.rid)};
+  };
+  const auto now=native(current);
+  const auto prior=before?native(*before):std::nullopt;
+  if(!now||!rekey::NativeTeFormBoundary(*now,prior?&*prior:nullptr))return false;
+  const bool split=now->key=="て"||now->key=="で";
+  const auto& stem=split?*prior:*now;
+  // The exact independently converted stem is preserved, not guessed.
+  // For merged te/de insist on a real, matching content boundary too.
+  std::string_view key=split?stem.key:stem.content_key;
+  std::string_view value=split?stem.value:stem.content_value;
+  if(key.empty()||value.empty()||key==value||key.size()>27||
+     !Util::IsValidUtf8(value))return false;
+  if(!split){
+    const auto mark=now->key.substr(now->key.size()-3);
+    if(now->key!=std::string(key)+std::string(mark)||
+       now->value!=std::string(value)+std::string(mark))return false;
+  }
+  return ConfirmRekeyVerbToken(key,value,false);
+}
+
+bool Converter::ConfirmRekeyNativePolite(const Segment& stem) const {
+  if(stem.segment_type()!=Segment::FREE||stem.candidates_size()==0)return false;
+  const auto& top=stem.candidate(0);
+  if(top.key!=stem.key()||top.effective_converted_segment_count()!=1||
+     top.value.empty()||!Util::IsValidUtf8(top.value)||!top.proper_noun_spans.empty()||
+     !pos_matcher_.IsRekeyDesireVerbStem(top.lid)||!pos_matcher_.IsRekeyDesireVerbStem(top.rid))return false;
+  const rekey::NativeTeUnit unit{
+    std::string_view(stem.key().data(),stem.key().size()),top.value,top.content_key,top.content_value,
+    true,true,pos_matcher_.IsTeSuffix(top.lid),pos_matcher_.IsTeSuffix(top.rid),
+    pos_matcher_.IsVerbSuffix(top.lid),pos_matcher_.IsVerbSuffix(top.rid)};
+  if(!rekey::NativePoliteVerbBoundary(unit)||unit.key==unit.value||unit.key.size()>27)return false;
+  return ConfirmRekeyVerbToken(unit.key,unit.value,true);
+}
+
+bool Converter::ConfirmRekeyNativeNegative(const Segment& stem) const {
+  if(stem.segment_type()!=Segment::FREE||stem.candidates_size()==0)return false;
+  const auto& top=stem.candidate(0);
+  if(top.key!=stem.key()||top.effective_converted_segment_count()!=1||
+     top.value.empty()||!Util::IsValidUtf8(top.value)||!top.proper_noun_spans.empty()||
+     !pos_matcher_.IsRekeyNegativeVerbStem(top.lid)||!pos_matcher_.IsRekeyNegativeVerbStem(top.rid))return false;
+  const rekey::NativeTeUnit unit{
+    std::string_view(stem.key().data(),stem.key().size()),top.value,top.content_key,top.content_value,
+    true,true,pos_matcher_.IsTeSuffix(top.lid),pos_matcher_.IsTeSuffix(top.rid),
+    pos_matcher_.IsVerbSuffix(top.lid),pos_matcher_.IsVerbSuffix(top.rid)};
+  if(!rekey::NativeNegativeVerbBoundary(unit)||unit.key==unit.value||unit.key.size()>27)return false;
+  return ConfirmRekeyVerbToken(unit.key,unit.value,false,true);
+}
+
+bool Converter::ConfirmRekeyNativeTerminal(const Segment& stem) const {
+  if(stem.segment_type()!=Segment::FREE||stem.candidates_size()==0)return false;
+  const auto& top=stem.candidate(0);
+  if(top.key!=stem.key()||top.effective_converted_segment_count()!=1||
+     top.value.empty()||!Util::IsValidUtf8(top.value)||!top.proper_noun_spans.empty()||
+     !pos_matcher_.IsRekeyTerminalVerb(top.lid)||!pos_matcher_.IsRekeyTerminalVerb(top.rid))return false;
+  const rekey::NativeTeUnit unit{
+    std::string_view(stem.key().data(),stem.key().size()),top.value,top.content_key,top.content_value,
+    true,true,pos_matcher_.IsTeSuffix(top.lid),pos_matcher_.IsTeSuffix(top.rid),
+    pos_matcher_.IsVerbSuffix(top.lid),pos_matcher_.IsVerbSuffix(top.rid)};
+  if(!rekey::NativeTerminalVerbBoundary(unit)||unit.key==unit.value||unit.key.size()>27)return false;
+  return ConfirmRekeyVerbToken(unit.key,unit.value,false,false,true);
+}
+
+bool Converter::ConfirmRekeyNativePast(const Segment& current,const Segment* before) const {
+  auto native=[&](const Segment& s)->std::optional<rekey::NativeTeUnit>{
+    if(s.segment_type()!=Segment::FREE||s.candidates_size()==0)return std::nullopt;
+    const auto& top=s.candidate(0);
+    if(top.key!=s.key()||top.effective_converted_segment_count()!=1||
+       top.value.empty()||!Util::IsValidUtf8(top.value)||!top.proper_noun_spans.empty()||
+       (top.attributes&converter::Attribute::USER_DICTIONARY))return std::nullopt;
+    return rekey::NativeTeUnit{
+      std::string_view(s.key().data(),s.key().size()),top.value,top.content_key,top.content_value,
+      pos_matcher_.IsWeakCompoundVerbSuffix(top.lid),pos_matcher_.IsWeakCompoundVerbSuffix(top.rid),
+      pos_matcher_.IsTeSuffix(top.lid),pos_matcher_.IsTeSuffix(top.rid),
+      pos_matcher_.IsVerbSuffix(top.lid),pos_matcher_.IsVerbSuffix(top.rid)};
+  };
+  const auto now=native(current);const auto prior=before?native(*before):std::nullopt;
+  if(!now)return false;
+  const auto& n=current.candidate(0);
+  const bool split=now->key=="た"||now->key=="だ";
+  bool prior_stem=false;
+  if(split&&prior){
+    const auto& b=before->candidate(0);
+    prior_stem=pos_matcher_.IsRekeyPastStem(b.lid)&&pos_matcher_.IsRekeyPastStem(b.rid)&&prior->verb_left&&prior->verb_right;
+  }
+  if(!rekey::NativePastBoundary(*now,prior?&*prior:nullptr,
+      pos_matcher_.IsRekeyPastStem(n.lid)&&now->verb_left,
+      pos_matcher_.IsRekeyPastMarker(n.lid),pos_matcher_.IsRekeyPastMarker(n.rid),prior_stem))return false;
+  const auto& stem=split?*prior:*now;
+  std::string_view key=split?stem.key:stem.content_key,value=split?stem.value:stem.content_value;
+  if(key.empty()||value.empty()||key==value||key.size()>27||!Util::IsValidUtf8(value))return false;
+  if(!split){
+    const auto mark=now->key.substr(now->key.size()-3);
+    if(now->key!=std::string(key)+std::string(mark)||now->value!=std::string(value)+std::string(mark))return false;
+  }
+  return ConfirmRekeyVerbToken(key,value,false,false,false,true);
+}
+
+bool Converter::ConfirmRekeyNativeConditional(const Segment& current,const Segment* before) const {
+  auto native=[&](const Segment& s)->std::optional<rekey::NativeTeUnit>{
+    if(s.segment_type()!=Segment::FREE||s.candidates_size()==0)return std::nullopt;
+    const auto& top=s.candidate(0);
+    if(top.key!=s.key()||top.effective_converted_segment_count()!=1||
+       top.value.empty()||!Util::IsValidUtf8(top.value)||!top.proper_noun_spans.empty()||
+       (top.attributes&converter::Attribute::USER_DICTIONARY))return std::nullopt;
+    return rekey::NativeTeUnit{
+      std::string_view(s.key().data(),s.key().size()),top.value,top.content_key,top.content_value,
+      pos_matcher_.IsWeakCompoundVerbSuffix(top.lid),pos_matcher_.IsWeakCompoundVerbSuffix(top.rid),
+      pos_matcher_.IsTeSuffix(top.lid),pos_matcher_.IsTeSuffix(top.rid),
+      pos_matcher_.IsVerbSuffix(top.lid),pos_matcher_.IsVerbSuffix(top.rid)};
+  };
+  const auto now=native(current);const auto prior=before?native(*before):std::nullopt;
+  if(!now)return false;
+  const auto& n=current.candidate(0);
+  const bool split=now->key=="ば";
+  bool prior_stem=false;
+  if(split&&prior){
+    const auto& b=before->candidate(0);
+    prior_stem=pos_matcher_.IsRekeyConditionalStem(b.lid)&&pos_matcher_.IsRekeyConditionalStem(b.rid)&&prior->verb_left&&prior->verb_right;
+  }
+  if(!rekey::NativeConditionalBoundary(*now,prior?&*prior:nullptr,
+      pos_matcher_.IsRekeyConditionalStem(n.lid)&&now->verb_left,
+      pos_matcher_.IsRekeyConditionalMarker(n.lid),pos_matcher_.IsRekeyConditionalMarker(n.rid),prior_stem))return false;
+  const auto& stem=split?*prior:*now;
+  std::string_view key=split?stem.key:stem.content_key,value=split?stem.value:stem.content_value;
+  if(key.empty()||value.empty()||key==value||key.size()>27||!Util::IsValidUtf8(value))return false;
+  if(!split){
+    const auto mark=now->key.substr(now->key.size()-3);
+    if(now->key!=std::string(key)+std::string(mark)||now->value!=std::string(value)+std::string(mark))return false;
+  }
+  return ConfirmRekeyVerbToken(key,value,false,false,false,false,true);
+}
+
+bool Converter::ConfirmRekeyNativeTopic(const Segment& current,const Segment* before) const {
+  auto native=[&](const Segment& seg)->std::optional<rekey::NativeTopicUnit>{
+    if(seg.segment_type()!=Segment::FREE||seg.candidates_size()==0)return std::nullopt;
+    const auto& top=seg.candidate(0);
+    if(top.key!=seg.key()||top.effective_converted_segment_count()!=1||top.value.empty()||
+       !Util::IsValidUtf8(top.value)||!top.proper_noun_spans.empty())return std::nullopt;
+    // The existing acceptable-particle class includes は/が/も; exclude
+    // conjunctive が and all verb/auxiliary suffixes, not just by spelling.
+    const auto particle=[&](uint16_t id){return pos_matcher_.IsAcceptableParticleAtBeginOfSegment(id)&&!pos_matcher_.IsVerbSuffix(id);};
+    return rekey::NativeTopicUnit{
+      std::string_view(seg.key().data(),seg.key().size()),top.value,top.content_key,top.content_value,
+      pos_matcher_.IsRekeyCopulaNominal(top.lid),pos_matcher_.IsRekeyCopulaNominal(top.rid),particle(top.lid),particle(top.rid)};
+  };
+  const auto now=native(current),prior=before?native(*before):std::nullopt;
+  return now&&rekey::NativeTopicBoundary(*now,prior?&*prior:nullptr);
+}
+
+bool Converter::ConfirmRekeyNativePredicate(const Segment& stem,bool adjective) const {
+  return ConfirmRekeyNativePredicateKind(stem,adjective,false);
+}
+
+bool Converter::ConfirmRekeyNativeAdjectiveKu(const Segment& stem) const {
+  return ConfirmRekeyNativePredicateKind(stem,true,true);
+}
+
+bool Converter::ConfirmRekeyNativePredicateKind(const Segment& stem,bool adjective,bool ku) const {
+  if(stem.segment_type()!=Segment::FREE||stem.candidates_size()==0)return false;
+  const auto& top=stem.candidate(0);
+  if(top.key!=stem.key()||top.effective_converted_segment_count()!=1||top.value.empty()||
+     !Util::IsValidUtf8(top.value)||!top.proper_noun_spans.empty()||top.key.size()>39)return false;
+  const auto pos=[&](uint16_t id){
+    return adjective?(ku?pos_matcher_.IsRekeyContinuativeAdjective(id):pos_matcher_.IsRekeyTerminalAdjective(id)):pos_matcher_.IsRekeyCopulaNominal(id);
+  };
+  const rekey::NativeTeUnit unit{std::string_view(stem.key().data(),stem.key().size()),
+    top.value,top.content_key,top.content_value,false,false,
+    pos_matcher_.IsTeSuffix(top.lid),pos_matcher_.IsTeSuffix(top.rid),
+    pos_matcher_.IsVerbSuffix(top.lid),pos_matcher_.IsVerbSuffix(top.rid)};
+  if(!(adjective?(ku?rekey::NativeAdjectiveKuBoundary(unit,pos(top.lid),pos(top.rid)):
+                      rekey::NativeTerminalAdjectiveBoundary(unit,pos(top.lid),pos(top.rid))):
+                 rekey::NativeCopulaBoundary(unit,pos(top.lid),pos(top.rid))))return false;
+  // Independent exact native token; no unverified compound or user override.
+  ConversionOptions options;
+  options.kana_modifier_insensitive_conversion=false;options.enable_hyphenless_zipcode_alias=false;
+  using Callback=dictionary::DictionaryInterface::Callback;
+  bool verified=false,blocked=false;size_t seen=0;
+  dictionary::InlineCallback cb;
+  cb.OnToken([&](absl::string_view k,absl::string_view actual,const dictionary::Token& token){
+    if(++seen>96){blocked=true;return Callback::TRAVERSE_DONE;}
+    if(k!=top.key||actual!=top.key||token.key!=top.key)return Callback::TRAVERSE_CONTINUE;
+    if(token.attributes&dictionary::Token::USER_DICTIONARY){blocked=true;return Callback::TRAVERSE_DONE;}
+    if(token.value==top.value&&token.attributes==dictionary::Token::NONE&&pos(token.lid)&&pos(token.rid))verified=true;
+    return Callback::TRAVERSE_CONTINUE;
+  });
+  dictionary::InlineCallback user;
+  user.OnToken([&](absl::string_view,absl::string_view,const dictionary::Token& token){
+    if(token.key==top.key){blocked=true;return Callback::TRAVERSE_DONE;}
+    return Callback::TRAVERSE_CONTINUE;
+  });
+  user_dictionary_.LookupPrefix(top.key,&user);
+  if(blocked)return false;
+  modules().GetDictionary().LookupExact(top.key,options,&cb);
+  return verified&&!blocked;
+}
+
+bool Converter::ConfirmRekeyVerbToken(absl::string_view key,absl::string_view value,
+                                     bool polite,bool negative,bool terminal,bool past,bool conditional) const {
+  ConversionOptions options;
+  options.kana_modifier_insensitive_conversion=false;
+  options.enable_hyphenless_zipcode_alias=false;
+  using Callback=dictionary::DictionaryInterface::Callback;
+  bool verified=false,blocked=false;size_t seen=0;
+  dictionary::InlineCallback cb;
+  cb.OnToken([&](absl::string_view k,absl::string_view actual,const dictionary::Token& token){
+    if(++seen>96){blocked=true;return Callback::TRAVERSE_DONE;}
+    if(k!=key||actual!=key||token.key!=key)return Callback::TRAVERSE_CONTINUE;
+    if(token.attributes&dictionary::Token::USER_DICTIONARY){blocked=true;return Callback::TRAVERSE_DONE;}
+    if(token.value==value&&token.attributes==dictionary::Token::NONE&&
+       (conditional?(pos_matcher_.IsRekeyConditionalStem(token.lid)&&pos_matcher_.IsRekeyConditionalStem(token.rid)&&pos_matcher_.IsWeakCompoundVerbSuffix(token.lid)&&pos_matcher_.IsWeakCompoundVerbSuffix(token.rid)):
+       (past?(pos_matcher_.IsRekeyPastStem(token.lid)&&pos_matcher_.IsRekeyPastStem(token.rid)&&pos_matcher_.IsWeakCompoundVerbSuffix(token.lid)&&pos_matcher_.IsWeakCompoundVerbSuffix(token.rid)):
+       (terminal?(pos_matcher_.IsRekeyTerminalVerb(token.lid)&&pos_matcher_.IsRekeyTerminalVerb(token.rid)):
+       (negative?(pos_matcher_.IsRekeyNegativeVerbStem(token.lid)&&pos_matcher_.IsRekeyNegativeVerbStem(token.rid)):
+       (polite?(pos_matcher_.IsRekeyDesireVerbStem(token.lid)&&pos_matcher_.IsRekeyDesireVerbStem(token.rid)):
+       (pos_matcher_.IsWeakCompoundVerbSuffix(token.lid)&&pos_matcher_.IsWeakCompoundVerbSuffix(token.rid))))))))
+      verified=true;
+    return Callback::TRAVERSE_CONTINUE;
+  });
+  dictionary::InlineCallback user;
+  user.OnToken([&](absl::string_view,absl::string_view,const dictionary::Token& token){
+    if(token.key==key){blocked=true;return Callback::TRAVERSE_DONE;}
+    return Callback::TRAVERSE_CONTINUE;
+  });
+  user_dictionary_.LookupPrefix(key,&user);
+  if(blocked)return false;
+  modules().GetDictionary().LookupExact(key,options,&cb);
+  return verified&&!blocked;
+}
+
 void Converter::LookupUserDictionaryPrefixEntries(
     absl::string_view key,
     std::vector<UserDictionaryLookupResult>* results) const {
@@ -1637,7 +1916,7 @@ void Converter::ApplyConversion(Segments* segments,
     // Conversion can fail for keys like "12". Even in such cases, rewriters
     // (e.g., number and variant rewriters) can populate some candidates.
     // Therefore, this is not an error.
-    MOZC_VLOG(1) << "Convert failed for key: " << segments->segment(0).key();
+    MOZC_VLOG(1) << "Convert failed";
   }
 
   MaybeApplyPredictionToConversion(request, segments);
@@ -1977,8 +2256,6 @@ void Converter::CompletePosIds(Candidate* candidate) const {
     }
   }
   MOZC_DVLOG(2) << "Cannot set lid/rid. use default value. "
-                << "key: " << candidate->key << ", "
-                << "value: " << candidate->value << ", "
                 << "lid: " << candidate->lid << ", "
                 << "rid: " << candidate->rid;
 }
@@ -2087,13 +2364,13 @@ std::optional<std::string> Converter::GetReading(absl::string_view text,
                                                  bool multi_segment) const {
   Segments segments;
   if (!StartReverseConversion(&segments, text)) {
-    LOG(ERROR) << "Reverse conversion failed to get the reading of " << text;
+    LOG(ERROR) << "Reverse conversion failed to get reading";
     return std::nullopt;
   }
 
   if (segments.conversion_segments_size() == 0 ||
       (!multi_segment && segments.conversion_segments_size() > 1)) {
-    LOG(ERROR) << "Reverse conversion returned an invalid result for " << text;
+    LOG(ERROR) << "Invalid reverse conversion result";
     return std::nullopt;
   }
 
@@ -2126,13 +2403,13 @@ void Converter::PopulateReadingOfCommittedCandidateIfMissing(
   }
 
   if (cand->content_value.empty()) {
-    LOG(ERROR) << "Content value is empty: " << *cand;
+    LOG(ERROR) << "Content value is empty";
     return;
   }
 
   const absl::string_view functional_value = cand->functional_value();
   if (Util::GetScriptType(functional_value) != Util::HIRAGANA) {
-    LOG(ERROR) << "The functional value is not hiragana: " << *cand;
+    LOG(ERROR) << "Functional value is not hiragana";
     return;
   }
   if (std::optional<std::string> content_key = GetReading(cand->content_value);

@@ -135,8 +135,7 @@ inline int GetDefaultCandidateIndex(const Segment& segment) {
       return i;
     }
   }
-  MOZC_VLOG(2) << "Cannot find default candidate. " << "key: " << segment.key()
-               << ", " << "candidates_size: " << segment.candidates_size();
+  MOZC_VLOG(2) << "Cannot find default candidate";
   return 0;
 }
 
@@ -400,7 +399,7 @@ bool UserSegmentHistoryRewriter::SortCandidates(
     int old_position = 0;
 
     if (!GetSameValueCandidatePosition(segment, candidate, &old_position)) {
-      LOG(ERROR) << "cannot find the candidate: " << sorted_scores[0].candidate;
+      LOG(ERROR) << "History candidate missing";
       return false;
     }
 
@@ -1165,7 +1164,7 @@ bool UserSegmentHistoryRewriter::DeleteEntry(absl::string_view key) {
   if (storage_->Lookup(key) == nullptr) {
     return false;
   }
-  MOZC_VLOG(2) << "Erasing the key: " << key;
+  MOZC_VLOG(2) << "Erasing history entry";
   storage_->Delete(key);
   return true;
 }
